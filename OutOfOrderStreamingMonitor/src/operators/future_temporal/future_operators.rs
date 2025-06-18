@@ -6,7 +6,9 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange};
+use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
+use crate::operators::data_structures::aggregations::aggregation_sequence::AggregationSeqs;
+use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_last_elem, get_last};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
@@ -91,11 +93,8 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
 
 impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
     fn until_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
-        // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        // data structures
-        // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -210,12 +209,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
     }
 
     fn until_infinite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
-        // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
-        //dprintln(format!("Until infinite {:?}", interval));
 
-        // data structures
-        // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -342,7 +337,157 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
     }
 
     fn until_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
-        todo!()
+        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
+        let mut obs_seq = ObservationSequence::init();
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+
+        let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
+        let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
+        let mut aggreg: HashMap<Valuation, AggregationSeqs> = HashMap::new();
+
+        let top_chain = Antichain::from_elem(Top);
+        let relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+
+        let output_stream = self.future_ternary_frontier(
+            &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite",move |capability, _| {
+                let mut notificator = FrontierNotificator::default();
+                let mut cap = Some(capability);
+
+                move |time_input, lhs_input,  rhs_input, output| {
+                    time_input.for_each(|time, data| {
+                        if let TimePoint(tp) = time.time().clone() {
+                            notificator.notify_at(time.delayed(&TimePoint(tp)));
+                            let ts = data.pop().unwrap();
+                            obs_seq.insert(tp, ts);
+
+                            if let Some(relevant_range) = relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                                alphas.iter_mut().for_each(|(_, alpha)| {
+                                    alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
+                                        if !vals.is_empty() {
+                                            let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                            let cst = tup[term_index].clone();
+                                            aggreg.entry(val_key)
+                                                .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                .insert(cst, vals);
+                                        }
+                                    });
+                                });
+                            }
+                        }
+                    });
+
+                    lhs_input.for_each(|time, data| {
+                        if let TimePoint(tp) = time.time().clone() {
+                            notificator.notify_at(time.delayed(&TimePoint(tp)));
+                            for transmission_vector in data.drain(..) {
+                                for (tuple, sats) in transmission_vector {
+                                    if !alphas.contains_key(&tuple) {
+                                        alphas.insert(tuple.clone(), init_overlap_free_partial_future(interval));
+                                    }
+
+                                    let pseq = alphas.get_mut(&tuple).unwrap();
+                                    flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
+                                        pseq.insert_alpha(tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                                            if !vals.is_empty() {
+                                                let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                                let cst = tup[term_index].clone();
+                                                aggreg.entry(val_key)
+                                                    .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                    .insert(cst, vals);
+                                            }
+                                        });
+                                    });
+                                }
+                            };
+                        }
+                    });
+
+
+                    rhs_input.for_each(|time, data| {
+                        if let TimePoint(tp) = time.time().clone() {
+                            notificator.notify_at(time.delayed(&TimePoint(tp)));
+                            for transmission_vector in data.drain(..) {
+                                for (tuple, sats) in transmission_vector {
+                                    let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    if !alphas.contains_key(&key_assignments) {
+                                        alphas.insert(key_assignments.clone(), init_overlap_free_partial_future(interval));
+                                    }
+
+                                    let pseq = alphas.get_mut(&key_assignments).unwrap();
+                                    flatten_transmission_ranges(sats).iter().for_each(|tp| {
+                                        let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
+                                        if !vals.is_empty() {
+                                            let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                            let cst = tuple[term_index].clone();
+                                            aggreg.entry(val_key)
+                                                .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                .insert(cst, vals);
+                                        }
+                                    });
+                                };
+                            }
+                        }
+                    });
+
+                    notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
+                        if let TimePoint(tp) = time.time() {
+                            if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
+                                let upper_bound = interval.get_raw_end();
+                                if upper_bound <= current_ts {
+                                    let cut_off = current_ts - upper_bound;
+                                    match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
+                                        Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                            if let Some(cap) = cap.as_mut() {
+                                                cap.downgrade(&TimePoint(a));
+                                            }
+
+                                            for (_, agg) in aggreg.iter_mut() {
+                                                agg.release(usize::MAX, &mut results);
+                                            }
+
+                                            /*alphas.retain(|_, beta| {
+                                                beta.clean_up(a, &mut obs_seq, None)
+                                            });
+
+                                            obs_seq.clean_up(a);*/
+                                        }
+                                        _ => {}
+                                    };
+                                }
+                            }
+                        }
+                    });
+
+                    if !results.is_empty() {
+                        let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        if let Some(capas) = cap.as_mut() {
+                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                        }
+                    }
+
+
+                    if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                        for (_, agg) in aggreg.iter_mut() {
+                            agg.release(usize::MAX, &mut results);
+                        }
+
+                        if !results.is_empty() {
+                            let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            if let Some(capas) = cap.as_mut() {
+                                output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                            }
+                        }
+
+                        cap = None;
+                    }
+                }
+            });
+
+        (vec![term], output_stream)
     }
 
     fn next(&self, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G> {
@@ -607,7 +752,127 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
     }
 
     fn eventually_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
-        todo!()
+        let mut obs_seq = ObservationSequence::init();
+        let top_chain = Antichain::from_elem(Top);
+
+        let group_by_indices = get_group_by_indices(&attrs, &group_by);
+        let term_index = get_term_index(&attrs, term.clone()).unwrap();
+        let mut aggreg: HashMap<Valuation, AggregationSeqs> = HashMap::new();
+
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
+
+        let eventually_relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+        let truncation_fn = if interval.is_infinite() { get_last } else { flatten_transmission_ranges };
+
+        let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
+            let mut notifier = FrontierNotificator::default();
+            let mut cap = Some(capability);
+
+            move |time_input, data_input, output| {
+                time_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        let ts = data.pop().unwrap();
+                        obs_seq.insert(tp, ts);
+
+                        if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                            betas.iter_mut().for_each(|(tup, beta_sats)| {
+                                let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
+                                if !vals.is_empty() {
+                                    let val_key = reorder_agg_attributes(tup, &group_by_indices);
+                                    let cst = tup[term_index].clone();
+                                    aggreg.entry(val_key)
+                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                        .insert(cst, vals);
+                                }
+                            });
+                        }
+                    }
+                });
+
+                data_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        for transmission_data in data.drain(..) {
+                            for (tuple, sats) in transmission_data {
+                                if !betas.contains_key(&tuple) {
+                                    betas.insert(tuple.clone(), init_overlap_free_future_eventually(interval));
+                                }
+
+                                let beta_sats = betas.get_mut(&tuple).unwrap();
+                                let vals = truncation_fn(sats).into_iter().flat_map(|tp| {
+                                    beta_sats.insert_beta(tp, &mut obs_seq)
+                                }).collect::<Vec<Range<usize>>>();
+
+                                if !vals.is_empty() {
+                                    let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
+                                    let cst = tuple[term_index].clone();
+                                    aggreg.entry(val_key)
+                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                        .insert(cst, vals);
+                                }
+                            }
+                        }
+                    }
+                });
+
+                if !results.is_empty() {
+                    let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    if let Some(capas) = cap.as_mut() {
+                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                    }
+                }
+
+                notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                    if let TimePoint(tp) = time.time() {
+                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
+                            let upper_bound = interval.get_raw_end();
+                            if upper_bound <= current_ts {
+                                let cut_off = current_ts - upper_bound;
+                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
+                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                        if let Some(cap) = cap.as_mut() {
+                                            cap.downgrade(&TimePoint(a + 1));
+                                        }
+
+                                        for (_, agg) in aggreg.iter_mut() {
+                                            agg.release(a, &mut results);
+                                        }
+
+                                        /*betas.retain(|tup, beta| {
+                                            CleanUp::Keep == beta.clean_up(a, &mut obs_seq)
+                                        });
+
+                                        obs_seq.clean_up_tp(a);*/
+                                    }
+                                    _ => {}
+                                };
+                            }
+                        }
+                    }
+                });
+
+                if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    for (_, agg) in aggreg.iter_mut() {
+                        agg.release(usize::MAX, &mut results);
+                    }
+
+                    if !results.is_empty() {
+                        let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        if let Some(capas) = cap.as_mut() {
+                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                        }
+                    }
+
+                    cap = None;
+                }
+            }
+        });
+
+        (vec![term], output_stream)
     }
 
     fn neg_until(self, rhs_stream: MonitorStream<G>, time_stream: Stream<G, usize>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {

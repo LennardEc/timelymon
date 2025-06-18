@@ -12,7 +12,7 @@ use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, O
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::temporal_shared_functions::ranges_to_result;
 use crate::timeunits::TimeInterval;
-use crate::types::{get_last, MultiTemporal, OperatorOptions, TDataTime, TransmissionRange, Valuation};
+use crate::types::{get_last_elem, MultiTemporal, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use crate::types::TDataTime::{TimePoint, Top};
 
 pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
@@ -77,7 +77,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                                 }
 
                                 let beta_sats = top_level_state.get_mut(&tuple).unwrap();
-                                beta_sats.wrapper_set_max_tp(max( highest_tp, get_last(&sats)));
+                                beta_sats.wrapper_set_max_tp(max(highest_tp, get_last_elem(&sats)));
                                 let vals = truncate_fn(sats, interval, &mut obs_seq).iter().flat_map(|tp| {
                                     beta_sats.wrapper_insert(*tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
@@ -147,7 +147,7 @@ fn process_pipe(transmission_data: &mut HashMap<Valuation, Vec<TransmissionRange
         }
 
         let beta_sats = state.get_mut(&tuple).unwrap();
-        beta_sats.wrapper_set_max_tp(get_last(&sats));
+        beta_sats.wrapper_set_max_tp(get_last_elem(&sats));
         let vals = truncate_fn(sats, *interval, obs_seq).iter().flat_map(|tp| {
             beta_sats.wrapper_insert(*tp, obs_seq)
         }).collect::<Vec<Range<usize>>>();

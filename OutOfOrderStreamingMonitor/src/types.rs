@@ -131,8 +131,12 @@ pub fn get_first_and_last(vec: &Vec<TransmissionRange>) -> (usize, usize) {
     }
 }
 
-pub fn get_last(vec: &Vec<TransmissionRange>) -> usize {
+pub fn get_last_elem(vec: &Vec<TransmissionRange>) -> usize {
     match vec.last().unwrap() { Single(b) | Multiple(_, b) => {*b} }
+}
+
+pub fn get_last(vec: Vec<TransmissionRange>) -> Vec<usize> {
+    match vec.last().unwrap() { Single(b) | Multiple(_, b) => {vec![*b]} }
 }
 
 pub fn get_first(vec: Vec<TransmissionRange>) -> Vec<usize> {

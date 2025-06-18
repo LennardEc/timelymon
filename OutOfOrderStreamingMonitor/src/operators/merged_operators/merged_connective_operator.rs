@@ -17,7 +17,7 @@ use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs}
 use crate::operators::temporal_shared_functions::{transmission_ranges_to_result};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
-use crate::types::{flatten_transmission_ranges, get_last, OperatorOptions, TDataTime, TransmissionRange, Valuation};
+use crate::types::{flatten_transmission_ranges, get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use crate::types::TDataTime::{TimePoint, Top};
 
 // temp temp
@@ -119,7 +119,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 //println!("lhs keys {:?}", lhs_state.keys());
 
                                 let pseq = lhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                                pseq.set_max_tp_into(max(highest_tp,get_last(&sats)));
+                                pseq.set_max_tp_into(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
                                     let vals = pseq.insert_beta_into(tp, &mut obs_seq);
                                     let mut join_res = join_with_stash(&key, &non_key, vals, lhs_key_indices.clone(),Lhs, &mut rhs_state);
@@ -154,7 +154,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 //println!("rhs keys {:?}", lhs_state.keys());
 
                                 let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                                pseq.set_max_tp_into(max(highest_tp,get_last(&sats)));
+                                pseq.set_max_tp_into(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
                                     let vals = pseq.insert_beta_into(tp, &mut obs_seq);
                                     let mut join_res = join_with_stash(&key, &non_key, vals, lhs_key_indices.clone(),Rhs, &mut lhs_state);

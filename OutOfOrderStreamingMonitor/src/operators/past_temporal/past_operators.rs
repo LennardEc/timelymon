@@ -4,7 +4,7 @@ use std::ops::Range;
 use timely::Container;
 use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::operators::{FrontierNotificator, Inspect};
+use timely::dataflow::operators::{FrontierNotificator};
 use timely::progress::Antichain;
 use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithState};
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
@@ -12,7 +12,7 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorSt
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequence::AggregationSeqs;
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last, get_first};
+use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last_elem, get_first};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
@@ -24,7 +24,6 @@ use crate::operators::operator_templates::past_operators_template::PastOperators
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b, once_relevant_range_0_b_special, once_relevant_range_a_b, once_relevant_range_a_b_special, relevant_range_since_a_b};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
@@ -756,7 +755,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 // unify by removing get_last and first bu
                                 let (insert_tp, _) = get_first_and_last(&sats);
 
-                                beta.set_max_tp(max(highest_tp, get_last(&sats)));
+                                beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
                                 let vals = beta.insert_beta(insert_tp, &mut obs_seq);
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
@@ -877,7 +876,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 }
 
                                 let beta = betas.get_mut(&tuple).unwrap();
-                                beta.set_max_tp(max(highest_tp, get_last(&sats)));
+                                beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
                                 let vals = truncation_fn(sats).into_iter().flat_map(|tp| {
                                     beta.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
@@ -901,22 +900,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 }
 
                 if !results.is_empty() {
-                    //println!("Iter");
-                    //println!("Capas {:?}", cap);
-                    //println!("minimal {:?}", minimal_beta_cap.get_capability());
-                    //println!("Result {:?}", results);
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
-                        //println!("   Entered 1");
-                        //println!("Send result {:?}", send_result);
-                        let c = &minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp));
-                        //println!("cap {:?}", c);
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
-                        //println!("send");
                     } else {
-                        //println!("   Entered 2");
-                        //println!("Send result {:?}", send_result);
                         output.session(&minimal_beta_cap.get_capability().delayed(&TimePoint(lowest_tp))).give(send_result);
                     }
                 }
