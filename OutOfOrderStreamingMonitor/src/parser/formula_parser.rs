@@ -358,8 +358,8 @@ fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
                                         }
                                     } else { unreachable!() }
                                 }
-                                Constant::Flt(x_) => {
-                                    if let Constant::Flt(y_) = rhs_x {
+                                Constant::Flt(DecimalOrInf::Decimal(x_)) => {
+                                    if let Constant::Flt(DecimalOrInf::Decimal(y_)) = rhs_x {
                                         let x = x_.to_number();
                                         let y = y_.to_number();
                                         match bin_op {
@@ -372,6 +372,7 @@ fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
                                         }
                                     } else { unreachable!() }
                                 }
+                                _ => { unreachable!() }
                             }
                         }
                         _ => { unreachable!() }

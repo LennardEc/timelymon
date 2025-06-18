@@ -6,8 +6,9 @@ use crate::operators::data_structures::aggregations::aggregation_sequence::AggrI
 use crate::operators::data_structures::aggregations::aggregation_types::{init_aggregation_logic};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
-use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal};
+use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
 use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
+use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
 use crate::types::{TransmissionRange, TransmissionType, Valuation};
 use crate::types::TransmissionRange::{Multiple, Single};
 
@@ -91,10 +92,10 @@ impl AggregationSeqs {
 
             }
             Flt(_) => match agg_fn {
-                AggFunc::Sum | AggFunc::Avg | AggFunc::Cnt |AggFunc::Med => Flt(Decimal::new(0f64)),
-                AggFunc::Max => Constant::Str("-inf".to_string()),
-                AggFunc::Min => Constant::Str("inf".to_string())
-                // todo spurious type change
+                AggFunc::Sum | AggFunc::Avg |
+                AggFunc::Cnt | AggFunc::Med => Flt(DecimalOrInf::Decimal(Decimal::new(0f64))),
+                AggFunc::Max => Flt(MinusInf),
+                AggFunc::Min => Flt(PlusInf)
             }
         };
 

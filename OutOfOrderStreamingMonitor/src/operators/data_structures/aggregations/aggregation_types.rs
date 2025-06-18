@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
-use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal};
+use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
 use crate::types::Valuation;
 
 #[derive(Clone)]
@@ -92,7 +92,7 @@ impl AggregationLogic for AggrMed {
             (mid_l.clone() + mid_r.clone()) / Constant::Int(2)
         } else {
             let mid = self.meds.iter().nth(length/2).unwrap().clone();
-            mid.clone() + Constant::Flt(Decimal::new(0.0))
+            mid.clone() + Constant::Flt(DecimalOrInf::Decimal(Decimal::new(0.0)))
         }
     }
 
