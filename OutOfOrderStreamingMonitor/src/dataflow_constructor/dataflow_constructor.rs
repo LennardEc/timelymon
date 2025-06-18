@@ -232,13 +232,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 // Check if the sets are disjoint
                 if set1.is_disjoint(&set2) {
                     let segment_size = 25usize;
-                    lhs.partition_hashing(segment_size).cross_product(&mut 0, &rhs.partition_hashing(segment_size), &at, &at1)
+                    lhs.partition_hashing(segment_size).cross_product(&rhs.partition_hashing(segment_size), &at, &at1)
                 } else if at == at1 {
                     (at.clone(), lhs.distribute(LHS, Relational, DistributeOperatorType::Other, &at, &at1)
-                        .join_equal_attrs(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at).1)
+                        .join_equal_attrs(&rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at).1)
                 } else {
                     (merge_variables_string(at.clone(), at1.clone()), lhs.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1)
-                        .join(visitor, &rhs.distribute(RHS, Relational,DistributeOperatorType::Other, &at, &at1), &at, &at1).1)
+                        .join(&rhs.distribute(RHS, Relational,DistributeOperatorType::Other, &at, &at1), &at, &at1).1)
                 }
             }
             Next(e1, interval) =>{
@@ -317,10 +317,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 if at == at1 {
                     (at.clone(), lhs.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1)
-                        .union_equal_attrs(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at).1)
+                        .union_equal_attrs(&rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at).1)
                 } else {
                     (at.clone(), lhs.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1)
-                        .union(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at, &at1).1)
+                        .union(&rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at, &at1).1)
                 }
             }
             Antijoin(e1, e2) => {
@@ -328,10 +328,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (at1, rhs) = self.create_stream_from_evaluation_plan(visitor, *e2.clone(), options.clone(), let_map);
                 if at == at1 {
                     lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1)
-                        .anti_join_equal_attrs(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at)
+                        .anti_join_equal_attrs(&rhs.distribute(RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at)
                 } else {
                     lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1)
-                        .anti_join(visitor, &rhs.distribute(RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at, &at1)
+                        .anti_join(&rhs.distribute(RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at, &at1)
                 }
             }
             Project(vars, expr) => {

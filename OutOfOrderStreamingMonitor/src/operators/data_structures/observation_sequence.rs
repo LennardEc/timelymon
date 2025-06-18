@@ -100,8 +100,7 @@ fn search_lowest_past(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize,
         if last_literal_set { Some(last_literal) } else { None }
     } else {
         match tmp[0] {
-            Literal(tp, ts) => {
-                if tp == 0 && lower_ts != 0 && lower_ts < ts {return None}
+            Literal(_, _) => {
                 if compare_ts(&tmp[0], lower_ts) <= 0 { Some(0) } else { None }
             }
             Interval(_, _, _, b) => {

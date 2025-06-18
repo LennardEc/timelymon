@@ -360,11 +360,11 @@ mod test {
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.distribute( LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                        .join(&mut 0, &rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
+                        .join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
                     1 => lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                        .union(&mut 0, &rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
+                        .union(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
                     2 => lhs_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs)
-                        .anti_join(&mut 0, &rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
+                        .anti_join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
                     _ => panic!(),
                 };
 
@@ -470,23 +470,23 @@ mod test {
                         if lhs_attrs == rhs_attrs {
                             println!("join with equal");
                             lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                                .join_equal_attrs(&mut 0, &rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs)
+                                .join_equal_attrs(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs)
                         } else {
                             lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs)
-                                .join(&mut 0, &rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs)
+                                .join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs)
                         }
                     },
                     1 => {
                         if lhs_attrs == rhs_attrs {
                             lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                                .union_equal_attrs(&mut 0, &rhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs)
+                                .union_equal_attrs(&rhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs)
                         } else {
                             lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                                .union(&mut 0, &rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs)
+                                .union(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs)
                         }
                     },
                     2 => lhs_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs)
-                        .anti_join(&mut 0, &rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
+                        .anti_join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
                     _ => panic!(),
                 };
 

@@ -4,7 +4,7 @@ use std::ops::Range;
 use timely::Container;
 use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::operators::{FrontierNotificator};
+use timely::dataflow::operators::{FrontierNotificator, Inspect};
 use timely::progress::Antichain;
 use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithState};
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
@@ -384,8 +384,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
-        let term_index = get_term_index(&rhs_attrs, term).unwrap();
-        let default = Int(0); // todo default creation mechanism
+        let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, AggregationSeqs> = HashMap::new();
 
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
@@ -415,10 +414,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                             alphas.iter_mut().for_each(|(_, alpha)| {
                                 alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
-                                    let val_key = reorder_agg_attributes(&tup, &group_by_indices);
-                                    aggreg.entry(val_key)
-                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
-                                        .insert(tup[term_index].clone(), vals);
+                                    if !vals.is_empty() {
+                                        let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                        let cst = tup[term_index].clone();
+                                        aggreg.entry(val_key)
+                                            .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                            .insert(cst, vals);
+                                    }
                                 });
                             });
                         }
@@ -431,6 +433,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
+
                                 if !alphas.contains_key(&tuple) {
                                     alphas.insert(tuple.clone(), init_overlap_free_partial_since(interval));
                                 }
@@ -438,10 +441,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
                                     pseq.insert_alpha(*tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
-                                        let val_key = reorder_agg_attributes(&tup, &group_by_indices);
-                                        aggreg.entry(val_key)
-                                            .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
-                                            .insert(tup[term_index].clone(), vals);
+                                        if !vals.is_empty() {
+                                            let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                            let cst = tuple[term_index].clone();
+                                            aggreg.entry(val_key)
+                                                .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                .insert(cst, vals);
+                                        }
                                     });
                                 });
                             }
@@ -463,10 +469,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
                                     let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
-                                    let val_key = reorder_agg_attributes(&tup, &group_by_indices);
-                                    aggreg.entry(val_key)
-                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
-                                        .insert(tup[term_index].clone(), vals);
+                                    if !vals.is_empty() {
+                                        let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                        let cst = tuple[term_index].clone();
+                                        aggreg.entry(val_key)
+                                            .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                            .insert(cst, vals);
+                                    }
                                 });
                             }
                         }
@@ -506,7 +515,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             }
         });
 
-        (rhs_attrs.clone(), output_stream)
+        (vec![term], output_stream)
     }
 
     fn prev(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G> {
@@ -671,7 +680,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
                     // todo guard access by global start, shared min shared max, decide iteration
-                    betas.retain(|_, beta| {
+                    /*betas.retain(|_, beta| {
                         CleanUp::Keep == beta.clean_up(tp, &mut obs_seq)
                     });
 
@@ -680,7 +689,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             let cut_off = frontier_ts - interval.get_raw_end();
                             obs_seq.clean_up_ts(cut_off);
                         }
-                    }
+                    }*/
                 }
 
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {
@@ -709,7 +718,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
 
-        // (output_stream, time_feedback, data_feedback)
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", summary, move |capability, _info| {
             let mut notifier = NotificatorWithState::init();
             let mut time_notifier = FrontierNotificator::default();
@@ -813,12 +821,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
-        let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
-        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+        let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(0) };
+        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 0usize };
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
-        let term_index = get_term_index(&attrs, term).unwrap();
-        let default = Int(0); // todo default creation mechanism
+        let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, AggregationSeqs> = HashMap::new();
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -831,10 +838,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut notifier = NotificatorWithState::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
+            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(0))});
             let mut highest_tp = 0;
 
-            move |time_input, data_input, output| {//}, time_feedback, data_feedback| {
+            move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.register_time_point(tp);
@@ -847,10 +854,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if let Some(relevant_range) = relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tuple, beta)| {
                                 let vals = beta.update(&mut obs_seq, relevant_range.clone());
-                                let val_key = reorder_agg_attributes(tuple, &group_by_indices);
-                                aggreg.entry(val_key)
-                                    .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
-                                    .insert(tuple[term_index].clone(), vals);
+                                if !vals.is_empty() {
+                                    let val_key = reorder_agg_attributes(tuple, &group_by_indices);
+                                    let cst = tuple[term_index].clone();
+                                    aggreg.entry(val_key)
+                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                        .insert(cst, vals);
+                                }
                             });
                         }
                     }
@@ -872,10 +882,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     beta.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
-                                let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
-                                aggreg.entry(val_key)
-                                    .or_insert(AggregationSeqs::init(default.clone(), agg_f.clone()))
-                                    .insert(tuple[term_index].clone(), vals);
+                                if !vals.is_empty() {
+                                    let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
+                                    let cst = tuple[term_index].clone();
+                                    aggreg.entry(val_key)
+                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                        .insert(cst, vals);
+                                }
                             }
                         }
                     }
@@ -888,20 +901,28 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 }
 
                 if !results.is_empty() {
-                    println!("Iter");
-                    println!("Capas {:?}", cap);
-                    println!("Result {:?}", results);
+                    //println!("Iter");
+                    //println!("Capas {:?}", cap);
+                    //println!("minimal {:?}", minimal_beta_cap.get_capability());
+                    //println!("Result {:?}", results);
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
+                        //println!("   Entered 1");
+                        //println!("Send result {:?}", send_result);
+                        let c = &minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp));
+                        //println!("cap {:?}", c);
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
+                        //println!("send");
                     } else {
-                        output.session(&minimal_beta_cap.get_capability().delayed(&TimePoint(lowest_tp))).give(send_result)
+                        //println!("   Entered 2");
+                        //println!("Send result {:?}", send_result);
+                        output.session(&minimal_beta_cap.get_capability().delayed(&TimePoint(lowest_tp))).give(send_result);
                     }
                 }
                 minimal_beta_cap.reset();
 
-                time_notifier.for_each(&[time_input.frontier], |time, _| {
+                time_notifier.for_each(&[time_input.frontier, data_input.frontier], |time, _| {
                     if let Some(capa) = cap.as_mut() {
                         if let TimePoint(tp) = time.time().clone() {
                             capa.downgrade(&TimePoint(tp+off_set));
@@ -915,7 +936,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             }
         });
 
-        (attrs.clone(), output_stream)
+        (vec![term], output_stream)
     }
 
     fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval) -> MonitorReturn<G> {

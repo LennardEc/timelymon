@@ -6,9 +6,8 @@ use crate::operators::data_structures::aggregations::aggregation_sequence::AggrI
 use crate::operators::data_structures::aggregations::aggregation_types::{init_aggregation_logic};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
-use crate::operators::test_infrastructure::StreamData::M;
-use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::parser::formula_syntax_tree::Constant::Int;
+use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal};
+use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
 use crate::types::{TransmissionRange, TransmissionType, Valuation};
 use crate::types::TransmissionRange::{Multiple, Single};
 
@@ -83,12 +82,28 @@ impl Aggregator {
 
 impl AggregationSeqs {
     pub fn init(default: Constant, agg_fn: AggFunc) -> Self {
+        let default_cst = match default {
+            Int(_) => Int(0),
+            Constant::Str(_) => match agg_fn {
+                AggFunc::Cnt => Int(0),
+                AggFunc::Max | AggFunc::Min => Constant::Str("".to_string()),
+                AggFunc::Sum | AggFunc::Avg | AggFunc::Med => panic!("Operation undefined"),
+
+            }
+            Flt(_) => match agg_fn {
+                AggFunc::Sum | AggFunc::Avg | AggFunc::Cnt |AggFunc::Med => Flt(Decimal::new(0f64)),
+                AggFunc::Max => Constant::Str("-inf".to_string()),
+                AggFunc::Min => Constant::Str("inf".to_string())
+            }
+        };
+
         AggregationSeqs {
-            sats: vec![InfInterval(0usize, Aggregator::init(default, agg_fn))]
+            sats: vec![InfInterval(0usize, Aggregator::init(default_cst, agg_fn))]
         }
     }
 
     pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) {
+        //println!("\nInsert {} {:?}\nState before {:?}", cst, ranges,  debug_result(&mut self.sats));
         for range in ranges_to_transmission_range(ranges) {
             let start_index = binary_search_interval(&self.sats, range.start());
             let mut upper_ind = start_index;
@@ -119,7 +134,10 @@ impl AggregationSeqs {
             };
 
             self.sats = prefix;
+            //println!("  After Iter {:?}\n", debug_result(&mut self.sats));
         }
+
+        //println!("State After {:?}\n", debug_result(&mut self.sats));
     }
 
     pub fn release(self: &mut Self, up_to: usize, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
@@ -160,9 +178,13 @@ impl AggregationSeqs {
                     let mut res = self.sats.drain(..ind).collect::<Vec<AggrInterval>>();
                     if let Some(InfInterval(a, agg)) = self.sats.get_mut(0) {
                         if *a+1 == up_to {
-                            res.push(Point(*a, agg.clone()))
+                            res.push(Point(*a, agg.clone()));
                         } else {
-                            res.push(Interval(*a, up_to, agg.clone()))
+                            if *a == up_to {
+                                res.push(Point(*a,  agg.clone()));
+                            } else {
+                                res.push(Interval(*a, up_to, agg.clone()));
+                            }
                         }
 
                         self.sats[0] = InfInterval(up_to+1, agg.clone());
@@ -173,12 +195,12 @@ impl AggregationSeqs {
                     let mut res = self.sats.drain(..ind).collect::<Vec<AggrInterval>>();
                     if let Some(Interval(a, b, agg)) = self.sats.get_mut(0) {
                         if *a+1 == up_to {
-                            res.push(Point(*a, agg.clone()))
+                            res.push(Point(*a, agg.clone()));
                         } else {
                             if *a == up_to {
-                                res.push(Point(*a,  agg.clone()))
+                                res.push(Point(*a,  agg.clone()));
                             } else {
-                                res.push(Interval(*a, up_to, agg.clone()))
+                                res.push(Interval(*a, up_to, agg.clone()));
                             }
                         }
 
@@ -191,6 +213,8 @@ impl AggregationSeqs {
                     res
                 }
             };
+
+            //println!("=====================================\nRelease {:?}\n=====================================", debug_printer(&mut tmp_res));
 
             for aggr in tmp_res.iter_mut() {
                 match aggr {
@@ -378,13 +402,18 @@ fn merge_intervals(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionR
                 } else {
                     let old = aggr.clone();
                     aggr.add_cst(cst.clone());
-                    res.push(Interval(b, end, aggr));
+                    if b == end {
+                        res.push(Point(b, aggr));
+                    } else {
+                        res.push(Interval(b, end, aggr));
+                    }
+
                     res.push(InfInterval(end+1, old));
                 }
-
             }
         }
     }
+
     res
 }
 
@@ -490,6 +519,30 @@ fn insert_test1() {
         (Int(20), vec![5..6]),
         (Int(100), vec![13..14]),
         (Int(30), vec![15..23])
+    ];
+
+    let mut i = 1usize;
+    for settings in vals.iter().permutations(vals.len()) {
+        println!("\n======================================\n");
+        println!("Iteration {:?}", i);
+        let mut aggreg = AggregationSeqs::init(Int(0), AggFunc::Sum);
+        for (val, ranges) in settings {
+            aggreg.insert(val.clone(), ranges.clone());
+        }
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
+        i += 1;
+    }
+}
+
+#[test]
+fn debug() {
+    let correct = vec![
+        (vec![Int(30)], vec![Single(0)]),
+        (vec![Int(0)], vec![Single(1)]),
+    ];
+
+    let vals = vec![
+        (Int(30), vec![0..1])
     ];
 
     let mut i = 1usize;
