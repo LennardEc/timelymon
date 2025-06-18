@@ -94,6 +94,7 @@ impl AggregationSeqs {
                 AggFunc::Sum | AggFunc::Avg | AggFunc::Cnt |AggFunc::Med => Flt(Decimal::new(0f64)),
                 AggFunc::Max => Constant::Str("-inf".to_string()),
                 AggFunc::Min => Constant::Str("inf".to_string())
+                // todo spurious type change
             }
         };
 

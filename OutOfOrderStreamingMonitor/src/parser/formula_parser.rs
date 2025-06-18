@@ -233,7 +233,7 @@ fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     alt((true_f, false_f, base_value, once,
             eventually, bracketted_formula, prev, next, forall, exists, let_past, let_simple,
-            empty_fact, fact, eos, equals, always, historically, aggregation))(remaining)
+            empty_fact, fact, equals, always, historically, aggregation))(remaining)
 }
 
 fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
@@ -498,14 +498,6 @@ fn empty_args(input: &str) -> IResult<&str, Vec<Arg>, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(input)?;
     let (remaining, _) = tag("()")(remaining)?;
     Ok((remaining, vec![]))
-}
-
-fn eos(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(input)?;
-    let (remaining, _) = tag("<eos>")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    Ok((remaining, build_eos()))
 }
 
 fn true_f(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
@@ -1244,15 +1236,6 @@ mod tests {
         let input = &format!("p()");
 
         let expected = build_fact("p", vec![]);
-        let actual = parse_formula(input);
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn eos() {
-        let input = &format!("<eos>");
-
-        let expected = build_eos();
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
     }

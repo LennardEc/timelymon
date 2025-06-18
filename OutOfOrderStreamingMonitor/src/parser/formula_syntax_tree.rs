@@ -1,8 +1,11 @@
 use std::{fmt, mem, ops};
+use std::cmp::Ordering;
+use std::cmp::Ordering::{Equal, Greater, Less};
 
 use crate::constants::CONJ_NEG_ERROR;
 use crate::parser::formula_syntax_tree::Formula::*;
 use std::collections::{BTreeSet, HashSet};
+use std::f32::consts::E;
 use serde::{Deserialize, Serialize};
 use crate::Expr;
 use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
@@ -14,7 +17,6 @@ pub enum Formula {
     True,
     False,
     VALUE,
-    Eos,
 
     CstFact(String, Vec<Constant>),
     Fact(String, Vec<Arg>),
@@ -54,21 +56,41 @@ impl Formula {
     }
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Constant {
     Int(i64),
     Str(String),
     Flt(Decimal)
 }
 
-impl Ord for Constant {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+impl PartialOrd for Constant {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         match self {
-            Int(l) => match other {
-                Int(r) => l.cmp(r),
-                _ => panic!("Not defined")
-            },
-            _ => panic!("Not defined")
+            Int(x) => if let Int(y) = other { Some(if x < y { Less } else if x == y { Equal } else { Greater }) } else { None }
+            Str(x) => if let Str(y) = other { Some(if x < y { Less } else if x == y { Equal } else { Greater }) } else { None }
+            Flt(x) => {
+                if let Flt(y) = other {
+                    let x_f = x.clone().to_number();
+                    let y_f = y.clone().to_number();
+                    Some(if x_f < y_f { Less } else if x_f == y_f { Equal } else { Greater })
+                } else { None }
+            }
+        }
+    }
+}
+
+impl Ord for Constant {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self {
+            Int(l) => if let Int(r) = other {
+                l.cmp(r)
+            } else { panic!("Only supports equality on two Constant::Int") },
+            Str(s) => if let Str(s1) = other {
+                s.cmp(s1)
+            } else { panic!("Only supports equality on two Constant::Str") }
+            Flt(f) => if let Flt(f1) = other {
+                f.clone().to_number().total_cmp(&f1.clone().to_number())
+            } else { panic!("Only supports equality on two Constant::Flt") }
         }
     }
 }
@@ -660,10 +682,6 @@ pub fn free_variables_original_order(f: Formula) -> Vec<Arg> {
 
 pub fn build_true() -> Formula {
     True
-}
-
-pub fn build_eos() -> Formula {
-    Eos
 }
 
 pub fn build_false() -> Formula {
