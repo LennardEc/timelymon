@@ -27,24 +27,16 @@ use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
-    fn since_finite(
-        self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions
+    fn since_finite(self,
+        rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions
     ) -> MonitorReturn<G>;
 
-    fn since_infinite(
-        self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions
+    fn since_infinite(self,
+        rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions
     ) -> MonitorReturn<G>;
 
     fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
@@ -53,27 +45,19 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         agg_f: AggFunc, term: String, group_by: Vec<String>
     ) -> MonitorReturn<G>;
 
-    fn prev(
-        &self,
+    fn prev(&self,
         time_stream: &TimeStream<G>,
-        attrs: &Vec<String>,
-        interval : TimeInterval
+        attrs: &Vec<String>, interval : TimeInterval
     ) -> MonitorReturn<G>;
 
-    fn once_finite(
-        &self,
-        time_stream: &TimeStream<G>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions
+    fn once_finite(&self,
+        time_stream: &TimeStream<G>, attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions
     ) -> MonitorReturn<G>;
 
-    fn once_infinite(
-        &self,
-        time_stream: &TimeStream<G>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions
+    fn once_infinite(&self,
+        time_stream: &TimeStream<G>, attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions
     ) -> MonitorReturn<G>;
 
     fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
@@ -82,12 +66,9 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     ) -> MonitorReturn<G>;
 
     fn neg_since(
-        self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
+        self, rhs_stream: MonitorStream<G>,
+        time_stream: TimeStream<G>, lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>, interval: TimeInterval,
     ) -> MonitorReturn<G>;
 }
 
