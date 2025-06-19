@@ -42,7 +42,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
         interval: TimeInterval, options: OperatorOptions,
-        agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant
+        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant
     ) -> MonitorReturn<G>;
 
     fn prev(&self,
@@ -62,7 +62,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
 
     fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
         interval: TimeInterval, options: OperatorOptions,
-        agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant
+        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant
     ) -> MonitorReturn<G>;
 
     fn neg_since(
@@ -356,7 +356,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
+    fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
@@ -373,8 +373,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
 
-        let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since Aggregation", TimePoint(0), move |capability, _| {
+        let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
+        new_attrs.insert(0, result_var);
 
+        let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since Aggregation", TimePoint(0), move |capability, _| {
             let mut notificator = FrontierNotificator::default();
             let mut cap = Some(capability);
 
@@ -481,7 +483,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             }
         });
 
-        (rhs_attrs.clone(), output_stream)
+        (new_attrs, output_stream)
     }
 
     fn prev(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G> {
@@ -783,7 +785,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream)
     }
 
-    fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
+    fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
@@ -801,7 +803,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let truncation_fn = if interval.is_infinite() { get_first } else { flatten_transmission_ranges };
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
-        new_attrs.insert(0, term);
+        new_attrs.insert(0, result_var);
 
         let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", move |capability, _info| {
             let mut time_notifier = FrontierNotificator::default();

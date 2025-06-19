@@ -388,40 +388,43 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     };
                 (new_attrs, new_stream)
             }
-            OnceAgg(_result_var, agg_f, term_var, group_by, lhs, interval) => {
+            OnceAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
                 if group_by.is_empty() {
                     stream.exchange(|_| 0)
                         .once_agg(&self.time_stream.exchange(|_| 0),
                                   &attrs, interval, options, agg_f,
+                                  result_var,
                                   term_var, group_by, Int(0)
                     )
                 } else {
                     stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
                         &self.time_stream.broadcast(),
                         &attrs, interval, options, agg_f,
+                        result_var,
                         term_var, group_by, Int(0)
                     )
                 }
             }
-            EventuallyAgg(_result_var, agg_f, term_var, group_by, lhs, interval) => {
+            EventuallyAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
                 if group_by.is_empty() {
-                    println!("Special case");
                     stream.exchange(|_| 0).eventually_agg(
                         &self.time_stream.exchange(|_| 0),
                         &attrs, interval, options, agg_f,
+                        result_var,
                         term_var, group_by, Int(0)
                     )
                 } else {
                     stream.distribute_agg(RHS, &vec![], &attrs, &group_by).eventually_agg(
                         &self.time_stream.broadcast(),
                         &attrs, interval, options, agg_f,
+                        result_var,
                         term_var, group_by, Int(0)
                     )
                 }
             }
-            SinceAgg(_, agg_f, term_var, group_by, lhs, rhs, interval) => {
+            SinceAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
                 let (rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs.clone(), options.clone(), let_map);
 
@@ -430,7 +433,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         rhs_stream.exchange(|_| 0),
                         self.time_stream.exchange(|_| 0).clone(),
                         &lhs_attrs, &rhs_attrs, interval, options,
-                        agg_f, term_var, group_by, Int(0)
+                        agg_f, result_var, term_var, group_by, Int(0)
                     )
                 } else {
                     lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).since_agg(
@@ -438,19 +441,20 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         self.time_stream.broadcast(),
                         &lhs_attrs, &rhs_attrs,
                         interval, options,
-                        agg_f, term_var, group_by, Int(0)
+                        agg_f, result_var,term_var, group_by, Int(0)
                     )
                 }
             }
-            UntilAgg(_, agg_f, term_var, group_by, lhs, rhs, interval) => {
+            UntilAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan(visitor, *lhs.clone(), options.clone(), let_map);
                 let (rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(visitor, *rhs.clone(), options.clone(), let_map);
+
                 if group_by.is_empty() {
                     lhs_stream.exchange(|_| 0).until_agg(rhs_stream.exchange(|_| 0),
                         self.time_stream.exchange(|_| 0).clone(),
                         &lhs_attrs, &rhs_attrs,
                         interval, options,
-                        agg_f, term_var, group_by, Int(0)
+                        agg_f, result_var,term_var, group_by, Int(0)
                     )
                 } else {
                     lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).until_agg(
@@ -458,7 +462,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         self.time_stream.broadcast(),
                         &lhs_attrs, &rhs_attrs,
                         interval, options,
-                        agg_f, term_var, group_by, Int(0)
+                        agg_f, result_var, term_var, group_by, Int(0)
                     )
                 }
             }

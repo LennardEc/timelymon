@@ -42,7 +42,7 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
         interval: TimeInterval, options: OperatorOptions,
-        agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant
+        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant
     ) -> MonitorReturn<G>;
 
     fn next(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G>;
@@ -60,7 +60,8 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     fn eventually_agg(
         &self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
         interval: TimeInterval, options: OperatorOptions,
-        agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant
+        agg_f: AggFunc, result_var: String, term: String,
+        group_by: Vec<String>, term_type: Constant
     ) -> MonitorReturn<G>;
 
     fn neg_until(
@@ -316,7 +317,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn until_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
+    fn until_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
@@ -335,6 +336,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+
+        let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
+        new_attrs.insert(0, result_var);
 
         let output_stream = self.future_ternary_frontier(
             &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite",move |capability, _| {
@@ -474,7 +478,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 }
             });
 
-        (rhs_attrs.clone(), output_stream)
+        (new_attrs, output_stream)
     }
 
     fn next(&self, time_stream: &Stream<G, usize>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G> {
@@ -738,7 +742,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream)
     }
 
-    fn eventually_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
+    fn eventually_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
@@ -756,7 +760,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let truncation_fn = if interval.is_infinite() { get_last } else { flatten_transmission_ranges };
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
-        new_attrs.insert(0, term);
+        new_attrs.insert(0, result_var);
 
         let mut highest_tp = 0usize;
         // the last clause of the closure is executed for all workers, even for those without data in the special case
