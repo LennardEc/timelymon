@@ -32,7 +32,7 @@ use crate::operators::relational::relational_operators::RelationalOperators;
 use crate::operators::source::source::SourceBase;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::support::support_operators::SupportOperators;
-use crate::parser::formula_syntax_tree::Constant::Str;
+use crate::parser::formula_syntax_tree::Constant::{Int, Str};
 use crate::timeunits::TimeInterval;
 use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
@@ -378,7 +378,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Aggregation(result_var, agg_f, term_var, group_by, sub_f) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *sub_f.clone(), options.clone(), let_map);
-                let (new_attrs, new_stream) = stream.aggregation(self.time_stream.broadcast(), attrs.clone(), result_var, agg_f, term_var, group_by);
+                let (new_attrs, new_stream) = stream
+                    .aggregation(self.time_stream.broadcast(), attrs.clone(), result_var, agg_f, term_var, group_by, Int(0));
                 (new_attrs, new_stream)
             }
             OnceAgg(_result_var, agg_f, term_var, group_by, lhs, interval) => {
@@ -386,7 +387,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
                     &self.time_stream.broadcast(),
                     &attrs, interval, options, agg_f,
-                    term_var, group_by
+                    term_var, group_by, Int(0)
                 )
             }
             EventuallyAgg(_result_var, agg_f, term_var, group_by, lhs, interval) => {
@@ -394,7 +395,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 stream.distribute_agg(RHS, &vec![], &attrs, &group_by).eventually_agg(
                     &self.time_stream.broadcast(),
                     &attrs, interval, options, agg_f,
-                    term_var, group_by
+                    term_var, group_by, Int(0)
                 )
             }
             SinceAgg(_, agg_f, term_var, group_by, lhs, rhs, interval) => {
@@ -405,7 +406,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     self.time_stream.broadcast(),
                     &lhs_attrs, &rhs_attrs,
                     interval, options,
-                    agg_f, term_var, group_by
+                    agg_f, term_var, group_by, Int(0)
                 )
             }
             UntilAgg(_, agg_f, term_var, group_by, lhs, rhs, interval) => {
@@ -416,7 +417,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     self.time_stream.broadcast(),
                     &lhs_attrs, &rhs_attrs,
                     interval, options,
-                    agg_f, term_var, group_by
+                    agg_f, term_var, group_by, Int(0)
                 )
             }
             Error(m) => {

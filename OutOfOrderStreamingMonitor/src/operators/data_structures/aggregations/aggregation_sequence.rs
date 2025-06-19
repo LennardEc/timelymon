@@ -83,25 +83,27 @@ impl Aggregator {
 }
 
 
+pub fn decide_default(default: Constant, agg_fn: AggFunc) -> Constant {
+    match default {
+        Int(_) => Int(0),
+        Constant::Str(_) => match agg_fn {
+            AggFunc::Cnt => Int(0),
+            AggFunc::Max | AggFunc::Min => Constant::Str("".to_string()),
+            AggFunc::Sum | AggFunc::Avg | AggFunc::Med => panic!("Operation undefined"),
+        }
+        Flt(_) => match agg_fn {
+            AggFunc::Sum | AggFunc::Avg |
+            AggFunc::Cnt | AggFunc::Med => Flt(DecimalOrInf::Decimal(Decimal::new(0f64))),
+            AggFunc::Max => Flt(MinusInf),
+            AggFunc::Min => Flt(PlusInf)
+        }
+    }
+}
 
 
 impl AggregationSeqs {
     pub fn init(default: Constant, agg_fn: AggFunc) -> Self {
-        let default_cst = match default {
-            Int(_) => Int(0),
-            Constant::Str(_) => match agg_fn {
-                AggFunc::Cnt => Int(0),
-                AggFunc::Max | AggFunc::Min => Constant::Str("".to_string()),
-                AggFunc::Sum | AggFunc::Avg | AggFunc::Med => panic!("Operation undefined"),
-
-            }
-            Flt(_) => match agg_fn {
-                AggFunc::Sum | AggFunc::Avg |
-                AggFunc::Cnt | AggFunc::Med => Flt(DecimalOrInf::Decimal(Decimal::new(0f64))),
-                AggFunc::Max => Flt(MinusInf),
-                AggFunc::Min => Flt(PlusInf)
-            }
-        };
+        let default_cst = decide_default(default, agg_fn.clone());
 
         AggregationSeqs {
             sats: vec![InfInterval(0usize, Aggregator::init(default_cst, agg_fn))]
