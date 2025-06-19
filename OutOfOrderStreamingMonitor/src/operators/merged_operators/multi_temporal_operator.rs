@@ -17,7 +17,7 @@ use crate::types::TDataTime::{TimePoint, Top};
 
 pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
     fn multi_temporal_operator(
-        self, visitor: &mut usize,
+        self,
         time_stream: TimeStream<G>,
         attrs: &Vec<String>,
         interval: TimeInterval,
@@ -29,10 +29,9 @@ pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream<G> {
-    fn multi_temporal_operator(self, visitor: &mut usize, time_stream: TimeStream<G>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn multi_temporal_operator(self, time_stream: TimeStream<G>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         println!("Multi temporal");
         // todo use different data structure or store references, such that the vector is not reallocating the whole time
-        *visitor += 1;
         let mut obs_seq = ObservationSequence::init();
 
         let (mut top_level_state, interval, seq_constructor, relevant_range_fn, truncate_fn) = init_temporal(operator, init_interval);
