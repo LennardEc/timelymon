@@ -378,7 +378,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Aggregation(result_var, agg_f, term_var, group_by, sub_f) => {
                 let (attrs, stream) = self.create_stream_from_evaluation_plan(visitor, *sub_f.clone(), options.clone(), let_map);
-                let (new_attrs, new_stream) = stream.aggregation(attrs.clone(), result_var, agg_f, term_var, group_by);
+                let (new_attrs, new_stream) = stream.aggregation(self.time_stream.broadcast(), attrs.clone(), result_var, agg_f, term_var, group_by);
                 (new_attrs, new_stream)
             }
             OnceAgg(_result_var, agg_f, term_var, group_by, lhs, interval) => {

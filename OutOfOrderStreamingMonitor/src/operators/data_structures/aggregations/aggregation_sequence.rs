@@ -43,7 +43,7 @@ pub struct AggregationSeqs { sats: Vec<AggrInterval> }
 pub struct Aggregator {
     aggregation_logic: Option<Box<dyn AggregationLogic>>,
     default: Constant,
-    aggregation_func: AggFunc
+    aggregation_func: AggFunc,
 }
 
 impl Aggregator {
@@ -51,7 +51,7 @@ impl Aggregator {
         Aggregator {
             aggregation_logic: None,
             default,
-            aggregation_func,
+            aggregation_func
         }
     }
 
@@ -63,11 +63,15 @@ impl Aggregator {
         }
     }
 
+    pub fn remained_default(&mut self) -> bool {
+        self.aggregation_logic.is_none()
+    }
+
     pub fn clone(&mut self) -> Self {
         Aggregator {
             aggregation_logic: self.aggregation_logic.clone(),
             default: self.default.clone(),
-            aggregation_func: self.aggregation_func.clone(),
+            aggregation_func: self.aggregation_func.clone()
         }
     }
 
@@ -104,9 +108,8 @@ impl AggregationSeqs {
         }
     }
 
-    pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) {
-        //println!("\nInsert {} {:?}\nState before {:?}", cst, ranges,  debug_result(&mut self.sats));
-        for range in ranges_to_transmission_range(ranges) {
+    pub fn range_insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
+        for range in ranges {
             let start_index = binary_search_interval(&self.sats, range.start());
             let mut upper_ind = start_index;
             let mut running_index = start_index;
@@ -142,20 +145,36 @@ impl AggregationSeqs {
         //println!("State After {:?}\n", debug_result(&mut self.sats));
     }
 
-    pub fn release_all(self: &mut Self, highest_tp: usize, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
+    pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) {
+        //println!("\nInsert {} {:?}\nState before {:?}", cst, ranges,  debug_result(&mut self.sats));
+        self.range_insert(cst, ranges_to_transmission_range(ranges));
+        //println!("State After {:?}\n", debug_result(&mut self.sats));
+    }
+
+    pub fn release_all(self: &mut Self, highest_tp: usize, group: Vec<Constant>, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
+        let has_group_variables = !group.is_empty();
         for aggr in self.sats.iter_mut() {
             match aggr {
                 Point(a, agg) => {
-                    transmission_ranges_to_result(vec![agg.extract()], vec![Single(*a)], res)
+                    if has_group_variables && agg.remained_default() { continue }
+                    let mut tmp_group = group.clone();
+                    tmp_group.insert(0, agg.extract());
+                    transmission_ranges_to_result(tmp_group, vec![Single(*a)], res)
                 }
                 Interval(a, b, agg) => {
-                    transmission_ranges_to_result(vec![agg.extract()], vec![Multiple(*a, *b)], res)
+                    if has_group_variables && agg.remained_default() { continue }
+                    let mut tmp_group = group.clone();
+                    tmp_group.insert(0, agg.extract());
+                    transmission_ranges_to_result(tmp_group, vec![Multiple(*a, *b)], res)
                 }
                 InfInterval(a, agg) => {
+                    if has_group_variables && agg.remained_default() { continue }
+                    let mut tmp_group = group.clone();
+                    tmp_group.insert(0, agg.extract());
                     if *a < highest_tp {
-                        transmission_ranges_to_result(vec![agg.extract()], vec![Multiple(*a, highest_tp)], res)
+                        transmission_ranges_to_result(tmp_group, vec![Multiple(*a, highest_tp)], res)
                     } else if *a == highest_tp {
-                        transmission_ranges_to_result(vec![agg.extract()], vec![Single(*a)], res)
+                        transmission_ranges_to_result(tmp_group, vec![Single(*a)], res)
                     }
                 }
             }
@@ -163,7 +182,8 @@ impl AggregationSeqs {
         self.sats.clear();
     }
 
-    pub fn release(self: &mut Self, up_to: usize, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
+    pub fn release(self: &mut Self, up_to: usize, group: Vec<Constant>, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
+        let has_group_variables = !group.is_empty();
         let mut index: Option<usize> = None;
         let mut special_case: Option<SpecialCase> = None;
         let mut running_index = 0usize;
@@ -240,10 +260,16 @@ impl AggregationSeqs {
             for aggr in tmp_res.iter_mut() {
                 match aggr {
                     Point(a, agg) => {
-                        transmission_ranges_to_result(vec![agg.extract()], vec![Single(*a)], res)
+                        if has_group_variables && agg.remained_default() { continue }
+                        let mut tmp_group = group.clone();
+                        tmp_group.insert(0, agg.extract());
+                        transmission_ranges_to_result(tmp_group, vec![Single(*a)], res)
                     }
                     Interval(a, b, agg) => {
-                        transmission_ranges_to_result(vec![agg.extract()], vec![Multiple(*a, *b)], res)
+                        if has_group_variables && agg.remained_default() { continue }
+                        let mut tmp_group = group.clone();
+                        tmp_group.insert(0, agg.extract());
+                        transmission_ranges_to_result(tmp_group, vec![Multiple(*a, *b)], res)
                     }
                     _ => {}
                 }
@@ -621,7 +647,7 @@ fn release_test() {
     ];
 
     let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
-    aggreg.release(10usize, &mut res);
+    aggreg.release(10usize, vec![Int(42)], &mut res);
     assert_eq!(correct1, debug_result(&mut aggreg.sats));
     println!("{:?}", res);
 
@@ -630,7 +656,7 @@ fn release_test() {
         (vec![Int(0)], vec![Single(28)]),
     ];
     let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
-    aggreg.release(27usize, &mut res);
+    aggreg.release(27usize, vec![Int(42)], &mut res);
     assert_eq!(correct1, debug_result(&mut aggreg.sats));
     println!("{:?}", res);
 }

@@ -19,11 +19,12 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys_values};
+use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b, once_relevant_range_0_b_special, once_relevant_range_a_b, once_relevant_range_a_b_special, relevant_range_since_a_b};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::timeunits::TimeInterval;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
@@ -160,7 +161,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     //println!("Lowest tp {:?}\nSend result {:?}\nCapas {:?}\nminimal {:?}", lowest_tp, send_result, cap, minimal_beta_cap.capas_opt);
                     if let Some(capas) = cap.as_mut() {
                         output
@@ -305,7 +306,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
                     if let Some(capas) = cap.as_mut() {
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
@@ -365,7 +366,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, AggregationSeqs> = HashMap::new();
+        let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
+            let default = Int(0); // todo dynamic default computation
+            HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
+        } else {
+            HashMap::new()
+        };
 
         let summary = TimePoint(0);// if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = 0usize;// if interval.get_raw_start() == 0 { 0usize } else { 1usize };
@@ -463,14 +469,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 if let Some(highest_tp) = notifier.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    for (_, agg) in aggreg.iter_mut() {
-                        agg.release(highest_tp, &mut results);
+                    for (tup, agg) in aggreg.iter_mut() {
+                        agg.release(highest_tp, tup.clone(),&mut results);
                     }
                 }
 
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
                     } else {
@@ -495,7 +501,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             }
         });
 
-        (vec![term], output_stream)
+        (rhs_attrs.clone(), output_stream)
     }
 
     fn prev(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G> {
@@ -526,7 +532,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                     if !results.is_empty() {
                         let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {
                             output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
                         }
@@ -554,7 +560,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                     if !results.is_empty() {
                         let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         output.session(&time.delayed_for_output(&TimePoint(lowest_tp), 0)).give(send_result);
                     }
                 });
@@ -647,7 +653,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 if !results.is_empty() {
                     //c1 += 1usize;
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     //println!("Analyze Output {:?}", analyze_vec(send_result.clone()));
                     if let Some(capas) = cap.as_mut() {
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
@@ -746,7 +752,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
                     } else {
@@ -806,13 +812,21 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, AggregationSeqs> = HashMap::new();
+        let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
+            let default = Int(0); // todo dynamic default computation
+            HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
+        } else {
+            HashMap::new()
+        };
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
 
         let relevant_range_fn = if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } };
         let truncation_fn = if interval.is_infinite() { get_first } else { flatten_transmission_ranges };
+
+        let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
+        new_attrs.insert(0, term);
 
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", summary, move |capability, _info| {
             let mut notifier = NotificatorWithState::init();
@@ -875,14 +889,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 if let Some(highest_tp) = notifier.highest_tp(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    for (_, agg) in aggreg.iter_mut() {
-                        agg.release(highest_tp, &mut results);
+                    for (tup, agg) in aggreg.iter_mut() {
+                        agg.release(highest_tp, tup.clone(), &mut results);
                     }
                 }
 
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
                     } else {
@@ -905,7 +919,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             }
         });
 
-        (vec![term], output_stream)
+        (new_attrs, output_stream)
     }
 
     fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval) -> MonitorReturn<G> {
@@ -999,7 +1013,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
                     if let Some(capas) = cap.as_mut() {
                         output

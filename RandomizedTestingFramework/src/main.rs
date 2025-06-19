@@ -521,23 +521,23 @@ fn main() {
         fn __formula_generator_settings() -> FormulaGeneratorSetup {
             FormulaGeneratorSetup {
                 sig_file: None, out_file: None, seed: None,
-                num_preds: 10, max_arity: 5, non_zero: false, aggregation: false,
+                num_preds: 10, max_arity: 5, non_zero: false, aggregation: true,
                 prob_and: None, prob_or: None, prob_eand: None,
-                prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.4), prob_next: None,
-                prob_eventually: Some(0.4), prob_since: None, prob_until: None,
-                prob_exists: None, prob_let: None, prob_aggreg: None,
+                prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.2), prob_next: None,
+                prob_eventually: Some(0.2), prob_since: None, prob_until: None,
+                prob_exists: None, prob_let: None, prob_aggreg: Some(0.6),
             }
         }
 
         fn __experiment_setup() -> ExperimentSetup {
             ExperimentSetup {
-                operator_number_settings: vec![10,20,30,40,50,60,70,80],//,20,25],//15, 25, 35],//, 40, 60],
-                free_variables_number_settings: vec![2, 4],//, 10],
-                number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..9]),
-                length_of_data_set: vec![250],
+                operator_number_settings: vec![2],//10,20,30,40,50,60,70,80],//,20,25],//15, 25, 35],//, 40, 60],
+                free_variables_number_settings: vec![2],//, 4],//, 10],
+                number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..3]),
+                length_of_data_set: vec![5],
                 number_of_runs_per_setting: 1,
                 number_of_workers: vec![1,6],
-                set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
+                set_of_tools: vec![Tools::TimelyMon],//, Tools::MonPoly, Tools::VeriMon],
                 input_modes: vec![InputMode::InOrder, InputMode::Reverse, InputMode::Delay, InputMode::OooEpoch, InputMode::OooTuple],
                 delay_std_dev: 25.0,
                 maximum_distance: 5,

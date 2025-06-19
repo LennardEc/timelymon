@@ -419,6 +419,7 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
     fn optimize_cases(plan : Expr) -> Expr {
         match plan.clone() {
             FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_,_,_)
+            | Expr::Aggregation(_,_,_,_,_)
             | SinceAgg(_,_,_,_,_,_,_) | UntilAgg(_,_,_,_,_,_,_) | Filter(_, _, _, _) | NegFilter(_, _, _)
             | OnceAgg(_,_,_,_,_,_) | EventuallyAgg(_,_,_,_,_,_) | Expr::Equals(_,_,_) => plan,
 
@@ -542,7 +543,9 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     (lhs, rhs) => Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
                 }
             }
-            _ => {Error("Unhandled Case in optimize cases".to_string())}
+            _ => {
+                println!("Plan {:?}", plan);
+                Error("Unhandled Case in optimize cases".to_string())}
         }
     }
 
