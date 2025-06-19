@@ -142,6 +142,27 @@ impl AggregationSeqs {
         //println!("State After {:?}\n", debug_result(&mut self.sats));
     }
 
+    pub fn release_all(self: &mut Self, highest_tp: usize, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
+        for aggr in self.sats.iter_mut() {
+            match aggr {
+                Point(a, agg) => {
+                    transmission_ranges_to_result(vec![agg.extract()], vec![Single(*a)], res)
+                }
+                Interval(a, b, agg) => {
+                    transmission_ranges_to_result(vec![agg.extract()], vec![Multiple(*a, *b)], res)
+                }
+                InfInterval(a, agg) => {
+                    if *a < highest_tp {
+                        transmission_ranges_to_result(vec![agg.extract()], vec![Multiple(*a, highest_tp)], res)
+                    } else if *a == highest_tp {
+                        transmission_ranges_to_result(vec![agg.extract()], vec![Single(*a)], res)
+                    }
+                }
+            }
+        }
+        self.sats.clear();
+    }
+
     pub fn release(self: &mut Self, up_to: usize, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
         let mut index: Option<usize> = None;
         let mut special_case: Option<SpecialCase> = None;
@@ -215,8 +236,6 @@ impl AggregationSeqs {
                     res
                 }
             };
-
-            //println!("=====================================\nRelease {:?}\n=====================================", debug_printer(&mut tmp_res));
 
             for aggr in tmp_res.iter_mut() {
                 match aggr {

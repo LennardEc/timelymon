@@ -347,6 +347,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, AggregationSeqs> = HashMap::new();
 
+        let mut highest_tp = 0usize;
+
         let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
 
@@ -361,6 +363,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             notificator.notify_at(time.delayed(&TimePoint(tp)));
                             let ts = data.pop().unwrap();
                             obs_seq.insert(tp, ts);
+                            highest_tp = max(highest_tp, tp);
 
                             if let Some(relevant_range) = relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                                 alphas.iter_mut().for_each(|(_, alpha)| {
@@ -471,7 +474,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                     if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                         for (_, agg) in aggreg.iter_mut() {
-                            agg.release(usize::MAX, &mut results);
+                            agg.release_all(highest_tp, &mut results);
                         }
 
                         if !results.is_empty() {
@@ -765,6 +768,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let eventually_relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
         let truncation_fn = if interval.is_infinite() { get_last } else { flatten_transmission_ranges };
 
+        let mut highest_tp = 0usize;
+
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             let mut notifier = FrontierNotificator::default();
             let mut cap = Some(capability);
@@ -775,6 +780,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         let ts = data.pop().unwrap();
                         obs_seq.insert(tp, ts);
+                        highest_tp = max(tp, highest_tp);
 
                         if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tup, beta_sats)| {
@@ -856,7 +862,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                 if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     for (_, agg) in aggreg.iter_mut() {
-                        agg.release(usize::MAX, &mut results);
+                        agg.release_all(highest_tp, &mut results);
                     }
 
                     if !results.is_empty() {
