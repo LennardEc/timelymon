@@ -420,9 +420,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     agg_f, term_var, group_by, Int(0)
                 )
             }
-            Error(m) => {
-                panic!("{:?}", m);
-            }
+            Error(m) => { panic!("{:?}", m); }
             _ => panic!("Evaluation operator not recognised: {:?}", plan),
         };
 

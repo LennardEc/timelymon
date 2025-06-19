@@ -27,66 +27,45 @@ use crate::timeunits::TimeInterval;
 
 pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     fn until_finite(
-        self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions
+        self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions
     ) -> MonitorReturn<G>;
 
     fn until_infinite(
-        self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions
+        self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions
     ) -> MonitorReturn<G>;
 
-    fn until_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
-                 lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
-                 interval: TimeInterval, options: OperatorOptions,
-                 agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant
+    fn until_agg(
+        self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions,
+        agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant
     ) -> MonitorReturn<G>;
 
-    fn next(
-        &self,
-        time_stream: &TimeStream<G>,
-        attrs: &Vec<String>,
-        interval : TimeInterval
+    fn next(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G>;
+
+    fn eventually_finite(&self,
+        time_stream: &TimeStream<G>, attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions,
     ) -> MonitorReturn<G>;
 
-    fn eventually_finite(
-        &self,
-        time_stream: &TimeStream<G>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
+    fn eventually_infinite(&self,
+        time_stream: &TimeStream<G>, attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions,
     ) -> MonitorReturn<G>;
 
-    fn eventually_infinite(
-        &self,
-        time_stream: &TimeStream<G>,
-        attrs: &Vec<String>,
-        interval: TimeInterval,
-        options: OperatorOptions,
-    ) -> MonitorReturn<G>;
-
-    fn eventually_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
-                interval: TimeInterval, options: OperatorOptions,
-                agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant
+    fn eventually_agg(
+        &self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions,
+        agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant
     ) -> MonitorReturn<G>;
 
     fn neg_until(
-        self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
-        interval: TimeInterval,
+        self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<G>;
 }
