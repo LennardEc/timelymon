@@ -89,7 +89,7 @@ pub fn decide_default(default: Constant, agg_fn: AggFunc) -> Constant {
         Constant::Str(_) => match agg_fn {
             AggFunc::Cnt => Int(0),
             AggFunc::Max | AggFunc::Min => Constant::Str("".to_string()),
-            AggFunc::Sum | AggFunc::Avg | AggFunc::Med => panic!("Operation undefined"),
+            AggFunc::Sum | AggFunc::Avg | AggFunc::Med => panic!("Aggregation SUM/AVG/MED Operation undefined on Strings"),
         }
         Flt(_) => match agg_fn {
             AggFunc::Sum | AggFunc::Avg |

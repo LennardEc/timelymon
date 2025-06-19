@@ -86,7 +86,6 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         output
     }
 
-
     fn partition_hashing(&self, bucket_size: usize) -> MonitorStream<G> {
         let peers = self.scope().peers() as u64;
         let adj_bucket_size = bucket_size+1;
