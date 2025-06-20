@@ -14,7 +14,6 @@ use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{init_satisfaction_sequence, SatisfactionSequence};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo, NoneElapsed};
-use crate::operators::data_structures::types::CleanUp;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::types::TransmissionRange::Single;
 
@@ -98,7 +97,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     });
 
                     notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let TimePoint(_tp) = time.time().clone() {
                             /*lhs_stash.retain(|_outer, mapping| {
                                 mapping.retain(|_inner, sats| { CleanUp::Keep == sats.clean_up_to(tp) });
                                 !mapping.is_empty()
@@ -146,7 +145,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
                         //lhs_stash.retain(|_outer, sats| { CleanUp::Keep == sats.clean_up_to(tp) });
                         //rhs_stash.retain(|_outer, sats| { CleanUp::Keep == sats.clean_up_to(tp) });
                     }
@@ -186,7 +185,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
                         //stash.retain(|_outer, sats| { CleanUp::Keep == sats.clean_up_to(tp) });
                     }
                 });
@@ -223,7 +222,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
                        // stash.retain(|_outer, sats| { CleanUp::Keep == sats.clean_up_to(tp) });
                     }
                 });
@@ -311,7 +310,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 }
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
                         //alpha_stash.retain(|_, alpha_sats| { CleanUp::Keep == alpha_sats.clean_up_to(tp) });
                         //beta_stash.retain(|_, beta_sats| {  CleanUp::Keep == beta_sats.clean_up_to(tp) });
 
@@ -407,7 +406,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 }
 
                 notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
                         /*stash.retain(|_, (alpha_sats, beta_sats)| {
                             let alpha = alpha_sats.clean_up_to(tp);
                             let beta = beta_sats.clean_up_to(tp);

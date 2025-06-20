@@ -56,7 +56,7 @@ fn main() {
         ("Timely_delay".to_string(), Delay)
         ];
 
-    let data_specs = vec![500];//, 100, 150, 200, 250];//, 300, 350, 400, 450, 500];
+    let data_specs = vec![250];//, 100, 150, 200, 250];//, 300, 350, 400, 450, 500];
     let num_workers = vec![1,6];
     let num_runs = 1;
 

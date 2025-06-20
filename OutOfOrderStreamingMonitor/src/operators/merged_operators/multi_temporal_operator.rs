@@ -29,7 +29,7 @@ pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream<G> {
-    fn multi_temporal_operator(self, time_stream: TimeStream<G>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn multi_temporal_operator(self, time_stream: TimeStream<G>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         println!("Multi temporal");
         // todo use different data structure or store references, such that the vector is not reallocating the whole time
         let mut obs_seq = ObservationSequence::init();
@@ -68,7 +68,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                 });
 
                 data_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if !top_level_state.contains_key(&tuple) {
@@ -125,7 +125,7 @@ fn process_pipeline(operator_pipeline: &mut OperatorPipeline, ts_stack: Vec<(usi
     input
 }
 
-fn process_pipe(transmission_data: &mut HashMap<Valuation, Vec<TransmissionRange>>, op: &mut OperatorPipe, obs_seq: &mut ObservationSequence, ts_stack: &Vec<(usize, usize)>, highest_tp: usize) -> HashMap<Valuation, Vec<TransmissionRange>> {
+fn process_pipe(transmission_data: &mut HashMap<Valuation, Vec<TransmissionRange>>, op: &mut OperatorPipe, obs_seq: &mut ObservationSequence, ts_stack: &Vec<(usize, usize)>, _highest_tp: usize) -> HashMap<Valuation, Vec<TransmissionRange>> {
     let mut results = HashMap::new();
     let (state, interval, seq_constructor, relevant_range_fn, truncate_fn) = op;
 

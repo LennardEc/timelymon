@@ -277,7 +277,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -305,7 +305,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -405,7 +405,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -437,7 +437,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, ObservationSequence};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_b::{insert_variant_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_inf::{insert_variant_0_inf, update_variant_0_inf};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b::{insert_variant_a_b, update_variant_a_b};
@@ -281,7 +281,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -311,7 +311,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -420,7 +420,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -452,7 +452,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }

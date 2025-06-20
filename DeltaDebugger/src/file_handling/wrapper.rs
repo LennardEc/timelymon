@@ -1,4 +1,3 @@
-use std::fmt::Display;
 use dialoguer::{Select};
 
 pub fn select_option<T: ToString>(prompt: &str, options: &[T]) -> usize {

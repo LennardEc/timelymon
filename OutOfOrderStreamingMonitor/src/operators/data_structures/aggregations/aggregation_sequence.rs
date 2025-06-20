@@ -9,7 +9,7 @@ use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
 use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
 use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
-use crate::types::{TransmissionRange, TransmissionType, Valuation};
+use crate::types::{TransmissionRange, Valuation};
 use crate::types::TransmissionRange::{Multiple, Single};
 
 
@@ -489,176 +489,189 @@ fn compare(interval : &AggrInterval, time_point : usize) -> i8 {
 }
 
 
+#[cfg(test)]
+mod test {
+    use std::collections::HashMap;
+    use itertools::Itertools;
+    use crate::operators::data_structures::aggregations::aggregation_sequence::{AggregationSeqs, AggrInterval};
+    use crate::operators::data_structures::aggregations::aggregation_sequence::AggrInterval::{InfInterval, Interval, Point};
+    use crate::parser::formula_syntax_tree::AggFunc;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::types::TransmissionRange::{Multiple, Single};
+    use crate::types::{TransmissionRange, TransmissionType, Valuation};
 
-fn debug_printer(v: &mut Vec<AggrInterval>) -> String {
-    let x = v.iter_mut().map(|a| {
-        match a {
-            Point(a, b) => format!("({} -> {a})", b.extract()),
-            Interval(a, b, c) => format!("({} -> {}..{})", c.extract(), a, b),
-            InfInterval(a, b) => format!("({} -> {}..inf)", b.extract(), a)
+    #[allow(unused)]
+    fn debug_printer(v: &mut Vec<AggrInterval>) -> String {
+        let x = v.iter_mut().map(|a| {
+            match a {
+                Point(a, b) => format!("({} -> {a})", b.extract()),
+                Interval(a, b, c) => format!("({} -> {}..{})", c.extract(), a, b),
+                InfInterval(a, b) => format!("({} -> {}..inf)", b.extract(), a)
+            }
+        }).collect::<Vec<String>>();
+
+        x.join(", ")
+    }
+
+    #[allow(unused)]
+    fn debug_result(v: &mut Vec<AggrInterval>) -> TransmissionType {
+        v.iter_mut().map(|a| {
+            match a {
+                Point(a, b) => (vec![b.extract()], vec![Single(*a)]),
+                Interval(a, b, c) => (vec![c.extract()], vec![Multiple(*a, *b)]),
+                InfInterval(a, b) => (vec![b.extract()], vec![Single(*a)])
+            }
+        }).collect()
+    }
+
+    #[test]
+    fn insert_test() {
+        let correct = vec![
+            (vec![Int(0)], vec![Multiple(0, 2)]),
+            (vec![Int(15)], vec![Multiple(3, 4)]),
+            (vec![Int(35)], vec![Single(5)]),
+            (vec![Int(15)], vec![Multiple(6, 9)]),
+            (vec![Int(0)], vec![Multiple(10, 14)]),
+            (vec![Int(30)], vec![Multiple(15, 19)]),
+            (vec![Int(45)], vec![Multiple(20, 22)]),
+            (vec![Int(15)], vec![Multiple(23, 24)]),
+            (vec![Int(0)], vec![Single(25)]),
+        ];
+
+        let vals = vec![
+            (Int(10), vec![3..10usize, 20..25]),
+            (Int(5), vec![3..10, 20..25]),
+            (Int(20), vec![5..6]),
+            (Int(30), vec![15..23])
+        ];
+
+        let mut i = 1usize;
+        for settings in vals.iter().permutations(vals.len()) {
+            println!("\n======================================\n");
+            println!("Iteration {:?}", i);
+            let mut aggreg = AggregationSeqs::init(Int(0), AggFunc::Sum);
+            for (val, ranges) in settings {
+                aggreg.insert(val.clone(), ranges.clone());
+            }
+            assert_eq!(correct, debug_result(&mut aggreg.sats));
+            i += 1;
         }
-    }).collect::<Vec<String>>();
+    }
 
-    x.join(", ")
-}
+    #[test]
+    fn insert_test1() {
+        let correct = vec![
+            (vec![Int(0)], vec![Multiple(0, 2)]),
+            (vec![Int(15)], vec![Multiple(3, 4)]),
+            (vec![Int(35)], vec![Single(5)]),
+            (vec![Int(15)], vec![Multiple(6, 9)]),
+            (vec![Int(0)], vec![Multiple(10, 12)]),
+            (vec![Int(100)], vec![Single(13)]),
+            (vec![Int(0)], vec![Single(14)]),
+            (vec![Int(30)], vec![Multiple(15, 19)]),
+            (vec![Int(45)], vec![Multiple(20, 22)]),
+            (vec![Int(15)], vec![Multiple(23, 24)]),
+            (vec![Int(0)], vec![Single(25)]),
+        ];
 
-fn debug_result(v: &mut Vec<AggrInterval>) -> TransmissionType {
-    v.iter_mut().map(|a| {
-        match a {
-            Point(a, b) => (vec![b.extract()], vec![Single(*a)]),
-            Interval(a, b, c) => (vec![c.extract()], vec![Multiple(*a, *b)]),
-            InfInterval(a, b) => (vec![b.extract()], vec![Single(*a)])
+        let vals = vec![
+            (Int(10), vec![3..10usize, 20..25]),
+            (Int(5), vec![3..10, 20..25]),
+            (Int(20), vec![5..6]),
+            (Int(100), vec![13..14]),
+            (Int(30), vec![15..23])
+        ];
+
+        let mut i = 1usize;
+        for settings in vals.iter().permutations(vals.len()) {
+            println!("\n======================================\n");
+            println!("Iteration {:?}", i);
+            let mut aggreg = AggregationSeqs::init(Int(0), AggFunc::Sum);
+            for (val, ranges) in settings {
+                aggreg.insert(val.clone(), ranges.clone());
+            }
+            assert_eq!(correct, debug_result(&mut aggreg.sats));
+            i += 1;
         }
-    }).collect()
-}
+    }
 
-#[test]
-fn insert_test() {
-    let correct = vec![
-        (vec![Int(0)], vec![Multiple(0, 2)]),
-        (vec![Int(15)], vec![Multiple(3, 4)]),
-        (vec![Int(35)], vec![Single(5)]),
-        (vec![Int(15)], vec![Multiple(6,9)]),
-        (vec![Int(0)], vec![Multiple(10,14)]),
-        (vec![Int(30)], vec![Multiple(15,19)]),
-        (vec![Int(45)], vec![Multiple(20,22)]),
-        (vec![Int(15)], vec![Multiple(23,24)]),
-        (vec![Int(0)], vec![Single(25)]),
-    ];
+    #[test]
+    fn debug() {
+        let correct = vec![
+            (vec![Int(30)], vec![Single(0)]),
+            (vec![Int(0)], vec![Single(1)]),
+        ];
 
-    let vals = vec![
-        (Int(10), vec![3..10usize, 20..25]),
-        (Int(5), vec![3..10, 20..25]),
-        (Int(20), vec![5..6]),
-        (Int(30), vec![15..23])
-    ];
+        let vals = vec![
+            (Int(30), vec![0..1])
+        ];
 
-    let mut i = 1usize;
-    for settings in vals.iter().permutations(vals.len()) {
-        println!("\n======================================\n");
-        println!("Iteration {:?}", i);
+        let mut i = 1usize;
+        for settings in vals.iter().permutations(vals.len()) {
+            println!("\n======================================\n");
+            println!("Iteration {:?}", i);
+            let mut aggreg = AggregationSeqs::init(Int(0), AggFunc::Sum);
+            for (val, ranges) in settings {
+                aggreg.insert(val.clone(), ranges.clone());
+            }
+            assert_eq!(correct, debug_result(&mut aggreg.sats));
+            i += 1;
+        }
+    }
+
+    #[test]
+    fn release_test() {
+        let correct = vec![
+            (vec![Int(0)], vec![Multiple(0, 2)]),
+            (vec![Int(15)], vec![Multiple(3, 4)]),
+            (vec![Int(35)], vec![Single(5)]),
+            (vec![Int(15)], vec![Multiple(6, 9)]),
+            (vec![Int(0)], vec![Multiple(10, 12)]),
+            (vec![Int(100)], vec![Single(13)]),
+            (vec![Int(0)], vec![Single(14)]),
+            (vec![Int(30)], vec![Multiple(15, 19)]),
+            (vec![Int(45)], vec![Multiple(20, 22)]),
+            (vec![Int(15)], vec![Multiple(23, 24)]),
+            (vec![Int(0)], vec![Single(25)]),
+        ];
+
+        let vals = vec![
+            (Int(10), vec![3..10usize, 20..25]),
+            (Int(5), vec![3..10, 20..25]),
+            (Int(20), vec![5..6]),
+            (Int(100), vec![13..14]),
+            (Int(30), vec![15..23])
+        ];
+
         let mut aggreg = AggregationSeqs::init(Int(0), AggFunc::Sum);
-        for (val, ranges) in settings {
+        for (val, ranges) in vals {
             aggreg.insert(val.clone(), ranges.clone());
         }
         assert_eq!(correct, debug_result(&mut aggreg.sats));
-        i += 1;
+
+
+        let correct1 = vec![
+            (vec![Int(0)], vec![Multiple(11, 12)]),
+            (vec![Int(100)], vec![Single(13)]),
+            (vec![Int(0)], vec![Single(14)]),
+            (vec![Int(30)], vec![Multiple(15, 19)]),
+            (vec![Int(45)], vec![Multiple(20, 22)]),
+            (vec![Int(15)], vec![Multiple(23, 24)]),
+            (vec![Int(0)], vec![Single(25)]),
+        ];
+
+        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
+        aggreg.release(10usize, vec![Int(42)], &mut res);
+        assert_eq!(correct1, debug_result(&mut aggreg.sats));
+        println!("{:?}", res);
+
+
+        let correct1 = vec![
+            (vec![Int(0)], vec![Single(28)]),
+        ];
+        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
+        aggreg.release(27usize, vec![Int(42)], &mut res);
+        assert_eq!(correct1, debug_result(&mut aggreg.sats));
+        println!("{:?}", res);
     }
-}
-
-#[test]
-fn insert_test1() {
-    let correct = vec![
-        (vec![Int(0)], vec![Multiple(0, 2)]),
-        (vec![Int(15)], vec![Multiple(3, 4)]),
-        (vec![Int(35)], vec![Single(5)]),
-        (vec![Int(15)], vec![Multiple(6,9)]),
-        (vec![Int(0)], vec![Multiple(10,12)]),
-        (vec![Int(100)], vec![Single(13)]),
-        (vec![Int(0)], vec![Single(14)]),
-        (vec![Int(30)], vec![Multiple(15,19)]),
-        (vec![Int(45)], vec![Multiple(20,22)]),
-        (vec![Int(15)], vec![Multiple(23,24)]),
-        (vec![Int(0)], vec![Single(25)]),
-    ];
-
-    let vals = vec![
-        (Int(10), vec![3..10usize, 20..25]),
-        (Int(5), vec![3..10, 20..25]),
-        (Int(20), vec![5..6]),
-        (Int(100), vec![13..14]),
-        (Int(30), vec![15..23])
-    ];
-
-    let mut i = 1usize;
-    for settings in vals.iter().permutations(vals.len()) {
-        println!("\n======================================\n");
-        println!("Iteration {:?}", i);
-        let mut aggreg = AggregationSeqs::init(Int(0), AggFunc::Sum);
-        for (val, ranges) in settings {
-            aggreg.insert(val.clone(), ranges.clone());
-        }
-        assert_eq!(correct, debug_result(&mut aggreg.sats));
-        i += 1;
-    }
-}
-
-#[test]
-fn debug() {
-    let correct = vec![
-        (vec![Int(30)], vec![Single(0)]),
-        (vec![Int(0)], vec![Single(1)]),
-    ];
-
-    let vals = vec![
-        (Int(30), vec![0..1])
-    ];
-
-    let mut i = 1usize;
-    for settings in vals.iter().permutations(vals.len()) {
-        println!("\n======================================\n");
-        println!("Iteration {:?}", i);
-        let mut aggreg = AggregationSeqs::init(Int(0), AggFunc::Sum);
-        for (val, ranges) in settings {
-            aggreg.insert(val.clone(), ranges.clone());
-        }
-        assert_eq!(correct, debug_result(&mut aggreg.sats));
-        i += 1;
-    }
-}
-
-#[test]
-fn release_test() {
-    let correct = vec![
-        (vec![Int(0)], vec![Multiple(0, 2)]),
-        (vec![Int(15)], vec![Multiple(3, 4)]),
-        (vec![Int(35)], vec![Single(5)]),
-        (vec![Int(15)], vec![Multiple(6,9)]),
-        (vec![Int(0)], vec![Multiple(10,12)]),
-        (vec![Int(100)], vec![Single(13)]),
-        (vec![Int(0)], vec![Single(14)]),
-        (vec![Int(30)], vec![Multiple(15,19)]),
-        (vec![Int(45)], vec![Multiple(20,22)]),
-        (vec![Int(15)], vec![Multiple(23,24)]),
-        (vec![Int(0)], vec![Single(25)]),
-    ];
-
-    let vals = vec![
-        (Int(10), vec![3..10usize, 20..25]),
-        (Int(5), vec![3..10, 20..25]),
-        (Int(20), vec![5..6]),
-        (Int(100), vec![13..14]),
-        (Int(30), vec![15..23])
-    ];
-
-    let mut aggreg = AggregationSeqs::init(Int(0), AggFunc::Sum);
-    for (val, ranges) in vals {
-        aggreg.insert(val.clone(), ranges.clone());
-    }
-    assert_eq!(correct, debug_result(&mut aggreg.sats));
-
-
-    let correct1 = vec![
-        (vec![Int(0)], vec![Multiple(11,12)]),
-        (vec![Int(100)], vec![Single(13)]),
-        (vec![Int(0)], vec![Single(14)]),
-        (vec![Int(30)], vec![Multiple(15,19)]),
-        (vec![Int(45)], vec![Multiple(20,22)]),
-        (vec![Int(15)], vec![Multiple(23,24)]),
-        (vec![Int(0)], vec![Single(25)]),
-    ];
-
-    let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
-    aggreg.release(10usize, vec![Int(42)], &mut res);
-    assert_eq!(correct1, debug_result(&mut aggreg.sats));
-    println!("{:?}", res);
-
-
-    let correct1 = vec![
-        (vec![Int(0)], vec![Single(28)]),
-    ];
-    let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
-    aggreg.release(27usize, vec![Int(42)], &mut res);
-    assert_eq!(correct1, debug_result(&mut aggreg.sats));
-    println!("{:?}", res);
 }

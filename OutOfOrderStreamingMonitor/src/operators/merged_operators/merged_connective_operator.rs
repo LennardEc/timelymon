@@ -41,7 +41,7 @@ pub trait MergedConnectiveOperator<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStream<G> {
-    fn merged_connective_operator_both_sides(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_operator: MergedTemporalOperator, lhs_interval: TimeInterval, rhs_operator: MergedTemporalOperator, rhs_interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn merged_connective_operator_both_sides(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_operator: MergedTemporalOperator, lhs_interval: TimeInterval, rhs_operator: MergedTemporalOperator, rhs_interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         println!("merged join todo() the setting max/min tps for temporal operators is flawed");
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -71,7 +71,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 alphas.iter_mut().for_each(|(non_key, alpha)| {
                                     let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
                                     //println!("time lhs {:?} {:?} => {:?}", key, non_key, vals);
-                                    let mut join_res = join_with_stash(key, non_key, vals, lhs_key_indices.clone(),Lhs, &mut rhs_state);
+                                    let join_res = join_with_stash(key, non_key, vals, lhs_key_indices.clone(),Lhs, &mut rhs_state);
                                     if !join_res.is_empty() {
                                         join_res.into_iter().for_each(|(tup, val)|  {
                                             transmission_ranges_to_result(tup, val, &mut results);
@@ -86,7 +86,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 alphas.iter_mut().for_each(|(non_key, alpha)| {
                                     let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
                                     //println!("time rhs {:?} {:?} => {:?}", key, non_key, vals);
-                                    let mut join_res = join_with_stash(key, non_key, vals, lhs_key_indices.clone(),Rhs, &mut lhs_state);
+                                    let join_res = join_with_stash(key, non_key, vals, lhs_key_indices.clone(),Rhs, &mut lhs_state);
                                     if !join_res.is_empty() {
                                         join_res.into_iter().for_each(|(tup, val)| {
                                             transmission_ranges_to_result(tup, val, &mut results);
@@ -109,7 +109,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 if !lhs_state.contains_key(&key) {
                                     lhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), lhs_constructor(lhs_interval))]));
                                 } else {
-                                    let mut inner = lhs_state.get_mut(&key).unwrap();
+                                    let inner = lhs_state.get_mut(&key).unwrap();
                                     if !inner.contains_key(&non_key) {
                                         inner.insert(non_key.clone(), lhs_constructor(lhs_interval));
                                     }
@@ -121,7 +121,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 pseq.set_max_tp_into(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
                                     let vals = pseq.insert_beta_into(tp, &mut obs_seq);
-                                    let mut join_res = join_with_stash(&key, &non_key, vals, lhs_key_indices.clone(),Lhs, &mut rhs_state);
+                                    let join_res = join_with_stash(&key, &non_key, vals, lhs_key_indices.clone(),Lhs, &mut rhs_state);
                                     if !join_res.is_empty() {
                                         join_res.into_iter().for_each(|(tup, val)|  {
                                             transmission_ranges_to_result(tup, val, &mut results);
@@ -144,7 +144,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 if !rhs_state.contains_key(&key) {
                                     rhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), rhs_constructor(rhs_interval))]));
                                 } else {
-                                    let mut inner = rhs_state.get_mut(&key).unwrap();
+                                    let inner = rhs_state.get_mut(&key).unwrap();
                                     if !inner.contains_key(&non_key) {
                                         inner.insert(non_key.clone(), rhs_constructor(rhs_interval));
                                     }
@@ -156,7 +156,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 pseq.set_max_tp_into(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
                                     let vals = pseq.insert_beta_into(tp, &mut obs_seq);
-                                    let mut join_res = join_with_stash(&key, &non_key, vals, lhs_key_indices.clone(),Rhs, &mut lhs_state);
+                                    let join_res = join_with_stash(&key, &non_key, vals, lhs_key_indices.clone(),Rhs, &mut lhs_state);
                                     if !join_res.is_empty() {
                                         join_res.into_iter().for_each(|(tup, val)| {
                                             transmission_ranges_to_result(tup, val, &mut results);

@@ -326,7 +326,7 @@ fn monitorable(expr: Expr) -> bool {
     }
 }
 
-fn check_let_past(expr: Expr) -> bool {
+fn check_let_past(_expr: Expr) -> bool {
     false
 }
 

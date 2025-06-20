@@ -53,7 +53,7 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy);
     let optimized_plan = optimize_evaluation_plan(plan.clone());
-    println!("Opt Plan {:?}", optimized_plan);
+    //println!("Opt Plan {:?}", optimized_plan);
 
     // verify formula
     // fn check_plan(plan) -> bool
@@ -106,7 +106,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let output = self.time_stream
             .unary(Pipeline, "True Stream", move |_cap, _info| {
                 move |input, output| {
-                    while let Some((time, data)) = input.next() {
+                    while let Some((time, _)) = input.next() {
                         output.session(&time).give(vec![]);
                     }
                 }
@@ -144,7 +144,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let output = self.time_stream
             .unary(Pipeline, "False Stream", move |_cap, _info| {
                 move |input, output| {
-                    while let Some((time, _data)) = input.next() {
+                    while let Some((time, _)) = input.next() {
                         if let Top = time.time() { output.session(&time).give(vec![]); }
                     }
                 }

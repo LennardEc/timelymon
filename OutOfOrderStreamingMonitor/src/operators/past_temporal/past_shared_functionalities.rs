@@ -148,6 +148,7 @@ pub fn once_relevant_range_0_a_inf_special(_ts: usize, _interval: TimeInterval, 
     Some(tp..tp)
 }
 
+#[allow(unused)]
 fn analyze_vec(v: Vec<(Valuation, Vec<TransmissionRange>)>) {
     let (sum, num_ranges) = v.iter().fold((0usize, 0usize), |(sum, num), (_, elem)| {
         println!("  {:?}", elem);
@@ -156,6 +157,7 @@ fn analyze_vec(v: Vec<(Valuation, Vec<TransmissionRange>)>) {
     println!("overall length of ranges {:?}\nNumber of ranges {:?}\nAverage range {:?}\n",sum, num_ranges, (sum / num_ranges));
 }
 
+#[allow(unused)]
 fn analyze_range(v: Vec<TransmissionRange>) -> usize {
     v.iter().fold(0usize, |c, r|
         match r {

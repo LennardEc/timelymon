@@ -28,9 +28,9 @@ use ooomonitor::tools::paths::{PATH_TO_EXPERIMENTS, PATH_TO_LOCAL_STORAGE, PATH_
 use ooomonitor::tools::shared_functions::write_data_file;
 use ooomonitor::tools::shared_types::{InputMode, output_mode_to_file_suffix};
 use ooomonitor::types::extract_base_blue_prints;
-use crate::analysis::data_types::{ExperimentResults, RunResult, RunResultAggregator};
+use crate::analysis::data_types::{ExperimentResults, RunResult};
 
-use crate::analysis::functions::{create_data_base, multiple_run_analysis, single_run_analysis};
+use crate::analysis::functions::{create_data_base};
 use crate::check_sum::functions::{DirectoryChecksum, load_from_string};
 use crate::data_creation::data_types::FormulaGeneratorSetup;
 use crate::data_creation::functions::{create_base_data_set, create_input_modes_file, missing_input_modes, setup_python, try_to_create_ground_truth};
@@ -194,7 +194,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         /* todo constantly fails to reuse, probably old result files or similar causes havoc */
 
         let full_path = format!("{}/{}", PATH_TO_LOCAL_STORAGE, name);
-        let mut pe = load_from_file(&*full_path);
+        let pe = load_from_file(&*full_path);
         let mut settings = vec![];
         for num_ops in pe.setup.experiment_data.data_setup.operator_number_settings.iter() {
             for num_fv in pe.setup.experiment_data.data_setup.free_variables_number_settings.iter() {

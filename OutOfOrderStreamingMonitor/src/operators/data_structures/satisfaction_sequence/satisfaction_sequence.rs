@@ -291,7 +291,6 @@ mod test {
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{SatisfactionSequenceData, SatisfactionSequence};
     use crate::operators::data_structures::satisfaction_sequence::shared_functions::range_to_transmission_range;
-    use crate::operators::data_structures::types::CleanUp;
     use crate::types::TransmissionRange;
 
     fn range_to_tr(x: Vec<Range<usize>>) -> Vec<TransmissionRange> {

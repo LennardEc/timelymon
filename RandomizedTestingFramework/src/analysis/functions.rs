@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::fs;
 use itertools::Itertools;
 
-use tabled::Table;
 use ooomonitor::tools::paths::PATH_TO_LOCAL_STORAGE;
 use crate::analysis::data_types::{ExperimentResults, RunResultAggregator};
 use crate::persist_experiments::data_types::PersistedExperimentMetaData;
@@ -12,7 +11,6 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
     struct NamedTable {
         num_ops: usize,
         length_data_set: usize,
-        table: Table
     }
 
     struct NamedDataFrame {
@@ -21,7 +19,7 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
     }
 
     // one table per operator and data set setting
-    let mut frames: Vec<NamedDataFrame> = vec![];
+    let frames: Vec<NamedDataFrame> = vec![];
     let mut grouped_by_size_and_op = HashMap::new();
     for run in res.raw_results.clone() {
         grouped_by_size_and_op
@@ -29,7 +27,7 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
             .entry(run.id.clone().num_ops()).or_insert(Vec::new()).push(run);
     }
 
-    let mut data_set_sizes = grouped_by_size_and_op.keys();
+    let data_set_sizes = grouped_by_size_and_op.keys();
     for kez in data_set_sizes.sorted() {
         let sub_map = grouped_by_size_and_op.get(kez).unwrap();
         let ops_num = sub_map.keys();
@@ -51,7 +49,7 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
                 for ke in order_key.sorted() {
                     let mut res = inner_map.get(ke).unwrap().clone();
                     res.sort_by_key(|run| run.id.clone().worker());
-                    for (worker, grp) in &res.into_iter().group_by(|elem| elem.id.clone().worker()) {
+                    for (_worker, grp) in &res.into_iter().group_by(|elem| elem.id.clone().worker()) {
                         let mut tmp_res: Vec<f64> = grp.into_iter().map(|g| g.clone().tainted_average(time_out)).collect();
                         let (min, max) = min_max_naive(tmp_res.clone()).unwrap();
                         let average: f64 = tmp_res.iter().sum::<f64>() / tmp_res.len() as f64;
@@ -77,14 +75,14 @@ pub fn single_run_analysis(res: ExperimentResults, time_out: usize) {
     // scalability plots per formula over different data sets sizes
 }
 
-pub fn multiple_run_analysis(res: ExperimentResults, previous_results: &mut Vec<(PersistedExperimentMetaData, ExperimentResults)>, time_out: usize) {
+pub fn multiple_run_analysis(res: ExperimentResults, previous_results: &mut Vec<(PersistedExperimentMetaData, ExperimentResults)>, _time_out: usize) {
     // todo forget the analysis via data frames and spent the effort on Tabled not Polaris for representation, to all compuations
     // on vectors, rather create more expressive data types
 
     // multiple run scalability
     // sort previous runs by unix_time_stamp
     previous_results.sort_by_key(|(_, res)| res.run_time_stamp);
-    for (meta_data, prev_sub_res) in previous_results.iter() {
+    for (_meta_data, prev_sub_res) in previous_results.iter() {
         println!("{:?}", prev_sub_res.run_time_stamp);
         //prev_sub_res.raw_results
     }

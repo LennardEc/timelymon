@@ -1,11 +1,9 @@
 use std::fs;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::iter::zip;
 use std::path::PathBuf;
 use dialoguer::Input;
 use ooomonitor::dataflow_constructor::dataflow_constructor::split_fact;
-use ooomonitor::{Formula, generate_evaluation_plan, parse_formula};
+use ooomonitor::{generate_evaluation_plan, parse_formula};
 use ooomonitor::parser::csv_parser::parse_file_to_strings_formula;
 use ooomonitor::parser::formula_syntax_tree::Arg;
 use crate::data_types::data_types::{Cut, DeltaSetting, History};
@@ -29,7 +27,7 @@ pub fn trace_cutter(setting: &mut DeltaSetting, action: Cut, hist: &mut History)
         let res = lines.iter().take(lines.len()/2).map(|r| r.clone()).collect::<Vec<String>>();
         _write_back(path, res.join("\n"))
     }
-    fn _half_vertical(path: String) {}
+    fn _half_vertical(_path: String) {}
 
 
     fn _remove_x_horizontal(path: String, n: usize) {
@@ -38,7 +36,7 @@ pub fn trace_cutter(setting: &mut DeltaSetting, action: Cut, hist: &mut History)
         let res = lines.iter().take(remainder).map(|r| r.clone()).collect::<Vec<String>>();
         _write_back(path, res.join("\n"))
     }
-    fn _remove_x_vertical(path: String) {}
+    fn _remove_x_vertical(_path: String) {}
 
     hist.register_pre_transformation();
 
