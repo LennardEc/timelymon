@@ -210,12 +210,17 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
         if worker.index() == 0 {
             let mut current = 0;
             let mut current_is_set = false;
+            let mut send = false;
 
             for line_res in io::stdin().lines() {
                 if let Ok(line) = line_res {
                     match parser_extended_wrapper(&line) {
                         ParserReturn::Data(tp, ts, val) => {
-                            tp_to_ts.entry(tp).or_insert(ts);
+                            if !tp_to_ts.contains_key(&tp) {
+                                tp_to_ts.entry(tp).or_insert(ts);
+                                send = true;
+                            }
+
                             if current_is_set {
                                 if tp == current {
                                     if options.get_step() == 1 {
@@ -226,7 +231,10 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                         threshold += 1;
                                     }
                                 } else {
-                                    time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
+                                    if send {
+                                        time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
+                                        send = false;
+                                    }
 
                                     if options.get_step() == 1 {
                                         input.session(cap.delayed(&TimePoint(tp))).give(val.clone());
@@ -238,7 +246,10 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                     input.session(cap.delayed(&TimePoint(tp))).give(val);
                                 }
                             } else {
-                                time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
+                                if send {
+                                    time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
+                                    send = false;
+                                }
                                 current = tp;
                                 current_is_set = true;
 
@@ -345,12 +356,14 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                         worker.step();
                     }
                     Segment::Seg(tp, ts, val) => {
-                        time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
-                        tp_to_ts.entry(tp).or_insert(ts);
+                        if !tp_to_ts.contains_key(&tp) {
+                            time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
+                            tp_to_ts.entry(tp).or_insert(ts);
+                        }
                         max_tp = max(max_tp, tp);
                         threshold = threshold + val.len();
                         input.session(cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
-                        worker.step();
+                        //worker.step();
                     }
                 }
 
@@ -359,6 +372,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                     threshold = 0;
                 }
             }
+
             worker.step();
 
             if output_mode == 0 {

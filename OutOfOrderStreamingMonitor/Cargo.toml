@@ -5,6 +5,9 @@ authors = ["galinapeycheva <galinap@ethz.ch>", "Dmitriy Traytel <traytel@di.ku.d
 edition = "2021"
 rust-version = "1.84.1"
 
+[profile.release]
+debug = true
+
 [dependencies]
 timely = "0.21.0"
 

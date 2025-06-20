@@ -32,6 +32,8 @@ pub fn init_aggregation_logic(agg: AggFunc, rec: &Valuation, term_index: usize) 
     }
 }
 
+// consider to buffer floats when calling add and apply in ascending time point order on extract
+// solving the non associativity of IEEE floating point operations
 
 
 impl AggregationLogic for AggrCnt {
