@@ -134,38 +134,25 @@ impl SearchableSatsA for PastSatsA {
     }
 
     fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        //println!("RELEVANT SATS A: {:?}", intervals);
-        if self.beta_satisfactions_sat_a.is_empty() {
-            return None
-        }
-
-        //println!("relevant_sats_a_inf");
+        if self.beta_satisfactions_sat_a.is_empty() { return None }
 
         let mut lower_op = None;
         match intervals {
             Intervals::Literal(lower) => {
-                //println!("  Lit Lower {:?}", lower);
                 for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
-                    //println!("   Index {:?} -> {:?}", ind, p);
                     let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
                     let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
                     if connect_tp || connect_seq {
-                        //println!("     ind {ind}");
                         lower_op = Some(ind);
                         break
                     }
                 }
             }
             Intervals::Interval(lower, _upper) => {
-                //println!("  Int Lower {:?}", lower);
                 for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
-                    //println!("   Index {:?} -> {:?}", ind, p);
                     let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
                     let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
                     if connect_tp || connect_seq {
-                        //println!("     ind {ind}");
                         lower_op = Some(ind);
                         break
                     }
@@ -173,32 +160,23 @@ impl SearchableSatsA for PastSatsA {
             }
         }
 
-
         match lower_op {
             None => None,
-            Some(l_id) => {
-                //println!("Some({:?})", (l_id, self.beta_satisfactions_sat_a.len()));
-                Some((l_id, self.beta_satisfactions_sat_a.len()))
-            }
+            Some(l_id) => Some((l_id, self.beta_satisfactions_sat_a.len()))
         }
     }
 
     fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        //println!("RELEVANT SATS PARKED: {:?}", intervals);
-        if self.parked.is_empty() {
-            return None
-        }
+        if self.parked.is_empty() { return None }
 
         match intervals {
             Intervals::Literal(lower) => {
-                //println!("Literal");
                 let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
                 match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                //println!("Interval");
                 let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
                 let lower_index = match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
@@ -213,35 +191,24 @@ impl SearchableSatsA for PastSatsA {
     }
 
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.parked.is_empty() {
-            return None
-        }
-
-        //println!("relevant_sats_parked_a_inf");
+        if self.parked.is_empty() { return None }
 
         let mut lower_op = None;
         match intervals {
             Intervals::Literal(lower) => {
-                //println!("  Lit Lower {:?}", lower);
                 for (ind, p) in self.parked.iter().enumerate() {
-                    //println!("   Index {:?} -> {:?}", ind, p);
                     let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
                     let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
                     if connect_tp || connect_seq {
-                        //println!("     ind {ind}");
                         lower_op = Some(ind);
                         break
                     }
                 }
             }
             Intervals::Interval(lower, _upper) => {
-                //println!("  Int Lower {:?}", lower);
                 for (ind, p) in self.parked.iter().enumerate() {
-                    //println!("   Index {:?} -> {:?}", ind, p);
                     let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
                     let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
                     if connect_tp || connect_seq {
                         lower_op = Some(ind);
                         break
@@ -252,9 +219,7 @@ impl SearchableSatsA for PastSatsA {
 
         match lower_op {
             None => None,
-            Some(l_id) => {
-                Some((l_id, self.parked.len()))
-            }
+            Some(l_id) => Some((l_id, self.parked.len()))
         }
     }
 }
@@ -343,9 +308,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
         variant_0_inf::insert_beta_variant(self, tuple, tp)
     }
 
-    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        vec![]
-    }
+    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool{
         variant_0_inf::clean_up(self, frontier_tp)

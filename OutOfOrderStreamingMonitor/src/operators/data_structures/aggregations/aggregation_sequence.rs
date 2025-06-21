@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::ops::Range;
-use itertools::Itertools;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::operators::data_structures::aggregations::aggregation_sequence::AggrInterval::{InfInterval, Interval, Point};
 use crate::operators::data_structures::aggregations::aggregation_types::{init_aggregation_logic};

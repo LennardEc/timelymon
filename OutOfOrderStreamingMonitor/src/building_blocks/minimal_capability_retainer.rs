@@ -6,15 +6,7 @@ pub struct MinimalCapabilityRetainer {
     capas_opt: Option<Capability<TDataTime>>,
 }
 
-/*pub trait MinimalCapabilityRetainer {
-    fn init() -> Self;
-    fn register_capability(self: &mut Self, capas: Capability<TDataTime>);
-    fn compare_and_get_lower(self: &mut Self, capas: Capability<TDataTime>) -> Capability<TDataTime>;
-    fn get_capability(self: &mut Self) -> Capability<TDataTime>;
-    fn reset(self: &mut Self);
-}*/
-
-impl MinimalCapabilityRetainer {//for MinimalCapabilityRetainerData {
+impl MinimalCapabilityRetainer {
     pub(crate) fn init() -> Self {
         MinimalCapabilityRetainer { capas_opt: None }
     }

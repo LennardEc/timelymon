@@ -16,11 +16,8 @@ use crate::types::Intervals::{Interval, Literal};
 
 
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-    // deduplicate here
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) { if sats.timepoints.contains(&tp) { return (valuation, vec![]) } }
-    // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
-    // compute satisfactions
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
     insert_into_sats(beta_alpha, valuation.clone(), sat)
 }
@@ -120,8 +117,6 @@ fn insert_into_park(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<usize>> {
 fn insert_into_satisfactions(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<usize>> {
     //park or insert
     if sats.beta_satisfactions_sat_a.is_empty() {
-        // case 1 trivial insert
-        //println!(" Case 1");
         let res = vec![sat.lowest_out..sat.highest_out+1];
         sats.beta_satisfactions_sat_a.push(sat);
         return res
@@ -151,20 +146,15 @@ fn insert_into_satisfactions(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<u
     };
 
     return if !pred_overlap && !succ_overlap {
-        // trivial insert no overlap
-        //println!(" Case 2\n  {:?}\n  {:?}", sat, sats.beta_satisfactions_sat_a);
         let index = if opt_succ.is_some() { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
         let res = vec![sat.lowest_out..sat.highest_out+1];
         sats.beta_satisfactions_sat_a.insert(index, sat);
         res
     } else if pred_overlap && !succ_overlap {
-        //println!(" Case 3\n  {:?}\n  {:?}", sat, sats.beta_satisfactions_sat_a);
         insert_handle_pred(sats, sat, opt_pred.unwrap())
     } else if !pred_overlap && succ_overlap {
-        //println!(" Case 4\n  {:?}\n  {:?}", sat, sats.beta_satisfactions_sat_a);
         insert_handle_succ(sats, sat,opt_succ.unwrap())
     } else {
-        //println!(" Case 5\n  {:?}\n  {:?}", sat, sats.beta_satisfactions_sat_a);
         insert_handle_pred_succ(sats, sat.highest_out, opt_pred.unwrap(), opt_succ.unwrap())
     };
 }
@@ -374,9 +364,7 @@ fn insert_alpha_sats_unpark(sats: &mut PastSatsA, lower_ind: usize, upper_ind: u
             if (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) && sat.highest_seq <= upper {
                 sat.highest_seq = max(sat.highest_seq, upper);
                 if let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) {
-                    if sat.highest_seq < new_low {
-                        break
-                    }
+                    if sat.highest_seq < new_low { break }
 
                     if new_low == new_up {
                         if new_up <= sat.highest_seq {
