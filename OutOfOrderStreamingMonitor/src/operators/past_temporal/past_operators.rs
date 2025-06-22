@@ -1,19 +1,24 @@
 use std::cmp::{max};
 use std::collections::{HashMap};
 use std::ops::Range;
+
 use timely::Container;
 use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
+
 use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithState};
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
+use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last_elem, get_first};
+use crate::types::TDataTime::{TimePoint, Top};
+use crate::parser::formula_syntax_tree::{AggFunc, Constant};
+use crate::timeunits::TimeInterval;
+
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequence::{AggregationSeqs, decide_default};
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last_elem, get_first};
-use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
@@ -22,53 +27,31 @@ use crate::operators::non_temporal_shared_functions::{get_common_variables, spli
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b, once_relevant_range_0_b_special, once_relevant_range_a_b, once_relevant_range_a_b_special, relevant_range_since_a_b};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
-use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::timeunits::TimeInterval;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
-    fn since_finite(self,
-        rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
-        interval: TimeInterval, options: OperatorOptions
-    ) -> MonitorReturn<G>;
+    fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
 
-    fn since_infinite(self,
-        rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
-        interval: TimeInterval, options: OperatorOptions
-    ) -> MonitorReturn<G>;
+    fn since_infinite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
 
     fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
-        interval: TimeInterval, options: OperatorOptions,
-        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant
-    ) -> MonitorReturn<G>;
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions,
+        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G>;
 
-    fn prev(&self,
-        time_stream: &TimeStream<G>,
-        attrs: &Vec<String>, interval : TimeInterval
-    ) -> MonitorReturn<G>;
+    fn prev(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G>;
 
-    fn once_finite(&self,
-        time_stream: &TimeStream<G>, attrs: &Vec<String>,
-        interval: TimeInterval, options: OperatorOptions
-    ) -> MonitorReturn<G>;
+    fn once_finite(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
 
-    fn once_infinite(&self,
-        time_stream: &TimeStream<G>, attrs: &Vec<String>,
-        interval: TimeInterval, options: OperatorOptions
-    ) -> MonitorReturn<G>;
+    fn once_infinite(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
 
-    fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
-        interval: TimeInterval, options: OperatorOptions,
-        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant
-    ) -> MonitorReturn<G>;
+    fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions,
+        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G>;
 
-    fn neg_since(
-        self, rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>, lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>, interval: TimeInterval,
-    ) -> MonitorReturn<G>;
+    fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>, interval: TimeInterval) -> MonitorReturn<G>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
@@ -632,10 +615,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 if !results.is_empty() {
-                    //c1 += 1usize;
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                    //println!("Analyze Output {:?}", analyze_vec(send_result.clone()));
                     if let Some(capas) = cap.as_mut() {
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
                     } else {

@@ -36,7 +36,6 @@ impl StateAggregator {
     pub fn add(&mut self, min: usize, max: usize, len: usize) {
         self.avg_min.add(min);
         self.avg_max.add(max);
-        self.avg_range.add(max-min);
         self.avg_len.add(len);
     }
 

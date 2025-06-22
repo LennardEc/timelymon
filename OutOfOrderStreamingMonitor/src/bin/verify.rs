@@ -147,10 +147,10 @@ fn prepare_formula(file_path: String, str: String) {
 fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![250];//, 100, 250];
+    let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,1]", "[3,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];
+    let intervals = vec![("[1,1]", "[3,3]"), ("[0,11]", "[3,8]")];//, ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];
         vec![("[0,999)", "[0,999)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
@@ -215,9 +215,9 @@ fn main() {
             println!("{}", formula);
             let functions = vec![
                 ("".to_string(), InOrder),
-                ("reverse_".to_string(), Reverse),
-                ("reorder_epoch_".to_string(), OooEpoch),
-                ("reorder_tuple_".to_string(), OooTuple),
+                //("reverse_".to_string(), Reverse),
+                //("reorder_epoch_".to_string(), OooEpoch),
+                //("reorder_tuple_".to_string(), OooTuple),
                 ("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
