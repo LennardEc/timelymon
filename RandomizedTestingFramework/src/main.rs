@@ -531,8 +531,8 @@ fn main() {
 
         fn __experiment_setup() -> ExperimentSetup {
             ExperimentSetup {
-                operator_number_settings: vec![4],//10,20,30,40,50,60,70,80],//,20,25],//15, 25, 35],//, 40, 60],
-                free_variables_number_settings: vec![2],//, 4],//, 10],
+                operator_number_settings: vec![10],//10,20,30,40,50,60,70,80],//,20,25],//15, 25, 35],//, 40, 60],
+                free_variables_number_settings: vec![4],//, 4],//, 10],
                 number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..20]),
                 length_of_data_set: vec![5],
                 number_of_runs_per_setting: 1,
