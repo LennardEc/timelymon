@@ -4,9 +4,9 @@ use timely::Container;
 use crate::{Expr, TS};
 use crate::Expr::Fact;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
-use crate::operators::non_temporal_shared_functions::split_keys;
+use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
 use crate::operators::source::source::is_simple_mode;
-use crate::parser::formula_syntax_tree::{Arg, Constant};
+use crate::parser::formula_syntax_tree::{AggFunc, Arg, Constant};
 use crate::parser::signature_parser::{parse_signature, SigType};
 use crate::parser::signature_parser::SigType::{FLOAT, INT, STRING};
 use crate::timeunits::TimeInterval;
@@ -61,12 +61,9 @@ impl TypeSystem {
             match expr.clone() {
                 Expr::FULL | Expr::EMPTY => (vec![], Some(vec![])),
                 Expr::Fact(_, args) =>  {
-                    //println!("Fact expr {:?}", expr);
                     if let_past_map.contains(&expr) {
-                        //println!("  Fact default");
                         (vec_arg_to_attrs(args), None)
                     } else {
-                        //println!("  Fact base");
                         let (attrs, sig) = fit_sig_args(args.clone(), base_to_expr.get(&expr).unwrap().clone());
                         (attrs, Some(sig))
                     }
@@ -97,8 +94,6 @@ impl TypeSystem {
                 Expr::UnionJoin(lhs, rhs) => {
                     let (lhs_attrs, lhs_sig) = _inner(let_past_map.clone(), *lhs, base_to_expr.clone());
                     let (rhs_attrs, rhs_sig) = _inner(let_past_map, *rhs, base_to_expr);
-
-                    //println!("Union\n  {:?}  \n  {:?}", (lhs_attrs.clone(), lhs_sig.clone()), (rhs_attrs.clone(), rhs_sig.clone()));
 
                     if lhs_attrs == rhs_attrs {
                         let sig = match (lhs_sig, rhs_sig) {
@@ -135,7 +130,6 @@ impl TypeSystem {
                     new_let_past_map.insert(Fact(name.clone(), args.clone()));
 
                     let (_, lhs_sig) = _inner(new_let_past_map.clone(), *alpha, base_to_expr.clone());
-                    //println!("Let past\n  Alpha sig {:?}, {:?}", lhs_attrs, lhs_sig);
 
                     let inferred_fact = Fact(name, args);
                     let mut base_to_expr = base_to_expr;
@@ -143,8 +137,6 @@ impl TypeSystem {
 
                     let mut let_past_map = let_past_map;
                     let_past_map.remove(&inferred_fact);
-                    //println!(" {:?}", let_past_map);
-                    //println!(" {:?}", base_to_expr);
                     _inner(let_past_map, *beta, base_to_expr)
                 }
 
@@ -172,17 +164,52 @@ impl TypeSystem {
                 => _inner(let_past_map, *lhs, base_to_expr),
 
                 // cutting the signature and attrs
-                | Expr::Project(_, lhs) | Expr::ExtendVar(_, _, lhs)
-                | Expr::ExtendVal(_, _, lhs)  => _inner(let_past_map, *lhs, base_to_expr),
+                Expr::Project(vars, lhs) => {
+                    let (at, sig) = _inner(let_past_map, *lhs, base_to_expr);
+                    let new_attrs = get_wanted_indices(&at, &vars).1;
+                    if sig.is_none() { (new_attrs, None) } else {
+                        let sig = sig.unwrap();
+                        let new_sig = get_wanted_indices(&at, &vars).0.iter().map(|i| sig[*i].clone()).collect::<Vec<SigType>>();
+                        (new_attrs, Some(new_sig))
+                    }
+                }
+
+                Expr::ExtendVar(old, new, lhs) => {
+                    let (attr, sig) = _inner(let_past_map, *lhs, base_to_expr);
+                    let mut new_attrs = attr.clone();
+                    new_attrs.push(new);
+                    if sig.is_none() { (new_attrs, None) } else {
+                        let mut target_index = 0;
+                        for (ind, fv) in attr.into_iter().enumerate() { if fv == old { target_index = ind; break; } }
+                        let sig = sig.unwrap().clone();
+                        let mut new_sig = sig.clone();
+                        new_sig.push(sig[target_index].clone());
+                        (new_attrs, Some(new_sig))
+                    }
+                }
+
+                Expr::ExtendVal(var, val, lhs)  => {
+                    let (attr, sig) = _inner(let_past_map, *lhs, base_to_expr);
+                    let mut new_attr = attr.clone();
+                    new_attr.push(var);
+                    if sig.is_none() {
+                        (new_attr, None)
+                    } else {
+                        let mut new_sig = sig.unwrap().clone();
+                        let new = constant_to_type(Arg::Cst(val));
+                        new_sig.push(new);
+                        (new_attr, Some(new_sig))
+                    }
+                },
 
                 _ => panic!("Unhandled {}", expr)
             }
         }
 
         let mut base = extract_base_blue_prints(expr.clone());
-        base.retain(|expr| { if let Expr::Fact(n, vs) = expr { !(n.clone() == pred_name.clone() && vs.len() == args.len()) } else { true }});
+        base.retain(|expr| { if let Fact(n, vs) = expr { !(n.clone() == pred_name.clone() && vs.len() == args.len()) } else { true }});
 
-        _inner(HashSet::from([Expr::Fact(pred_name, args)]), expr, base_to_expr).1.unwrap()
+        _inner(HashSet::from([Fact(pred_name, args)]), expr, base_to_expr).1.unwrap()
     }
 }
 
@@ -197,7 +224,6 @@ fn fit_sig(args: Vec<Arg>, sig: Vec<SigType>) -> Vec<SigType> {
     // remove duplicate occurrences
     let mut vars = HashSet::new();
     tmp_args.retain(|(arg, _)| { if vars.contains(arg) { false } else { vars.insert(arg.clone()) } });
-
     tmp_args.iter().map(|(_, sig)| sig.clone()).collect()
 }
 
@@ -237,11 +263,9 @@ pub fn constant_to_type(arg: Arg) -> SigType {
 }
 
 #[test]
-fn t() {
+fn let_past_test() {
     let q_type = vec![INT, STRING];
-    let mut t = TypeSystem {
-        pred_to_sig: HashMap::from([("Q".to_string(), q_type.clone())]),
-    };
+    let mut t = TypeSystem { pred_to_sig: HashMap::from([("Q".to_string(), q_type.clone())]), };
 
     let q_fact = Expr::Fact("Q".to_string(), vec![Arg::Var("x".to_string()), Arg::Var("y".to_string())]);
 
@@ -265,5 +289,23 @@ fn t() {
     );
 
     let x = t.infer_type(p_name, p_arg, alpha, HashMap::from([(q_fact.clone(), q_type)]));
+    println!("Infered type {:?}", x);
+}
+
+#[test]
+fn aggregation_test() {
+    let q_type = vec![STRING, STRING];
+    let q_fact = Fact("Q".to_string(), vec![Arg::Var("x".to_string()), Arg::Var("y".to_string())]);
+    let mut t = TypeSystem { pred_to_sig: HashMap::from([("Q".to_string(), q_type.clone())]), };
+
+    let alpha = Expr::Aggregation(
+        "X".to_string(),
+        AggFunc::Max,
+        "x".to_string(),
+        vec![],
+        Box::new(q_fact.clone())
+    );
+
+    let x = t.infer_type("".to_string(), vec![], alpha, HashMap::from([(q_fact.clone(), q_type)]));
     println!("Infered type {:?}", x);
 }

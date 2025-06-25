@@ -25,7 +25,7 @@ use crate::parser::formula_syntax_tree::*;
 use crate::operators::let_stream::let_stream::{LetBase, reorder_attributes};
 use crate::operators::filter::filters::FilterOperators;
 use crate::operators::future_temporal::future_operators::FutureOperators;
-use crate::operators::non_temporal_shared_functions::split_keys;
+use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
@@ -52,7 +52,6 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 }
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
-    let mut type_system = TypeSystem::build_type_system(options.get_signature_file());
     let plan = generate_evaluation_plan(&policy);
     let optimized_plan = optimize_evaluation_plan(plan.clone());
     //println!("Opt Plan {:?}", optimized_plan);
@@ -66,6 +65,7 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
     //println!("Opt {}", optimized_plan);
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
+    let mut type_system = TypeSystem::build_type_system(options.get_signature_file());
     let infused_signature = type_system.infuse_signature(blue_prints);
     let mapping = SourceBase::source_base(&data_stream, infused_signature);
     let output_time_steam = time_stream.clone();
@@ -326,8 +326,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Project(vars, expr) => {
                 let (sig, at, stream) = self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let new_sig = get_wanted_indices(&at, &vars).0.iter().map(|i| sig[*i].clone()).collect::<Vec<SigType>>();
                 let (at, stream) = stream.projection(&at, &vars);
-                (sig, at, stream)
+                (new_sig, at, stream)
             }
             ExtendVar(var1, var2, expr) => {
                 let (sig, at, stream) = self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);

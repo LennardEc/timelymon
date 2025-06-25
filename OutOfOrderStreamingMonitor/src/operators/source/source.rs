@@ -30,7 +30,7 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         if blue_print.is_empty() { return HashMap::new() }
 
         // initialize all prints
-        let mut dedup_blue = HashSet::from_iter(blue_print.iter());
+        let mut dedup_blue: HashSet<(Vec<SigType>, Expr)> = HashSet::from_iter(blue_print.into_iter());
         let mut new_blue_prints: HashMap<String, HashMap<usize, (Vec<(Expr, usize)>, Vec<(Expr, usize)>)>> = HashMap::new();
         let mut expr_to_id = Vec::new();
         let mut i = 0usize;
