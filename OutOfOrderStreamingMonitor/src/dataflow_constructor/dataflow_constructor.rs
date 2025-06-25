@@ -160,7 +160,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let inferred_alpha_sig = self.type_system.infer_type(pred.clone(), pred_args.clone(), *alpha.clone(),sub_base);
 
                 let_map.insert((pred.clone(), pred_args.len()), (inferred_alpha_sig, stream));
-                let (alpha_sig, alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(*alpha, options.clone(), let_map);
+                let mut new_options = options.clone();
+                new_options.set_is_in_let_past(true);
+                let (alpha_sig, alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(*alpha, new_options.clone(), let_map);
                 let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let reorder_alpha_sig = get_reordered_signature(reorder_alpha_to_pred.clone(), alpha_sig);
                 let ordered_alpha = alpha_stream.map(move |mut valuation| {
@@ -376,12 +378,21 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         .once_agg(&self.time_stream.exchange(|_| 0), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
                     (vec![sig[term_index].clone()], new_attrs, new_stream)
                 } else {
-                    let group_by_indices = get_group_by_indices(&attrs, &group_by);
-                    let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                    new_sig.insert(0, sig[term_index].clone());
-                    let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
-                        &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
-                    (new_sig, new_attrs, new_stream)
+                    if options.get_is_in_let_past() {
+                        let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                        let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                        new_sig.insert(0, sig[term_index].clone());
+                        let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg_let_past(
+                            &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
+                        (new_sig, new_attrs, new_stream)
+                    } else {
+                        let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                        let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                        new_sig.insert(0, sig[term_index].clone());
+                        let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
+                            &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
+                        (new_sig, new_attrs, new_stream)
+                    }
                 }
             }
             EventuallyAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {

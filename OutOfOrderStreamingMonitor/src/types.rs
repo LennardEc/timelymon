@@ -384,6 +384,7 @@ pub struct OperatorOptions {
     output_file: Option<String>,
     output_batch: usize,
     signature_file: Option<String>,
+    is_in_let_past: bool,
     min_max_depth: (usize, usize)
 }
 
@@ -398,6 +399,7 @@ impl OperatorOptions {
             output_file: None,
             output_batch: 1000,
             signature_file: None,
+            is_in_let_past: false,
             min_max_depth: (1, 5)
         }
     }
@@ -411,6 +413,7 @@ impl OperatorOptions {
             output_file: self.output_file.clone(),
             output_batch: self.output_batch,
             signature_file: self.signature_file.clone(),
+            is_in_let_past: self.is_in_let_past.clone(),
             min_max_depth: self.min_max_depth.clone()
         }
     }
@@ -438,6 +441,7 @@ impl OperatorOptions {
         self.output_file.clone()
     }
     pub fn get_signature_file(&self) -> Option<String> { self.signature_file.clone() }
+    pub fn get_is_in_let_past(&self) -> bool { self.is_in_let_past }
 
     // Setters
     pub fn set_workers(&mut self, workers: usize) {
@@ -458,6 +462,7 @@ impl OperatorOptions {
     }
     pub fn set_output_file(&mut self, output_file: Option<String>) { self.output_file = output_file; }
     pub fn set_signature_file(&mut self, path: Option<String>) { self.signature_file = path}
+    pub fn set_is_in_let_past(&mut self, is_in: bool) { self.is_in_let_past = is_in }
 }
 
 pub enum Conjunction {

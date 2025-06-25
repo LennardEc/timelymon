@@ -1,9 +1,10 @@
 use timely::dataflow::operators::Capability;
 use crate::types::TDataTime;
+use crate::types::TDataTime::TimePoint;
 
 #[derive(Debug)]
 pub struct MinimalCapabilityRetainer {
-    capas_opt: Option<Capability<TDataTime>>,
+    pub capas_opt: Option<Capability<TDataTime>>,
 }
 
 impl MinimalCapabilityRetainer {
@@ -41,5 +42,13 @@ impl MinimalCapabilityRetainer {
 
     pub(crate) fn reset(self: &mut Self) {
         self.capas_opt = None;
+    }
+
+    pub(crate) fn reset_if(self: &mut Self, tp: usize) {
+        if let Some(cap) = &mut self.capas_opt {
+            if let TimePoint(inner_tp) = cap.time().clone() {
+                if inner_tp <= tp { self.capas_opt = None; }
+            } else { self.capas_opt = None; }
+        } else { self.capas_opt = None; }
     }
 }

@@ -147,11 +147,15 @@ impl TypeSystem {
                 Expr::UntilAgg(_, _, term_var, group_by, _, lhs, _) => {
                     let (attrs, sig) = _inner(let_past_map, *lhs, base_to_expr);
                     let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
-                    let sig = sig.unwrap();
-                    let group_by_indices = get_group_by_indices(&attrs, &group_by);
-                    let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                    new_sig.insert(0, sig[term_index].clone());
-                    (attrs, Some(new_sig))
+                    if sig.is_none() {
+                        (attrs, None)
+                    } else {
+                        let sig = sig.unwrap();
+                        let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                        let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                        new_sig.insert(0, sig[term_index].clone());
+                        (attrs, Some(new_sig))
+                    }
                 }
 
                 Expr::Since(_, rhs, _) | Expr::Until(_, rhs, _)

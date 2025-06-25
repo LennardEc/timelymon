@@ -37,7 +37,7 @@ pub struct ProgArgs {
     file: Option<PathBuf>,
 
     ///Number of workers
-    #[structopt(short, long, default_value = "1")]
+    #[structopt(short = "w", long, default_value = "1")]
     workers: usize,
 
     ///Signature file
@@ -45,7 +45,7 @@ pub struct ProgArgs {
     sig_file: Option<String>,
 
     /// Save output to file
-    #[structopt(short, long)]
+    #[structopt(short = "o", long)]
     output_file: Option<String>,
 
     /// write to file (0), print to stdin (1) or disregard input (2)
@@ -53,11 +53,11 @@ pub struct ProgArgs {
     mode_out_put: usize,
 
     /// Step size of workers
-    #[structopt(short, long, default_value = "1000")]
+    #[structopt(short = "S", long, default_value = "1000")]
     step: usize,
 
     /// Batched output: number of outputs grouped together when -o 2 is set
-    #[structopt(short, long, default_value = "1")]
+    #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
 }
 
