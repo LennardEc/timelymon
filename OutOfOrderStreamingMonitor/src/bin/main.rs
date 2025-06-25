@@ -41,7 +41,7 @@ pub struct ProgArgs {
     workers: usize,
 
     ///Signature file
-    #[structopt(short, long, default_value = "1")]
+    #[structopt(short = "sig", long)]
     sig_file: Option<String>,
 
     /// Save output to file

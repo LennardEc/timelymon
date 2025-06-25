@@ -67,6 +67,7 @@ pub fn run_mon(name: String, rerun: &mut RerunableExperiment, tool: Tools, num_o
 
 pub fn run_timely(name: String, rerun: &mut RerunableExperiment, num_ops: usize, num_fv: usize, run: usize, data_set: usize, timeout: Duration, check_rate: u64) {
     let path_to_formula = format!("{name}.mfotl");
+    let path_to_sig = format!("{name}.sig");
     for mode in rerun.experiment_data.data_setup.input_modes.clone() {
         for worker in rerun.experiment_data.data_setup.number_of_workers.clone() {
             let _ = Command::new(PATH_TO_TIMELYMON).arg("-h").output();
@@ -88,7 +89,7 @@ pub fn run_timely(name: String, rerun: &mut RerunableExperiment, num_ops: usize,
                 // run timely over command line
                 let (binding, binding1) = (&*format!("{name}_result_timely_{data_set}_{mode}.csv"),  &*format!("{worker}"));
                 let timely_args = vec![
-                    &*path_to_formula, input_file, "-m", "0",
+                    &*path_to_formula, input_file, "--sig-file", &*path_to_sig, "-m", "0",
                     "-o", binding, "-w", binding1
                 ];
 
