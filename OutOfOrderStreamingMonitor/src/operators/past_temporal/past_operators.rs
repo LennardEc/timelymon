@@ -18,7 +18,7 @@ use crate::timeunits::TimeInterval;
 
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
-use crate::operators::data_structures::aggregations::aggregation_sequence::{AggregationSeqs, decide_default};
+use crate::operators::data_structures::aggregations::aggregation_sequence::{AggregationSeqs};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
@@ -338,7 +338,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
+    fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, default: Constant) -> MonitorReturn<G> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
@@ -348,7 +348,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            let default = decide_default(term_type, agg_f.clone());
             HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
         } else { HashMap::new() };
 
@@ -765,14 +764,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream)
     }
 
-    fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
+    fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, default: Constant) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            let default = decide_default(term_type, agg_f.clone());
             HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
         } else { HashMap::new() };
 

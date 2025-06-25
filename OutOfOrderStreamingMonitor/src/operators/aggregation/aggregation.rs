@@ -4,7 +4,7 @@ use timely::dataflow::{operators::Operator, Scope};
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
-use crate::operators::data_structures::aggregations::aggregation_sequence::{AggregationSeqs, decide_default};
+use crate::operators::data_structures::aggregations::aggregation_sequence::{AggregationSeqs};
 use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::types::{TDataTime, TransmissionRange, Valuation};
@@ -17,12 +17,11 @@ pub trait AggregationOperators<G: Scope<Timestamp = TDataTime>> {
 
 
 impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<G> {
-    fn aggregation(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G> {
+    fn aggregation(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>, default: Constant) -> MonitorReturn<G> {
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term).unwrap();
 
         let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            let default = decide_default(term_type, agg_f.clone());
             HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
         } else {
             HashMap::new()
@@ -64,9 +63,8 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
         (new_attrs, output)
     }
 
-    fn aggregation_special(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, term_type: Constant) -> MonitorReturn<G> {
+    fn aggregation_special(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, default: Constant) -> MonitorReturn<G> {
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let default = decide_default(term_type, agg_f.clone());
         let mut aggreg = AggregationSeqs::init(default, agg_f.clone());
 
         let exchange = Exchange::new(|_| 0u64);

@@ -8,6 +8,7 @@ use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
 use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
 use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
+use crate::parser::signature_parser::SigType;
 use crate::types::{TransmissionRange, Valuation};
 use crate::types::TransmissionRange::{Multiple, Single};
 
@@ -91,6 +92,23 @@ pub fn decide_default(default: Constant, agg_fn: AggFunc) -> Constant {
             AggFunc::Sum | AggFunc::Avg | AggFunc::Med => panic!("Aggregation SUM/AVG/MED Operation undefined on Strings"),
         }
         Flt(_) => match agg_fn {
+            AggFunc::Sum | AggFunc::Avg |
+            AggFunc::Cnt | AggFunc::Med => Flt(DecimalOrInf::Decimal(Decimal::new(0f64))),
+            AggFunc::Max => Flt(MinusInf),
+            AggFunc::Min => Flt(PlusInf)
+        }
+    }
+}
+
+pub fn decide_default_type(default: SigType, agg_fn: AggFunc) -> Constant {
+    match default {
+        SigType::INT => Int(0),
+        SigType::STRING => match agg_fn {
+            AggFunc::Cnt => Int(0),
+            AggFunc::Max | AggFunc::Min => Constant::Str("".to_string()),
+            AggFunc::Sum | AggFunc::Avg | AggFunc::Med => panic!("Aggregation SUM/AVG/MED Operation undefined on Strings"),
+        }
+        SigType::FLOAT => match agg_fn {
             AggFunc::Sum | AggFunc::Avg |
             AggFunc::Cnt | AggFunc::Med => Flt(DecimalOrInf::Decimal(Decimal::new(0f64))),
             AggFunc::Max => Flt(MinusInf),

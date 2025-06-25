@@ -11,16 +11,17 @@ use crate::operators::operator_templates::general_operators_template::unary_fron
 use crate::operators::source::source::Signature::{SigCst, SigVar};
 use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
+use crate::parser::signature_parser::SigType;
 use crate::types::{TDataTime};
 use crate::types::TDataTime::{TimePoint};
 use crate::types::TransmissionRange::Single;
 
 pub trait SourceBase<G: Scope<Timestamp = TDataTime>> {
-    fn source_base(&self, blue_prints: Vec<Expr>) -> HashMap<Expr, MonitorStream<G>>;
+    fn source_base(&self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<G>)>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
-    fn source_base(&self, blue_print: Vec<Expr>) -> HashMap<Expr, MonitorStream<G>> {
+    fn source_base(&self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<G>)> {
         let mut expr_to_output = HashMap::new();
         let exchange = Exchange::new(move |event|
             if let Formula::Fact(name,_) = event { calculate_hash(&name) } else { calculate_hash(event) }
@@ -29,13 +30,12 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         if blue_print.is_empty() { return HashMap::new() }
 
         // initialize all prints
-        let mut dedup_blue = HashSet::with_capacity(blue_print.len());
-        for b in blue_print.clone() { dedup_blue.insert(b); }
-
+        let mut dedup_blue = HashSet::from_iter(blue_print.iter());
         let mut new_blue_prints: HashMap<String, HashMap<usize, (Vec<(Expr, usize)>, Vec<(Expr, usize)>)>> = HashMap::new();
         let mut expr_to_id = Vec::new();
         let mut i = 0usize;
-        for blue in dedup_blue.iter() {
+
+        for (sig, blue) in dedup_blue.iter() {
             if let Expr::Fact(name, args) = blue.clone() {
                 if new_blue_prints.contains_key(&name) {
                     let inner_map = new_blue_prints.get_mut(&name).unwrap();
@@ -44,28 +44,28 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                         if is_simple_mode(args.clone()) {
                             if tup.0.is_empty() {
                                 tup.0.push((blue.clone(), i));
-                                expr_to_id.push((blue.clone(), i));
+                                expr_to_id.push((sig.clone(), blue.clone(), i));
                                 i += 1;
-                            } else { expr_to_id.push((blue.clone(), tup.0[0].1)); }
+                            } else { expr_to_id.push((sig.clone(), blue.clone(), tup.0[0].1)); }
                         } else {
                             if let Some(output_id) = complex_plan_exists(args, tup.1.clone()) {
-                                expr_to_id.push((blue.clone(), output_id));
+                                expr_to_id.push((sig.clone(), blue.clone(), output_id));
                             } else {
                                 tup.1.push((blue.clone(), i));
-                                expr_to_id.push((blue.clone(), i));
+                                expr_to_id.push((sig.clone(), blue.clone(), i));
                                 i += 1;
                             }
                         }
                     } else {
                         inner_map.insert(args.len(), if is_simple_mode(args.clone()) { (vec![(blue.clone(), i)], vec![]) } else { (vec![], vec![(blue.clone(), i)]) });
-                        expr_to_id.push((blue.clone(), i));
+                        expr_to_id.push((sig.clone(), blue.clone(), i));
                         i += 1;
                     }
                 } else {
                     let mut inner_map = HashMap::new();
                     inner_map.insert(args.len(), if is_simple_mode(args.clone()) { (vec![(blue.clone(), i)], vec![]) } else {(vec![], vec![(blue.clone(), i)])});
                     new_blue_prints.insert(name, inner_map);
-                    expr_to_id.push((blue.clone(), i));
+                    expr_to_id.push((sig.clone(), blue.clone(), i));
                     i += 1;
                 }
             }
@@ -154,8 +154,8 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
             }
         });
 
-        for (expr, i) in expr_to_id.clone() {
-            expr_to_output.insert(expr, outputs[i].clone());
+        for (sig, expr, i) in expr_to_id.clone() {
+            expr_to_output.insert(expr, (sig, outputs[i].clone()));
         }
 
         expr_to_output
@@ -227,17 +227,14 @@ pub fn match_vars(ts : Vec<Arg>, ds : Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
                         Some(v) => { if v.clone() != d { return None; } }
                     }
                 }
-                Cst(_) => {
-                    if t.clone() != d { return None; }
-                }
+                Cst(_) => { if t.clone() != d { return None; } }
             }
         }
 
         return Some(mapping)
     }
 
-    let mut tmp : HashMap<Arg, Arg> = HashMap::with_capacity(ds.len());
-    return match match_vars_internal_iter(ts, ds, &mut tmp) {
+    return match match_vars_internal_iter(ts, ds.clone(), &mut HashMap::with_capacity(ds.len())) {
         None => None,
         Some(res) => Some(res.clone())
     }

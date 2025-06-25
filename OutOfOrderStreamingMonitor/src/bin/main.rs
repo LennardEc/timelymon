@@ -40,6 +40,10 @@ pub struct ProgArgs {
     #[structopt(short, long, default_value = "1")]
     workers: usize,
 
+    ///Signature file
+    #[structopt(short, long, default_value = "1")]
+    sig_file: Option<String>,
+
     /// Save output to file
     #[structopt(short, long)]
     output_file: Option<String>,
@@ -52,20 +56,9 @@ pub struct ProgArgs {
     #[structopt(short, long, default_value = "1000")]
     step: usize,
 
-    /// Duplication: default deduplication (0), or allows for duplicates (1)
-    #[structopt(short, long)]
-    deduplication: bool,
-
     /// Batched output: number of outputs grouped together when -o 2 is set
     #[structopt(short, long, default_value = "1")]
     batch_output: usize,
-
-    /// Batched output: number of outputs grouped together when -o 2 is set
-    #[structopt(short, long)]
-    flow_control_deactivated: bool,
-
-    #[structopt(short, long, default_value = "0")]
-    advanced_flow_control_off: usize,
 }
 
 fn main() {
@@ -74,19 +67,13 @@ fn main() {
 
     let policy = args.policy;
     let some_path_data = args.file;
+    let sig_file = args.sig_file;
 
+    options.set_signature_file(sig_file);
     options.set_workers(args.workers);
-    options.set_flow_control(if args.flow_control_deactivated {Uncontrolled} else {Controlled});
     options.set_output_file(args.output_file);
     options.set_step(args.step);
     options.set_output_batch(args.batch_output);
-    options.set_deduplication(args.deduplication);
-
-    if args.advanced_flow_control_off == 1 {
-        options.set_advanced_flow_control(false);
-    } else {
-        options.set_advanced_flow_control(true);
-    }
 
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,

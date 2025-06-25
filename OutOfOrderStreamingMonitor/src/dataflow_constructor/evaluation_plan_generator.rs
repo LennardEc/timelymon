@@ -49,6 +49,17 @@ pub enum Expr {
     Error(String),
 }
 
+impl Expr {
+    pub fn is_fact(&self) -> bool {
+        if let Expr::Fact(_,_) = self { true } else { false }
+    }
+    pub fn get_fact(&self) -> (String, Vec<Arg>) {
+        if let Expr::Fact(name, args) = self {
+            (name.clone(), args.clone())
+        } else { panic!("Only call on fact") }
+    }
+}
+
 fn build_nested_multi_temporal(v: &mut Vec<Vec<(MergedTemporalOperator, TimeInterval)>>, rest_expr: Expr) -> Box<Expr> {
     build_nested_multi_temporal_inner(v, rest_expr)
 }

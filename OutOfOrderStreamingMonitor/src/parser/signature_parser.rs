@@ -7,8 +7,8 @@ use nom::IResult;
 use crate::parser::signature_parser::SigType::{FLOAT, INT, STRING};
 
 
-#[derive(Debug)]
-enum SigType { INT, STRING, FLOAT }
+#[derive(Debug, PartialEq, Eq, Clone, Hash)]
+pub enum SigType { INT, STRING, FLOAT }
 pub type PredSig = (String, Vec<SigType>);
 
 
