@@ -495,12 +495,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
 
-        let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since Aggregation", TimePoint(1), move |capability, _| {
+        let summary = if interval.get_raw_start() == 0 { TimePoint(0usize) } else { TimePoint(1usize) };
+        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+
+        let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since Aggregation", summary, move |capability, _| {
             let mut notifier = NotificatorWithState::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut cap = Some(capability.delayed(&TimePoint(1usize)));
-            let off_set = 1usize;
+            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1)) });
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
@@ -1027,8 +1029,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let relevant_range_fn = if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } };
         let truncation_fn = if interval.is_infinite() { get_first } else { flatten_transmission_ranges };
-        let summary = TimePoint(1usize);
-        let off_set = 1usize;
+        let summary = if interval.get_raw_start() == 0 { TimePoint(0usize) } else { TimePoint(1usize) };
+        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -1037,7 +1039,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut notifier = NotificatorWithState::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut cap = Some(capability.delayed(&TimePoint(1)));
+            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1)) });
             let mut highest_tp = 0;
 
             move |time_input, data_input,  output| {
