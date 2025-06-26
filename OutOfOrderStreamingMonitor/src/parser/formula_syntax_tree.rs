@@ -306,7 +306,7 @@ pub fn integer_encode(mantissa: u64, exponent: i16, sign: i8) -> f64 {
 }
 
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Hash, Eq, Copy, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum AggFunc {
     Sum,
     Avg,

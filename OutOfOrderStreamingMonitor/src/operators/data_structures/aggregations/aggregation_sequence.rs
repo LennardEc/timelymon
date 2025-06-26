@@ -144,28 +144,10 @@ impl AggregationSeqs {
                 .map(|i| self.sats[i].clone())
                 .collect::<Vec<AggrInterval>>();
 
-            // todo instead of cutting and adding to both end simply insert in the middle
-            // while start+ running_index < upper_ind => overwrite else push
-
-            let prefix = if upper_ind+1 == self.sats.len() {
-                let mut prefix = Vec::with_capacity((0..start_index).len() + tmp.len()+1);
-                prefix.extend(self.sats.drain(0..start_index));
-                prefix.append(&mut merge_intervals(&mut tmp, cst.clone(), range));
-                prefix
-            } else {
-                let mut postfix = Vec::with_capacity(self.sats.len() - upper_ind);
-                postfix.extend(self.sats.drain(upper_ind+1..));
-                let mut prefix = Vec::with_capacity((0..start_index).len() + tmp.len()+1);
-                prefix.extend(self.sats.drain(0..start_index));
-                prefix.append(&mut merge_intervals(&mut tmp, cst.clone(), range));
-                prefix.append(&mut postfix);
-                prefix
-            };
-
-            self.sats = prefix;
+            let mut merged = Vec::with_capacity(tmp.len()+1);
+            merged.append(&mut merge_intervals(&mut tmp, cst.clone(), range));
+            self.sats.splice(start_index..=upper_ind, merged);
         }
-
-        //println!("State After {:?}\n", debug_result(&mut self.sats));
     }
 
     pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) {
@@ -302,14 +284,12 @@ impl AggregationSeqs {
 }
 
 
-
-
 fn merge_intervals(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange) -> Vec<AggrInterval> {
-    let mut res = Vec::with_capacity(sats.len());
+    let mut res = Vec::with_capacity(sats.len() + 2);
     let (start, end) = (r.start(), r.end());
 
     if sats.len() > 1 {
-        match sats[0].clone() {
+        match sats.remove(0) {
             Point(a, mut agg) => {
                 agg.add_cst(cst.clone());
                 res.push(Point(a, agg))
@@ -339,73 +319,73 @@ fn merge_intervals(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionR
             _ => unreachable!("thought to be")
         }
 
-        let n = sats.len().saturating_sub(2);
-        for item in sats.iter_mut().skip(1).take(n) {
-            match item {
-                Point(a, agg) => {
+        for mut interval in sats.drain(..sats.len().saturating_sub(1)) {
+            match interval {
+                Point(a, mut agg) => {
                     agg.add_cst(cst.clone());
-                    res.push(Point(*a, agg.clone()));
+                    res.push(Point(a, agg));
                 }
-                Interval(a, b, agg) => {
+                Interval(a, b, mut agg) => {
                     agg.add_cst(cst.clone());
-                    res.push(Interval(*a, *b, agg.clone()));
+                    res.push(Interval(a, b, agg));
                 }
                 _ => unreachable!("thought to be")
             }
         }
 
-        let last = sats.len()-1;
-        match sats[last].clone() {
-            Point(a, mut agg) => {
-                agg.add_cst(cst.clone());
-                res.push(Point(a, agg))
-            }
-            Interval(a, b, mut agg) => {
-                if end == b {
+        if let Some(interval) = sats.pop() {
+            match interval {
+                Point(a, mut agg) => {
                     agg.add_cst(cst.clone());
-                    res.push(Interval(a, b, agg))
-                } else if end + 1 == b {
-                    let val = Point(b, agg.clone());
-                    agg.add_cst(cst.clone());
-                    if a+1 == b {
-                        res.push(Point(a, agg));
-                    } else {
-                        res.push(Interval(a, end, agg));
-                    }
-                    res.push(val);
-                } else {
-                    if end == a {
-                        let val = if a+1 == b {
-                            Point(b, agg.clone())
+                    res.push(Point(a, agg))
+                }
+                Interval(a, b, mut agg) => {
+                    if end == b {
+                        agg.add_cst(cst.clone());
+                        res.push(Interval(a, b, agg))
+                    } else if end + 1 == b {
+                        let val = Point(b, agg.clone());
+                        agg.add_cst(cst.clone());
+                        if a+1 == b {
+                            res.push(Point(a, agg));
                         } else {
-                            Interval(end+1, b, agg.clone())
-                        };
-                        agg.add_cst(cst.clone());
-                        res.push(Point(a, agg));
+                            res.push(Interval(a, end, agg));
+                        }
                         res.push(val);
-                    } else { // a < end && end < b
-                        let val = Interval(end + 1, b, agg.clone());
-                        agg.add_cst(cst.clone());
-                        res.push(Interval(a, end, agg));
-                        res.push(val);
+                    } else {
+                        if end == a {
+                            let val = if a+1 == b {
+                                Point(b, agg.clone())
+                            } else {
+                                Interval(end+1, b, agg.clone())
+                            };
+                            agg.add_cst(cst.clone());
+                            res.push(Point(a, agg));
+                            res.push(val);
+                        } else { // a < end && end < b
+                            let val = Interval(end + 1, b, agg.clone());
+                            agg.add_cst(cst.clone());
+                            res.push(Interval(a, end, agg));
+                            res.push(val);
+                        }
                     }
                 }
-            }
-            InfInterval(a, mut agg) => {
-                let old = agg.clone();
-                if end == a {
-                    agg.add_cst(cst.clone());
-                    res.push(Point(a, agg));
-                    res.push(InfInterval(a+1, old))
-                } else {
-                    agg.add_cst(cst.clone());
-                    res.push(Interval(a, end, agg));
-                    res.push(InfInterval(end+1, old))
+                InfInterval(a, mut agg) => {
+                    let old = agg.clone();
+                    if end == a {
+                        agg.add_cst(cst.clone());
+                        res.push(Point(a, agg));
+                        res.push(InfInterval(a+1, old))
+                    } else {
+                        agg.add_cst(cst.clone());
+                        res.push(Interval(a, end, agg));
+                        res.push(InfInterval(end+1, old))
+                    }
                 }
             }
         }
     } else {
-        match sats[0].clone() {
+        match sats.remove(0) {
             Point(tp, mut aggr) => {
                 aggr.add_cst(cst.clone());
                 res.push(Point(tp, aggr));
