@@ -162,6 +162,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let_map.insert((pred.clone(), pred_args.len()), (inferred_alpha_sig, stream));
                 let mut new_options = options.clone();
                 new_options.set_is_in_let_past(true);
+
                 let (alpha_sig, alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(*alpha, new_options.clone(), let_map);
                 let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let reorder_alpha_sig = get_reordered_signature(reorder_alpha_to_pred.clone(), alpha_sig);
@@ -172,6 +173,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
                 ordered_alpha.connect_loop(handle);
                 let_map.insert((pred.clone(), pred_args.len()), (reorder_alpha_sig, ordered_alpha));
+
                 let (sig, beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(*beta.clone(), options.clone(), let_map);
                 (sig, beta_attrs, beta_stream)
             }
