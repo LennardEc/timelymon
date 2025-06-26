@@ -12,7 +12,6 @@ use crate::parser::signature_parser::SigType;
 use crate::types::{TransmissionRange, Valuation};
 use crate::types::TransmissionRange::{Multiple, Single};
 
-
 enum AggrInterval {
     Point(usize, Aggregator),
     Interval(usize, usize, Aggregator),
@@ -145,20 +144,25 @@ impl AggregationSeqs {
                 .map(|i| self.sats[i].clone())
                 .collect::<Vec<AggrInterval>>();
 
+            // todo instead of cutting and adding to both end simply insert in the middle
+            // while start+ running_index < upper_ind => overwrite else push
+
             let prefix = if upper_ind+1 == self.sats.len() {
-                let mut prefix = self.sats.drain(0..start_index).collect::<Vec<AggrInterval>>();
+                let mut prefix = Vec::with_capacity((0..start_index).len() + tmp.len()+1);
+                prefix.extend(self.sats.drain(0..start_index));
                 prefix.append(&mut merge_intervals(&mut tmp, cst.clone(), range));
                 prefix
             } else {
-                let mut postfix = self.sats.drain(upper_ind+1..).collect::<Vec<AggrInterval>>();
-                let mut prefix = self.sats.drain(0..start_index).collect::<Vec<AggrInterval>>();
+                let mut postfix = Vec::with_capacity(self.sats.len() - upper_ind);
+                postfix.extend(self.sats.drain(upper_ind+1..));
+                let mut prefix = Vec::with_capacity((0..start_index).len() + tmp.len()+1);
+                prefix.extend(self.sats.drain(0..start_index));
                 prefix.append(&mut merge_intervals(&mut tmp, cst.clone(), range));
                 prefix.append(&mut postfix);
                 prefix
             };
 
             self.sats = prefix;
-            //println!("  After Iter {:?}\n", debug_result(&mut self.sats));
         }
 
         //println!("State After {:?}\n", debug_result(&mut self.sats));

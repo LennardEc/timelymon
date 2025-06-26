@@ -461,7 +461,10 @@ impl OperatorOptions {
         self.output_mode = output_mode;
     }
     pub fn set_output_file(&mut self, output_file: Option<String>) { self.output_file = output_file; }
-    pub fn set_signature_file(&mut self, path: Option<String>) { self.signature_file = path}
+    pub fn set_signature_file(&mut self, path: Option<String>) {
+        if path.is_none() { println!("No valid signature, fall back to default Type System"); }
+        self.signature_file = path;
+    }
     pub fn set_is_in_let_past(&mut self, is_in: bool) { self.is_in_let_past = is_in }
 }
 

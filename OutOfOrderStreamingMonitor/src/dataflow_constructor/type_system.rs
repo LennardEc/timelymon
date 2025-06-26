@@ -19,13 +19,11 @@ pub struct TypeSystem {
 impl TypeSystem {
     pub fn build_type_system(sig_file: Option<String>) -> Self {
         if let None = sig_file {
-            println!("No valid signature, fall back to default Type System");
             return TypeSystem { pred_to_sig: HashMap::new() }
         } else {
             if let Some(list) = parse_signature(sig_file.unwrap()) {
                 TypeSystem { pred_to_sig: HashMap::from_iter(list) }
             } else {
-                println!("No valid signature, fall back to default Type System");
                 TypeSystem { pred_to_sig: HashMap::new() }
             }
         }

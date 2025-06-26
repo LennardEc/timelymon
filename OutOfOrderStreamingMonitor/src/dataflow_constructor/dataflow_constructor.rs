@@ -384,12 +384,10 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
                     new_sig.insert(0, sig[term_index].clone());
                     if options.get_is_in_let_past() {
-                        println!("Let past agg once");
                         let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg_let_past(
                             &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
                         (new_sig, new_attrs, new_stream)
                     } else {
-                        println!("Agg once");
                         let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
                             &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
                         (new_sig, new_attrs, new_stream)
