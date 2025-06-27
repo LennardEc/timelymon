@@ -17,7 +17,6 @@ use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
 use crate::dataflow_constructor::type_system::{constant_to_type, get_reordered_signature, merge_signature, TypeSystem};
 use crate::operators::aggregation::aggregation::{AggregationOperators, get_group_by_indices, get_term_index};
-use crate::operators::data_structures::aggregations::aggregation_sequence::{decide_default_type};
 
 use crate::parser::formula_syntax_tree::Arg::*;
 use crate::parser::formula_syntax_tree::*;
@@ -32,7 +31,8 @@ use crate::operators::relational::relational_operators::RelationalOperators;
 use crate::operators::source::source::SourceBase;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::support::support_operators::SupportOperators;
-use crate::parser::formula_syntax_tree::Constant::Str;
+use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
+use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
 use crate::parser::signature_parser::SigType;
 use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
@@ -543,4 +543,21 @@ pub fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>
         indices.push(index)
     }
     return indices
+}
+
+pub fn decide_default_type(default: SigType, agg_fn: AggFunc) -> Constant {
+    match default {
+        SigType::INT => Int(0),
+        SigType::STRING => match agg_fn {
+            AggFunc::Cnt => Int(0),
+            AggFunc::Max | AggFunc::Min => Str("".to_string()),
+            AggFunc::Sum | AggFunc::Avg | AggFunc::Med => panic!("Aggregation SUM/AVG/MED Operation undefined on Strings"),
+        }
+        SigType::FLOAT => match agg_fn {
+            AggFunc::Sum | AggFunc::Avg |
+            AggFunc::Cnt | AggFunc::Med => Flt(DecimalOrInf::Decimal(Decimal::new(0f64))),
+            AggFunc::Max => Flt(MinusInf),
+            AggFunc::Min => Flt(PlusInf)
+        }
+    }
 }

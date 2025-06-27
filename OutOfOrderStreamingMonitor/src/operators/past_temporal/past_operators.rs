@@ -922,7 +922,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
+            HashMap::from([(vec![], AggregationSeqs::init(default.clone(), agg_f))])
         } else { HashMap::new() };
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -951,11 +951,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             betas.iter_mut().for_each(|(tuple, beta)| {
                                 let vals = beta.update(&mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() {
-                                    let val_key = reorder_agg_attributes(tuple, &group_by_indices);
-                                    let cst = tuple[term_index].clone();
-                                    aggreg.entry(val_key)
-                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
-                                        .insert(cst, vals);
+                                    aggreg.entry(reorder_agg_attributes(tuple, &group_by_indices))
+                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f))
+                                        .insert(tuple[term_index].clone(), vals);
                                 }
                             });
                         }
@@ -977,11 +975,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() {
-                                    let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
-                                    let cst = tuple[term_index].clone();
-                                    aggreg.entry(val_key)
-                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
-                                        .insert(cst, vals);
+                                    aggreg.entry(reorder_agg_attributes(&tuple, &group_by_indices))
+                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f))
+                                        .insert(tuple[term_index].clone(), vals);
                                 }
                             }
                         }
@@ -1000,6 +996,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                                 output.session(&capa.delayed(&TimePoint(lowest_tp))).give(send_result);
                             }
+
                             capa.downgrade(&TimePoint(tp));
                         }
                     }
@@ -1021,7 +1018,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
+            HashMap::from([(vec![], AggregationSeqs::init(default.clone(), agg_f.clone()))])
         } else { HashMap::new() };
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -1056,10 +1053,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             betas.iter_mut().for_each(|(tuple, beta)| {
                                 let vals = beta.update(&mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() {
-                                    let cst = tuple[term_index].clone();
                                     aggreg.entry(reorder_agg_attributes(tuple, &group_by_indices))
-                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
-                                        .insert(cst, vals);
+                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f))
+                                        .insert(tuple[term_index].clone(), vals);
                                 }
                             });
                         }
@@ -1082,10 +1078,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 }).collect::<Vec<Range<usize>>>();
 
                                 if !vals.is_empty() {
-                                    let cst = tuple[term_index].clone();
                                     aggreg.entry(reorder_agg_attributes(&tuple, &group_by_indices))
-                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
-                                        .insert(cst, vals);
+                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f))
+                                        .insert(tuple[term_index].clone(), vals);
                                 }
                             }
                         }
