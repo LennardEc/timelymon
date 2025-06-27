@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap};
 use std::ops::Range;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::operators::data_structures::aggregations::aggregation_sequence::AggrInterval::{InfInterval, Interval, Point};
+use crate::operators::data_structures::aggregations::aggregation_sequence::AggrIntervalReturn::{RInterval, RPoint};
 use crate::operators::data_structures::aggregations::aggregation_types::{init_aggregation_logic};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
@@ -18,6 +19,12 @@ enum AggrInterval {
     InfInterval(usize, Aggregator)
 }
 
+enum AggrIntervalReturn {
+    RPoint(usize, Constant, bool),
+    RInterval(usize, usize, Constant),
+}
+
+#[derive(Debug)]
 enum SpecialCase {IntervalCase, InfIntervalCase}
 
 impl AggrInterval {
@@ -121,7 +128,7 @@ impl AggregationSeqs {
     pub fn init(default: Constant, agg_fn: AggFunc) -> Self {
         let default_cst = decide_default(default, agg_fn);
         AggregationSeqs {
-            sats: vec![InfInterval(0usize, Aggregator::init(default_cst, agg_fn))]
+            sats: Vec::from([InfInterval(0usize, Aggregator::init(default_cst, agg_fn))])
         }
     }
 
@@ -139,13 +146,18 @@ impl AggregationSeqs {
                 if running_index+1 >= self.sats.len() { break } else {  running_index += 1usize; }
             }
 
-            let mut tmp = (start_index..upper_ind+1)
-                .map(|i| self.sats[i].clone())
-                .collect::<Vec<AggrInterval>>();
-
-            let mut merged = Vec::with_capacity(tmp.len()+1);
-            merged.append(&mut merge_intervals(&mut tmp, cst.clone(), range));
-            self.sats.splice(start_index..=upper_ind, merged);
+            let tmp = (start_index..upper_ind+1);
+            if upper_ind+1 == self.sats.len() {
+                let mut merged = Vec::with_capacity(tmp.len()+1);
+                merged.append(&mut merge_intervals(&mut self.sats.drain(start_index..).collect(), cst.clone(), range));
+                self.sats.extend(merged);
+            } else {
+                let tail = self.sats.split_off(upper_ind+1);
+                let mut merged = Vec::with_capacity(tmp.len()+1);
+                merged.append(&mut merge_intervals(&mut self.sats.drain(start_index..).collect(), cst.clone(), range));
+                self.sats.extend(merged);
+                self.sats.extend(tail);
+            }
         }
     }
 
@@ -157,28 +169,28 @@ impl AggregationSeqs {
 
     pub fn release_all(self: &mut Self, highest_tp: usize, group: Vec<Constant>, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
         let has_group_variables = !group.is_empty();
+        let mut tmp_group = Vec::with_capacity(group.len()+1);
+        tmp_group.push(Int(0));
+        tmp_group.extend(group);
         for aggr in self.sats.iter_mut() {
             match aggr {
                 Point(a, agg) => {
                     if has_group_variables && agg.remained_default() { continue }
-                    let mut tmp_group = group.clone();
                     tmp_group.insert(0, agg.extract());
-                    transmission_ranges_to_result(tmp_group, vec![Single(*a)], res)
+                    transmission_ranges_to_result(tmp_group.clone(), vec![Single(*a)], res)
                 }
                 Interval(a, b, agg) => {
                     if has_group_variables && agg.remained_default() { continue }
-                    let mut tmp_group = group.clone();
                     tmp_group.insert(0, agg.extract());
-                    transmission_ranges_to_result(tmp_group, vec![Multiple(*a, *b)], res)
+                    transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(*a, *b)], res)
                 }
                 InfInterval(a, agg) => {
                     if has_group_variables && agg.remained_default() { continue }
-                    let mut tmp_group = group.clone();
                     tmp_group.insert(0, agg.extract());
                     if *a < highest_tp {
-                        transmission_ranges_to_result(tmp_group, vec![Multiple(*a, highest_tp)], res)
+                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(*a, highest_tp)], res)
                     } else if *a == highest_tp {
-                        transmission_ranges_to_result(tmp_group, vec![Single(*a)], res)
+                        transmission_ranges_to_result(tmp_group.clone(), vec![Single(*a)], res)
                     }
                 }
             }
@@ -213,73 +225,77 @@ impl AggregationSeqs {
 
 
         if let Some(ind) = index {
-            let mut tmp_res = match special_case {
-                None => {
-                    self.sats.drain(..=ind).collect()
-                }
+            let mut tail = Vec::with_capacity(1);
+            let tmp_range = match special_case {
+                None => { ..ind+1 }
                 Some(SpecialCase::InfIntervalCase) => {
-                    let mut res = self.sats.drain(..ind).collect::<Vec<_>>();
-                    if let Some(InfInterval(a, agg)) = self.sats.first_mut() {
+                    if let Some(InfInterval(a, agg)) = self.sats.get_mut(ind) {
                         let new_elem = if *a+1 == up_to {
-                            Point(*a, agg.clone())
+                            RPoint(*a, agg.extract(), agg.remained_default())
                         } else {
                             if *a == up_to {
-                                Point(*a,  agg.clone())
+                                RPoint(*a,  agg.extract(), agg.remained_default())
                             } else {
-                                Interval(*a, up_to, agg.clone())
+                                RInterval(*a, up_to, agg.extract())
                             }
                         };
 
-                        res.push(new_elem);
-                        *self.sats.first_mut().unwrap() = InfInterval(up_to+1, agg.clone());
+                        tail.push(new_elem);
+                        *self.sats.get_mut(ind).unwrap() = InfInterval(up_to+1, agg.clone());
                     }
-                    res
+                    ..ind
                 }
                 Some(SpecialCase::IntervalCase) => {
-                    let mut res = self.sats.drain(..ind).collect::<Vec<_>>();
-                    if let Some(Interval(a, b, agg)) = self.sats.first_mut() {
+                    if let Some(Interval(a, b, agg)) = self.sats.get_mut(ind) {
                         let new_elem = if *a+1 == up_to {
-                            Point(*a, agg.clone())
+                            RPoint(*a, agg.extract(), agg.remained_default())
                         } else {
-                            if *a == up_to { Point(*a,  agg.clone()) } else {
-                                Interval(*a, up_to, agg.clone())
+                            if *a == up_to { RPoint(*a,  agg.extract(), agg.remained_default()) } else {
+                                RInterval(*a, up_to, agg.extract())
                             }
                         };
 
-                        res.push(new_elem);
-                        *self.sats.first_mut().unwrap() = if up_to+1 == *b { Point(*b, agg.clone()) } else {
+                        tail.push(new_elem);
+                        *self.sats.get_mut(ind).unwrap() = if up_to+1 == *b {
+                            Point(*b, agg.clone())
+                        } else {
                             Interval(up_to+1, *b, agg.clone())
                         };
                     }
-                    res
+                    ..ind
                 }
             };
 
-            let group_length = group.len();
-
-            for aggr in tmp_res.iter_mut() {
+            let mut tmp_group = Vec::with_capacity(group.len()+1);
+            tmp_group.push(Int(0));
+            tmp_group.extend(group.clone());
+            for aggr in self.sats.drain(tmp_range) {
                 match aggr {
-                    Point(a, agg) => {
+                    Point(a, mut agg) => {
                         if !(has_group_variables && agg.remained_default()) {
-                            if group_length == 0 {
-                                transmission_ranges_to_result(vec![agg.extract()], vec![Single(*a)], res)
-                            } else {
-                                let mut tmp_group = Vec::with_capacity(group.len()+1);
-                                tmp_group.push(agg.extract());
-                                tmp_group.extend(group.clone());
-                                transmission_ranges_to_result(tmp_group, vec![Single(*a)], res)
-                            }
+                            tmp_group.insert(0,agg.extract());
+                            transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res)
                         }
                     }
-                    Interval(a, b, agg) => {
-                        if group_length == 0 {
-                            transmission_ranges_to_result(vec![agg.extract()], vec![Multiple(*a, *b)], res)
-                        } else {
-                            let mut tmp_group = Vec::with_capacity(group.len()+1);
-                            tmp_group.push(agg.extract());
-                            tmp_group.extend(group.clone());
-                            transmission_ranges_to_result(tmp_group, vec![Multiple(*a, *b)], res)
+                    Interval(a, b, mut agg) => {
+                        tmp_group.insert(0, agg.extract());
+                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res)
+                    }
+                    _ => {}
+                }
+            }
+
+            for aggr in tail {
+                match aggr {
+                    RPoint(a,agg, is_default) => {
+                        if !(has_group_variables && is_default) {
+                            tmp_group.insert(0,agg);
+                            transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res);
                         }
+                    }
+                    RInterval(a, b, mut agg) => {
+                        tmp_group.insert(0,agg);
+                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res)
                     }
                     _ => {}
                 }
@@ -497,7 +513,7 @@ fn compare(interval : &AggrInterval, time_point : usize) -> i8 {
 
 #[cfg(test)]
 mod test {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, VecDeque};
     use itertools::Itertools;
     use crate::operators::data_structures::aggregations::aggregation_sequence::{AggregationSeqs, AggrInterval};
     use crate::operators::data_structures::aggregations::aggregation_sequence::AggrInterval::{InfInterval, Interval, Point};
