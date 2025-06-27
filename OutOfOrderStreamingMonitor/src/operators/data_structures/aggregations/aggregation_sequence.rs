@@ -58,7 +58,7 @@ impl Aggregator {
         if let Some(agg) = &mut self.aggregation_logic {
             agg.add_cst(cst);
         } else {
-            self.aggregation_logic = Some(init_aggregation_logic(self.aggregation_func.clone(), &vec![cst], 0usize));
+            self.aggregation_logic = Some(init_aggregation_logic(self.aggregation_func, &vec![cst], 0usize));
         }
     }
 
@@ -70,7 +70,7 @@ impl Aggregator {
         Aggregator {
             aggregation_logic: self.aggregation_logic.clone(),
             default: self.default.clone(),
-            aggregation_func: self.aggregation_func.clone()
+            aggregation_func: self.aggregation_func
         }
     }
 
@@ -119,8 +119,7 @@ pub fn decide_default_type(default: SigType, agg_fn: AggFunc) -> Constant {
 
 impl AggregationSeqs {
     pub fn init(default: Constant, agg_fn: AggFunc) -> Self {
-        let default_cst = decide_default(default, agg_fn.clone());
-
+        let default_cst = decide_default(default, agg_fn);
         AggregationSeqs {
             sats: vec![InfInterval(0usize, Aggregator::init(default_cst, agg_fn))]
         }
@@ -191,90 +190,96 @@ impl AggregationSeqs {
         let has_group_variables = !group.is_empty();
         let mut index: Option<usize> = None;
         let mut special_case: Option<SpecialCase> = None;
-        let mut running_index = 0usize;
-        loop {
-            if let Some(aggr_inf) = self.sats.get(running_index) {
-                match aggr_inf {
-                    Point(a, _) => if a <= &up_to { index = Some(running_index); } else { break },
-                    Interval(a, b, _) => {
-                        if b <= &up_to { index = Some(running_index); }
-                        else if &up_to < b && &up_to >= a {
-                            index = Some(running_index);
-                            special_case = Some(SpecialCase::IntervalCase);
-                            break
-                        }
-                        else { break}
-                    }
-                    InfInterval(a, _) => {
-                        if a <= &up_to {
-                            index = Some(running_index);
-                            special_case = Some(SpecialCase::InfIntervalCase);
-                            break
-                        }
-                    }
+
+        for (i, aggr_inf) in self.sats.iter().enumerate() {
+            match aggr_inf {
+                Point(a, _) if *a <= up_to => index = Some(i),
+                Point(_, _) => break,
+                Interval(_, b, _) if *b <= up_to => index = Some(i),
+                Interval(a, b, _) if up_to < *b && up_to >= *a => {
+                    index = Some(i);
+                    special_case = Some(SpecialCase::IntervalCase);
+                    break;
                 }
-            } else { break }
-            running_index += 1;
+                Interval(_, _, _) => break,
+                InfInterval(a, _) if *a <= up_to => {
+                    index = Some(i);
+                    special_case = Some(SpecialCase::InfIntervalCase);
+                    break;
+                }
+                _ => (),
+            }
         }
+
 
         if let Some(ind) = index {
             let mut tmp_res = match special_case {
                 None => {
-                    self.sats.drain(..=ind).collect::<Vec<AggrInterval>>()
+                    self.sats.drain(..=ind).collect()
                 }
                 Some(SpecialCase::InfIntervalCase) => {
-                    let mut res = self.sats.drain(..ind).collect::<Vec<AggrInterval>>();
-                    if let Some(InfInterval(a, agg)) = self.sats.get_mut(0) {
-                        if *a+1 == up_to {
-                            res.push(Point(*a, agg.clone()));
+                    let mut res = self.sats.drain(..ind).collect::<Vec<_>>();
+                    if let Some(InfInterval(a, agg)) = self.sats.first_mut() {
+                        let new_elem = if *a+1 == up_to {
+                            Point(*a, agg.clone())
                         } else {
                             if *a == up_to {
-                                res.push(Point(*a,  agg.clone()));
+                                Point(*a,  agg.clone())
                             } else {
-                                res.push(Interval(*a, up_to, agg.clone()));
+                                Interval(*a, up_to, agg.clone())
                             }
-                        }
+                        };
 
-                        self.sats[0] = InfInterval(up_to+1, agg.clone());
+                        res.push(new_elem);
+                        *self.sats.first_mut().unwrap() = InfInterval(up_to+1, agg.clone());
                     }
                     res
                 }
                 Some(SpecialCase::IntervalCase) => {
-                    let mut res = self.sats.drain(..ind).collect::<Vec<AggrInterval>>();
-                    if let Some(Interval(a, b, agg)) = self.sats.get_mut(0) {
-                        if *a+1 == up_to {
-                            res.push(Point(*a, agg.clone()));
+                    let mut res = self.sats.drain(..ind).collect::<Vec<_>>();
+                    if let Some(Interval(a, b, agg)) = self.sats.first_mut() {
+                        let new_elem = if *a+1 == up_to {
+                            Point(*a, agg.clone())
                         } else {
-                            if *a == up_to {
-                                res.push(Point(*a,  agg.clone()));
-                            } else {
-                                res.push(Interval(*a, up_to, agg.clone()));
+                            if *a == up_to { Point(*a,  agg.clone()) } else {
+                                Interval(*a, up_to, agg.clone())
                             }
-                        }
+                        };
 
-                        if up_to+1 == *b {
-                            self.sats[0] = Point(*b, agg.clone());
-                        } else {
-                            self.sats[0] = Interval(up_to+1, *b, agg.clone())
-                        }
+                        res.push(new_elem);
+                        *self.sats.first_mut().unwrap() = if up_to+1 == *b { Point(*b, agg.clone()) } else {
+                            Interval(up_to+1, *b, agg.clone())
+                        };
                     }
                     res
                 }
             };
 
+            let group_length = group.len();
+
             for aggr in tmp_res.iter_mut() {
                 match aggr {
                     Point(a, agg) => {
-                        if has_group_variables && agg.remained_default() { continue }
-                        let mut tmp_group = group.clone();
-                        tmp_group.insert(0, agg.extract());
-                        transmission_ranges_to_result(tmp_group, vec![Single(*a)], res)
+                        if !(has_group_variables && agg.remained_default()) {
+                            if group_length == 0 {
+                                transmission_ranges_to_result(vec![agg.extract()], vec![Single(*a)], res)
+                            } else {
+                                let mut tmp_group = Vec::with_capacity(group.len()+1);
+                                tmp_group.push(agg.extract());
+                                tmp_group.extend(group.clone());
+                                transmission_ranges_to_result(tmp_group, vec![Single(*a)], res)
+                            }
+                        }
                     }
                     Interval(a, b, agg) => {
-                        if has_group_variables && agg.remained_default() { continue }
-                        let mut tmp_group = group.clone();
-                        tmp_group.insert(0, agg.extract());
-                        transmission_ranges_to_result(tmp_group, vec![Multiple(*a, *b)], res)
+                        if group_length == 0 {
+                            transmission_ranges_to_result(vec![agg.extract()], vec![Multiple(*a, *b)], res)
+                        } else {
+                            let mut tmp_group = Vec::with_capacity(group.len()+1);
+                            tmp_group.push(agg.extract());
+                            tmp_group.extend(group.clone());
+                            transmission_ranges_to_result(tmp_group, vec![Multiple(*a, *b)], res)
+                        }
                     }
                     _ => {}
                 }
