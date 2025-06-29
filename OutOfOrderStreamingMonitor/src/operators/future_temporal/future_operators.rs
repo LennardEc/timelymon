@@ -7,7 +7,7 @@ use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
-use crate::operators::data_structures::aggregations::aggregation_sequence::{AggregationSeqs};
+use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_last};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -325,8 +325,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
+        let mut aggreg: HashMap<Valuation, NoGroupAggregationSeqs> = if group_by.is_empty() {
+            HashMap::from([(vec![], NoGroupAggregationSeqs::init(default, agg_f.clone()))])
         } else { HashMap::new() };
 
         let mut highest_tp = 0usize;
@@ -358,7 +358,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                             let cst = tup[term_index].clone();
                                             aggreg.entry(val_key)
-                                                .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                                 .insert(cst, vals);
                                         }
                                     });
@@ -383,7 +383,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                                 let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                                 let cst = tup[term_index].clone();
                                                 aggreg.entry(val_key)
-                                                    .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                    .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                                     .insert(cst, vals);
                                             }
                                         });
@@ -411,7 +411,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                             let cst = tuple[term_index].clone();
                                             aggreg.entry(val_key)
-                                                .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                                 .insert(cst, vals);
                                         }
                                     });
@@ -746,8 +746,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
+        let mut aggreg: HashMap<Valuation, NoGroupAggregationSeqs> = if group_by.is_empty() {
+            HashMap::from([(vec![], NoGroupAggregationSeqs::init(default, agg_f.clone()))])
         } else { HashMap::new() };
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -782,7 +782,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                     let val_key = reorder_agg_attributes(tup, &group_by_indices);
                                     let cst = tup[term_index].clone();
                                     aggreg.entry(val_key)
-                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                        .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                         .insert(cst, vals);
                                 }
                             });
@@ -808,7 +808,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                     let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
                                     let cst = tuple[term_index].clone();
                                     aggreg.entry(val_key)
-                                        .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                        .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                         .insert(cst, vals);
                                 }
                             }

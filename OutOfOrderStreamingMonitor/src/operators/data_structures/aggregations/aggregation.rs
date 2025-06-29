@@ -8,7 +8,13 @@ pub trait AggregationLogic : DynClone {
         Box::new(Self::lift(rec, term_index))
     }
 
+    fn init_term(cst: Constant) -> Box<dyn AggregationLogic> where Self: Sized + 'static {
+        Box::new(Self::lift_term(cst))
+    }
+
     fn lift(rec: &Valuation, term_index: usize) -> Self where Self: Sized;
+
+    fn lift_term(cst: Constant) -> Self where Self: Sized;
 
     fn extract(&mut self) -> Constant;
 

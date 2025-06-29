@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
+use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::Valuation;
 
 #[derive(Clone)]
@@ -18,6 +19,9 @@ pub struct AggrMin { min: Constant }
 #[derive(Clone)]
 pub struct AggrMax { max: Constant }
 
+#[derive(Clone)]
+pub struct AggrDefault { default: Constant }
+
 
 
 
@@ -32,14 +36,28 @@ pub fn init_aggregation_logic(agg: AggFunc, rec: &Valuation, term_index: usize) 
     }
 }
 
-// consider to buffer floats when calling add and apply in ascending time point order on extract
-// solving the non associativity of IEEE floating point operations
+pub fn init_aggregation_logic_term(agg: AggFunc, cst: Constant) -> Box<dyn AggregationLogic> {
+    match agg {
+        AggFunc::Cnt => AggrCnt::init_term(cst),
+        AggFunc::Sum => AggrSum::init_term(cst),
+        AggFunc::Avg => AggrAvg::init_term(cst),
+        AggFunc::Med => AggrMed::init_term(cst),
+        AggFunc::Min => AggrMin::init_term(cst),
+        AggFunc::Max => AggrMax::init_term(cst),
+    }
+}
+
+pub fn default_aggregation_logic(cst: Constant) -> Box<dyn AggregationLogic> {
+    Box::new(AggrDefault { default: cst })
+}
 
 
 impl AggregationLogic for AggrCnt {
     fn lift(_rec: &Valuation, _term_index: usize) -> Self { AggrCnt { count: 1 } }
 
-    fn extract(&mut self) -> Constant { Constant::Int(self.count as i64) }
+    fn lift_term(_cst: Constant) -> Self where Self: Sized { AggrCnt { count: 1 } }
+
+    fn extract(&mut self) -> Constant { Int(self.count as i64) }
 
     fn add(&mut self, _rec: &Valuation, _term_index: usize) { self.count += 1; }
 
@@ -49,6 +67,10 @@ impl AggregationLogic for AggrCnt {
 impl AggregationLogic for AggrSum {
     fn lift(rec: &Valuation, term_index: usize) -> Self {
         AggrSum { sum: rec[term_index].clone() }
+    }
+
+    fn lift_term(cst: Constant) -> Self where Self: Sized {
+        AggrSum { sum: cst }
     }
 
     fn extract(&mut self) -> Constant { self.sum.clone() }
@@ -66,8 +88,12 @@ impl AggregationLogic for AggrAvg {
         AggrAvg { sum: rec[term_index].clone(), count: 1 }
     }
 
+    fn lift_term(cst: Constant) -> Self where Self: Sized {
+        AggrAvg { sum: cst, count: 1 }
+    }
+
     fn extract(&mut self) -> Constant {
-        self.sum.clone() / Constant::Int(self.count as i64)
+        self.sum.clone() / Int(self.count as i64)
     }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
@@ -86,12 +112,14 @@ impl AggregationLogic for AggrMed {
         AggrMed { meds: BTreeSet::from_iter(vec![rec[term_index].clone()]) }
     }
 
+    fn lift_term(cst: Constant) -> Self where Self: Sized { AggrMed { meds: BTreeSet::from([cst]) } }
+
     fn extract(&mut self) -> Constant {
         let length = self.meds.len();
         if length % 2 == 0 && length >= 2 {
             let mid_l = self.meds.iter().nth(length/2 - 1).unwrap().clone();
             let mid_r = self.meds.iter().nth(length/2).unwrap().clone();
-            (mid_l.clone() + mid_r.clone()) / Constant::Int(2)
+            (mid_l.clone() + mid_r.clone()) / Int(2)
         } else {
             let mid = self.meds.iter().nth(length/2).unwrap().clone();
             mid.clone() + Constant::Flt(DecimalOrInf::Decimal(Decimal::new(0.0)))
@@ -111,6 +139,10 @@ impl AggregationLogic for AggrMin {
         AggrMin { min: rec[term_index].clone() }
     }
 
+    fn lift_term(cst: Constant) -> Self where Self: Sized {
+        AggrMin { min: cst }
+    }
+
     fn extract(&mut self) -> Constant { self.min.clone() }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
@@ -126,6 +158,10 @@ impl AggregationLogic for AggrMax {
         AggrMax { max: rec[term_index].clone() }
     }
 
+    fn lift_term(cst: Constant) -> Self where Self: Sized {
+        AggrMax { max: cst }
+    }
+
     fn extract(&mut self) -> Constant { self.max.clone() }
 
     fn add(&mut self, rec: &Valuation, term_index: usize) {
@@ -135,5 +171,27 @@ impl AggregationLogic for AggrMax {
 
     fn add_cst(&mut self, new: Constant) {
         if new > self.max { self.max = new; }
+    }
+}
+
+impl AggregationLogic for AggrDefault {
+    fn lift(_rec: &Valuation, _term_index: usize) -> Self where Self: Sized {
+        todo!()
+    }
+
+    fn lift_term(cst: Constant) -> Self where Self: Sized {
+        AggrDefault { default: cst }
+    }
+
+    fn extract(&mut self) -> Constant {
+        self.default.clone()
+    }
+
+    fn add(&mut self, _rec: &Valuation, _term_index: usize) {
+        todo!()
+    }
+
+    fn add_cst(&mut self, _cst: Constant) {
+        todo!()
     }
 }

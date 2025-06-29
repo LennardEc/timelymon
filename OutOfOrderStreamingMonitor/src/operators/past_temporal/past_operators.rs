@@ -18,7 +18,7 @@ use crate::timeunits::TimeInterval;
 
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
-use crate::operators::data_structures::aggregations::aggregation_sequence::{AggregationSeqs};
+use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
@@ -354,8 +354,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
+        let mut aggreg: HashMap<Valuation, NoGroupAggregationSeqs> = if group_by.is_empty() {
+            HashMap::from([(vec![], NoGroupAggregationSeqs::init(default, agg_f.clone()))])
         } else { HashMap::new() };
 
         let top_chain = Antichain::from_elem(Top);
@@ -388,7 +388,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                         let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                         let cst = tup[term_index].clone();
                                         aggreg.entry(val_key)
-                                            .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                            .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                             .insert(cst, vals);
                                     }
                                 });
@@ -413,7 +413,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                             let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                             let cst = tuple[term_index].clone();
                                             aggreg.entry(val_key)
-                                                .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                                 .insert(cst, vals);
                                         }
                                     });
@@ -440,7 +440,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                         let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                         let cst = tuple[term_index].clone();
                                         aggreg.entry(val_key)
-                                            .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                            .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                             .insert(cst, vals);
                                     }
                                 });
@@ -485,8 +485,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], AggregationSeqs::init(default, agg_f.clone()))])
+        let mut aggreg: HashMap<Valuation, NoGroupAggregationSeqs> = if group_by.is_empty() {
+            HashMap::from([(vec![], NoGroupAggregationSeqs::init(default, agg_f.clone()))])
         } else { HashMap::new() };
 
         let top_chain = Antichain::from_elem(Top);
@@ -523,7 +523,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     if !vals.is_empty() {
                                         let cst = tup[term_index].clone();
                                         aggreg.entry(reorder_agg_attributes(&tup, &group_by_indices))
-                                            .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                            .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                             .insert(cst, vals);
                                     }
                                 });
@@ -548,7 +548,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                         if !vals.is_empty() {
                                             let cst = tuple[term_index].clone();
                                             aggreg.entry(reorder_agg_attributes(&tup, &group_by_indices))
-                                                .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                                 .insert(cst, vals);
                                         }
                                     });
@@ -574,7 +574,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     if !vals.is_empty() {
                                         let cst = tuple[term_index].clone();
                                         aggreg.entry(reorder_agg_attributes(&tup, &group_by_indices))
-                                            .or_insert(AggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                            .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
                                             .insert(cst, vals);
                                     }
                                 });
@@ -916,13 +916,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     }
 
     fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, default: Constant) -> MonitorReturn<G> {
+        println!("once agg");
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], AggregationSeqs::init(default.clone(), agg_f))])
+        let mut aggreg: HashMap<Valuation, NoGroupAggregationSeqs> = if group_by.is_empty() {
+            HashMap::from([(vec![], NoGroupAggregationSeqs::init(default.clone(), agg_f))])
         } else { HashMap::new() };
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -952,7 +953,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let vals = beta.update(&mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() {
                                     aggreg.entry(reorder_agg_attributes(tuple, &group_by_indices))
-                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f))
+                                        .or_insert(NoGroupAggregationSeqs::init(default.clone(), agg_f))
                                         .insert(tuple[term_index].clone(), vals);
                                 }
                             });
@@ -976,7 +977,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                                 if !vals.is_empty() {
                                     aggreg.entry(reorder_agg_attributes(&tuple, &group_by_indices))
-                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f))
+                                        .or_insert(NoGroupAggregationSeqs::init(default.clone(), agg_f))
                                         .insert(tuple[term_index].clone(), vals);
                                 }
                             }
@@ -1017,8 +1018,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, AggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], AggregationSeqs::init(default.clone(), agg_f.clone()))])
+        let mut aggreg: HashMap<Valuation, NoGroupAggregationSeqs> = if group_by.is_empty() {
+            HashMap::from([(vec![], NoGroupAggregationSeqs::init(default.clone(), agg_f.clone()))])
         } else { HashMap::new() };
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -1054,7 +1055,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 let vals = beta.update(&mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() {
                                     aggreg.entry(reorder_agg_attributes(tuple, &group_by_indices))
-                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f))
+                                        .or_insert(NoGroupAggregationSeqs::init(default.clone(), agg_f))
                                         .insert(tuple[term_index].clone(), vals);
                                 }
                             });
@@ -1079,7 +1080,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                                 if !vals.is_empty() {
                                     aggreg.entry(reorder_agg_attributes(&tuple, &group_by_indices))
-                                        .or_insert(AggregationSeqs::init(default.clone(), agg_f))
+                                        .or_insert(NoGroupAggregationSeqs::init(default.clone(), agg_f))
                                         .insert(tuple[term_index].clone(), vals);
                                 }
                             }

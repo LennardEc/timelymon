@@ -782,20 +782,24 @@ pub fn build_assignment(f: Formula) -> Expr {
         }
         Formula::Aggregation(result_var, agg_func, term, group_by, sub) => {
             let expr = build_assignment(*sub);
-            match expr {
-                Expr::Since(lhs, rhs, interval) => {
-                    SinceAgg(result_var, agg_func, term, group_by, lhs, rhs, interval)
+            if group_by.is_empty() {
+                Expr::Aggregation(result_var, agg_func, term, group_by, Box::new(expr))
+            } else {
+                match expr {
+                    Expr::Since(lhs, rhs, interval) => {
+                        SinceAgg(result_var, agg_func, term, group_by, lhs, rhs, interval)
+                    }
+                    Expr::Until(lhs, rhs, interval) => {
+                        UntilAgg(result_var, agg_func, term, group_by, lhs, rhs, interval)
+                    }
+                    Expr::Once(lhs, interval) => {
+                        OnceAgg(result_var, agg_func, term, group_by, lhs, interval)
+                    }
+                    Expr::Eventually(lhs, interval) => {
+                        EventuallyAgg(result_var, agg_func, term, group_by, lhs, interval)
+                    }
+                    _ => Expr::Aggregation(result_var, agg_func, term, group_by, Box::new(expr)),
                 }
-                Expr::Until(lhs, rhs, interval) => {
-                    UntilAgg(result_var, agg_func, term, group_by, lhs, rhs, interval)
-                }
-                Expr::Once(lhs, interval) => {
-                    OnceAgg(result_var, agg_func, term, group_by, lhs, interval)
-                }
-                Expr::Eventually(lhs, interval) => {
-                    EventuallyAgg(result_var, agg_func, term, group_by, lhs, interval)
-                }
-                _ => Expr::Aggregation(result_var, agg_func, term, group_by, Box::new(expr)),
             }
         }
         _ => {Error("build assignment missing case".to_string())}
