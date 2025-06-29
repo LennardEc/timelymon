@@ -89,41 +89,6 @@ impl NoGroupAggregationSeqs {
         self.range_insert(cst, ranges_to_transmission_range(ranges));
     }
 
-    pub fn release_all(self: &mut Self, highest_tp: usize, group: Vec<Constant>, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
-        let mut tmp_group = Vec::with_capacity(group.len()+1);
-        tmp_group.push(Int(0));
-        tmp_group.extend(group);
-        for aggr in self.sats.iter_mut() {
-            match aggr {
-                Point(a, agg) => {
-                    tmp_group[0] = agg.extract();
-                    transmission_ranges_to_result(tmp_group.clone(), vec![Single(*a)], res);
-                }
-                Interval(a, b, agg) => {
-                    tmp_group[0] = agg.extract();
-                    transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(*a, *b)], res);
-                }
-                DefaultPoint(a, agg) => {
-                    tmp_group[0] = agg.clone();
-                    transmission_ranges_to_result(tmp_group.clone(), vec![Single(*a)], res);
-                }
-                DefaultInterval(a, b, agg) => {
-                    tmp_group[0] = agg.clone();
-                    transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(*a, *b)], res);
-                }
-                DefaultInfInterval(a, agg) => {
-                    tmp_group[0] = agg.clone();
-                    if *a < highest_tp {
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(*a, highest_tp)], res);
-                    } else if *a == highest_tp {
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Single(*a)], res);
-                    }
-                }
-            }
-        }
-        self.sats.clear();
-    }
-
     pub fn release(self: &mut Self, up_to: usize, group: Vec<Constant>, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
         let mut index: Option<usize> = None;
         let mut special_case: Option<SpecialCase> = None;

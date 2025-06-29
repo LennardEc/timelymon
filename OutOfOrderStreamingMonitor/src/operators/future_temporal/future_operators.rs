@@ -7,7 +7,7 @@ use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
-use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
+use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_last};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -325,12 +325,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, NoGroupAggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], NoGroupAggregationSeqs::init(default, agg_f.clone()))])
-        } else { HashMap::new() };
+        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::new();
 
         let mut highest_tp = 0usize;
-        let output_guard = !group_by.is_empty() || (group_by.is_empty() && self.scope().index() == 0usize);
 
         let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
@@ -358,7 +355,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                             let cst = tup[term_index].clone();
                                             aggreg.entry(val_key)
-                                                .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                .or_insert(GroupAggregationSeqs::init(agg_f))
                                                 .insert(cst, vals);
                                         }
                                     });
@@ -383,7 +380,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                                 let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                                 let cst = tup[term_index].clone();
                                                 aggreg.entry(val_key)
-                                                    .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                    .or_insert(GroupAggregationSeqs::init(agg_f))
                                                     .insert(cst, vals);
                                             }
                                         });
@@ -411,7 +408,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                             let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                             let cst = tuple[term_index].clone();
                                             aggreg.entry(val_key)
-                                                .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                                .or_insert(GroupAggregationSeqs::init(agg_f))
                                                 .insert(cst, vals);
                                         }
                                     });
@@ -428,9 +425,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                     let cut_off = current_ts - upper_bound;
                                     match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
                                         Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                            for (tup, agg) in aggreg.iter_mut() {
-                                                agg.release(a, tup.clone(), &mut results);
-                                            }
+                                            aggreg.retain(|tup, agg| {
+                                                CleanUp::Keep == agg.release(a, tup.clone(), &mut results)
+                                            });
 
                                             if let Some(cap) = cap.as_mut() {
                                                 if !results.is_empty() {
@@ -457,17 +454,15 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
 
                     if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                        if output_guard {
-                            for (tup, agg) in aggreg.iter_mut() {
-                                agg.release_all(highest_tp, tup.clone(), &mut results);
-                            }
+                        for (tup, agg) in aggreg.iter_mut() {
+                            agg.release_all(tup.clone(), &mut results);
+                        }
 
-                            if !results.is_empty() {
-                                let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                                let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                                }
+                        if !results.is_empty() {
+                            let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            if let Some(capas) = cap.as_mut() {
+                                output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
                             }
                         }
 
@@ -746,9 +741,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, NoGroupAggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], NoGroupAggregationSeqs::init(default, agg_f.clone()))])
-        } else { HashMap::new() };
+        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::new();
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
@@ -758,10 +751,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
-
-        let mut highest_tp = 0usize;
-        // the last clause of the closure is executed for all workers, even for those without data in the special case
-        let output_guard = !group_by.is_empty() || (group_by.is_empty() && self.scope().index() == 0usize);
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             let mut notifier = FrontierNotificator::default();
@@ -773,7 +762,6 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         let ts = data.pop().unwrap();
                         obs_seq.insert(tp, ts);
-                        highest_tp = max(tp, highest_tp);
 
                         if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tup, beta_sats)| {
@@ -782,7 +770,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                     let val_key = reorder_agg_attributes(tup, &group_by_indices);
                                     let cst = tup[term_index].clone();
                                     aggreg.entry(val_key)
-                                        .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                        .or_insert(GroupAggregationSeqs::init(agg_f))
                                         .insert(cst, vals);
                                 }
                             });
@@ -808,7 +796,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                     let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
                                     let cst = tuple[term_index].clone();
                                     aggreg.entry(val_key)
-                                        .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                        .or_insert(GroupAggregationSeqs::init(agg_f))
                                         .insert(cst, vals);
                                 }
                             }
@@ -824,9 +812,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 let cut_off = current_ts - upper_bound;
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
                                     Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                        for (tup, agg) in aggreg.iter_mut() {
-                                            agg.release(a,  tup.clone(),&mut results);
-                                        }
+                                        aggreg.retain(|tup, agg| {
+                                            CleanUp::Keep == agg.release(a,  tup.clone(),&mut results)
+                                        });
 
                                         if let Some(cap) = cap.as_mut() {
                                             if !results.is_empty() {
@@ -852,17 +840,15 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 });
 
                 if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                    if output_guard {
-                        for (tup, agg) in aggreg.iter_mut() {
-                            agg.release_all(highest_tp, tup.clone(),&mut results);
-                        }
+                    for (tup, agg) in aggreg.iter_mut() {
+                        agg.release_all(tup.clone(),&mut results);
+                    }
 
-                        if !results.is_empty() {
-                            let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            if let Some(capas) = cap.as_mut() {
-                                output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                            }
+                    if !results.is_empty() {
+                        let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        if let Some(capas) = cap.as_mut() {
+                            output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
                         }
                     }
 
