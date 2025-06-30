@@ -21,6 +21,7 @@ impl NotificatorWithState{
     pub(crate) fn register_time_point(self: &mut Self, time_point: usize) {
         self.lowest_time_point = min_opt(self.lowest_time_point, time_point);
         self.highest_time_point = max_opt(self.highest_time_point, time_point);
+        //println!("register {:?}\n low {:?}  high {:?}", time_point, self.lowest_time_point, self.highest_time_point);
     }
 
     pub(crate) fn process_until(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Range<usize> {
@@ -47,6 +48,7 @@ impl NotificatorWithState{
 
     pub(crate) fn highest_tp(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
         if frontier.is_empty() { return None }
+        //println!("\nInside");
 
         let new_high = if !frontier.iter().all(|x| {x.is_none()}) {
             let mut min_tp : Option<usize> = None;
@@ -55,10 +57,24 @@ impl NotificatorWithState{
                     min_tp = min_opt(min_tp, *frontier_tp);
                 }
             }
-            min_tp.unwrap_or(0)
-        } else { self.highest_time_point.unwrap_or(0) };
+
+            if min_tp.is_none() { return None } else {
+                let new_min = min_tp.unwrap();
+                self.lowest_time_point = Some(new_min);
+                new_min
+            }
+        } else {
+            //println!("======================");
+            self.highest_time_point.unwrap_or(0)
+        };
+
+        if let Some(old) = self.notified_until {
+            //println!("New high {:?}   Old until {:?}", new_high, old);
+            if new_high <= old { return None }
+        }
 
         self.notified_until = Some(new_high);
+        //println!("return {:?}", new_high);
         return Some(new_high);
     }
 }

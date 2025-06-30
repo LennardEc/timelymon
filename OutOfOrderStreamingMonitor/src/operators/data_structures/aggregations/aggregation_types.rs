@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::collections::BTreeSet;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
@@ -62,6 +63,14 @@ impl AggregationLogic for AggrCnt {
     fn add(&mut self, _rec: &Valuation, _term_index: usize) { self.count += 1; }
 
     fn add_cst(&mut self, _cst: Constant) { self.count += 1; }
+
+    fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
+        if let Some(other) = other.as_any().downcast_ref::<Self>() {
+            self.count == other.count
+        } else { false }
+    }
+
+    fn as_any(&self) -> &dyn Any { self }
 }
 
 impl AggregationLogic for AggrSum {
@@ -80,6 +89,16 @@ impl AggregationLogic for AggrSum {
     }
 
     fn add_cst(&mut self, cst: Constant) { self.sum += cst }
+
+    fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
+        if let Some(other) = other.as_any().downcast_ref::<Self>() {
+            self.sum == other.sum  // Compare fields
+        } else {
+            false  // Different types
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any { self }
 }
 
 
@@ -105,6 +124,18 @@ impl AggregationLogic for AggrAvg {
         self.sum += cst;
         self.count += 1;
     }
+
+    fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
+        if let Some(other) = other.as_any().downcast_ref::<Self>() {
+            self.sum == other.sum  && self.count == self.count // Compare fields
+        } else {
+            false  // Different types
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 impl AggregationLogic for AggrMed {
@@ -119,10 +150,10 @@ impl AggregationLogic for AggrMed {
         if length % 2 == 0 && length >= 2 {
             let mid_l = self.meds.iter().nth(length/2 - 1).unwrap().clone();
             let mid_r = self.meds.iter().nth(length/2).unwrap().clone();
-            (mid_l.clone() + mid_r.clone()) / Int(2)
+            (mid_l + mid_r) / Int(2)
         } else {
             let mid = self.meds.iter().nth(length/2).unwrap().clone();
-            mid.clone() + Constant::Flt(DecimalOrInf::Decimal(Decimal::new(0.0)))
+            mid + Constant::Flt(DecimalOrInf::Decimal(Decimal::new(0.0)))
         }
     }
 
@@ -131,6 +162,28 @@ impl AggregationLogic for AggrMed {
     }
 
     fn add_cst(&mut self, cst: Constant) { self.meds.insert(cst); }
+
+    fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
+        fn static_extract(meds: &AggrMed) -> Constant {
+            let length = meds.meds.len();
+            if length % 2 == 0 && length >= 2 {
+                let mid_l = meds.meds.iter().nth(length/2 - 1).unwrap().clone();
+                let mid_r = meds.meds.iter().nth(length/2).unwrap().clone();
+                (mid_l + mid_r) / Int(2)
+            } else {
+                let mid = meds.meds.iter().nth(length/2).unwrap().clone();
+                mid + Constant::Flt(DecimalOrInf::Decimal(Decimal::new(0.0)))
+            }
+        }
+
+        if let Some(other) = other.as_any().downcast_ref::<Self>() {
+            static_extract(&self) == static_extract(other)
+        } else { false }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 
@@ -151,6 +204,16 @@ impl AggregationLogic for AggrMin {
     }
 
     fn add_cst(&mut self, new: Constant) { if new < self.min { self.min = new; } }
+
+    fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
+        if let Some(other) = other.as_any().downcast_ref::<Self>() {
+            self.min == other.min // Compare fields
+        } else { false }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 impl AggregationLogic for AggrMax {
@@ -171,6 +234,16 @@ impl AggregationLogic for AggrMax {
 
     fn add_cst(&mut self, new: Constant) {
         if new > self.max { self.max = new; }
+    }
+
+    fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
+        if let Some(other) = other.as_any().downcast_ref::<Self>() {
+            self.max == other.max // Compare fields
+        } else { false }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 }
 
@@ -194,4 +267,12 @@ impl AggregationLogic for AggrDefault {
     fn add_cst(&mut self, _cst: Constant) {
         todo!()
     }
+
+    fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
+        if let Some(other) = other.as_any().downcast_ref::<Self>() {
+            self.default == other.default // Compare fields
+        } else { false }
+    }
+
+    fn as_any(&self) -> &dyn Any { self }
 }

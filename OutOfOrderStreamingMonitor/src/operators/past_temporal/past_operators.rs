@@ -1,5 +1,5 @@
 use std::cmp::{max};
-use std::collections::{HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use timely::Container;
@@ -913,7 +913,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     }
 
     fn once_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, default: Constant) -> MonitorReturn<G> {
-        println!("once agg");
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
@@ -931,14 +930,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         new_attrs.insert(0, result_var);
 
         let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", move |capability, _info| {
-            let mut time_notifier = FrontierNotificator::default();
+            let mut notifier = NotificatorWithState::init();
             let mut cap = Some(capability);
             let mut highest_tp = 0;
 
             move |data_input, time_input,  output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        time_notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        notifier.register_time_point(tp);
                         highest_tp = max(highest_tp, tp);
                         let ts = data.pop().unwrap();
                         obs_seq.insert(tp, ts);
@@ -980,23 +979,21 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
-                time_notifier.for_each(&[time_input.frontier, data_input.frontier], |time, _| {
-                    if let Some(capa) = cap.as_mut() {
-                        if let TimePoint(tp) = time.time().clone() {
-                            aggreg.retain(|tup, agg| {
-                                CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
-                            });
+                if let Some(tp) = notifier.highest_tp(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()]) {
+                    aggreg.retain(|tup, agg| {
+                        CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
+                    });
 
-                            if !results.is_empty() {
-                                let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                                let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                output.session(&capa.delayed(&TimePoint(lowest_tp))).give(send_result);
-                            }
+                    if !results.is_empty() {
+                        if let Some(capa) = cap.as_mut() {
+                            let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            output.session(&capa.delayed(&TimePoint(lowest_tp))).give(send_result);
 
                             capa.downgrade(&TimePoint(tp));
                         }
                     }
-                });
+                }
 
                 if [time_input.frontier(), data_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;

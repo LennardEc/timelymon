@@ -5,6 +5,7 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
+use crate::building_blocks::frontiered_notificator_with_state::NotificatorWithState;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
@@ -753,13 +754,16 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         new_attrs.insert(0, result_var);
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
-            let mut notifier = FrontierNotificator::default();
+            //let mut notificator = FrontierNotificator::default();
+            let mut notifier = NotificatorWithState::init();
+
             let mut cap = Some(capability);
 
             move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp)));
+                        notifier.register_time_point(tp);
                         let ts = data.pop().unwrap();
                         obs_seq.insert(tp, ts);
 
@@ -780,7 +784,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                 data_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
-                        notifier.notify_at(time.delayed(&TimePoint(tp)));
+                        //notificator.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if !betas.contains_key(&tuple) {
@@ -804,7 +808,41 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     }
                 });
 
-                notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
+                if let Some(tp) = notifier.highest_tp(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()]) {
+                    if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(tp, tp, Future)  {
+                        let upper_bound = interval.get_raw_end();
+                        if upper_bound <= current_ts {
+                            let cut_off = current_ts - upper_bound;
+                            match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
+                                Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                    aggreg.retain(|tup, agg| {
+                                        CleanUp::Keep == agg.release(a,  tup.clone(),&mut results)
+                                    });
+                                    println!("a {a}");
+
+                                    if let Some(cap) = cap.as_mut() {
+                                        if !results.is_empty() {
+                                            let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                                            let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                            output.session(&cap.delayed(&TimePoint(lowest_tp))).give(send_result);
+                                        }
+
+                                        cap.downgrade(&TimePoint(a + 1));
+                                    }
+
+                                    /*betas.retain(|tup, beta| {
+                                        CleanUp::Keep == beta.clean_up(a, &mut obs_seq)
+                                    });
+
+                                    obs_seq.clean_up_tp(a);*/
+                                }
+                                _ => {}
+                            };
+                        }
+                    }
+                }
+
+                /*notificator.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
                             let upper_bound = interval.get_raw_end();
@@ -815,6 +853,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                         aggreg.retain(|tup, agg| {
                                             CleanUp::Keep == agg.release(a,  tup.clone(),&mut results)
                                         });
+                                        println!("xxx {a}");
 
                                         if let Some(cap) = cap.as_mut() {
                                             if !results.is_empty() {
@@ -837,7 +876,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             }
                         }
                     }
-                });
+                });*/
 
                 if [data_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     for (tup, agg) in aggreg.iter_mut() {

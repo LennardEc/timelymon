@@ -24,11 +24,11 @@ enum AggrInterval {
 impl Debug for AggrInterval {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            Point(a, _) => {
-                f.write_str(&*format!("Point({:?})", a))
+            Point(a, agg) => {
+                f.write_str(&*format!("Point({:?}, {:?})", a, agg.clone().extract()))
             }
-            Interval(a, b, _) => {
-                f.write_str(&*format!("Interval({:?}, {:?})", a, b))
+            Interval(a, b, agg) => {
+                f.write_str(&*format!("Interval({:?}, {:?}, {:?})", a, b, agg.clone().extract()))
             }
         }
     }
@@ -79,7 +79,7 @@ impl GroupAggregationSeqs {
 
     pub fn range_insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
         for range in ranges {
-            //println!("==========\n  Before extend {:?}\n####Position {:?}", self.sats, find_relevant_interval(&self.sats, range.clone()));
+            println!("==========\n  Before extend {:?}", self.sats);
             match find_relevant_interval(&self.sats, range.clone()) {
                 Position::Inside(start_ind, upper_ind) => {
                     //println!("start index {:?}   upper index {:?}", start_ind, upper_ind);
@@ -124,7 +124,7 @@ impl GroupAggregationSeqs {
                     self.sats.push(new_elem)
                 }
             }
-            //println!("  After extend {:?}\n==========", self.sats);
+            println!("  After extend {:?}\n==========", self.sats);
         }
     }
 
@@ -153,7 +153,7 @@ impl GroupAggregationSeqs {
 
     pub fn release(self: &mut Self, up_to: usize, group: Vec<Constant>, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) -> CleanUp {
         let mut index: Option<usize> = None;
-        let mut special_case: bool= false;
+        let mut special_case: bool = false;
 
         for (i, aggr_inf) in self.sats.iter().enumerate() {
             match aggr_inf {
@@ -170,6 +170,7 @@ impl GroupAggregationSeqs {
         }
 
         if let Some(ind) = index {
+            println!("usefull call {:?}\n Sats {:?}", up_to, self.sats);
             let mut tail = Vec::with_capacity(1);
             let tmp_range = match special_case {
                 false => ..ind+1,
@@ -228,8 +229,37 @@ impl GroupAggregationSeqs {
     }
 }
 
+fn combine_adjacent_aggr_intervals(mut intervals: Vec<AggrInterval>) -> Vec<AggrInterval> {
+    if intervals.is_empty() { return vec![]; }
+    let mut result = Vec::new();
+    println!("\nIntervals {:?}", intervals);
+    let mut current = intervals.remove(0);
+    for next in intervals {
+        match (&current, &next) {
+            (Point(x, logic1), Point(y, logic2)) if *y == x + 1 && logic1 == logic2 => {
+                current = Interval(*x, *y, logic1.clone());
+            }
+            (Interval(start, end, logic1), Point(y, logic2)) if *y == end + 1 && logic1 == logic2 => {
+                current = Interval(*start, *y, logic1.clone());
+            }
+            (Point(x, logic1), Interval(y, end, logic2)) if *y == x + 1 && logic1 == logic2 => {
+                current = Interval(*x, *end, logic1.clone());
+            }
+            _ => {
+                result.push(current);
+                current = next;
+            }
+        }
+    }
+
+    result.push(current);
+    println!("Result {:?}", result);
+    result
+}
+
 fn merge_intervals(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange, agg_f: AggFunc) -> Vec<AggrInterval> {
-    if sats.len() == 1 { merge_one(sats, cst, r, agg_f) } else { merge_multiple(sats, cst, r, agg_f) }
+    let x =if sats.len() == 1 { merge_one(sats, cst, r, agg_f) } else { merge_multiple(sats, cst, r, agg_f) };
+    combine_adjacent_aggr_intervals(x)
 }
 
 fn merge_multiple(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange, agg_f: AggFunc) -> Vec<AggrInterval> {
@@ -700,7 +730,6 @@ fn find_relevant_interval(tmp: &Vec<AggrInterval>, range: TransmissionRange) -> 
     }
 }
 
-
 fn compare(interval : &AggrInterval, range : &TransmissionRange) -> i8 {
     match interval {
         Point(a, _) => {
@@ -797,6 +826,34 @@ mod test {
             println!("\n======================================\n");
             println!("Iteration {:?}", i);
             let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+            for (val, ranges) in settings {
+                //println!("\n Insert {:?} => {:?}\n   Before {:?}", val, ranges, debug_result(&mut aggreg.sats));
+                aggreg.insert(val.clone(), ranges.clone());
+                //println!("  After {:?}\n", debug_result(&mut aggreg.sats));
+            }
+            assert_eq!(correct, debug_result(&mut aggreg.sats));
+            i += 1;
+        }
+    }
+
+    #[test]
+    fn insert_test2() {
+        let correct = vec![
+            (vec![Int(0)], vec![Multiple(3, 24)]),
+        ];
+
+        let vals = vec![
+            (Int(0), vec![3..10usize, 20..25]),
+            (Int(0), vec![3..10, 20..25]),
+            (Int(0), vec![5..6]),
+            (Int(0), vec![10..23])
+        ];
+
+        let mut i = 1usize;
+        for settings in vals.iter().permutations(vals.len()) {
+            println!("\n======================================\n");
+            println!("Iteration {:?}", i);
+            let mut aggreg = GroupAggregationSeqs::init(AggFunc::Min);
             for (val, ranges) in settings {
                 //println!("\n Insert {:?} => {:?}\n   Before {:?}", val, ranges, debug_result(&mut aggreg.sats));
                 aggreg.insert(val.clone(), ranges.clone());
