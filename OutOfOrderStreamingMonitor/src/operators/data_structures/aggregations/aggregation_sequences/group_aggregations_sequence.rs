@@ -35,13 +35,6 @@ impl Debug for AggrInterval {
 }
 
 impl AggrInterval {
-    pub fn lower_eq_than(&self, k: usize) -> bool {
-        match self {
-            Point(b, _) => *b <= k,
-            Interval(a, b, _) => *b <= k || *a <= k
-        }
-    }
-
     pub fn lower(&self) -> usize {
         match self { Point(a, _) | Interval(a, _, _) => *a }
     }
@@ -79,7 +72,7 @@ impl GroupAggregationSeqs {
 
     pub fn range_insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
         for range in ranges {
-            println!("==========\n  Before extend {:?}", self.sats);
+            //println!("==========\n  Before extend {:?}", self.sats);
             match find_relevant_interval(&self.sats, range.clone()) {
                 Position::Inside(start_ind, upper_ind) => {
                     //println!("start index {:?}   upper index {:?}", start_ind, upper_ind);
@@ -124,8 +117,10 @@ impl GroupAggregationSeqs {
                     self.sats.push(new_elem)
                 }
             }
-            println!("  After extend {:?}\n==========", self.sats);
+            //println!("  After extend {:?}\n==========", self.sats);
         }
+
+        combine_adjacent_aggr_intervals(&mut self.sats);
     }
 
     pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) {
@@ -170,7 +165,6 @@ impl GroupAggregationSeqs {
         }
 
         if let Some(ind) = index {
-            println!("usefull call {:?}\n Sats {:?}", up_to, self.sats);
             let mut tail = Vec::with_capacity(1);
             let tmp_range = match special_case {
                 false => ..ind+1,
@@ -208,7 +202,6 @@ impl GroupAggregationSeqs {
                         tmp_group[0] = agg.extract();
                         transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
                     }
-                    _ => {}
                 }
             }
 
@@ -229,12 +222,11 @@ impl GroupAggregationSeqs {
     }
 }
 
-fn combine_adjacent_aggr_intervals(mut intervals: Vec<AggrInterval>) -> Vec<AggrInterval> {
-    if intervals.is_empty() { return vec![]; }
+fn combine_adjacent_aggr_intervals(intervals: &mut Vec<AggrInterval>) {
+    if intervals.is_empty() || intervals.len() == 1 { return }
     let mut result = Vec::new();
-    println!("\nIntervals {:?}", intervals);
     let mut current = intervals.remove(0);
-    for next in intervals {
+    for next in intervals.drain(..) {
         match (&current, &next) {
             (Point(x, logic1), Point(y, logic2)) if *y == x + 1 && logic1 == logic2 => {
                 current = Interval(*x, *y, logic1.clone());
@@ -245,21 +237,23 @@ fn combine_adjacent_aggr_intervals(mut intervals: Vec<AggrInterval>) -> Vec<Aggr
             (Point(x, logic1), Interval(y, end, logic2)) if *y == x + 1 && logic1 == logic2 => {
                 current = Interval(*x, *end, logic1.clone());
             }
+            (Interval(start, end, logic1), Interval(y, x, logic2)) if *y == end + 1 && logic1 == logic2 => {
+                current = Interval(*start, *x, logic1.clone());
+            }
             _ => {
                 result.push(current);
-                current = next;
+                current = next.clone();
             }
         }
     }
 
     result.push(current);
-    println!("Result {:?}", result);
-    result
+    //println!("Result {:?}", result);
+    intervals.extend(result)
 }
 
 fn merge_intervals(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange, agg_f: AggFunc) -> Vec<AggrInterval> {
-    let x =if sats.len() == 1 { merge_one(sats, cst, r, agg_f) } else { merge_multiple(sats, cst, r, agg_f) };
-    combine_adjacent_aggr_intervals(x)
+    if sats.len() == 1 { merge_one(sats, cst, r, agg_f) } else { merge_multiple(sats, cst, r, agg_f) }
 }
 
 fn merge_multiple(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange, agg_f: AggFunc) -> Vec<AggrInterval> {
@@ -420,7 +414,7 @@ fn merge_one(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange, 
     let mut res = Vec::with_capacity(2);
     let elem = sats.remove(0);
     match r {
-        TransmissionRange::Single(val) => {
+        Single(val) => {
             match elem {
                 Point(a, mut agg) => {
                     agg.add_cst(cst.clone());
@@ -430,46 +424,54 @@ fn merge_one(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange, 
                     if a+1 == b {
                         let old = agg.clone();
                         agg.add_cst(cst.clone());
-                        if val == a {
-                            res.push(Point(a, agg));
-                            res.push(Point(b, old));
+                        if old.eq(&agg) {
+                            res.push(Interval(a,b, agg));
                         } else {
-                            res.push(Point(a, old));
-                            res.push(Point(b, agg));
+                            if val == a {
+                                res.push(Point(a, agg));
+                                res.push(Point(b, old));
+                            } else {
+                                res.push(Point(a, old));
+                                res.push(Point(b, agg));
+                            }
                         }
                     } else {
                         let old = agg.clone();
                         agg.add_cst(cst.clone());
-                        if val == a {
-                            res.push(Point(a, agg));
-                            res.push(Interval(a+1, b, old));
-                        } else if val == b {
-                            res.push(Interval(a, b-1, old));
-                            res.push(Point(b, agg));
+                        if old.eq(&agg) {
+                            res.push(Interval(a, b, agg));
                         } else {
-                            if a+1 == val && val+1 == b {
-                                res.push(Point(a, old.clone()));
-                                res.push(Point(val, agg));
-                                res.push(Point(b, old));
-                            } else if val+1 == b {
-                                res.push(Interval(a, val-1, old.clone()));
-                                res.push(Point(val, agg));
-                                res.push(Point(b, old));
-                            } else if a+1 == val {
-                                res.push(Point(a, old.clone()));
-                                res.push(Point(val, agg));
-                                res.push(Interval(val+1, b, old));
+                            if val == a {
+                                res.push(Point(a, agg));
+                                res.push(Interval(a + 1, b, old));
+                            } else if val == b {
+                                res.push(Interval(a, b - 1, old));
+                                res.push(Point(b, agg));
                             } else {
-                                res.push(Interval(a, val-1, old.clone()));
-                                res.push(Point(val, agg));
-                                res.push(Interval(val+1, b, old));
+                                if a + 1 == val && val + 1 == b {
+                                    res.push(Point(a, old.clone()));
+                                    res.push(Point(val, agg));
+                                    res.push(Point(b, old));
+                                } else if val + 1 == b {
+                                    res.push(Interval(a, val - 1, old.clone()));
+                                    res.push(Point(val, agg));
+                                    res.push(Point(b, old));
+                                } else if a + 1 == val {
+                                    res.push(Point(a, old.clone()));
+                                    res.push(Point(val, agg));
+                                    res.push(Interval(val + 1, b, old));
+                                } else {
+                                    res.push(Interval(a, val - 1, old.clone()));
+                                    res.push(Point(val, agg));
+                                    res.push(Interval(val + 1, b, old));
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        TransmissionRange::Multiple(start, end) => {
+        Multiple(start, end) => {
             match elem {
                 Point(a, mut agg) => {
                     //println!("    Interval Point");
@@ -477,45 +479,71 @@ fn merge_one(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange, 
                         //println!("   1");
                         let old = agg.clone();
                         agg.add_cst(cst.clone());
-                        if start == a {
-                            res.push(Point(a, agg));
-                            res.push(Point(end, old));
+                        if old.eq(&agg) {
+                            res.push(Interval(a,end, agg));
                         } else {
-                            res.push(Point(a, old));
-                            res.push(Point(end, agg));
+                            if start == a {
+                                res.push(Point(a, agg));
+                                res.push(Point(end, old));
+                            } else {
+                                res.push(Point(a, old));
+                                res.push(Point(end, agg));
+                            }
                         }
                     } else {
                         //println!("   2");
                         let old = agg.clone();
                         agg.add_cst(cst.clone());
-                        if start == a {
-                            res.push(Point(a, agg));
-                            res.push(Interval(a+1, end, old));
-                        } else if end == a {
-                            res.push(Interval(a, end-1, old));
-                            res.push(Point(end, agg));
+                        if old.eq(&agg) {
+                            if start == a {
+                                res.push(Interval(a, end, agg));
+                            } else if end == a {
+                                res.push(Interval(start, end, agg));
+                            } else {
+                                if start+1 == a || a+1 == end {
+                                    res.push(Interval(start, end, agg));
+                                } else {
+                                    //println!("   2.4");
+                                    let new = init_aggregation_logic_term(agg_f, cst);
+                                    if new.eq(&agg) {
+                                        res.push(Interval(start, end, new));
+                                    } else {
+                                        res.push(Interval(start, a - 1, new.clone()));
+                                        res.push(Point(a, agg));
+                                        res.push(Interval(a + 1, end, new));
+                                    }
+                                }
+                            }
                         } else {
-                            if start+1 == a && a+1 == end {
-                                //println!("   2.1");
-                                res.push(Point(start, old.clone()));
-                                res.push(Point(a, agg));
-                                res.push(Point(end, old));
-                            } else if a+1 == end {
-                                //println!("   2.2");
-                                res.push(Interval(start, a-1, old.clone()));
-                                res.push(Point(a, agg));
-                                res.push(Point(end, old));
-                            } else if start+1 == a {
-                                //println!("   2.3");
-                                res.push(Point(start, old.clone()));
+                            if start == a {
                                 res.push(Point(a, agg));
                                 res.push(Interval(a+1, end, old));
+                            } else if end == a {
+                                res.push(Interval(start, end-1, old));
+                                res.push(Point(end, agg));
                             } else {
-                                //println!("   2.4");
-                                let new = init_aggregation_logic_term(agg_f, cst);
-                                res.push(Interval(start, a-1, new.clone()));
-                                res.push(Point(a, agg));
-                                res.push(Interval(a+1, end, new));
+                                if start+1 == a && a+1 == end {
+                                    //println!("   2.1");
+                                    res.push(Point(start, old.clone()));
+                                    res.push(Point(a, agg));
+                                    res.push(Point(end, old));
+                                } else if a+1 == end {
+                                    //println!("   2.2");
+                                    res.push(Interval(start, a-1, old.clone()));
+                                    res.push(Point(a, agg));
+                                    res.push(Point(end, old));
+                                } else if start+1 == a {
+                                    //println!("   2.3");
+                                    res.push(Point(start, old.clone()));
+                                    res.push(Point(a, agg));
+                                    res.push(Interval(a+1, end, old));
+                                } else {
+                                    //println!("   2.4");
+                                    let new = init_aggregation_logic_term(agg_f, cst);
+                                    res.push(Interval(start, a-1, new.clone()));
+                                    res.push(Point(a, agg));
+                                    res.push(Interval(a+1, end, new));
+                                }
                             }
                         }
                     }
@@ -527,138 +555,207 @@ fn merge_one(sats: &mut Vec<AggrInterval>, cst: Constant, r: TransmissionRange, 
                         res.push(Interval(start, end, agg));
                     } else if start < a && b < end {
                         let new = init_aggregation_logic_term(agg_f, cst.clone());
-                        let prefix = if start+1 == a {
-                            Point(start, new.clone())
-                        } else {
-                            Interval(start, a-1, new.clone())
-                        };
-                        res.push(prefix);
-
                         agg.add_cst(cst.clone());
-                        res.push(Interval(a, b, agg));
-
-                        let post_fix = if b+1 == end {
-                            Point(end, new)
+                        if agg.eq(&new) {
+                            res.push(Interval(start, end, agg));
                         } else {
-                            Interval(b+1, end, new)
-                        };
-                        res.push(post_fix);
+                            let prefix = if start+1 == a {
+                                Point(start, new.clone())
+                            } else {
+                                Interval(start, a-1, new.clone())
+                            };
+                            res.push(prefix);
+
+                            agg.add_cst(cst.clone());
+                            res.push(Interval(a, b, agg));
+
+                            let post_fix = if b+1 == end {
+                                Point(end, new)
+                            } else {
+                                Interval(b+1, end, new)
+                            };
+                            res.push(post_fix);
+                        }
                     } else if a < start && end < b {
                         let old = agg.clone();
-                        let prefix = if a+1 == start {
-                            Point(a, old.clone())
-                        } else {
-                            Interval(a, start-1, old.clone())
-                        };
-                        res.push(prefix);
-
                         agg.add_cst(cst.clone());
-                        res.push(Interval(start, end, agg));
-
-                        let post_fix = if end+1 == b {
-                            Point(end, old)
+                        if agg.eq(&old) {
+                            res.push(Interval(a, b, old));
                         } else {
-                            Interval(end+1, b, old)
-                        };
-                        res.push(post_fix);
+                            let prefix = if a+1 == start {
+                                Point(a, old.clone())
+                            } else {
+                                Interval(a, start-1, old.clone())
+                            };
+                            res.push(prefix);
+
+                            agg.add_cst(cst.clone());
+                            res.push(Interval(start, end, agg));
+
+                            let post_fix = if end+1 == b {
+                                Point(end, old)
+                            } else {
+                                Interval(end+1, b, old)
+                            };
+                            res.push(post_fix);
+                        }
                     } else if start == a && end > b {
                         agg.add_cst(cst.clone());
-                        res.push(Interval(start, b, agg));
-
                         let new = init_aggregation_logic_term(agg_f, cst);
-                        let prefix = if b+1 == end {
-                            Point(end, new)
+                        if agg.eq(&new) {
+                            res.push(Interval(start, end, agg));
                         } else {
-                            Interval(b+1, end, new)
-                        };
-                        res.push(prefix);
+                            res.push(Interval(start, b, agg));
+                            let prefix = if b+1 == end {
+                                Point(end, new)
+                            } else {
+                                Interval(b+1, end, new)
+                            };
+                            res.push(prefix);
+                        }
                     } else if start == a && end < b {
                         let old = agg.clone();
                         agg.add_cst(cst.clone());
-                        res.push(Interval(start, end, agg));
-
-                        let prefix = if end+1 == b {
-                            Point(b, old)
+                        if old.eq(&old) {
+                            res.push(Interval(start, b, agg));
                         } else {
-                            Interval(end+1, b, old)
-                        };
-                        res.push(prefix);
+                            res.push(Interval(start, end, agg));
+                            let prefix = if end+1 == b {
+                                Point(b, old)
+                            } else {
+                                Interval(end+1, b, old)
+                            };
+                            res.push(prefix);
+                        }
                     } else if start < a && b == end {
                         //println!(" ---1");
                         let new = init_aggregation_logic_term(agg_f, cst.clone());
-                        let prefix = if start+1 == a {
-                            Point(start, new)
-                        } else {
-                            Interval(start, a-1, new)
-                        };
-                        res.push(prefix);
-
                         agg.add_cst(cst);
-                        res.push(Interval(a, end, agg));
+                        if new.eq(&agg) {
+                            res.push(Interval(start, end, agg));
+                        } else {
+                            let prefix = if start+1 == a {
+                                Point(start, new)
+                            } else {
+                                Interval(start, a-1, new)
+                            };
+                            res.push(prefix);
+
+                            res.push(Interval(a, end, agg));
+                        }
                     } else if a < start && b == end {
-                        //println!(" ---2");
-                       let prefix = if a+1 == start {
-                            Point(a, agg.clone())
-                        } else {
-                            Interval(a, start-1, agg.clone())
-                        };
-                        res.push(prefix);
-
+                        let old = agg.clone();
                         agg.add_cst(cst);
-                        res.push(Interval(start, end, agg));
+                        if old.eq(&agg) {
+                            res.push(Interval(a, end, agg));
+                        } else {
+                            let prefix = if a+1 == start {
+                                Point(a, old)
+                            } else {
+                                Interval(a, start-1, old)
+                            };
+                            res.push(prefix);
+                            res.push(Interval(start, end, agg));
+                        }
+
                     } else if start < a && end < b && a <= end {
                         //println!(" ---3");
                         let new = init_aggregation_logic_term(agg_f, cst.clone());
                         let old = agg.clone();
-                        let prefix = if start+1 == a {
-                            Point(start, new)
-                        } else {
-                            Interval(start, a-1, new)
-                        };
-                        res.push(prefix);
-
                         agg.add_cst(cst);
-                        let middle = if a == end {
-                            Point( end, agg)
-                        } else {
-                            Interval(a, end, agg)
-                        };
-                        res.push(middle);
 
-                        let postfix = if end+1 == b {
-                            Point(b, old)
+                        let new_agg_eq = new.eq(&agg);
+                        let agg_old_eq = agg.eq(&old);
+
+                        if new_agg_eq && agg_old_eq {
+                            res.push(Interval(start, b, agg));
+                        } else if new_agg_eq {
+                            res.push(Interval(start, end, agg));
+                            let postfix = if end + 1 == b {
+                                Point(b, old)
+                            } else {
+                                Interval(end + 1, b, old)
+                            };
+                            res.push(postfix);
+                        } else if agg_old_eq {
+                            let prefix = if start + 1 == a {
+                                Point(start, new)
+                            } else {
+                                Interval(start, a - 1, new)
+                            };
+                            res.push(prefix);
+                            res.push(Interval(a, b, old));
                         } else {
-                            Interval(end+1, b, old)
-                        };
-                        res.push(postfix);
+                            let prefix = if start + 1 == a {
+                                Point(start, new)
+                            } else {
+                                Interval(start, a - 1, new)
+                            };
+                            res.push(prefix);
+
+                            let middle = if a == end {
+                                Point(end, agg)
+                            } else {
+                                Interval(a, end, agg)
+                            };
+                            res.push(middle);
+
+                            let postfix = if end + 1 == b {
+                                Point(b, old)
+                            } else {
+                                Interval(end + 1, b, old)
+                            };
+                            res.push(postfix);
+                        }
                     } else { //if a < start && b < end && start <= b {
-                        //println!(" ---4");
                         let old = agg.clone();
-                        let prefix = if a+1 == start {
-                            Point(a, old)
-                        } else {
-                            Interval(a, start-1, old)
-                        };
-                        //println!("Prefix {:?}", prefix.clone());
-                        res.push(prefix);
+                        let new = init_aggregation_logic_term(agg_f, cst.clone());
+                        agg.add_cst(cst);
 
-                        agg.add_cst(cst.clone());
-                        let middle = if start == b {
-                            Point(b, agg)
-                        } else {
-                            Interval(start, b, agg)
-                        };
-                        //println!("Prefix {:?}", middle.clone());
-                        res.push(middle);
+                        let old_agg_eq = old.eq(&agg);
+                        let agg_new_eq = agg.eq(&new);
 
-                        let new = init_aggregation_logic_term(agg_f, cst);
-                        let postfix = if b+1 == end {
-                            Point(end, new)
+                        if agg_new_eq && old_agg_eq {
+                            res.push(Interval(a, end, agg));
+                        } else if old_agg_eq {
+                            res.push(Interval(a, b, agg));
+
+                            let postfix = if b+1 == end {
+                                Point(end, new)
+                            } else {
+                                Interval(b+1, end, new)
+                            };
+                            res.push(postfix);
+                        } else if agg_new_eq {
+                            let prefix = if a+1 == start {
+                                Point(a, old)
+                            } else {
+                                Interval(a, start-1, old)
+                            };
+                            res.push(prefix);
+                            res.push(Interval(start, end, new));
                         } else {
-                            Interval(b+1, end, new)
-                        };
-                        //println!("Postfix {:?}", postfix.clone());
-                        res.push(postfix);
+                            let prefix = if a+1 == start {
+                                Point(a, old)
+                            } else {
+                                Interval(a, start-1, old)
+                            };
+                            res.push(prefix);
+
+                            let middle = if start == b {
+                                Point(b, agg)
+                            } else {
+                                Interval(start, b, agg)
+                            };
+                            res.push(middle);
+
+                            let postfix = if b+1 == end {
+                                Point(end, new)
+                            } else {
+                                Interval(b+1, end, new)
+                            };
+                            res.push(postfix);
+                        }
                     }
                 }
             }

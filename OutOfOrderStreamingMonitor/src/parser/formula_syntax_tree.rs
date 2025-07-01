@@ -325,26 +325,6 @@ pub enum Arg {
 
 pub fn is_var(f: &Arg) -> bool { if let Arg::Var(_) = f { true } else { false } }
 
-fn format_f64(n: f64) -> String {
-    let x_str = n.to_string();
-    let digits = match x_str.find('.') {
-        Some(i) => {
-            x_str[..i].len()
-        },
-        None => x_str.len(),
-    };
-    if digits < 7 {
-        println!("less than 7 digits");
-        format!("{}", n)
-    } else {
-        let mut s = format!("{:.5e}", n);
-        let e_index = s.find('e').expect("");
-        s.insert(e_index + 1, '0');
-        s.insert(e_index + 1, '+');
-        s
-    }
-}
-
 impl fmt::Display for Constant {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{}",

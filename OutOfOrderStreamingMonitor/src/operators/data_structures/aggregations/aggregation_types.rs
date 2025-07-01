@@ -23,20 +23,6 @@ pub struct AggrMax { max: Constant }
 #[derive(Clone)]
 pub struct AggrDefault { default: Constant }
 
-
-
-
-pub fn init_aggregation_logic(agg: AggFunc, rec: &Valuation, term_index: usize) -> Box<dyn AggregationLogic> {
-    match agg {
-        AggFunc::Cnt => AggrCnt::init(rec, term_index),
-        AggFunc::Sum => AggrSum::init(rec, term_index),
-        AggFunc::Avg => AggrAvg::init(rec, term_index),
-        AggFunc::Med => AggrMed::init(rec, term_index),
-        AggFunc::Min => AggrMin::init(rec, term_index),
-        AggFunc::Max => AggrMax::init(rec, term_index),
-    }
-}
-
 pub fn init_aggregation_logic_term(agg: AggFunc, cst: Constant) -> Box<dyn AggregationLogic> {
     match agg {
         AggFunc::Cnt => AggrCnt::init_term(cst),
@@ -46,10 +32,6 @@ pub fn init_aggregation_logic_term(agg: AggFunc, cst: Constant) -> Box<dyn Aggre
         AggFunc::Min => AggrMin::init_term(cst),
         AggFunc::Max => AggrMax::init_term(cst),
     }
-}
-
-pub fn default_aggregation_logic(cst: Constant) -> Box<dyn AggregationLogic> {
-    Box::new(AggrDefault { default: cst })
 }
 
 
@@ -164,15 +146,15 @@ impl AggregationLogic for AggrMed {
     fn add_cst(&mut self, cst: Constant) { self.meds.insert(cst); }
 
     fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
-        fn static_extract(meds: &AggrMed) -> Constant {
+        fn static_extract(meds: &AggrMed) -> (Constant, Constant, usize) {
             let length = meds.meds.len();
             if length % 2 == 0 && length >= 2 {
                 let mid_l = meds.meds.iter().nth(length/2 - 1).unwrap().clone();
                 let mid_r = meds.meds.iter().nth(length/2).unwrap().clone();
-                (mid_l + mid_r) / Int(2)
+                (mid_l, mid_r, length)
             } else {
                 let mid = meds.meds.iter().nth(length/2).unwrap().clone();
-                mid + Constant::Flt(DecimalOrInf::Decimal(Decimal::new(0.0)))
+                (mid, Int(0), length)
             }
         }
 

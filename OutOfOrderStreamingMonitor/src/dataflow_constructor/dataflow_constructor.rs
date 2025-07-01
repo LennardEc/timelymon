@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::iter::{zip};
 
 use timely::dataflow::channels::pact::{Pipeline};
-use timely::dataflow::operators::{Exchange, Feedback, Map};
+use timely::dataflow::operators::{Feedback, Map};
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Broadcast, Operator};
 use timely::dataflow::{Stream, Scope};
@@ -367,75 +367,55 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     new_sig.insert(0, sig[term_index].clone());
                     let (new_attrs, new_stream) = stream
                             .distribute_agg(RHS, &vec![], &attrs, &group_by)
-                            .aggregation(self.time_stream.broadcast(), attrs.clone(), result_var, agg_f, term_var, group_by, default_type);
+                            .aggregation(self.time_stream.broadcast(), attrs.clone(), result_var, agg_f, term_var, group_by);
                     (new_sig, new_attrs, new_stream)
                 }
             }
             OnceAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {
                 let (sig, attrs, stream) = self.create_stream_from_evaluation_plan(*lhs.clone(), options.clone(), let_map);
                 let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
-                let default_type = decide_default_type(sig[term_index].clone(), agg_f.clone());
-                if group_by.is_empty() {
-                    let (new_attrs, new_stream) = stream.exchange(|_| 0)
-                        .once_agg(&self.time_stream.exchange(|_| 0), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
-                    (vec![sig[term_index].clone()], new_attrs, new_stream)
+                let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                new_sig.insert(0, sig[term_index].clone());
+                if options.get_is_in_let_past() {
+                    let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg_let_past(
+                        &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by);
+                    (new_sig, new_attrs, new_stream)
                 } else {
-                    let group_by_indices = get_group_by_indices(&attrs, &group_by);
-                    let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                    new_sig.insert(0, sig[term_index].clone());
-                    if options.get_is_in_let_past() {
-                        let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg_let_past(
-                            &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
-                        (new_sig, new_attrs, new_stream)
-                    } else {
-                        let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
-                            &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
-                        (new_sig, new_attrs, new_stream)
-                    }
+                    let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
+                        &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by);
+                    (new_sig, new_attrs, new_stream)
                 }
             }
             EventuallyAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {
                 let (sig, attrs, stream) = self.create_stream_from_evaluation_plan( *lhs.clone(), options.clone(), let_map);
                 let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
-                let default_type = decide_default_type(sig[term_index].clone(), agg_f.clone());
-                if group_by.is_empty() {
-                    let (new_attrs, new_stream) = stream.exchange(|_| 0).eventually_agg(&self.time_stream.exchange(|_| 0), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
-                    (vec![sig[term_index].clone()], new_attrs, new_stream)
-                } else {
-                    let group_by_indices = get_group_by_indices(&attrs, &group_by);
-                    let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                    new_sig.insert(0, sig[term_index].clone());
-                    let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).eventually_agg(
-                        &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
-                    (new_sig, new_attrs, new_stream)
-                }
+                let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                new_sig.insert(0, sig[term_index].clone());
+                let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).eventually_agg(
+                    &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by);
+                (new_sig, new_attrs, new_stream)
             }
             SinceAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
                 let (_, lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan( *lhs.clone(), options.clone(), let_map);
                 let (sig, rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan( *rhs.clone(), options.clone(), let_map);
 
                 let term_index = get_term_index(&rhs_attrs, term_var.clone()).unwrap();
-                let default_type = decide_default_type(sig[term_index].clone(), agg_f.clone());
-                if group_by.is_empty() {
-                    let (new_attrs, new_stream) = lhs_stream.exchange(|_| 0).since_agg(rhs_stream.exchange(|_| 0),
-                        self.time_stream.exchange(|_| 0).clone(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
-                    (vec![sig[term_index].clone()], new_attrs, new_stream)
-                } else {
-                    let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
-                    let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                    new_sig.insert(0, sig[term_index].clone());
+                let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
+                let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                new_sig.insert(0, sig[term_index].clone());
 
-                    if options.get_is_in_let_past() {
-                        let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).since_agg_let_past(
-                            rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
-                            self.time_stream.broadcast(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var,term_var, group_by, default_type);
-                        (new_sig, new_attrs, new_stream)
-                    } else {
-                        let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).since_agg(
-                            rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
-                            self.time_stream.broadcast(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var,term_var, group_by, default_type);
-                        (new_sig, new_attrs, new_stream)
-                    }
+                if options.get_is_in_let_past() {
+                    let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).since_agg_let_past(
+                        rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
+                        self.time_stream.broadcast(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var,term_var, group_by);
+                    (new_sig, new_attrs, new_stream)
+                } else {
+                    let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).since_agg(
+                        rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
+                        self.time_stream.broadcast(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var,term_var, group_by);
+                    (new_sig, new_attrs, new_stream)
                 }
             }
             UntilAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
@@ -443,20 +423,13 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (sig, rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(*rhs.clone(), options.clone(), let_map);
 
                 let term_index = get_term_index(&rhs_attrs, term_var.clone()).unwrap();
-                let default_type = decide_default_type(sig[term_index].clone(), agg_f.clone());
-                if group_by.is_empty() {
-                    let (new_attrs, new_stream) = lhs_stream.exchange(|_| 0).until_agg(rhs_stream.exchange(|_| 0),
-                        self.time_stream.exchange(|_| 0).clone(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var,term_var, group_by, default_type);
-                    (vec![sig[term_index].clone()], new_attrs, new_stream)
-                } else {
-                    let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
-                    let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                    new_sig.insert(0, sig[term_index].clone());
-                    let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).until_agg(
-                        rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
-                        self.time_stream.broadcast(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var, term_var, group_by, default_type);
-                    (new_sig, new_attrs, new_stream)
-                }
+                let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
+                let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                new_sig.insert(0, sig[term_index].clone());
+                let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).until_agg(
+                    rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
+                    self.time_stream.broadcast(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var, term_var, group_by);
+                (new_sig, new_attrs, new_stream)
             }
             /*MultiTemporal(mut ops, inner) => {
                 let (at, stream) = self.create_stream_from_evaluation_plan(*inner.clone(), options.clone(), let_map);

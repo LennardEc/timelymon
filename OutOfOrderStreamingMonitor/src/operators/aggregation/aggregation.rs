@@ -4,6 +4,7 @@ use timely::dataflow::{operators::Operator, Scope};
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
 
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
+use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
 use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
@@ -11,21 +12,17 @@ use crate::types::{TDataTime, TransmissionRange, Valuation};
 
 
 pub trait AggregationOperators<G: Scope<Timestamp = TDataTime>> {
-    fn aggregation(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>, term_type: Constant) -> MonitorReturn<G>;
+    fn aggregation(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G>;
     fn aggregation_special(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, term_type: Constant) -> MonitorReturn<G>;
 }
 
 
 impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<G> {
-    fn aggregation(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>, default: Constant) -> MonitorReturn<G> {
+    fn aggregation(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term).unwrap();
 
-        let mut aggreg: HashMap<Valuation, NoGroupAggregationSeqs> = if group_by.is_empty() {
-            HashMap::from([(vec![], NoGroupAggregationSeqs::init(default, agg_f.clone()))])
-        } else {
-            HashMap::new()
-        };
+        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::from([(vec![], GroupAggregationSeqs::init(agg_f))]);
 
         let mut new_attrs = split_keys(attrs, &group_by_indices).0;
         new_attrs.insert(0, var);
@@ -41,7 +38,7 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
                             let group_key = reorder_agg_attributes(&tuple, &group_by_indices);
                             let cst = tuple[term_index].clone();
                             aggreg.entry(group_key)
-                                .or_insert(NoGroupAggregationSeqs::init(cst.clone(), agg_f.clone()))
+                                .or_insert(GroupAggregationSeqs::init(agg_f))
                                 .range_insert(cst, range);
                         };
                     }

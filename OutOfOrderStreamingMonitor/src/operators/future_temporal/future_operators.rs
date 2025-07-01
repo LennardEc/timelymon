@@ -42,7 +42,7 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
         lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>,
         interval: TimeInterval, options: OperatorOptions,
-        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, term_type: Constant
+        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>
     ) -> MonitorReturn<G>;
 
     fn next(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval) -> MonitorReturn<G>;
@@ -61,7 +61,7 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
         &self, time_stream: &TimeStream<G>, attrs: &Vec<String>,
         interval: TimeInterval, options: OperatorOptions,
         agg_f: AggFunc, result_var: String, term: String,
-        group_by: Vec<String>, term_type: Constant
+        group_by: Vec<String>
     ) -> MonitorReturn<G>;
 
     fn neg_until(
@@ -317,7 +317,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn until_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, default: Constant) -> MonitorReturn<G> {
+    fn until_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> = HashMap::with_capacity(8);
@@ -736,7 +736,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream)
     }
 
-    fn eventually_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>, default: Constant) -> MonitorReturn<G> {
+    fn eventually_agg(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
