@@ -119,7 +119,6 @@ impl GroupAggregationSeqs {
             }
             //println!("  After extend {:?}\n==========", self.sats);
         }
-
         combine_adjacent_aggr_intervals(&mut self.sats);
     }
 
