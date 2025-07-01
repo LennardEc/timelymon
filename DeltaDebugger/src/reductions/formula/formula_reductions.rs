@@ -1,7 +1,7 @@
 use std::fs;
 use std::process::{Command, Stdio};
 use ooomonitor::Expr;
-use ooomonitor::parser::formula_syntax_tree::Arg;
+use ooomonitor::parser::formula_syntax_tree::{AggFunc, Arg};
 use ooomonitor::timeunits::TimeInterval;
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
 use crate::paths::PATH_TO_DELTA_DEBUG;
@@ -13,6 +13,18 @@ pub fn expr_to_formula_string(expr: Expr) -> String {
     fn _inner_to_fact(name: String, args: Vec<Arg>) -> String {
         format!("{name}({})", args.into_iter().map(|x| format!("{}", x)).collect::<Vec<String>>().join(","))
     }
+
+    fn _agg_to_string(agg: AggFunc) -> String {
+        match agg {
+            AggFunc::Sum => "SUM".to_string(),
+            AggFunc::Avg => "AVG".to_string(),
+            AggFunc::Cnt => "CNT".to_string(),
+            AggFunc::Max => "MAX".to_string(),
+            AggFunc::Min => "MIN".to_string(),
+            AggFunc::Med => "MED".to_string()
+        }
+    }
+
     fn _inner(expr: Expr) -> String {
         match expr {
             Expr::FULL => "True".to_string(),
@@ -41,9 +53,9 @@ pub fn expr_to_formula_string(expr: Expr) -> String {
             Expr::NegFilter(x, y, lhs) => format!("({} AND ({} != {}))", _inner(*lhs), x, y),
             Expr::TemporalConnective(_, _, lhs, rhs) => format!("({} AND {})", _inner(*lhs), _inner(*rhs)),
             Expr::MultiTemporal(_, _) | Expr::Error(_) => panic!("Expr not expected {:?}", expr),
-            /*Expr::Aggregation(result_var, func, term, group_by, f) => format!("{} <- {} {}; {} {}"),
-            Expr::OnceAgg(_, _, _, _, _, _) | Expr::EventuallyAgg(_, _, _, _, _, _) => ,
-            Expr::SinceAgg(_,_,_,_,_,_,_) | Expr::UntilAgg(_,_,_,_,_,_,_) => ,*/
+            Expr::Aggregation(result_var, func, term, group_by, f) => format!("({} <- {} {}; {} ({}))", result_var, _agg_to_string(func), term, group_by.join(","), _inner(*f)),
+            //Expr::OnceAgg(_, _, _, _, _, _) | Expr::EventuallyAgg(_, _, _, _, _, _) => ,
+            //Expr::SinceAgg(_,_,_,_,_,_,_) | Expr::UntilAgg(_,_,_,_,_,_,_) => ,*/
             _ => {panic!("Aggregation not implemented")}
         }
     }
@@ -101,6 +113,10 @@ pub fn get_all_valid_formulas(expr: Expr, path: String) -> Vec<String> {
             Expr::Project(_, lhs) | Expr::ExtendVar(_, _, lhs) | Expr::ExtendVal(_, _, lhs)
             | Expr::Filter(_, _, lhs, _) | Expr::NegFilter(_, _, lhs) => {
                 res.append(&mut _collect_all_formulas(*lhs));
+                res
+            }
+            Expr::Aggregation(_, _, _, _, f) => {
+                res.append(&mut _collect_all_formulas(*f));
                 res
             }
             _ => panic!("Expr::Error encountered or Aggregation")

@@ -1,4 +1,5 @@
 use std::collections::{HashMap};
+use std::fmt::{Debug, Formatter};
 use std::ops::Range;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrInterval::{DefaultInfInterval, DefaultInterval, DefaultPoint, Interval, Point};
@@ -27,6 +28,28 @@ enum AggrInterval {
 enum AggrIntervalReturn {
     RPoint(usize, Constant),
     RInterval(usize, usize, Constant),
+}
+
+impl Debug for AggrInterval {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DefaultPoint(a, agg) => {
+                f.write_str(&*format!("DPoint({:?}, {:?})", a, agg))
+            }
+            DefaultInterval(a, b, agg) => {
+                f.write_str(&*format!("DInterval({:?}, {:?}, {:?})", a, b, agg))
+            }
+            DefaultInfInterval(a, agg) => {
+                f.write_str(&*format!("DInfInterval({:?}, {:?})", a, agg))
+            }
+            Point(a, agg) => {
+                f.write_str(&*format!("Point({:?}, {:?})", a, agg.clone().extract()))
+            }
+            Interval(a, b, agg) => {
+                f.write_str(&*format!("Interval({:?}, {:?}, {:?})", a, b, agg.clone().extract()))
+            }
+        }
+    }
 }
 
 
@@ -198,6 +221,14 @@ impl NoGroupAggregationSeqs {
                     }
                     Interval(a, b, mut agg) => {
                         tmp_group[0] = agg.extract();
+                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
+                    }
+                    DefaultPoint(a, cst) => {
+                        tmp_group[0] = cst;
+                        transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res);
+                    }
+                    DefaultInterval(a, b, cst) => {
+                        tmp_group[0] = cst;
                         transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
                     }
                     _ => {}
