@@ -332,7 +332,9 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
 
         // Send data and step the workers
         if worker.index() == 0 {
+            println!("Try to read");
             let segments = parse_file_to_segments(path_data.clone());
+            println!("Try to read {:?}", segments.len());
             let mut max_tp = 0;
             for segs in segments {
                 match segs {
