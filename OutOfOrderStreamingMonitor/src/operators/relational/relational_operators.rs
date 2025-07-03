@@ -8,12 +8,14 @@ use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::channels::pact::{Pipeline};
 use timely::progress::Antichain;
+use crate::building_blocks::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{AntiSatisfactionSequenceAlpha, AntiSatisfactionSequenceBeta, init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{init_satisfaction_sequence, SatisfactionSequence};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo, NoneElapsed};
+use crate::operators::data_structures::types::CleanUp;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::types::TransmissionRange::Single;
 
@@ -52,9 +54,9 @@ pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
     ) -> (Vec<String>, MonitorStream<G>);
 
     fn cross_product(&self,
-    rhs_stream: &MonitorStream<G>,
-    lhs_attrs: &Vec<String>,
-    rhs_attrs: &Vec<String>,
+        rhs_stream: &MonitorStream<G>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
     ) -> (Vec<String>, MonitorStream<G>);
 }
 
@@ -69,7 +71,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         let output_stream =
             self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Join", |_, _| {
-                let mut notificator = FrontierNotificator::default();
+                let mut notificator = NotificatorWithMemory::init();
 
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
@@ -81,7 +83,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                                 if !join_res.is_empty() { output.session(&time).give(join_res); }
                             }
                         }
-                        notificator.notify_at(time.delayed(&time.time()));
+                        notificator.register_time(time.time().clone());
                     });
 
                     rhs_input.for_each(|time, data| {
@@ -93,22 +95,21 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                                 if !join_res.is_empty() { output.session(&time).give(join_res); }
                             }
                         }
-                        notificator.notify_at(time.delayed(&time.time()));
+                        notificator.register_time(time.time().clone());
                     });
 
-                    notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        if let TimePoint(_tp) = time.time().clone() {
-                            /*lhs_stash.retain(|_outer, mapping| {
-                                mapping.retain(|_inner, sats| { CleanUp::Keep == sats.clean_up_to(tp) });
-                                !mapping.is_empty()
-                            });
+                    if let Some(tp) = notificator.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
+                        println!("tp {tp}");
+                        /*lhs_stash.retain(|_outer, mapping| {
+                            mapping.retain(|_inner, sats| { CleanUp::Keep == sats.clean_up_to(tp) });
+                            !mapping.is_empty()
+                        });
 
-                            rhs_stash.retain(|_outer, mapping| {
-                                mapping.retain(|_inner, sats| { CleanUp::Keep == sats.clean_up_to(tp) });
-                                !mapping.is_empty()
-                            });*/
-                        }
-                    });
+                        rhs_stash.retain(|_outer, mapping| {
+                            mapping.retain(|_inner, sats| { CleanUp::Keep == sats.clean_up_to(tp) });
+                            !mapping.is_empty()
+                        });*/
+                    }
                 }
             });
         (new_attrs, output_stream)

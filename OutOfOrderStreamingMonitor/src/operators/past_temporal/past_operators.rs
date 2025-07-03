@@ -8,7 +8,7 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
 
-use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithState};
+use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithMemory};
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last_elem, get_first};
@@ -496,7 +496,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
         let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since Aggregation", summary, move |capability, _| {
-            let mut notifier = NotificatorWithState::init();
+            let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1)) });
@@ -623,7 +623,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let top_chain = Antichain::from_elem(Top);
 
         let output = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Prev", TimePoint(1), |capability, _| {
-            let mut notifier = NotificatorWithState::init();
+            let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut cap = Some(capability);
             move |time_input, data_input, output| {
@@ -713,7 +713,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
 
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
-            let mut notifier = NotificatorWithState::init();
+            let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
@@ -814,7 +814,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
 
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", summary, move |capability, _info| {
-            let mut notifier = NotificatorWithState::init();
+            let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
@@ -930,7 +930,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         new_attrs.insert(0, result_var);
 
         let output_stream = self.binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", move |capability, _info| {
-            let mut notifier = NotificatorWithState::init();
+            let mut notifier = NotificatorWithMemory::init();
             let mut cap = Some(capability);
             let mut highest_tp = 0;
 
@@ -1024,7 +1024,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         new_attrs.insert(0, result_var);
 
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once infinite", summary, |capability, _info| {
-            let mut notifier = NotificatorWithState::init();
+            let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1)) });

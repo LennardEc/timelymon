@@ -5,7 +5,7 @@ use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use crate::building_blocks::frontiered_notificator_with_state::NotificatorWithState;
+use crate::building_blocks::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
@@ -755,7 +755,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             //let mut notificator = FrontierNotificator::default();
-            let mut notifier = NotificatorWithState::init();
+            let mut notifier = NotificatorWithMemory::init();
 
             let mut cap = Some(capability);
 
