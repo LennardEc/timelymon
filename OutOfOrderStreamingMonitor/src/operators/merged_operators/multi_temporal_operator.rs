@@ -49,6 +49,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
             let mut highest_tp: usize = 0;
 
             let mut c = 0usize;
+            let mut c1 = 0usize;
 
             move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
@@ -88,6 +89,8 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                     }
                 });
 
+
+                c1 += if ts_stack.is_empty() && top_level_results.is_empty() { 1 } else { 0 };
                 // there needs to be a case handling the top_level is empty
                 let mut result = process_pipeline(&mut sub_level_operators, ts_stack.clone(), top_level_results.clone(), &mut obs_seq, highest_tp);
                 c += 1usize;
@@ -101,6 +104,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
 
                 if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     println!("Pipeline calls {:?}", c);
+                    println!("Empty calls {:?}", c1);
                     cap = None;
                 }
 

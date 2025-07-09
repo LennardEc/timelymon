@@ -432,18 +432,20 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 (new_sig, new_attrs, new_stream)
             }
             /*MultiTemporal(mut ops, inner) => {
-                let (at, stream) = self.create_stream_from_evaluation_plan(*inner.clone(), options.clone(), let_map);
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*inner.clone(), options.clone(), let_map);
                 let (top_level, top_interval) = ops.remove(0);
                 let (lower_ops, lower_interval): (Vec<MergedTemporalOperator>, Vec<TimeInterval>) = ops.into_iter().unzip();
-                stream
+                let (attrs, stream) =stream
                     .distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at)
-                    .multi_temporal_operator(self.time_stream.broadcast(), &at, top_interval, top_level, lower_interval,  lower_ops, options)
+                    .multi_temporal_operator(self.time_stream.broadcast(), &at, top_interval, top_level, lower_interval,  lower_ops, options);
+                (sig, attrs, stream)
             }
             TemporalConnective((lhs_op, lhs_interval), (rhs_op, rhs_interval), lhs, rhs) => {
                 let (sig, at, lhs_stream) = self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
                 let (sig1, at1, rhs_stream) = self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
 
-                lhs_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).
+                let new_sig = merge_signature(at.clone(), sig.clone(), at1.clone(), sig1.clone());
+                let (new_attrs, new_stream) = lhs_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).
                     merged_connective_operator_both_sides(
                         rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
                         self.time_stream.broadcast(),
@@ -451,7 +453,8 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                         lhs_op, lhs_interval,
                         rhs_op, rhs_interval,
                         options
-                    )
+                    );
+                (new_sig, new_attrs, new_stream)
             }*/
             Error(m) => { panic!("{:?}", m); }
             _ => panic!("Evaluation operator not recognised: {:?}", plan),

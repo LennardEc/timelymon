@@ -1,15 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::iter::zip;
 use timely::Container;
-use crate::{Expr, TS};
+use crate::{Expr};
 use crate::Expr::Fact;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
 use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
 use crate::operators::source::source::is_simple_mode;
-use crate::parser::formula_syntax_tree::{AggFunc, Arg, Constant};
+use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::parser::signature_parser::{parse_signature, SigType};
 use crate::parser::signature_parser::SigType::{FLOAT, INT, STRING};
-use crate::timeunits::TimeInterval;
 use crate::types::extract_base_blue_prints;
 
 pub struct TypeSystem {
@@ -264,50 +263,61 @@ pub fn constant_to_type(arg: Arg) -> SigType {
     }
 }
 
-#[test]
-fn let_past_test() {
-    let q_type = vec![INT, STRING];
-    let mut t = TypeSystem { pred_to_sig: HashMap::from([("Q".to_string(), q_type.clone())]), };
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use crate::dataflow_constructor::type_system::TypeSystem;
+    use crate::{Expr, TS};
+    use crate::Expr::Fact;
+    use crate::parser::formula_syntax_tree::{AggFunc, Arg};
+    use crate::parser::signature_parser::SigType::{INT, STRING};
+    use crate::timeunits::TimeInterval;
 
-    let q_fact = Expr::Fact("Q".to_string(), vec![Arg::Var("x".to_string()), Arg::Var("y".to_string())]);
+    #[test]
+    fn let_past_test() {
+        let q_type = vec![INT, STRING];
+        let mut t = TypeSystem { pred_to_sig: HashMap::from([("Q".to_string(), q_type.clone())]), };
 
-    let p_name = "P".to_string();
-    let p_arg = vec![Arg::Var("y".to_string()), Arg::Var("x".to_string())];
-    let p_fact = Fact("P".to_string(), p_arg.clone());
+        let q_fact = Expr::Fact("Q".to_string(), vec![Arg::Var("x".to_string()), Arg::Var("y".to_string())]);
 
-    let alpha = Expr::LetPast(
-        p_name.clone(),
-        p_arg.clone(),
-        Box::new(Expr::UnionJoin(
-            Box::new(
-                Expr::Once(
-                    Box::new(p_fact.clone()),
-                    TimeInterval::new(TS::FINITE(1), TS::FINITE(10))
-                )
-            ),
+        let p_name = "P".to_string();
+        let p_arg = vec![Arg::Var("y".to_string()), Arg::Var("x".to_string())];
+        let p_fact = Fact("P".to_string(), p_arg.clone());
+
+        let alpha = Expr::LetPast(
+            p_name.clone(),
+            p_arg.clone(),
+            Box::new(Expr::UnionJoin(
+                Box::new(
+                    Expr::Once(
+                        Box::new(p_fact.clone()),
+                        TimeInterval::new(TS::FINITE(1), TS::FINITE(10))
+                    )
+                ),
+                Box::new(q_fact.clone())
+            )),
+            Box::new(p_fact)
+        );
+
+        let x = t.infer_type(p_name, p_arg, alpha, HashMap::from([(q_fact.clone(), q_type)]));
+        println!("Infered type {:?}", x);
+    }
+
+    #[test]
+    fn aggregation_test() {
+        let q_type = vec![STRING, STRING];
+        let q_fact = Fact("Q".to_string(), vec![Arg::Var("x".to_string()), Arg::Var("y".to_string())]);
+        let mut t = TypeSystem { pred_to_sig: HashMap::from([("Q".to_string(), q_type.clone())]), };
+
+        let alpha = Expr::Aggregation(
+            "X".to_string(),
+            AggFunc::Max,
+            "x".to_string(),
+            vec![],
             Box::new(q_fact.clone())
-        )),
-        Box::new(p_fact)
-    );
+        );
 
-    let x = t.infer_type(p_name, p_arg, alpha, HashMap::from([(q_fact.clone(), q_type)]));
-    println!("Infered type {:?}", x);
-}
-
-#[test]
-fn aggregation_test() {
-    let q_type = vec![STRING, STRING];
-    let q_fact = Fact("Q".to_string(), vec![Arg::Var("x".to_string()), Arg::Var("y".to_string())]);
-    let mut t = TypeSystem { pred_to_sig: HashMap::from([("Q".to_string(), q_type.clone())]), };
-
-    let alpha = Expr::Aggregation(
-        "X".to_string(),
-        AggFunc::Max,
-        "x".to_string(),
-        vec![],
-        Box::new(q_fact.clone())
-    );
-
-    let x = t.infer_type("".to_string(), vec![], alpha, HashMap::from([(q_fact.clone(), q_type)]));
-    println!("Infered type {:?}", x);
+        let x = t.infer_type("".to_string(), vec![], alpha, HashMap::from([(q_fact.clone(), q_type)]));
+        println!("Infered type {:?}", x);
+    }
 }

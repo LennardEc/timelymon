@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::env::set_current_dir;
-use std::fmt::format;
 use std::fs;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter};

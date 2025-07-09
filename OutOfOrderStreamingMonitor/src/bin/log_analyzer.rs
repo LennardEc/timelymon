@@ -6,7 +6,6 @@ extern crate structopt;
 extern crate timely;
 extern crate nom;
 extern crate itertools;
-extern crate num_format;
 
 use std::collections::hash_map::Entry::{Occupied, Vacant};
 use std::collections::HashMap;
@@ -15,7 +14,6 @@ use std::io::{BufRead, BufReader};
 use itertools::Itertools;
 use structopt::StructOpt;
 use ooomonitor::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
-use num_format::{Locale, ToFormattedString};
 use ooomonitor::Formula;
 
 
@@ -94,11 +92,11 @@ fn stats_events_per_timepoints(events_per_timepoints: HashMap<usize, usize>, typ
     let avg = sum as f64 / events_per_timepoints.len() as f64;
 
     println!("Events per Timepoint:");
-    println!(" Total Number of Events        {}", sum.to_formatted_string(&Locale::de));
-    println!(" Number of Timepoints          {}", events_per_timepoints.len().to_formatted_string(&Locale::de));
+    println!(" Total Number of Events        {}", sum);
+    println!(" Number of Timepoints          {}", events_per_timepoints.len());
     println!(" Average Events per Timepoint  {:?}", avg);
-    println!(" Maximum Events per Timepoint  {} (@{:?})", max_val.to_formatted_string(&Locale::de), max_tp);
-    println!(" Minimum Events per Timepoint  {} (@{:?})", min_val.to_formatted_string(&Locale::de), min_tp);
+    println!(" Maximum Events per Timepoint  {} (@{:?})", max_val, max_tp);
+    println!(" Minimum Events per Timepoint  {} (@{:?})", min_val, min_tp);
 
 
     println!("\n\nEvent distribution:");

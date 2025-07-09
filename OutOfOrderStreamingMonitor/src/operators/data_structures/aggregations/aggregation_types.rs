@@ -3,7 +3,6 @@ use std::collections::BTreeSet;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
 use crate::parser::formula_syntax_tree::Constant::Int;
-use crate::types::Valuation;
 
 #[derive(Clone)]
 pub struct AggrCnt { count: usize }

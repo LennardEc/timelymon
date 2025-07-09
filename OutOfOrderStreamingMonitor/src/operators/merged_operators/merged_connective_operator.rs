@@ -42,7 +42,7 @@ pub trait MergedConnectiveOperator<G: Scope<Timestamp = TDataTime>> {
 
 impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStream<G> {
     fn merged_connective_operator_both_sides(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_operator: MergedTemporalOperator, lhs_interval: TimeInterval, rhs_operator: MergedTemporalOperator, rhs_interval: TimeInterval, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
-        println!("merged join todo() the setting max/min tps for temporal operators is flawed");
+        println!("merged join");
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Connective Temporal Temporal",move |capability, _| {

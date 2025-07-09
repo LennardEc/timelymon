@@ -162,7 +162,7 @@ impl RunResultAggregator for RunResult {
 
     fn standard_deviation(&mut self) -> TaintedResult {
         let time_outs = *self.runs.iter().counts().entry(&None).or_default();
-        let mut somes = self.runs.iter().filter(|opt| opt.is_some())
+        let somes = self.runs.iter().filter(|opt| opt.is_some())
             .map(|x| x.unwrap()).collect::<Vec<usize>>();
 
 
