@@ -339,6 +339,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let output_stream = self.future_ternary_frontier(
             &rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Until finite",move |capability, _| {
                 let mut notificator = FrontierNotificator::default();
+                let mut notifier = NotificatorWithMemory::init();
                 let mut cap = Some(capability);
 
                 move |time_input, lhs_input,  rhs_input, output| {
@@ -418,6 +419,31 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         }
                     });
 
+                    if let Some(tp) = notifier.highest_tp(vec![time_input.frontier().frontier().as_option(), lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
+                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(tp, tp, Future) {
+                            let upper_bound = interval.get_raw_end();
+                            if upper_bound <= current_ts {
+                                let cut_off = current_ts - upper_bound;
+                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
+                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                        aggreg.retain(|tup, agg| {
+                                            CleanUp::Keep == agg.release(a, tup.clone(), &mut results)
+                                        });
+
+                                        if let Some(cap) = cap.as_mut() {
+                                            if !results.is_empty() {
+                                                let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                                                let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                                output.session(&cap.delayed(&TimePoint(lowest_tp))).give(send_result);
+                                            }
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+
                     notificator.for_each(&[time_input.frontier(), lhs_input.frontier(), rhs_input.frontier()], |time, _| {
                         if let TimePoint(tp) = time.time() {
                             if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
@@ -426,25 +452,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                     let cut_off = current_ts - upper_bound;
                                     match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
                                         Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                            aggreg.retain(|tup, agg| {
-                                                CleanUp::Keep == agg.release(a, tup.clone(), &mut results)
-                                            });
-
                                             if let Some(cap) = cap.as_mut() {
-                                                if !results.is_empty() {
-                                                    let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                                                    let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                                    output.session(&cap.delayed(&TimePoint(lowest_tp))).give(send_result);
-                                                }
-
-                                                cap.downgrade(&TimePoint(a));
+                                               cap.downgrade(&TimePoint(a));
                                             }
-
-                                            /*alphas.retain(|_, beta| {
-                                                beta.clean_up(a, &mut obs_seq, None)
-                                            });
-
-                                            obs_seq.clean_up(a);*/
                                         }
                                         _ => {}
                                     };

@@ -367,6 +367,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since Aggregation", summary, move |capability, _| {
             let mut notificator = FrontierNotificator::default();
+            let mut notifier = NotificatorWithMemory::init();
             let mut cap = Some(capability);
 
             move |time_input, lhs_input,  rhs_input, output| {
@@ -448,19 +449,23 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
+                if let Some(tp) = notifier.highest_tp(vec![time_input.frontier().frontier().as_option(), lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
+                    aggreg.retain(|tup, agg| {
+                        CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
+                    });
+
+                    if !results.is_empty() {
+                        if let Some(capa) = cap.as_mut() {
+                            let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            output.session(&capa.delayed(&TimePoint(lowest_tp))).give(send_result);
+                        }
+                    }
+                }
+
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier()], |time, _| {
                     if let Some(capas) = cap.as_mut() {
                         if let TimePoint(tp) = time.time().clone() {
-                            aggreg.retain(|tup, agg| {
-                                CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
-                            });
-
-                            if !results.is_empty() {
-                                let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                                let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
-                            }
-
                             capas.downgrade(&TimePoint(tp));
                         }
                     }
