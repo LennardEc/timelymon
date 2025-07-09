@@ -4,7 +4,7 @@ use crate::operators::data_structures::satisfaction_sequence::satisfaction_seque
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
 use crate::operators::data_structures::types::{CompressedUpdateVariant0b, CompressedUpdateVariantab};
-use crate::types::{transmission_range_to_intervals, TransmissionRange};
+use crate::types::{transmission_range_to_interval, TransmissionRange};
 
 pub fn collect_compressed_intervals_0b(input: Vec<(usize, usize)>) -> Vec<CompressedUpdateVariant0b> {
     if input.is_empty() { return vec![]; }
@@ -78,7 +78,7 @@ pub fn temporal_inner_join(satisfactions: &mut Vec<SatsIntervals>, tp_min: usize
     let mut results : Vec<TransmissionRange> = Vec::new();
     for range in ranges.into_iter() {
         if range.start() > tp_max || range.end() < tp_min { continue }
-        let interval = transmission_range_to_intervals(range);
+        let interval = transmission_range_to_interval(range);
         match find_join_index(&satisfactions, interval) {
             JoinPlacing::Identical => { results.push(range.clone()); }
             JoinPlacing::Overlap(overlap_type) => {

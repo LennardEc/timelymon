@@ -169,12 +169,10 @@ impl GroupAggregationSeqs {
                 false => ..ind+1,
                 true => {
                     if let Some(Interval(a, b,  agg)) = self.sats.get_mut(ind) {
-                        let new_elem = if *a+1 == up_to {
+                        let new_elem = if *a == up_to {
                             RPoint(*a, agg.extract())
                         } else {
-                            if *a == up_to { RPoint(*a,  agg.extract()) } else {
-                                RInterval(*a, up_to, agg.extract())
-                            }
+                            RInterval(*a, up_to, agg.extract())
                         };
 
                         tail.push(new_elem);
@@ -247,7 +245,6 @@ fn combine_adjacent_aggr_intervals(intervals: &mut Vec<AggrInterval>) {
     }
 
     result.push(current);
-    //println!("Result {:?}", result);
     intervals.extend(result)
 }
 

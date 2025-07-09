@@ -6,7 +6,7 @@ use crate::operators::data_structures::satisfaction_sequence::types::SatsInterva
 use crate::operators::data_structures::shared_functionalities::to_clean_up_or_not_to_clean_up;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
-use crate::types::{transmission_range_to_intervals, TransmissionRange};
+use crate::types::{transmission_range_to_interval, TransmissionRange};
 
 
 pub fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
@@ -171,10 +171,12 @@ pub trait SatisfactionSequence {
     fn insert(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
 
     fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange>;
-    // could be refined with enum type complete | partially | not
-    //fn contains_time_point(self: &mut Self, to_find: usize) -> bool;
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp;
+
+    fn get_min(self: &mut Self) -> usize;
+
+    fn get_max(self: &mut Self) -> usize;
 }
 
 impl SatisfactionSequence for SatisfactionSequenceData {
@@ -188,7 +190,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         let mut results : Vec<TransmissionRange> = Vec::new();
         for range in ranges.into_iter() {
             if range.start() > self.max || range.end() < self.min { continue }
-            let interval = transmission_range_to_intervals(range);
+            let interval = transmission_range_to_interval(range);
             match find_join_index(&self.satisfactions, interval) {
                 JoinPlacing::Identical => { results.push(range.clone()); }
                 JoinPlacing::Overlap(overlap_type) => {
@@ -214,15 +216,6 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         }
         results
     }
-
-    /*fn contains_time_point(self: &mut Self, to_find: usize) -> bool {
-        if to_find < self.min || to_find > self.max { false } else {
-            match find_join_index(&self.satisfactions, Literal(to_find)) {
-                JoinPlacing::Identical | JoinPlacing::Overlap(_) => { true }
-                JoinPlacing::Ignore => { false }
-            }
-        }
-    }*/
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp {
         if to_clean_up_or_not_to_clean_up(Some(self.min), Some(self.max), inclusive_cut_off, self.satisfactions.len()) { return Keep }
@@ -266,6 +259,10 @@ impl SatisfactionSequence for SatisfactionSequenceData {
             CleanUp::Keep
         }
     }
+
+    fn get_min(self: &mut Self) -> usize { self.min }
+
+    fn get_max(self: &mut Self) -> usize { self.max }
 }
 
 

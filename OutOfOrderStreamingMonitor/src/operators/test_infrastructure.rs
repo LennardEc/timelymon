@@ -5,6 +5,7 @@ use crate::types::{Valuation, TDataTime};
 use crate::types::Intervals::{Interval, Literal};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[allow(unused)]
 pub enum StreamData { D(usize, Vec<i32>), M(usize, bool)}
 #[allow(unused)]
 pub const NUM_WORKERS: usize = 2;

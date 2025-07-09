@@ -12,9 +12,10 @@ use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, O
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::temporal_shared_functions::ranges_to_result;
 use crate::timeunits::TimeInterval;
-use crate::types::{get_last_elem, MultiTemporal, OperatorOptions, TDataTime, TransmissionRange, Valuation};
+use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use crate::types::TDataTime::{TimePoint, Top};
 
+#[allow(unused)]
 pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
     fn multi_temporal_operator(
         self,

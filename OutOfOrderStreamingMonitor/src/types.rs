@@ -88,7 +88,7 @@ pub fn range_to_transmission_range(input: Range<usize>) -> Option<TransmissionRa
     }
 }
 
-pub fn transmission_range_to_intervals(v: &TransmissionRange) -> SatsIntervals {
+pub fn transmission_range_to_interval(v: &TransmissionRange) -> SatsIntervals {
     match v {
         Single(a) => SatsIntervals::Literal(*a),
         Multiple(a, b) => SatsIntervals::Interval(*a,*b)
@@ -99,17 +99,17 @@ impl TransmissionRange {
     fn to_vec(self: Self) -> Vec<usize> {
         match self {
             Single(a) => {vec![a]}
-            Multiple(a,b) => {(a..b+1).collect::<Vec<usize>>()}
+            Multiple(a,b) => {(a..b+1).collect()}
         }
     }
 }
 
 pub fn flatten_transmission_ranges(vec: Vec<TransmissionRange>) -> Vec<usize> {
-    vec.into_iter().flat_map(|t| t.to_vec() ).collect::<Vec<usize>>()
+    vec.into_iter().flat_map(|t| t.to_vec()).collect()
 }
 
 pub fn flatten_ranges(vec: Vec<Range<usize>>) -> Vec<usize> {
-    vec.into_iter().flat_map(|t| t.collect::<Vec<usize>>() ).collect::<Vec<usize>>()
+    vec.into_iter().flat_map(|t| t.collect::<Vec<usize>>() ).collect()
 }
 
 pub fn get_first_and_last(vec: &Vec<TransmissionRange>) -> (usize, usize) {

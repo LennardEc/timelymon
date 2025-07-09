@@ -469,7 +469,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                                                 res.push(x)
                                             }
 
-                                            rational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
+                                            relational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
                                         }
                                     }
                                 }
@@ -491,7 +491,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                                                 x.append(&mut rhs_key.clone());
                                                 res.push(x)
                                             }
-                                            rational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
+                                            relational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
                                         }
                                     }
                                 }
@@ -610,14 +610,9 @@ fn join_with_stash_equal_key(key: Vec<Constant>, input_ranges: Vec<TransmissionR
 fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo {
     match frontier {
         None => { AllElapsed }
-        Some(td) => {
-            match td {
-                TimePoint(tp) => {
-                    if *tp == 0 { NoneElapsed } else { ElapsedUpTo(*tp-1) }
-                }
-                Top => { AllElapsed }
-            }
-        }
+        Some(TimePoint(0)) => NoneElapsed,
+        Some(TimePoint(tp)) => ElapsedUpTo(*tp-1),
+        Some(Top) => AllElapsed
     }
 }
 
@@ -671,7 +666,7 @@ fn new_frontier(prev_frontier: &mut BetaFrontierInfo, curr_frontier: Option<&TDa
     }
 }
 
-fn rational_ranges_to_result_unsorted_unmerged(tups: Vec<Valuation>, tps: usize, results: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
+fn relational_ranges_to_result_unsorted_unmerged(tups: Vec<Valuation>, tps: usize, results: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
     for tup in tups {
         results.entry(tup).or_insert_with(|| Vec::new()).push(Single(tps))
     }

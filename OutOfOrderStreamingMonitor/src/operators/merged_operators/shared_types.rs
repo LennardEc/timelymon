@@ -16,7 +16,9 @@ pub type OperatorPipeline = Vec<OperatorPipe>;
 #[derive(Clone, Debug, PartialEq, Eq, Ord, PartialOrd, Hash)]
 pub enum MergedTemporalOperator { Eventually, Next, Once, Prev }
 #[derive(Clone)]
+#[allow(unused)]
 pub enum MergedTemporalOperatorPast { Once, Prev }
 #[derive(Clone)]
+#[allow(unused)]
 pub enum MergedTemporalOperatorFuture { Eventually, Next }
 

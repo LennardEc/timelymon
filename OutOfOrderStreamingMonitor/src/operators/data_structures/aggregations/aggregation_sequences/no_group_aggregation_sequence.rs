@@ -1,18 +1,14 @@
 use std::collections::{HashMap};
 use std::fmt::{Debug, Formatter};
-use std::ops::Range;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrInterval::{DefaultInfInterval, DefaultInterval, DefaultPoint, Interval, Point};
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrIntervalReturn::{RInterval, RPoint};
 use crate::operators::data_structures::aggregations::aggregation_types::{init_aggregation_logic_term};
-use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::parser::formula_syntax_tree::Constant::{Int};
 use crate::types::{TransmissionRange, Valuation};
 use crate::types::TransmissionRange::{Multiple, Single};
-
-// todo no release_all needed
 
 #[derive(Clone)]
 enum AggrInterval {
@@ -25,6 +21,7 @@ enum AggrInterval {
 }
 
 
+#[derive(Debug)]
 enum AggrIntervalReturn {
     RPoint(usize, Constant),
     RInterval(usize, usize, Constant),
@@ -79,7 +76,7 @@ impl NoGroupAggregationSeqs {
         }
     }
 
-    pub fn range_insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
+    pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
         for range in ranges {
             let start_index = binary_search_interval(&self.sats, range.start());
             let mut upper_ind = start_index;
@@ -108,11 +105,7 @@ impl NoGroupAggregationSeqs {
         }
     }
 
-    pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) {
-        self.range_insert(cst, ranges_to_transmission_range(ranges));
-    }
-
-    pub fn release(self: &mut Self, up_to: usize, group: Vec<Constant>, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
+    pub fn release(self: &mut Self, up_to: usize, res: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
         let mut index: Option<usize> = None;
         let mut special_case: Option<SpecialCase> = None;
 
@@ -155,14 +148,10 @@ impl NoGroupAggregationSeqs {
                 None => { ..ind+1 }
                 Some(SpecialCase::InfIntervalCase) => {
                     if let Some(DefaultInfInterval(a,agg)) = self.sats.get_mut(ind) {
-                        let new_elem = if *a+1 == up_to {
+                        let new_elem = if *a == up_to {
                             RPoint(*a, agg.clone())
                         } else {
-                            if *a == up_to {
-                                RPoint(*a,  agg.clone())
-                            } else {
-                                RInterval(*a, up_to, agg.clone())
-                            }
+                            RInterval(*a, up_to, agg.clone())
                         };
 
                         tail.push(new_elem);
@@ -172,12 +161,10 @@ impl NoGroupAggregationSeqs {
                 }
                 Some(SpecialCase::IntervalCase) => {
                     if let Some(Interval(a, b,  agg)) = self.sats.get_mut(ind) {
-                        let new_elem = if *a+1 == up_to {
+                        let new_elem = if *a == up_to {
                             RPoint(*a, agg.extract())
                         } else {
-                            if *a == up_to { RPoint(*a,  agg.extract()) } else {
-                                RInterval(*a, up_to, agg.extract())
-                            }
+                            RInterval(*a, up_to, agg.extract())
                         };
 
                         tail.push(new_elem);
@@ -191,12 +178,10 @@ impl NoGroupAggregationSeqs {
                 }
                 Some(SpecialCase::DefaultInterval) => {
                     if let Some(DefaultInterval(a, b,  agg)) = self.sats.get_mut(ind) {
-                        let new_elem = if *a+1 == up_to {
+                        let new_elem = if *a == up_to {
                             RPoint(*a, agg.clone())
                         } else {
-                            if *a == up_to { RPoint(*a,  agg.clone()) } else {
-                                RInterval(*a, up_to, agg.clone())
-                            }
+                            RInterval(*a, up_to, agg.clone())
                         };
 
                         tail.push(new_elem);
@@ -210,26 +195,19 @@ impl NoGroupAggregationSeqs {
                 }
             };
 
-            let mut tmp_group = Vec::with_capacity(group.len()+1);
-            tmp_group.push(Int(0));
-            tmp_group.extend(group.clone());
             for aggr in self.sats.drain(tmp_range) {
                 match aggr {
                     Point(a, mut agg) => {
-                        tmp_group[0] = agg.extract();
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res);
+                        transmission_ranges_to_result(vec![agg.extract()], vec![Single(a)], res);
                     }
                     Interval(a, b, mut agg) => {
-                        tmp_group[0] = agg.extract();
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
+                        transmission_ranges_to_result(vec![agg.extract()], vec![Multiple(a, b)], res);
                     }
                     DefaultPoint(a, cst) => {
-                        tmp_group[0] = cst;
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res);
+                        transmission_ranges_to_result(vec![cst], vec![Single(a)], res);
                     }
                     DefaultInterval(a, b, cst) => {
-                        tmp_group[0] = cst;
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
+                        transmission_ranges_to_result(vec![cst], vec![Multiple(a, b)], res);
                     }
                     _ => {}
                 }
@@ -238,16 +216,14 @@ impl NoGroupAggregationSeqs {
             for aggr in tail {
                 match aggr {
                     RPoint(a, agg) => {
-                        tmp_group[0] = agg;
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res);
+                        transmission_ranges_to_result(vec![agg], vec![Single(a)], res);
                     }
                     RInterval(a, b, agg) => {
-                        tmp_group[0] = agg;
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
+                        transmission_ranges_to_result(vec![agg], vec![Multiple(a, b)], res);
                     }
                 }
             }
-        } else { println!("Useless call") }
+        }
     }
 }
 
@@ -554,6 +530,7 @@ mod test {
     use itertools::Itertools;
     use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::{AggrInterval, NoGroupAggregationSeqs};
     use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrInterval::{DefaultInfInterval, DefaultInterval, DefaultPoint, Interval, Point};
+    use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
     use crate::parser::formula_syntax_tree::AggFunc;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::types::TransmissionRange::{Multiple, Single};
@@ -612,7 +589,7 @@ mod test {
             println!("Iteration {:?}", i);
             let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
             for (val, ranges) in settings {
-                aggreg.insert(val.clone(), ranges.clone());
+                aggreg.insert(val.clone(), ranges_to_transmission_range(ranges.clone()));
             }
             assert_eq!(correct, debug_result(&mut aggreg.sats));
             i += 1;
@@ -649,7 +626,7 @@ mod test {
             println!("Iteration {:?}", i);
             let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
             for (val, ranges) in settings {
-                aggreg.insert(val.clone(), ranges.clone());
+                aggreg.insert(val.clone(), ranges_to_transmission_range(ranges.clone()));
             }
             assert_eq!(correct, debug_result(&mut aggreg.sats));
             i += 1;
@@ -673,7 +650,7 @@ mod test {
             println!("Iteration {:?}", i);
             let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
             for (val, ranges) in settings {
-                aggreg.insert(val.clone(), ranges.clone());
+                aggreg.insert(val.clone(), ranges_to_transmission_range(ranges.clone()));
             }
             assert_eq!(correct, debug_result(&mut aggreg.sats));
             i += 1;
@@ -706,7 +683,7 @@ mod test {
 
         let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
         for (val, ranges) in vals {
-            aggreg.insert(val.clone(), ranges.clone());
+            aggreg.insert(val.clone(), ranges_to_transmission_range(ranges.clone()));
         }
         assert_eq!(correct, debug_result(&mut aggreg.sats));
 
@@ -722,7 +699,7 @@ mod test {
         ];
 
         let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
-        aggreg.release(10usize, vec![Int(42)], &mut res);
+        aggreg.release(10usize, &mut res);
         assert_eq!(correct1, debug_result(&mut aggreg.sats));
         println!("{:?}", res);
 
@@ -731,7 +708,7 @@ mod test {
             (vec![Int(0)], vec![Single(28)]),
         ];
         let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
-        aggreg.release(27usize, vec![Int(42)], &mut res);
+        aggreg.release(27usize, &mut res);
         assert_eq!(correct1, debug_result(&mut aggreg.sats));
         println!("{:?}", res);
     }
