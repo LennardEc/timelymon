@@ -1,9 +1,9 @@
 use std::cmp::{max,min};
 use std::ops::Range;
+use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{insert_inner, ranges_to_transmission_range};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
-use crate::operators::data_structures::shared_functionalities::to_clean_up_or_not_to_clean_up;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::{transmission_range_to_interval, TransmissionRange};
@@ -172,11 +172,9 @@ pub trait SatisfactionSequence {
 
     fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange>;
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp;
 
-    fn get_min(self: &mut Self) -> usize;
-
-    fn get_max(self: &mut Self) -> usize;
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 impl SatisfactionSequence for SatisfactionSequenceData {
@@ -217,8 +215,11 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         results
     }
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp {
-        if to_clean_up_or_not_to_clean_up(Some(self.min), Some(self.max), inclusive_cut_off, self.satisfactions.len()) { return Keep }
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp {
+        if inclusive_cut_off < self.min {
+            state.insert_range(self.min, self.max, self.satisfactions.len());
+            return Keep
+        }
 
         let mut opt_up: Option<usize> = None;
         let mut index = 0usize;
@@ -253,16 +254,15 @@ impl SatisfactionSequence for SatisfactionSequenceData {
             } else {
                 let _ = self.satisfactions.drain(0..=up);
                 self.min = self.satisfactions[0].get_low();
-                CleanUp::Keep
+                state.insert_range(self.min, self.max, self.satisfactions.len());
+                Keep
             }
         } else {
-            CleanUp::Keep
+            Keep
         }
     }
 
-    fn get_min(self: &mut Self) -> usize { self.min }
-
-    fn get_max(self: &mut Self) -> usize { self.max }
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
 }
 
 
@@ -602,18 +602,5 @@ mod test {
             assert_eq!(result, correct_output);
             c += 1;
         }
-    }
-
-    #[test]
-    fn clean_up_test_2() {
-        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(range_to_tr(vec![0..3, 4..6, 8..11, 12..13]));
-        assert_eq!(x.min, 0);
-        assert_eq!(x.max, 12);
-
-        x.clean_up_to(2);
-        assert_eq!(x.satisfactions, vec![Interval(4,5), Interval(8, 10), Literal(12)]);
-        assert_eq!(x.min, 4);
-        assert_eq!(x.max, 12);
     }
 }

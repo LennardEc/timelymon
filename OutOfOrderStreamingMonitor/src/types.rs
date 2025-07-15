@@ -187,6 +187,12 @@ pub enum TDataTime {
     TimePoint(usize), Top
 }
 
+impl TDataTime {
+    pub fn unwrap(&self) -> usize {
+        if let TimePoint(x)= self  { *x } else { 0 }
+    }
+}
+
 #[derive(PartialEq, Clone)]
 pub enum FlowControl {
     Controlled, Uncontrolled

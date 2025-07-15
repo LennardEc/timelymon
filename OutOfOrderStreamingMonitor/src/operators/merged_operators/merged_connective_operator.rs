@@ -24,7 +24,7 @@ use crate::types::TDataTime::{TimePoint, Top};
 
 // temp normal / normal temp
 
-
+#[allow(unused)]
 pub trait MergedConnectiveOperator<G: Scope<Timestamp = TDataTime>> {
     fn merged_connective_operator_both_sides(
         self,

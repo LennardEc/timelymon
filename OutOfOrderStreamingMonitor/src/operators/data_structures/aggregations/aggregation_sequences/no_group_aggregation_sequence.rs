@@ -6,7 +6,6 @@ use crate::operators::data_structures::aggregations::aggregation_sequences::no_g
 use crate::operators::data_structures::aggregations::aggregation_types::{init_aggregation_logic_term};
 use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::parser::formula_syntax_tree::Constant::{Int};
 use crate::types::{TransmissionRange, Valuation};
 use crate::types::TransmissionRange::{Multiple, Single};
 
