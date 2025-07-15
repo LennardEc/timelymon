@@ -1,7 +1,7 @@
 use std::cmp::min;
 use std::collections::{HashMap, HashSet};
 use std::collections::hash_map::Entry;
-use std::iter::zip;
+use timely::Container;
 use timely::dataflow::{Scope};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use crate::types::{Valuation, TDataTime, TransmissionRange, flatten_transmission_ranges};
@@ -21,6 +21,7 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::types::TransmissionRange::Single;
 
+// consider a self modification strategy instead of a static
 const THRESHOLD_PLACEHOLDER: f64 = 0.1;
 
 pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
@@ -557,13 +558,10 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 }
 
 pub fn join_matching_tuples<D: Eq + Clone>(lhs_keys: &Vec<D>, lhs_non_keys: &Vec<D>, key_indices : Vec<usize>, rhs_non_keys: &Vec<D>) -> Vec<D> {
-    let length = lhs_keys.len() + lhs_non_keys.len() + rhs_non_keys.len();
-    let mut tup = Vec::with_capacity(length);
-
-    for k in lhs_non_keys { tup.push(k.clone()) }
-    for (val, index) in zip(lhs_keys, key_indices) { tup.insert(index, val.clone()) }
-    for k in rhs_non_keys { tup.push(k.clone())}
-
+    let mut tup = Vec::with_capacity(lhs_keys.len() + lhs_non_keys.len() + rhs_non_keys.len());
+    tup.extend_from_slice(lhs_non_keys);
+    for (val, index) in lhs_keys.iter().zip(key_indices) { tup.insert(index, val.clone()) }
+    tup.extend_from_slice(rhs_non_keys);
     tup
 }
 
@@ -594,13 +592,7 @@ pub fn common_bound_variables(fst: Vec<String>, snd: Vec<String>, ) -> (Vec<Stri
 }
 
 fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
-    let mut keys = Vec::with_capacity(indices.len());
-    indices.iter().for_each(|i| {
-        if let Some(elem) = tuple.get(*i) {
-            keys.push((*elem).clone());
-        }
-    });
-    keys
+    indices.iter().map(|i| tuple[*i].clone()).collect()
 }
 
 #[derive(PartialEq)]
@@ -675,10 +667,9 @@ fn insert_into_alpha_stash(key: Vec<Constant>, input_ranges: Vec<TransmissionRan
 fn join_with_stash(key: Vec<Constant>, non_key: Vec<Constant>, input_ranges: Vec<TransmissionRange>, key_indices: Vec<usize>, join_with: JoinWithSide, stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>) -> Vec<(Valuation, Vec<TransmissionRange>)> {
     if input_ranges.is_empty() || !stash.contains_key(&key) { return vec![] }
 
-    let inner_stash = stash.get_mut(&key).unwrap() ;
     // iterate over inner_stash and produce all possible tuples
     let mut res = Vec::new();
-    for (ohs_non_key, sats_seq) in inner_stash {
+    for (ohs_non_key, sats_seq) in stash.get_mut(&key).unwrap() {
         let sub_res = sats_seq.join(&input_ranges);
         if !sub_res.is_empty() {
             let (v1,v2) = if join_with == Lhs { (&non_key, ohs_non_key) } else { (ohs_non_key, &non_key) };
@@ -756,15 +747,11 @@ fn new_frontier(prev_frontier: &mut BetaFrontierInfo, curr_frontier: Option<&TDa
 }
 
 fn relational_ranges_to_result_unsorted_unmerged(tups: Vec<Valuation>, tps: usize, results: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
-    for tup in tups {
-        results.entry(tup).or_insert_with(|| Vec::new()).push(Single(tps))
-    }
+    for tup in tups { results.entry(tup).or_insert_with(|| Vec::new()).push(Single(tps)) }
 }
 
 fn rational_sorted_merged_ranges(results: &mut HashMap<Valuation, Vec<TransmissionRange>>) {
-    for (_, vecs) in results.iter_mut() {
-        merge_and_sort_ranges(vecs);
-    }
+    for (_, vecs) in results.iter_mut() { merge_and_sort_ranges(vecs); }
 }
 
 fn merge_and_sort_ranges(ranges: &mut Vec<TransmissionRange>) {
