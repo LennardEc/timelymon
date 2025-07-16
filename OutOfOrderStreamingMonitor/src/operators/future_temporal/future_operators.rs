@@ -6,6 +6,7 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
 use crate::building_blocks::frontiered_notificator_with_state::NotificatorWithMemory;
+use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
@@ -20,7 +21,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
-use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b};
+use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, safe_cut_off};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
@@ -70,6 +71,7 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     ) -> MonitorReturn<G>;
 }
 
+const THRESHOLD_PLACEHOLDER: f64 = 0.1;
 
 impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
     fn until_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
@@ -581,10 +583,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             let mut notifier = FrontierNotificator::default();
+            let mut state_cleaner = TemporalStateCleaner::init(THRESHOLD_PLACEHOLDER);
             let mut cap = Some(capability);
 
             move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
+                    state_cleaner.register_time(time.time().clone());
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         let ts = data.pop().unwrap();
@@ -600,6 +604,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 });
 
                 data_input.for_each(|time, data| {
+                    state_cleaner.register_time(time.time().clone());
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp)));
                         for transmission_data in data.drain(..) {
@@ -627,28 +632,14 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     }
                 }
 
+                if let Some(tp) = state_cleaner.highest_tp_to_clean_up(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()], interval.get_raw_end(), &mut obs_seq) {
+                    betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq));
+                    obs_seq.clean_up_tp(tp);
+                }
+
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {
-                    if let TimePoint(tp) = time.time() {
-                        if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
-                            let upper_bound = interval.get_raw_end();
-                            if upper_bound <= current_ts {
-                                let cut_off = current_ts - upper_bound;
-                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
-                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                        if let Some(cap) = cap.as_mut() {
-                                            cap.downgrade(&TimePoint(a + 1));
-                                        }
-
-                                        betas.retain(|_, beta| {
-                                            CleanUp::Keep == beta.clean_up(a, &mut obs_seq)
-                                        });
-
-                                        obs_seq.clean_up_tp(a);
-                                    }
-                                    _ => {}
-                                };
-                            }
-                        }
+                    if let Some(elapsed_tp) = safe_cut_off(time.time().clone().unwrap(), interval.get_raw_end(), &mut obs_seq) {
+                        if let Some(cap) = cap.as_mut() { cap.downgrade(&TimePoint(elapsed_tp + 1)); }
                     }
                 });
 

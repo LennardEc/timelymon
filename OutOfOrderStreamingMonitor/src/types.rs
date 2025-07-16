@@ -189,7 +189,7 @@ pub enum TDataTime {
 
 impl TDataTime {
     pub fn unwrap(&self) -> usize {
-        if let TimePoint(x)= self  { *x } else { 0 }
+        if let TimePoint(x) = self { *x } else { 0 }
     }
 }
 

@@ -1,5 +1,7 @@
 use crate::building_blocks::shared::{max_opt, min_opt};
 use crate::building_blocks::range_stats::RangeStats;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
 
 use crate::types::TDataTime;
 use crate::types::TDataTime::TimePoint;
@@ -50,14 +52,14 @@ impl TemporalStateCleaner {
         self.state_aggregator = RangeStats::init(self.state_aggregator.get_minimal_percentage());
     }
 
-    pub fn highest_tp_to_clean_up(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
+    pub fn highest_tp_to_clean_up(self: &mut Self, frontier: Vec<Option<&TDataTime>>, upper_bound: usize, obs_seq: &mut ObservationSequence) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
         if frontier.is_empty() { return None }
         let new_high = if frontier.iter().all(|x| x.is_some()) {
             let tps = frontier.iter().map(|front| front.unwrap().unwrap()).collect::<Vec<usize>>();
             let new_min = *tps.iter().min().unwrap();
-            self.lowest_time_point = Some(new_min);
+            self.lowest_time_point = min_opt(self.lowest_time_point,new_min);
             new_min
         } else {
             if self.highest_time_point.is_none() { return None }
@@ -65,10 +67,12 @@ impl TemporalStateCleaner {
         };
 
         return if _inner(self.notified_until, new_high) { None } else {
-            self.notified_until = Some(new_high);
-            if self.verdict(new_high) {
-                self.reset();
-                Some(new_high)
+            if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
+                self.notified_until = Some(safe_tp);
+                if !self.verdict(safe_tp) { None } else {
+                    self.reset();
+                    Some(safe_tp)
+                }
             } else { None }
         }
     }

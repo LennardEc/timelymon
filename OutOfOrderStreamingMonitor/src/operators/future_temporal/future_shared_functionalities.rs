@@ -4,6 +4,7 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervalsRe
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::temporal_shared_functions::build_range;
 use crate::timeunits::TimeInterval;
+use crate::types::TDataTime;
 
 pub(crate) fn mem_until(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -> bool {
     return if !time_interval.is_infinite() {
@@ -43,4 +44,16 @@ pub(crate) fn eventually_relevant_range_a_b_special(ts: usize, interval: TimeInt
         InfinityIntervalsReturn::Interval(a, b) => { Some(build_range(a..b + 1, tp)) }
         _ => { Some(tp..tp) }
     }
+}
+
+pub(crate) fn safe_cut_off(tp: usize, upper_bound: usize, obs_seq: &mut ObservationSequence) -> Option<usize> {
+    if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(tp, tp, Future) {
+        if upper_bound > current_ts { return None }
+
+        let cut_off = current_ts - upper_bound;
+        match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
+            Literal(a) | InfinityIntervalsReturn::Interval(a, _) => { Some(a) }
+            _ => None
+        }
+    } else { None }
 }
