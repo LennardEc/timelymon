@@ -22,6 +22,7 @@ use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
 use ooomonitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
 use ooomonitor::types::TDataTime::{TimePoint};
+use ooomonitor::operators::support::support_operators::format_record_ref;
 
 use ooomonitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
 
@@ -112,7 +113,7 @@ fn main() {
                     let mut buff = BufWriter::new(file);
                     res.iter().for_each(|(tp, flow)| {
                         let out = flow.iter().flat_map(|val| {
-                            if val.is_empty() { None } else { Some(format!("({:?})", val.join(","))) }
+                            if val.is_empty() { None } else { Some(format_record_ref(val)) }
                         }).collect::<Vec<String>>().join(" ");
                         let ts = *tp_to_ts.entry(*tp).or_default();
                         let res = format!("@{ts} (time point {tp}): {}", out);

@@ -13,7 +13,7 @@ mod constants;
 pub mod dataflow_constructor;
 pub mod parser;
 pub mod timeunits;
-mod operators;
+pub mod operators;
 pub mod types;
 pub mod tools;
 pub mod building_blocks;
