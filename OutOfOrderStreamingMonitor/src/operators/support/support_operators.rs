@@ -247,6 +247,6 @@ fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, segment_len
 
     buckets.into_iter()
         .enumerate()
-        .filter(|(index, val)| !val.is_empty())
+        .filter(|(_, val)| !val.is_empty())
         .collect()
 }
