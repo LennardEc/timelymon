@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use timely::Container;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Exchange, Operator};
@@ -225,40 +226,27 @@ pub fn format_record_ref(rec: &Vec<Constant>) -> String {
     format!("({})", str_arg)
 }
 
-fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, y: usize, peers: usize) -> Vec<(usize, Vec<TransmissionRange>)> {
+fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, segment_length: usize, peers: usize) -> Vec<(usize, Vec<TransmissionRange>)> {
     let mut buckets = vec![Vec::new(); peers];
-    let segment_length = y; // Inclusive range length
-
     for range in ranges {
         let mut current_start = range.start();
 
-        // Split the range into segments aligned with global segments
         let end = range.end();
         while current_start <= end {
-            // Find the start of the global segment that contains `current_start`
             let global_segment_start = (current_start / segment_length) * segment_length;
-            let global_segment_end = global_segment_start + y;
+            let global_segment_end = global_segment_start + segment_length;
 
-            // Calculate the end of the current segment
             let current_end = global_segment_end.min(end);
-
             let bucket_index = (global_segment_start / segment_length) % peers;
-
-            // Add the segment to the appropriate bucket
             let new_range = if current_start == current_end { Single(current_start) } else { Multiple(current_start, current_end) };
             buckets[bucket_index].push(new_range);
 
-            // Move to the next segment
             current_start = current_end + 1;
         }
     }
 
-    let mut final_res = Vec::new();
-    for (index, bucket) in buckets.iter_mut().enumerate() {
-        if !bucket.is_empty() {
-            final_res.push((index, bucket.clone()))
-        }
-    }
-
-    final_res
+    buckets.into_iter()
+        .enumerate()
+        .filter(|(index, val)| !val.is_empty())
+        .collect()
 }
