@@ -4,20 +4,17 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiPartialSequence, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::{variant_0_b, variant_a_b, variant_a_inf};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::variant_0_inf::{clean_up_0_inf, compute_beta, compute_beta_subset, insert_alpha_variant_0_inf, insert_beta_variant_0_inf};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::variant_0_inf::{clean_up_0_inf, compute_beta, insert_alpha_variant_0_inf, insert_beta_variant_0_inf};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 
 pub trait OverlapFreePartialSequencesPast {
     fn compute_sats(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_alpha(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
-    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
     fn min_tp(self: &mut Self) -> Option<usize>;
-    fn contains_tp(self: &mut Self, tp: usize) -> bool;
 }
 
 pub struct NegativeBetaAlphaSequence0Inf {
@@ -182,10 +179,6 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         compute_beta(self, alpha_frontier)
     }
 
-    fn compute_beta(self: &mut Self, alpha_frontier: usize, _obs_seq: &mut ObservationSequence, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        compute_beta_subset(self, alpha_frontier, beta_updates)
-    }
-
     fn insert_alpha(self: &mut Self, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
         insert_alpha_variant_0_inf(self, tp); vec![]
     }
@@ -193,8 +186,6 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
         insert_beta_variant_0_inf(self, tuple, tp)
     }
-
-    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         clean_up_0_inf(self, frontier_tp)
@@ -209,16 +200,10 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         }
         minimum
     }
-
-    fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
 }
 
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
     fn compute_sats(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::compute_beta(self, alpha_frontier, obs_seq)
-    }
-
-    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, _beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_0_b::compute_beta(self, alpha_frontier, obs_seq)
     }
 
@@ -229,8 +214,6 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
         variant_0_b::insert_beta_variant_0_b(self, tuple, tp)
     }
-
-    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
         variant_0_b::clean_up_0_b(self, frontier_tp, obs_seq)
@@ -245,16 +228,10 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         }
         minimum
     }
-
-    fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
 }
 
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
     fn compute_sats(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::compute_beta(self, alpha_frontier, obs_seq)
-    }
-
-    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, _beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_b::compute_beta(self, alpha_frontier, obs_seq)
     }
 
@@ -265,8 +242,6 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
         variant_a_b::insert_beta_variant_a_b(self, tuple, tp)
     }
-
-    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
         variant_a_b::clean_up_a_b(self, frontier_tp, obs_seq)
@@ -285,16 +260,10 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         }
         minimum
     }
-
-    fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
 }
 
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
     fn compute_sats(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::compute_beta(self, alpha_frontier, obs_seq)
-    }
-
-    fn compute_beta(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence, _beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_inf::compute_beta(self, alpha_frontier, obs_seq)
     }
 
@@ -305,8 +274,6 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
         variant_a_inf::insert_beta_variant_a_inf(self, tuple, tp)
     }
-
-    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
         variant_a_inf::clean_up_a_inf(self, frontier_tp, obs_seq)
@@ -325,6 +292,4 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         }
         minimum
     }
-
-    fn contains_tp(self: &mut Self, tp: usize) -> bool { self.satisfactions.contains(tp) }
 }

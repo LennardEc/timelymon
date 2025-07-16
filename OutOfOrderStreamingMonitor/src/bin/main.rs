@@ -9,11 +9,10 @@ extern crate nom;
 use std::collections::{HashMap};
 use std::fs::File;
 use std::{io};
-use std::io::{BufRead, BufReader, Write};
-use std::{println, writeln};
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::{println};
 use std::cmp::max;
 
-use ooomonitor::parser::formula_syntax_tree::{Constant};
 use ooomonitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
 
@@ -25,7 +24,6 @@ use ooomonitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmiss
 use ooomonitor::types::TDataTime::{TimePoint};
 
 use ooomonitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
-use ooomonitor::types::FlowControl::{Controlled, Uncontrolled};
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Timelymon", about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers.")]
@@ -110,56 +108,15 @@ fn main() {
     if !res.is_empty() {
         if let Some(file_name) = options.get_output_file() {
             match File::create(file_name) {
-                Ok(mut file) => {
-                    //println!("{:?}", res);
+                Ok(file) => {
+                    let mut buff = BufWriter::new(file);
                     res.iter().for_each(|(tp, flow)| {
-                        //println!("@{tp} {:?}\n\n", flow);
-                        let mut out = format!("");
-                        flow.iter().for_each(|vals| {
-                            if !vals.is_empty() {
-                                if vals.len() == 1 {
-                                    match vals[0] {
-                                        Constant::Int(x) => {
-                                            out += &format!(" ({:?}) ", x);
-                                        }
-                                        _ => {}
-                                    }
-                                } else if vals.len() == 2 {
-                                    match vals[0] {
-                                        Constant::Int(x) => {
-                                            match vals[1] {
-                                                Constant::Int(y) => {
-                                                    out += &format!(" ({:?},{:?}) ", x, y);
-                                                }
-                                                _ => {}
-                                            }
-                                        }
-                                        _ => {}
-                                    }
-                                } else {
-                                    out += "(";
-                                    for v in 0..vals.len()-1 {
-                                        match vals[v] {
-                                            Constant::Int(x) => {
-                                                out += &format!("{:?},", x)
-                                            }
-                                            _ => {}
-                                        }
-                                    }
-                                    match vals[vals.len()-1] {
-                                        Constant::Int(x) => {
-                                            out += &format!("{:?})", x);
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                        });
+                        let out = flow.iter().flat_map(|val| {
+                            if val.is_empty() { None } else { Some(format!("({:?})", val.join(","))) }
+                        }).collect::<Vec<String>>().join(" ");
                         let ts = *tp_to_ts.entry(*tp).or_default();
-                        match writeln!(file, "@{ts} (time point {tp}): {}", out) {
-                            Err(err) => println!("Error writing: {}", err),
-                            _ => (),
-                        };
+                        let res = format!("@{ts} (time point {tp}): {}", out);
+                        let _ = buff.write(res.as_bytes());
                     });
                 }
                 Err(e) => println!("Error {:?}", e),

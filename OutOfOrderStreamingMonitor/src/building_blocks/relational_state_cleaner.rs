@@ -96,10 +96,7 @@ impl RelationalStateCleaner {
         let mean_max_val = self.state_aggregator.mean_max();
         if mean_max_val == mean_min_val { return false }
 
-        //println!("Mean\n  Min {}\n  Max {}\nHighest elapsed {}\nPercentage {}", mean_min_val, mean_max_val, highest_elapsed, self.state_aggregator.minimal_percentage_of_outdated);
         let percentage_above_threshold_tmp = (highest_elapsed as f64 - mean_min_val / mean_max_val - mean_min_val) * 0.01f64;
-        //println!("Above {}", percentage_above_threshold_tmp);
-        //println!("Global Min/Max {}/{}", self.state_aggregator.global_min, self.state_aggregator.global_max);
         percentage_above_threshold_tmp > self.state_aggregator.minimal_percentage_of_outdated
     }
 
@@ -116,14 +113,7 @@ impl RelationalStateCleaner {
     }
 
     pub fn update_range(&mut self, old_min: usize, old_max: usize, new_min: usize, new_max: usize, old_n: usize, new_n: usize) {
-        self.state_aggregator.update_range(old_min as f64, old_max as f64,
-                                           new_min as f64, new_max as f64,
-                                           old_n, new_n)
-    }
-
-    // to remove
-    pub fn stats(&mut self) -> (usize, usize) {
-        (self.state_aggregator.removed, self.state_aggregator.modified)
+        self.state_aggregator.update_range(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_n, new_n)
     }
 
     pub fn register_time(self: &mut Self, time_point: TDataTime) {
@@ -154,11 +144,6 @@ impl RelationalStateCleaner {
         return if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
             if self.verdict(new_high) {
-                /*println!("  Min {}\n  Max {}\n  MMin {}\n  MMax {}\n  N {}",
-                    self.state_aggregator.global_min, self.state_aggregator.global_max,
-                    self.state_aggregator.mean_min(), self.state_aggregator.mean_max(),
-                    self.state_aggregator.n
-                );*/
                 self.reset();
                 Some(new_high)
             } else { None }

@@ -194,11 +194,6 @@ impl TDataTime {
 }
 
 #[derive(PartialEq, Clone)]
-pub enum FlowControl {
-    Controlled, Uncontrolled
-}
-
-#[derive(PartialEq, Clone)]
 pub enum OutputMode {
     PushToReceiver, PrintToStdOut, Supress, FileWrite,
 }
@@ -377,14 +372,11 @@ impl Display for Profiling {
 pub fn default_options() -> OperatorOptions {
     let mut ops = OperatorOptions::new();
     ops.set_output_mode(0);
-    ops.set_deduplication(false);
-
     ops
 }
 
 pub struct OperatorOptions {
     workers: usize,
-    deduplication: bool,
     step: usize,
     output_mode: usize,
     output_file: Option<String>,
@@ -399,7 +391,6 @@ impl OperatorOptions {
     pub fn new() -> Self {
         Self {
             workers: 1,
-            deduplication: false,
             step: 1000,
             output_mode: 1,
             output_file: None,
@@ -413,7 +404,6 @@ impl OperatorOptions {
     pub fn clone(&self) -> OperatorOptions {
         Self {
             workers: self.workers,
-            deduplication: self.deduplication,
             step: self.step,
             output_mode: self.output_mode,
             output_file: self.output_file.clone(),
@@ -434,9 +424,6 @@ impl OperatorOptions {
     pub fn get_output_batch(&self) -> usize {
         self.output_batch
     }
-    pub fn get_deduplication(&self) -> bool {
-        self.deduplication
-    }
     pub fn get_step(&self) -> usize {
         self.step
     }
@@ -456,9 +443,6 @@ impl OperatorOptions {
     pub fn set_min_max_depth(&mut self, min_max: (usize, usize)) { self.min_max_depth = min_max }
     pub fn set_output_batch(&mut self, output_batch: usize) {
         self.output_batch = output_batch;
-    }
-    pub fn set_deduplication(&mut self, deduplication: bool) {
-        self.deduplication = deduplication;
     }
     pub fn set_step(&mut self, step: usize) {
         self.step = step;
