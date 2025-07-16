@@ -34,13 +34,13 @@ impl RelationalStateCleaner {
         self.state_aggregator.add_range(new_min as f64, new_max as f64, n)
     }
 
-    pub fn register_removed(&mut self) {
+    /*pub fn register_removed(&mut self) {
         self.state_aggregator.register_remove();
     }
 
     pub fn register_modified(&mut self) {
         self.state_aggregator.register_modified();
-    }
+    }*/
 
     pub fn update_range(&mut self, old_min: usize, old_max: usize, new_min: usize, new_max: usize, old_n: usize, new_n: usize) {
         self.state_aggregator.update_range(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_n, new_n)

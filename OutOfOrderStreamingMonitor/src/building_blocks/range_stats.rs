@@ -2,7 +2,7 @@ pub struct RangeStats {
     n: usize, global_min: f64, global_max: f64,
     sum_min: f64, sum_max: f64,
     sum_min_sq: f64, sum_max_sq: f64,
-    removed: usize, modified: usize,
+    //removed: usize, modified: usize,
     minimal_percentage_of_outdated: f64,
 }
 
@@ -12,14 +12,12 @@ impl RangeStats {
             n: 0, global_min: f64::INFINITY, global_max: f64::NEG_INFINITY,
             sum_min: 0.0, sum_max: 0.0,
             sum_min_sq: 0.0, sum_max_sq: 0.0,
-            removed: 0, modified: 0,
+            //removed: 0, modified: 0,
             minimal_percentage_of_outdated
         }
     }
 
-    pub fn get_minimal_percentage(&mut self) -> f64 {
-        self.minimal_percentage_of_outdated
-    }
+    pub fn get_minimal_percentage(&mut self) -> f64 { self.minimal_percentage_of_outdated }
 
     pub fn add_range(&mut self, min: f64, max: f64, n: usize) {
         self.n += n;
@@ -33,14 +31,12 @@ impl RangeStats {
         self.global_max = self.global_max.max(max);
     }
     pub fn update_range(&mut self, old_min: f64, old_max: f64, new_min: f64, new_max: f64, old_n: usize, new_n: usize) {
-        // Update sums
         self.n += new_n - old_n;
         self.sum_min += new_min - old_min;
         self.sum_max += new_max - old_max;
         self.sum_min_sq += new_min.powi(2) - old_min.powi(2);
         self.sum_max_sq += new_max.powi(2) - old_max.powi(2);
 
-        // Check if global min/max changed (lazy rescan if needed)
         self.global_min = self.global_min.min(new_min);
         self.global_max = self.global_max.max(new_max);
     }
@@ -67,6 +63,6 @@ impl RangeStats {
         self.variance_max().sqrt()
     }
 
-    pub fn register_remove(self: &mut Self) { self.removed += 1; }
-    pub fn register_modified(self: &mut Self) { self.modified += 1; }
+    //pub fn register_remove(self: &mut Self) { self.removed += 1; }
+    //pub fn register_modified(self: &mut Self) { self.modified += 1; }
 }
