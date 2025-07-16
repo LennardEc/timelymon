@@ -1,4 +1,4 @@
-use crate::building_blocks::frontiered_notificator_with_state::{max_opt, min_opt};
+use crate::building_blocks::shared::{max_opt, min_opt};
 use crate::building_blocks::range_stats::RangeStats;
 use crate::types::TDataTime;
 use crate::types::TDataTime::TimePoint;
