@@ -1,20 +1,24 @@
 use std::collections::HashMap;
+
 use timely::Container;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::operator::empty;
-use crate::constants::calculate_hash;
-use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
-use crate::types::{OperatorOptions, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator, TransmissionRange, DistributeOperatorType};
-use crate::types::TDataTime::TimePoint;
-use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::operators::Map;
+
+use crate::constants::calculate_hash;
+use crate::parser::formula_syntax_tree::Constant;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
+
+use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
 use crate::operators::aggregation::aggregation::get_group_by_indices;
 use crate::operators::operator_templates::general_operators_template::binary_sink;
+
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::{Multiple, Single};
+use crate::types::{OperatorOptions, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator, TransmissionRange, DistributeOperatorType};
+use crate::types::TDataTime::TimePoint;
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
     fn distribute(&self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;

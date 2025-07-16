@@ -394,7 +394,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
                 new_sig.insert(0, sig[term_index].clone());
                 let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).eventually_agg(
-                    &self.time_stream.broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by);
+                    &self.time_stream.broadcast(), &attrs, interval, agg_f, result_var, term_var, group_by);
                 (new_sig, new_attrs, new_stream)
             }
             SinceAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
@@ -428,7 +428,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 new_sig.insert(0, sig[term_index].clone());
                 let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).until_agg(
                     rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
-                    self.time_stream.broadcast(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var, term_var, group_by);
+                    self.time_stream.broadcast(), &lhs_attrs, &rhs_attrs, interval, agg_f, result_var, term_var, group_by);
                 (new_sig, new_attrs, new_stream)
             }
             /*MultiTemporal(mut ops, inner) => {

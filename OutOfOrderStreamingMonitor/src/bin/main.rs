@@ -9,7 +9,7 @@ extern crate nom;
 use std::collections::{HashMap};
 use std::fs::File;
 use std::{io};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufWriter, Read, Write};
 use std::{println};
 use std::cmp::max;
 
@@ -76,24 +76,18 @@ fn main() {
 
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,
-        _ => {
-            println!("Passed output mode is invalid!");
-            3
-        },
+        _ => 3
     };
+    if out_put_mode == 3 { println!("Passed output mode is invalid!"); }
     options.set_output_mode(out_put_mode);
 
 
     // Check if policy is a file
-    let new_policy = if let Ok(f) = File::open(policy.clone()) {
-        let mut res = "".to_string();
-        for line in BufReader::new(&f).lines() {
-            res = res + &*line.unwrap()
-        }
-        res.to_string()
-    }else {
-        policy
-    };
+    let new_policy = if let Ok(mut f) = File::open(policy.clone()) {
+        let mut res = String::with_capacity(8);
+        let _ = f.read_to_string(&mut res);
+        res
+    } else { policy };
 
     // todo check if formula is monitorable
 
@@ -106,8 +100,8 @@ fn main() {
     };
 
     // support multiple output formats
-    if !res.is_empty() {
-        if let Some(file_name) = options.get_output_file() {
+    if let Some(file_name) = options.get_output_file() {
+        if !res.is_empty() {
             match File::create(file_name) {
                 Ok(file) => {
                     let mut buff = BufWriter::new(file);
@@ -115,6 +109,7 @@ fn main() {
                         let out = flow.iter().flat_map(|val| {
                             if val.is_empty() { None } else { Some(format_record_ref(val)) }
                         }).collect::<Vec<String>>().join(" ");
+
                         let ts = *tp_to_ts.entry(*tp).or_default();
                         let res = format!("@{ts} (time point {tp}): {}", out);
                         let _ = buff.write(res.as_bytes());
@@ -330,10 +325,8 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
     if output_mode == 0 {
         x.unwrap();
         let mut tp_to_ts = HashMap::with_capacity(8);
-        for (tp, ts) in tp_recv.iter() {
-            tp_to_ts.entry(tp).or_insert(ts);
-        }
-        // Vector holding a tuple (timepoint, vector with data for each timestamp)
+        for (tp, ts) in tp_recv.iter() { tp_to_ts.entry(tp).or_insert(ts); }
+
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
