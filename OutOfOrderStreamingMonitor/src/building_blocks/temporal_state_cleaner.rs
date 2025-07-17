@@ -1,5 +1,6 @@
 use crate::building_blocks::shared::{max_opt, min_opt};
 use crate::building_blocks::range_stats::RangeStats;
+
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
 
@@ -21,16 +22,19 @@ impl TemporalStateCleaner {
         }
     }
 
-    pub fn verdict(&mut self, _highest_elapsed: usize) -> bool {
-        /*let mean_min_val = self.state_aggregator.mean_min();
+    pub fn modified_removed(&mut self) -> (usize, usize) { self.state_aggregator.stats() }
+    pub fn register_remove(&mut self) { self.state_aggregator.register_remove() }
+    pub fn register_modified(&mut self) { self.state_aggregator.register_modified() }
+
+    pub fn verdict(&mut self, highest_elapsed: usize) -> bool {
+        let mean_min_val = self.state_aggregator.mean_min();
         if mean_min_val > highest_elapsed as f64 { return false }
 
         let mean_max_val = self.state_aggregator.mean_max();
         if mean_max_val == mean_min_val { return false }
 
         let percentage_above_threshold_tmp = (highest_elapsed as f64 - mean_min_val / mean_max_val - mean_min_val) * 0.01f64;
-        percentage_above_threshold_tmp > self.state_aggregator.get_minimal_percentage()*/
-        false
+        percentage_above_threshold_tmp > self.state_aggregator.get_minimal_percentage()
     }
 
     pub fn insert_range(&mut self, new_min: usize, new_max: usize, n: usize) {

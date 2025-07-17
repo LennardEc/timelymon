@@ -19,11 +19,5 @@ pub fn transmission_ranges_to_result(tuple: Vec<Constant>, ranges: Vec<Transmiss
 }
 
 pub fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
-    if tp < range.end {
-        tp..range.end
-    } else if tp > range.end {
-        range.start..tp
-    } else {
-        range
-    }
+    if tp < range.end { tp..range.end } else if tp > range.end { range.start..tp } else { range }
 }

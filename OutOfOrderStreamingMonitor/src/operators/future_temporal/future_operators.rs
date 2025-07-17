@@ -596,7 +596,10 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tup, beta_sats)| {
+                                let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                 let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
+                                let (new_min, new_max, new_n) = beta_sats.min_max_len();
+                                state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
                             });
                         }
@@ -614,9 +617,12 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 }
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
+                                let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
                                     beta_sats.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
+                                let (new_min, new_max, new_n) = beta_sats.min_max_len();
+                                state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
@@ -633,7 +639,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 }
 
                 if let Some(tp) = state_cleaner.highest_tp_to_clean_up(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()], interval.get_raw_end(), &mut obs_seq) {
-                    betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq));
+                    println!("TP {tp}");
+                    betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner));
+                    println!("Modified/Removed {:?}", state_cleaner.modified_removed());
                     obs_seq.clean_up_tp(tp);
                 }
 
