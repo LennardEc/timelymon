@@ -537,14 +537,14 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, state: &mut T
 
     if let Some(up) = opt_up {
         if up+1 == betas.satisfactions_sat_0.len() {
-            state.register_remove();
+            //state.register_remove();
             CleanUp::CleanUp
         } else {
             let _ = betas.satisfactions_sat_0.drain(0..=up);
             betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_0.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
-            state.register_modified();
+            //state.register_modified();
             CleanUp::Keep
         }
     } else { CleanUp::Keep }
@@ -570,7 +570,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, state: &mut T
                 if upper_out {
                     opt_up = Some(running_index);
                 } else if !lower_out {
-                    state.register_modified();
+                    //state.register_modified();
                     beta.lowest_tp = beta.highest_tp;
                     break
                 } else { break }
@@ -582,7 +582,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, state: &mut T
     if let Some(up) = opt_up {
         if up + 1 == betas.satisfactions_sat_a.len() {
             if betas.parked.is_empty() {
-                state.modified_removed();
+                //state.modified_removed();
                 CleanUp::CleanUp
             } else {
                 let _ = betas.satisfactions_sat_a.clear();
@@ -595,7 +595,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, state: &mut T
             betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_a.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
-            state.register_modified();
+            //state.register_modified();
             CleanUp::Keep
         }
     } else { CleanUp::Keep }

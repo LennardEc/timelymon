@@ -43,11 +43,11 @@ pub struct ProgArgs {
 }
 
 fn eventually(interval: String, interval1: String) -> String {
-    format!("EVENTUALLY {} (EVENTUALLY {} (EVENTUALLY {} (B(b,c))))", &interval, &interval1, interval1)
+    //format!("EVENTUALLY {} (EVENTUALLY {} (EVENTUALLY {} (B(b,c))))", &interval, &interval1, interval1)
     //format!("(EVENTUALLY {} B(a,b))", &interval)
     //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
-    //format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
+    format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
     //format!("(A(x,y) AND B(y,z))")
     //format!("A(x, y, z) AND NOT C(z, x)")
     //format!("(ONCE {} A(4,y)) AND (ONCE {} B(y,1))", &interval, &interval1)
@@ -63,8 +63,7 @@ fn eventually(interval: String, interval1: String) -> String {
 }
 
 fn linear(interval: String, interval1: String) -> String {
-    //format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
-    format!("(A(x,y) AND B(y,z))")
+    format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {
@@ -148,7 +147,7 @@ fn prepare_formula(file_path: String, str: String) {
 fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50];//, 100, 250];
+    let data_specs = vec![100];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
     let intervals = vec![("[1,14]", "[0,30]"), ("[0,11]", "[3,18]")];//, ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];

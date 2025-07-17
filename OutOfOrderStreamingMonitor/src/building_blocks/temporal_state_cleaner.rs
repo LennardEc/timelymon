@@ -56,7 +56,7 @@ impl TemporalStateCleaner {
         self.state_aggregator = RangeStats::init(self.state_aggregator.get_minimal_percentage());
     }
 
-    pub fn highest_tp_to_clean_up(self: &mut Self, frontier: Vec<Option<&TDataTime>>, upper_bound: usize, obs_seq: &mut ObservationSequence) -> Option<usize> {
+    pub fn highest_tp_to_clean_up_future(self: &mut Self, frontier: Vec<Option<&TDataTime>>, upper_bound: usize, obs_seq: &mut ObservationSequence) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
         if frontier.is_empty() { return None }
@@ -78,6 +78,29 @@ impl TemporalStateCleaner {
                     Some(safe_tp)
                 }
             } else { None }
+        }
+    }
+
+    pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
+        fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
+
+        if frontier.is_empty() { return None }
+        let new_high = if frontier.iter().all(|x| x.is_some()) {
+            let tps = frontier.iter().map(|front| front.unwrap().unwrap()).collect::<Vec<usize>>();
+            let new_min = *tps.iter().min().unwrap();
+            self.lowest_time_point = min_opt(self.lowest_time_point,new_min);
+            new_min
+        } else {
+            if self.highest_time_point.is_none() { return None }
+            self.highest_time_point.unwrap()
+        };
+
+        return if _inner(self.notified_until, new_high) { None } else {
+            self.notified_until = Some(new_high);
+            if !self.verdict(new_high) { None } else {
+                self.reset();
+                Some(new_high)
+            }
         }
     }
 }

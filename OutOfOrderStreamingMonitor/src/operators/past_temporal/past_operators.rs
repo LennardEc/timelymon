@@ -1,5 +1,5 @@
-use std::cmp::{max};
-use std::collections::{HashMap};
+use std::cmp::max;
+use std::collections::HashMap;
 use std::ops::Range;
 
 use timely::Container;
@@ -10,6 +10,7 @@ use timely::progress::Antichain;
 
 use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithMemory};
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
+use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last_elem, get_first};
 use crate::types::TDataTime::{TimePoint, Top};
@@ -19,7 +20,7 @@ use crate::timeunits::TimeInterval;
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
@@ -61,6 +62,8 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>, interval: TimeInterval) -> MonitorReturn<G>;
 }
+
+const THRESHOLD_PLACEHOLDER: f64 = 0.1;
 
 impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
@@ -721,10 +724,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
+            let mut state_cleaner = TemporalStateCleaner::init(THRESHOLD_PLACEHOLDER);
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, data_input, output| {//} , time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
+                    state_cleaner.register_time(time.time().clone());
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.register_time_point(tp);
                         time_notifier.notify_at(time.delayed(&TimePoint(tp)));
@@ -738,7 +743,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = once_relevant_range(lower, upper, &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tup, beta_sats)| {
+                                let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                 let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
+                                let (new_min, new_max, new_n) = beta_sats.min_max_len();
+                                state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                                 if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
                             });
                         }
@@ -746,6 +754,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 data_input.for_each(|time, data| {
+                    state_cleaner.register_time(time.time().clone());
                     if let TimePoint(tp) = time.time().clone() {
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
                         notifier.register_time_point(tp);
@@ -756,9 +765,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 }
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
+                                let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
                                     beta_sats.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
+                                let (new_min, new_max, new_n) = beta_sats.min_max_len();
+                                state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
@@ -778,19 +790,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 minimal_beta_cap.reset();
 
-                //for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    // todo guard access by global start, shared min shared max, decide iteration
-                    /*betas.retain(|_, beta| {
-                        CleanUp::Keep == beta.clean_up(tp, &mut obs_seq)
-                    });
-
+                if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()]) {
+                    betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner));
+                    //println!("Tp {tp}\nModified/Removed {:?}", state_cleaner.modified_removed());
                     if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
-                        if frontier_ts >= interval.get_raw_end() {
-                            let cut_off = frontier_ts - interval.get_raw_end();
-                            obs_seq.clean_up_ts(cut_off);
-                        }
-                    }*/
-                //}
+                        if frontier_ts >= interval.get_raw_end() { obs_seq.clean_up_ts(frontier_ts - interval.get_raw_end()); }
+                    }
+                }
 
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {
                     if let Some(capa) = cap.as_mut() {
