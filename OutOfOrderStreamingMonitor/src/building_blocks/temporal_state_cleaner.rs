@@ -22,9 +22,10 @@ impl TemporalStateCleaner {
         }
     }
 
-    pub fn modified_removed(&mut self) -> (usize, usize) { self.state_aggregator.stats() }
+    pub fn modified_removed(&mut self) -> (usize, usize, usize) { self.state_aggregator.stats() }
     pub fn register_remove(&mut self) { self.state_aggregator.register_remove() }
     pub fn register_modified(&mut self) { self.state_aggregator.register_modified() }
+    pub fn register_nothing(&mut self) { self.state_aggregator.register_nothing() }
 
     pub fn verdict(&mut self, highest_elapsed: usize) -> bool {
         let mean_min_val = self.state_aggregator.mean_min();

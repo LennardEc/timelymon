@@ -792,7 +792,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()]) {
                     betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner));
-                    //println!("Tp {tp}\nModified/Removed {:?}", state_cleaner.modified_removed());
+                    //println!("Tp {tp}\nModified/Removed/Nothing {:?}", state_cleaner.modified_removed());
                     if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
                         if frontier_ts >= interval.get_raw_end() { obs_seq.clean_up_ts(frontier_ts - interval.get_raw_end()); }
                     }

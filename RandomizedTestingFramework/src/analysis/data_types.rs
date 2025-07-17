@@ -62,6 +62,7 @@ pub enum TaintedResult {
     TimeOutIncluded(usize, Option<f64>)
 }
 
+#[allow(unused)]
 impl TaintedResult {
     pub fn to_string(self) -> String {
         match self {
@@ -71,6 +72,7 @@ impl TaintedResult {
     }
 }
 
+#[allow(unused)]
 pub trait RunResultAggregator {
     fn add_result(&mut self, opt: Option<usize>);
     fn all_runs(&mut self) -> Vec<Option<usize>>;
@@ -219,55 +221,4 @@ impl ExperimentResults {
         vals.append(&mut time_out);
         vals
     }
-
-    pub fn to_experiment_results(raw_lines: Vec<String>) -> Self {
-        todo!()
-    }
 }
-
-// todo given a vector of ExperimentResults and a setting, find all RunResults and compare
-
-enum ToolResult { Empty, Values(Vec<Option<usize>>) }
-
-
-
-pub struct MultipleRunsAggregator {
-    // probably not
-    data_set_size: usize,
-    free_variables: usize,
-    formula_num: usize,
-    worker: usize,
-    results: Vec<Vec<(Tools, Vec<Option<usize>>)>>,
-
-    avgs: Vec<f64>,
-    mins: Vec<usize>,
-    maxs: Vec<usize>,
-    index_min: usize,
-    index_max: usize,
-}
-
-pub struct ExperimentContainer {
-    // combining a collection of VersionRunContainer
-
-    // tbd format
-
-    // must support combined run analysis and  global visual representation
-}
-
-pub struct VersionRunContainer {
-    // structural representation of all data that was stored in single run_experiments
-
-    // commit meta data of all used tools
-    // settings and values
-
-    // must support run analysis, and give local highlighting hints
-}
-
-pub struct SingleSettingContainer {
-
-}
-pub struct SingleRunContainer {
-    // store the results of a single run such as timely reverse 3 workers formula 4
-}
-
-//todo change analysis not only visually, report improvements and digression

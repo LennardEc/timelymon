@@ -2,7 +2,7 @@ pub struct RangeStats {
     n: usize, global_min: f64, global_max: f64,
     sum_min: f64, sum_max: f64,
     sum_min_sq: f64, sum_max_sq: f64,
-    removed: usize, modified: usize,
+    removed: usize, modified: usize, nothing: usize,
     minimal_percentage_of_outdated: f64,
 }
 
@@ -12,7 +12,7 @@ impl RangeStats {
             n: 0, global_min: f64::INFINITY, global_max: f64::NEG_INFINITY,
             sum_min: 0.0, sum_max: 0.0,
             sum_min_sq: 0.0, sum_max_sq: 0.0,
-            removed: 0, modified: 0,
+            removed: 0, modified: 0, nothing: 0,
             minimal_percentage_of_outdated
         }
     }
@@ -65,5 +65,6 @@ impl RangeStats {
 
     pub fn register_remove(self: &mut Self) { self.removed += 1; }
     pub fn register_modified(self: &mut Self) { self.modified += 1; }
-    pub fn stats(self: &mut Self) -> (usize, usize) { (self.modified, self.removed) }
+    pub fn register_nothing(self: &mut Self) { self.nothing += 1;}
+    pub fn stats(self: &mut Self) -> (usize, usize, usize) { (self.modified, self.removed, self.nothing) }
 }

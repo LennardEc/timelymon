@@ -228,9 +228,10 @@ fn multi_temporal_inner(expr: Expr, min_depth: usize, max_depth: usize) -> Expr 
     }
 }
 
-
+#[allow(unused)]
 enum RecSafety { U, P, NF, A }
 
+#[allow(unused)]
 impl RecSafety {
     fn combine(lhs: RecSafety, rhs: RecSafety) -> RecSafety {
         match (lhs, rhs) {
@@ -251,6 +252,7 @@ impl RecSafety {
     }
 }
 
+#[allow(unused)]
 fn slp(name: String, arity: usize, expr: Expr) -> RecSafety {
     match expr {
         Expr::Fact(f_n, f_args) =>
@@ -295,6 +297,7 @@ fn slp(name: String, arity: usize, expr: Expr) -> RecSafety {
 // assume: all not's are already in the Operator AntiJoin, NegSince/Unitl, NegFilter
 //         join was already seperated into filter, extend, etc
 //         functions are optimized, no true or false might be in let tbc todo
+#[allow(unused)]
 fn monitorable(expr: Expr) -> bool {
     match expr {
         // if lhs intersect rhs = {} it is carthesian product or ()
@@ -337,6 +340,7 @@ fn monitorable(expr: Expr) -> bool {
     }
 }
 
+#[allow(unused)]
 fn check_let_past(_expr: Expr) -> bool {
     false
 }
@@ -608,9 +612,7 @@ fn contains_fact(fact_name: String, args: Vec<Arg>, expr: Expr) -> bool {
     contains_fact_inner(fact, expr)
 }
 
-fn build_var_equals(var: String, lhs: Arg, bin_op: String) -> Expr {
-    VarEquals(var, lhs, bin_op)
-}
+//fn build_var_equals(var: String, lhs: Arg, bin_op: String) -> Expr { VarEquals(var, lhs, bin_op) }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
     UnionJoin(Box::new(lhs), Box::new(rhs))

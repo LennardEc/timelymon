@@ -573,7 +573,7 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
             state.insert_range(n_min, n_max, n_n);
             Keep
         }
-    } else { Keep }
+    } else { /*state.register_nothing(); */ Keep }
 }
 
 fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp {

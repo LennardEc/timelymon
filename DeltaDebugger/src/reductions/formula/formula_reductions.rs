@@ -132,6 +132,7 @@ pub fn get_all_valid_formulas(expr: Expr, path: String) -> Vec<String> {
         .collect::<Vec<String>>()
 }
 
+#[allow(unused)]
 pub fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {
     fn inner_modify_interval(expr: Expr, t: TimeInterval) -> Expr {
         match expr {
@@ -187,6 +188,7 @@ pub fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {
     inner_modify_interval(expr, t)
 }
 
+#[allow(unused)]
 pub fn count_operators(expr: Expr) -> usize {
     fn _inner(expr: Expr) -> usize {
         match expr {

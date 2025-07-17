@@ -59,6 +59,7 @@ pub struct ExperimentSetup {
     maximum_distance: usize
 }
 
+#[allow(unused)]
 impl ExperimentSetup {
     fn init(ops: Vec<usize>, fv: Vec<usize>, num_formulas: Vec<usize>,
             data_sets: Vec<usize>, num_runs: usize, num_workers: Vec<usize>,

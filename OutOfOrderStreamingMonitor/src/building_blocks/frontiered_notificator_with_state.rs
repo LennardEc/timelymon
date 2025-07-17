@@ -1,4 +1,3 @@
-use std::ops::Range;
 use crate::building_blocks::shared::{max_opt, min_opt};
 
 use crate::types::TDataTime;
@@ -25,7 +24,7 @@ impl NotificatorWithMemory {
         self.highest_time_point = max_opt(self.highest_time_point, time_point);
     }
 
-    pub(crate) fn register_time(self: &mut Self, time_point: TDataTime) {
+    /*pub(crate) fn register_time(self: &mut Self, time_point: TDataTime) {
         if let TimePoint(time_point) = time_point {
             self.lowest_time_point = min_opt(self.lowest_time_point, time_point);
             self.highest_time_point = max_opt(self.highest_time_point, time_point);
@@ -52,7 +51,7 @@ impl NotificatorWithMemory {
         let clean_up_range = (self.notified_until.unwrap_or(0))..new_high;
         self.notified_until = Some(new_high);
         return clean_up_range;
-    }
+    }*/
 
     pub(crate) fn highest_tp(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
         if frontier.is_empty() { return None }

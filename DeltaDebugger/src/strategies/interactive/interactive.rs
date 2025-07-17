@@ -2,7 +2,7 @@ use std::fs;
 use dialoguer::{Input};
 use ooomonitor::{Expr, generate_evaluation_plan, parse_formula};
 use crate::data_types::data_types::{DeltaSetting, History, TimelySetting};
-use crate::data_types::data_types::Cut::{Filter, Half, Take};
+use crate::data_types::data_types::Cut::{Half, Take};
 use crate::evaluation::evaluate::evaluate;
 use crate::file_handling::file_handlers::{clean_files_in_dir, clean_results, init_new_setting};
 use crate::file_handling::wrapper::{select_bool_option, select_option};
