@@ -111,7 +111,7 @@ fn main() {
                         }).collect::<Vec<String>>().join(" ");
 
                         let ts = *tp_to_ts.entry(*tp).or_default();
-                        let res = format!("@{ts} (time point {tp}): {}", out);
+                        let res = format!("@{ts} (time point {tp}): {}\n", out);
                         let _ = buff.write(res.as_bytes());
                     });
                 }

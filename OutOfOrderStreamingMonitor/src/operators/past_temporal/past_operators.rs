@@ -12,7 +12,10 @@ use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithM
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
 use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_first_and_last, get_last_elem, get_first};
+use crate::types::{
+    OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges,
+    TransmissionRange, get_first_and_last, get_last_elem, get_first
+};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
@@ -20,14 +23,18 @@ use crate::timeunits::TimeInterval;
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
-use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b, once_relevant_range_0_b_special, once_relevant_range_a_b, once_relevant_range_a_b_special, relevant_range_since_a_b};
+use crate::operators::past_temporal::past_shared_functionalities::{
+    once_relevant_range_0_a_inf_special, once_relevant_range_0_b,
+    once_relevant_range_0_b_special, once_relevant_range_a_b,
+    once_relevant_range_a_b_special, relevant_range_since_a_b
+};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
@@ -792,10 +799,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()]) {
                     betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner));
-                    //println!("Tp {tp}\nModified/Removed/Nothing {:?}", state_cleaner.modified_removed());
-                    if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
-                        if frontier_ts >= interval.get_raw_end() { obs_seq.clean_up_ts(frontier_ts - interval.get_raw_end()); }
-                    }
+                    //println!("Tp {tp}");//\nModified/Removed/Nothing {:?}", state_cleaner.modified_removed());
+                    /*if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
+                        if frontier_ts > interval.get_raw_end() {
+                            //println!("Tp {tp}\n ts {} - {} ==> {}", frontier_ts, interval.get_raw_end(), frontier_ts - interval.get_raw_end());
+                            obs_seq.clean_up_ts(frontier_ts - (interval.get_raw_end()+1));
+                        }
+                    }*/
                 }
 
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {

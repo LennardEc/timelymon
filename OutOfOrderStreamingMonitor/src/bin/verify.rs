@@ -47,7 +47,7 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("(EVENTUALLY {} B(a,b))", &interval)
     //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
-    format!("ONCE {} (ONCE {} B(a,b))", &interval, interval1)
+    format!("(ONCE {} B(a,b))", &interval)
     //format!("(A(x,y) AND B(y,z))")
     //format!("A(x, y, z) AND NOT C(z, x)")
     //format!("(ONCE {} A(4,y)) AND (ONCE {} B(y,1))", &interval, &interval1)
@@ -150,7 +150,7 @@ fn main() {
     let data_specs = vec![100];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,14]", "[0,30]"), ("[0,11]", "[3,18]")];//, ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];
+    let intervals = vec![("[1,14]", "[0,30]"), ("[0,11]", "[3,18]"), ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];
         vec![("[0,999)", "[0,999)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
@@ -298,6 +298,8 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let mut rng = rand::thread_rng();
             let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
             indices.shuffle(&mut rng);
+
+            //let indices = read_usize_vector_from_file();
 
             let mut file = File::create("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
             let x = format!("{:?}", indices);

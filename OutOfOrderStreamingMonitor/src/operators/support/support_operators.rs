@@ -157,7 +157,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                     }
                                 }
 
-                                if !tmp_res.is_empty() { print!("{}", tmp_res.join(",")); }
+                                if !tmp_res.is_empty() { print!("{}", tmp_res.join("\n")); }
                             }
                         });
                 });
