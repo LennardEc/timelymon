@@ -139,7 +139,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                     } else { true }
                                 });
 
-                                if !tmp_res.is_empty() { print!("{}", tmp_res.join("\n")); }
+                                if !tmp_res.is_empty() { println!("{}", tmp_res.join("\n")); }
                             }
                         });
 
@@ -157,7 +157,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                     }
                                 }
 
-                                if !tmp_res.is_empty() { print!("{}", tmp_res.join("\n")); }
+                                if !tmp_res.is_empty() { println!("{}", tmp_res.join("\n")); }
                             }
                         });
                 });

@@ -61,15 +61,7 @@ impl TemporalStateCleaner {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
         if frontier.is_empty() { return None }
-        let new_high = if frontier.iter().all(|x| x.is_some()) {
-            let tps = frontier.iter().map(|front| front.unwrap().unwrap()).collect::<Vec<usize>>();
-            let new_min = *tps.iter().min().unwrap();
-            self.lowest_time_point = min_opt(self.lowest_time_point,new_min);
-            new_min
-        } else {
-            if self.highest_time_point.is_none() { return None }
-            self.highest_time_point.unwrap()
-        };
+        let new_high = if let Some(val) = get_new_highest(frontier, self.highest_time_point) { val } else { return None };
 
         return if _inner(self.notified_until, new_high) { None } else {
             if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
@@ -82,19 +74,11 @@ impl TemporalStateCleaner {
         }
     }
 
-    pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
+    pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>, index: usize) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
         if frontier.is_empty() { return None }
-        let new_high = if frontier.iter().all(|x| x.is_some()) {
-            let tps = frontier.iter().map(|front| front.unwrap().unwrap()).collect::<Vec<usize>>();
-            let new_min = *tps.iter().min().unwrap();
-            self.lowest_time_point = min_opt(self.lowest_time_point,new_min);
-            new_min
-        } else {
-            if self.highest_time_point.is_none() { return None }
-            self.highest_time_point.unwrap()
-        };
+        let new_high = if let Some(val) = get_new_highest(frontier, self.highest_time_point) { val } else { return None };
 
         return if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
@@ -103,5 +87,17 @@ impl TemporalStateCleaner {
                 Some(new_high)
             }
         }
+    }
+}
+
+fn get_new_highest(frontier: Vec<Option<&TDataTime>>, highest_time_point: Option<usize>) -> Option<usize> {
+    if frontier.iter().all(|x| x.is_none()) { highest_time_point } else {
+        let tps = frontier.iter()
+            .filter(|opt| opt.is_some())
+            .map(|front| front.unwrap().unwrap())
+            .collect::<Vec<usize>>();
+        let new_min = *tps.iter().min().unwrap();
+        if new_min == 0 { return None }
+        Some(new_min-1)
     }
 }

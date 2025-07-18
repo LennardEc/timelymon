@@ -36,6 +36,7 @@ use crate::operators::past_temporal::past_shared_functionalities::{
     once_relevant_range_a_b_special, relevant_range_since_a_b
 };
 use crate::operators::temporal_shared_functions::{ranges_to_result};
+use crate::parser::formula_syntax_tree::Constant::Int;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
@@ -725,6 +726,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
+        let index = self.scope().index();
+
         let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
 
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
@@ -771,11 +774,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     betas.insert(tuple.clone(),init_overlap_free_past_once(interval));
                                 }
 
+                                if tuple == vec![Int(409009077), Int(1)] { println!("Index {index} Tuple {:?} => {:?}", tuple, sats); }
+
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                //if tuple == vec![Int(409009077), Int(1)] { println!("Before {:?}", beta_sats.printer()); }
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
                                     beta_sats.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
+                                //if tuple == vec![Int(409009077), Int(1)] { println!("After {:?}", beta_sats.printer()); }
                                 let (new_min, new_max, new_n) = beta_sats.min_max_len();
                                 state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
@@ -797,8 +804,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 minimal_beta_cap.reset();
 
-                if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()]) {
-                    betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner));
+                if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()], index) {
+                    betas.retain(|v, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner, v.clone()));
                     //println!("Tp {tp}");//\nModified/Removed/Nothing {:?}", state_cleaner.modified_removed());
                     /*if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
                         if frontier_ts > interval.get_raw_end() {

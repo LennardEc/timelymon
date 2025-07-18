@@ -278,12 +278,13 @@ fn parse_timely_result(s: &str) -> IResult<&str, (usize, Vec<Vec<Constant>>), no
 fn tuples_cst(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
     let mut res = Vec::with_capacity(2);
     let mut str = input;
-    // repeat calling tuple
-    loop {
-        if let Ok((st, r)) = ntuple_cst(str) {
-            res.push(r);
-            str = st;
-        } else { break }
+    if str == "true" { res.push(vec![]); } else {
+        loop {
+            if let Ok((st, r)) = ntuple_cst(str) {
+                res.push(r);
+                str = st;
+            } else { break }
+        }
     }
 
     return Ok((str, res));
