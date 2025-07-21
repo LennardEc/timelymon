@@ -58,6 +58,15 @@ pub struct ProgArgs {
     /// Batched output: number of outputs grouped together when -o 2 is set
     #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
+
+    #[structopt(short = "ftc", long, default_value = "0.1")]
+    future_temporal_clean_up: f64,
+
+    #[structopt(short = "ptc", long, default_value = "0.1")]
+    past_temporal_clean_up: f64,
+
+    #[structopt(short = "rtc", long, default_value = "0.1")]
+    rational_temporal_clean_up: f64
 }
 
 fn main() {

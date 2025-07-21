@@ -129,9 +129,7 @@ pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
 }
 
 pub fn parser_extended_wrapper(line: &String) -> ParserReturn {
-    if let Ok((_, p)) = parser_extended(line) {
-        p
-    } else { ParserReturn::Error("".to_string()) }
+    if let Ok((_, p)) = parser_extended(line) { p } else { ParserReturn::Error("".to_string()) }
 }
 
 pub fn parse_csv_file_to_btree(path: PathBuf) -> BTreeMap<(usize, usize), Vec<String>> {

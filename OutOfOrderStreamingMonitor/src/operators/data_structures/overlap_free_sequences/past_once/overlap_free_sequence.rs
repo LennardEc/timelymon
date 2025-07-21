@@ -16,7 +16,7 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
-use crate::types::{MultiTemporal, TransmissionRange, Valuation};
+use crate::types::{MultiTemporal, TransmissionRange};
 
 pub trait OverlapFreeSequencesPast {
     fn insert_beta(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;

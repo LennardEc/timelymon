@@ -71,8 +71,6 @@ pub trait FutureOperators<G: Scope<Timestamp = TDataTime>> {
     ) -> MonitorReturn<G>;
 }
 
-const THRESHOLD_PLACEHOLDER: f64 = 0.1;
-
 impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
     fn until_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -572,7 +570,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         (attrs.clone(), output)
     }
 
-    fn eventually_finite(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
+    fn eventually_finite(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
@@ -583,7 +581,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             let mut notifier = FrontierNotificator::default();
-            let mut state_cleaner = TemporalStateCleaner::init(THRESHOLD_PLACEHOLDER);
+            let mut state_cleaner = TemporalStateCleaner::init(options.get_future_temporal_clean_up());
             let mut cap = Some(capability);
 
             move |time_input, data_input, output| {

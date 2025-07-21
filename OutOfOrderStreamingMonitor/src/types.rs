@@ -383,7 +383,10 @@ pub struct OperatorOptions {
     output_batch: usize,
     signature_file: Option<String>,
     is_in_let_past: bool,
-    min_max_depth: (usize, usize)
+    min_max_depth: (usize, usize),
+    future_temporal_clean_up: f64,
+    past_temporal_clean_up: f64,
+    relational_clean_up: f64
 }
 
 impl OperatorOptions {
@@ -397,7 +400,10 @@ impl OperatorOptions {
             output_batch: 1000,
             signature_file: None,
             is_in_let_past: false,
-            min_max_depth: (1, 5)
+            min_max_depth: (1, 5),
+            future_temporal_clean_up: 0.1,
+            past_temporal_clean_up: 0.1,
+            relational_clean_up: 0.1,
         }
     }
 
@@ -410,7 +416,10 @@ impl OperatorOptions {
             output_batch: self.output_batch,
             signature_file: self.signature_file.clone(),
             is_in_let_past: self.is_in_let_past.clone(),
-            min_max_depth: self.min_max_depth.clone()
+            min_max_depth: self.min_max_depth.clone(),
+            future_temporal_clean_up: self.future_temporal_clean_up.clone(),
+            past_temporal_clean_up: self.past_temporal_clean_up.clone(),
+            relational_clean_up: self.relational_clean_up.clone(),
         }
     }
 
@@ -435,6 +444,10 @@ impl OperatorOptions {
     }
     pub fn get_signature_file(&self) -> Option<String> { self.signature_file.clone() }
     pub fn get_is_in_let_past(&self) -> bool { self.is_in_let_past }
+    pub fn get_future_temporal_clean_up(&self) -> f64 { self.future_temporal_clean_up }
+    pub fn get_past_temporal_clean_up(&self) -> f64 { self.past_temporal_clean_up }
+    pub fn get_relational_clean_up(&self) -> f64 { self.future_temporal_clean_up }
+
 
     // Setters
     pub fn set_workers(&mut self, workers: usize) {
@@ -456,6 +469,9 @@ impl OperatorOptions {
         self.signature_file = path;
     }
     pub fn set_is_in_let_past(&mut self, is_in: bool) { self.is_in_let_past = is_in }
+    pub fn set_future_temporal_clean_up(&mut self, val: f64) { self.future_temporal_clean_up = val; }
+    pub fn set_past_temporal_clean_up(&mut self, val: f64) { self.past_temporal_clean_up = val; }
+    pub fn set_relational_clean_up(&mut self, val: f64) { self.future_temporal_clean_up = val; }
 }
 
 pub enum Conjunction {

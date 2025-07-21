@@ -4,7 +4,7 @@ use std::collections::hash_map::Entry;
 use timely::Container;
 use timely::dataflow::{Scope};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
-use crate::types::{Valuation, TDataTime, TransmissionRange, flatten_transmission_ranges};
+use crate::types::{Valuation, TDataTime, TransmissionRange, flatten_transmission_ranges, OperatorOptions};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::Constant;
@@ -21,41 +21,40 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::types::TransmissionRange::Single;
 
-// consider a self modification strategy instead of a static
-const THRESHOLD_PLACEHOLDER: f64 = 0.1;
-
 pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
     fn join(&self,
         rhs_stream: &MonitorStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
+        option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
     fn join_equal_attrs(&self,
         rhs_stream: &MonitorStream<G>,
-        attrs: &Vec<String>
+        attrs: &Vec<String>, option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
     fn union(&self,
         rhs_stream: &MonitorStream<G>,
         lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>, option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
     fn union_equal_attrs(&self,
         rhs_stream: &MonitorStream<G>,
-        attrs: &Vec<String>
+        attrs: &Vec<String>, option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
     fn anti_join(&self,
         rhs_stream: &MonitorStream<G>,
         lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>, option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
     fn anti_join_equal_attrs(&self,
         rhs_stream: &MonitorStream<G>,
         attrs: &Vec<String>,
+        option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
     fn cross_product(&self,
@@ -66,7 +65,7 @@ pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G> {
-    fn join(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, ) -> (Vec<String>, MonitorStream<G>) {
+    fn join(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         // data structures
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // shared-key -> non-key -> SatisfactionSequence
@@ -75,8 +74,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         let output_stream =
             self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Join", |_, _| {
-                let mut lhs_state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
-                let mut rhs_state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
+                let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+                let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
 
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
@@ -121,13 +120,13 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (new_attrs, output_stream)
     }
 
-    fn join_equal_attrs(&self, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
+    fn join_equal_attrs(&self, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
         let mut lhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
         let mut rhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Equal Attributes Join", |_,_| {
-            let mut lhs_state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
-            let mut rhs_state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
+            let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+            let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
@@ -164,12 +163,12 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (attrs.clone(), output_stream)
     }
 
-    fn union(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
+    fn union(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
         let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Union", |_,_| {
-            let mut state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
+            let mut state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
@@ -201,11 +200,11 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (lhs_attrs.clone(), output_stream)
     }
 
-    fn union_equal_attrs(&self, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
+    fn union_equal_attrs(&self, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Equal Attributes Union", |_,_| {
-            let mut state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
+            let mut state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
@@ -236,7 +235,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (attrs.clone(), output_stream)
     }
 
-    fn anti_join(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
+    fn anti_join(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         let lhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
         let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> = HashMap::new();
@@ -246,8 +245,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut beta_frontier = NoneElapsed;
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
-            let mut lhs_state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
-            let mut rhs_state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
+            let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+            let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
             let mut notifier = FrontierNotificator::default();
             let mut cap = Some(capability);
 
@@ -357,15 +356,15 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (lhs_attrs.clone(), output_stream)
     }
 
-    fn anti_join_equal_attrs(&self, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
+    fn anti_join_equal_attrs(&self, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         let mut stash: HashMap<Valuation, (Box<dyn AntiSatisfactionSequenceAlpha>, Box<dyn AntiSatisfactionSequenceBeta>)> = HashMap::new();
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
             let mut notificator = FrontierNotificator::default();
-            let mut lhs_state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
-            let mut rhs_state_cleaner = RelationalStateCleaner::init(THRESHOLD_PLACEHOLDER);
+            let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+            let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
             let mut cap = Some(capability);
 
             move |lhs_input, rhs_input, output| {

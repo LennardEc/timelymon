@@ -36,7 +36,6 @@ use crate::operators::past_temporal::past_shared_functionalities::{
     once_relevant_range_a_b_special, relevant_range_since_a_b
 };
 use crate::operators::temporal_shared_functions::{ranges_to_result};
-use crate::parser::formula_syntax_tree::Constant::Int;
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
@@ -70,8 +69,6 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>, interval: TimeInterval) -> MonitorReturn<G>;
 }
-
-const THRESHOLD_PLACEHOLDER: f64 = 0.1;
 
 impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
@@ -717,7 +714,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (attrs.clone(), output)
     }
 
-    fn once_finite(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
+    fn once_finite(&self, time_stream: &TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
@@ -732,7 +729,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut state_cleaner = TemporalStateCleaner::init(THRESHOLD_PLACEHOLDER);
+            let mut state_cleaner = TemporalStateCleaner::init(options.get_past_temporal_clean_up());
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, data_input, output| {//} , time_feedback, data_feedback| {
