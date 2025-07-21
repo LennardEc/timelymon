@@ -15,10 +15,10 @@ pub struct TemporalStateCleaner {
 }
 
 impl TemporalStateCleaner {
-    pub fn init(minimal_percentage_of_outdated: f64) -> Self {
+    pub fn init(minimal_percentage_of_outdated: f64, update_step: f64) -> Self {
         Self {
             notified_until: None, lowest_time_point: None,
-            highest_time_point: None, state_aggregator: RangeStats::init(minimal_percentage_of_outdated)
+            highest_time_point: None, state_aggregator: RangeStats::init(minimal_percentage_of_outdated, update_step)
         }
     }
 
@@ -53,7 +53,7 @@ impl TemporalStateCleaner {
     }
 
     pub fn reset(self: &mut Self) {
-        self.state_aggregator = RangeStats::init(self.state_aggregator.get_minimal_percentage());
+        self.state_aggregator = RangeStats::init(self.state_aggregator.get_minimal_percentage(), self.state_aggregator.get_update_step());
     }
 
     pub fn highest_tp_to_clean_up_future(self: &mut Self, frontier: Vec<Option<&TDataTime>>, upper_bound: usize, obs_seq: &mut ObservationSequence) -> Option<usize> {

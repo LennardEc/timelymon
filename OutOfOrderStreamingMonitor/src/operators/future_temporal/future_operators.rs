@@ -581,7 +581,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             let mut notifier = FrontierNotificator::default();
-            let mut state_cleaner = TemporalStateCleaner::init(options.get_future_temporal_clean_up());
+            let mut state_cleaner = TemporalStateCleaner::init(options.get_future_temporal_clean_up(), options.get_clean_up_step());
             let mut cap = Some(capability);
 
             move |time_input, data_input, output| {

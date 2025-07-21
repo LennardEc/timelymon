@@ -3,19 +3,21 @@ pub struct RangeStats {
     sum_min: f64, sum_max: f64,
     sum_min_sq: f64, sum_max_sq: f64,
     removed: usize, modified: usize, nothing: usize,
-    minimal_percentage_of_outdated: f64,
+    minimal_percentage_of_outdated: f64, update_step: f64
 }
 
 impl RangeStats {
-    pub fn init(minimal_percentage_of_outdated: f64) -> Self {
+    pub fn init(minimal_percentage_of_outdated: f64, update_step: f64) -> Self {
         Self {
             n: 0, global_min: f64::INFINITY, global_max: f64::NEG_INFINITY,
             sum_min: 0.0, sum_max: 0.0,
             sum_min_sq: 0.0, sum_max_sq: 0.0,
             removed: 0, modified: 0, nothing: 0,
-            minimal_percentage_of_outdated
+            minimal_percentage_of_outdated, update_step
         }
     }
+
+    pub fn get_update_step(&mut self) -> f64 { self.update_step }
 
     pub fn get_minimal_percentage(&mut self) -> f64 { self.minimal_percentage_of_outdated }
     pub fn update_minimal_percentage(&mut self, val: f64) { self.minimal_percentage_of_outdated = val; }

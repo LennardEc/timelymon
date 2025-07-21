@@ -12,12 +12,12 @@ pub struct RelationalStateCleaner {
 }
 
 impl RelationalStateCleaner {
-    pub fn init(minimal_percentage_of_outdated: f64) -> Self {
+    pub fn init(minimal_percentage_of_outdated: f64, update_step: f64) -> Self {
         RelationalStateCleaner {
             notified_until: None,
             lowest_time_point: None,
             highest_time_point: None,
-            state_aggregator: RangeStats::init(minimal_percentage_of_outdated)
+            state_aggregator: RangeStats::init(minimal_percentage_of_outdated, update_step)
         }
     }
 
@@ -84,7 +84,7 @@ impl RelationalStateCleaner {
     }
 
     pub fn reset(self: &mut Self) {
-        self.state_aggregator = RangeStats::init(self.state_aggregator.get_minimal_percentage());
+        self.state_aggregator = RangeStats::init(self.state_aggregator.get_minimal_percentage(), self.state_aggregator.get_update_step());
     }
 
     pub fn highest_tp_to_clean_up(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {

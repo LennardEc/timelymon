@@ -729,7 +729,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut state_cleaner = TemporalStateCleaner::init(options.get_past_temporal_clean_up());
+            let mut state_cleaner = TemporalStateCleaner::init(options.get_past_temporal_clean_up(), options.get_clean_up_step());
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, data_input, output| {//} , time_feedback, data_feedback| {

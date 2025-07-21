@@ -74,8 +74,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         let output_stream =
             self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Join", |_, _| {
-                let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
-                let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+                let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
+                let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
 
                 move |lhs_input, rhs_input, output| {
                     lhs_input.for_each(|time, data| {
@@ -127,8 +127,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut rhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Equal Attributes Join", |_,_| {
-            let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
-            let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+            let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
+            let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
@@ -170,7 +170,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Union", |_,_| {
-            let mut state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+            let mut state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
@@ -206,7 +206,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Equal Attributes Union", |_,_| {
-            let mut state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+            let mut state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             move |lhs_input, rhs_input, output| {
                 lhs_input.for_each(|time, data| {
                     for transmission_type in data.drain(..) {
@@ -247,8 +247,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut beta_frontier = NoneElapsed;
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
-            let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
-            let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+            let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
+            let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             let mut notifier = FrontierNotificator::default();
             let mut cap = Some(capability);
 
@@ -365,8 +365,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
         let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
             let mut notificator = FrontierNotificator::default();
-            let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
-            let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up());
+            let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
+            let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             let mut cap = Some(capability);
 
             move |lhs_input, rhs_input, output| {
