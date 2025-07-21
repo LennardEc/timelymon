@@ -23,7 +23,7 @@ use crate::timeunits::TimeInterval;
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
@@ -726,8 +726,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
-        let index = self.scope().index();
-
         let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
 
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
@@ -774,7 +772,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     betas.insert(tuple.clone(),init_overlap_free_past_once(interval));
                                 }
 
-                                if tuple == vec![Int(409009077), Int(1)] { println!("Index {index} Tuple {:?} => {:?}", tuple, sats); }
+                                //if tuple == vec![Int(409009077), Int(1)] { println!("Tuple {:?} => {:?}", tuple, sats); }
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let (old_min, old_max, old_n) = beta_sats.min_max_len();
@@ -804,15 +802,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 minimal_beta_cap.reset();
 
-                if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()], index) {
-                    betas.retain(|v, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner, v.clone()));
+                if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()]) {
+                    betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner));
                     //println!("Tp {tp}");//\nModified/Removed/Nothing {:?}", state_cleaner.modified_removed());
-                    /*if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
+                    if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
                         if frontier_ts > interval.get_raw_end() {
-                            //println!("Tp {tp}\n ts {} - {} ==> {}", frontier_ts, interval.get_raw_end(), frontier_ts - interval.get_raw_end());
+                            //println!("Tp {tp}\n ts {} - {} ==> {}", frontier_ts, interval.get_raw_end(), frontier_ts - (interval.get_raw_end()+1));
                             obs_seq.clean_up_ts(frontier_ts - (interval.get_raw_end()+1));
                         }
-                    }*/
+                    }
                 }
 
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {

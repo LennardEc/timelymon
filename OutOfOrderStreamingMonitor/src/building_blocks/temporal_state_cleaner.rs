@@ -74,7 +74,7 @@ impl TemporalStateCleaner {
         }
     }
 
-    pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>, index: usize) -> Option<usize> {
+    pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
         if frontier.is_empty() { return None }
