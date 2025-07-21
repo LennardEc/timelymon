@@ -83,6 +83,10 @@ fn main() {
     options.set_step(args.step);
     options.set_output_batch(args.batch_output);
 
+    options.set_future_temporal_clean_up(args.future_temporal_clean_up);
+    options.set_relational_clean_up(args.rational_temporal_clean_up);
+    options.set_past_temporal_clean_up(args.past_temporal_clean_up);
+
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,
         _ => 3
