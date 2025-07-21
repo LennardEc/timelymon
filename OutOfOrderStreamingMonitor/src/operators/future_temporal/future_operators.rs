@@ -639,6 +639,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 if let Some(tp) = state_cleaner.highest_tp_to_clean_up_future(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()], interval.get_raw_end(), &mut obs_seq) {
                     betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner));
                     obs_seq.clean_up_tp(tp);
+                    state_cleaner.dynamic_adapting();
                 }
 
                 notifier.for_each(&[time_input.frontier(), data_input.frontier()], |time, _| {

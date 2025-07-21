@@ -769,15 +769,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                     betas.insert(tuple.clone(),init_overlap_free_past_once(interval));
                                 }
 
-                                //if tuple == vec![Int(409009077), Int(1)] { println!("Tuple {:?} => {:?}", tuple, sats); }
-
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let (old_min, old_max, old_n) = beta_sats.min_max_len();
-                                //if tuple == vec![Int(409009077), Int(1)] { println!("Before {:?}", beta_sats.printer()); }
                                 let vals = flatten_transmission_ranges(sats).into_iter().flat_map(|tp| {
                                     beta_sats.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
-                                //if tuple == vec![Int(409009077), Int(1)] { println!("After {:?}", beta_sats.printer()); }
+
                                 let (new_min, new_max, new_n) = beta_sats.min_max_len();
                                 state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
@@ -801,13 +798,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![time_input.frontier().frontier().as_option(), data_input.frontier().frontier().as_option()]) {
                     betas.retain(|_, beta| CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner));
-                    //println!("Tp {tp}");//\nModified/Removed/Nothing {:?}", state_cleaner.modified_removed());
                     if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
                         if frontier_ts > interval.get_raw_end() {
-                            //println!("Tp {tp}\n ts {} - {} ==> {}", frontier_ts, interval.get_raw_end(), frontier_ts - (interval.get_raw_end()+1));
                             obs_seq.clean_up_ts(frontier_ts - (interval.get_raw_end()+1));
                         }
                     }
+                    state_cleaner.dynamic_adapting();
                 }
 
                 time_notifier.for_each(&[time_input.frontier()], |time, _| {

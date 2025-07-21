@@ -95,7 +95,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             inner_map.retain(|_, inner| { CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner) });
                             inner_map.is_empty()
                         });
-                        lhs_state_cleaner.debug_stats();
+                        lhs_state_cleaner.dynamic_adapting();
                     }
 
                     rhs_input.for_each(|time, data| {
@@ -115,7 +115,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             inner_map.retain(|_, inner| { CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner) });
                             inner_map.is_empty()
                         });
-                        rhs_state_cleaner.debug_stats();
+                        lhs_state_cleaner.dynamic_adapting();
                     }
                 }
             });
@@ -143,6 +143,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                 if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
                     lhs_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner));
+                    lhs_state_cleaner.dynamic_adapting();
                 }
 
                 rhs_input.for_each(|time, data| {
@@ -158,6 +159,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                 if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
                     rhs_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner));
+                    lhs_state_cleaner.dynamic_adapting();
                 }
             }
         });
@@ -195,6 +197,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                 if let Some(tp) = state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
                     stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut state_cleaner));
+                    state_cleaner.dynamic_adapting();
                 }
             }
         });
@@ -230,6 +233,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                 if let Some(tp) = state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
                     stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut state_cleaner));
+                    state_cleaner.dynamic_adapting();
                 }
             }
         });
@@ -318,10 +322,12 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                 if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
                     alpha_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner));
+                    lhs_state_cleaner.dynamic_adapting();
                 }
 
                 if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
                     beta_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner));
+                    rhs_state_cleaner.dynamic_adapting();
                 }
 
                 notifier.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
@@ -434,16 +440,20 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             let beta_keep = beta.clean_up_to(tp, &mut rhs_state_cleaner);
                             !(alpha_keep == CleanUp::CleanUp && beta_keep == CleanUp::CleanUp)
                         });
+                        lhs_state_cleaner.dynamic_adapting();
+                        rhs_state_cleaner.dynamic_adapting();
                     }
                     (None, Some(rhs_tp)) => {
                         stash.iter_mut().for_each(|(_, (_, beta))| {
                             let _ = beta.clean_up_to(rhs_tp, &mut rhs_state_cleaner);
                         });
+                        rhs_state_cleaner.dynamic_adapting();
                     }
                     (Some(lhs_tp), None) => {
                         stash.iter_mut().for_each(|(_, (alpha, _))| {
                             let _ = alpha.clean_up_to(lhs_tp, &mut rhs_state_cleaner);
                         });
+                        lhs_state_cleaner.dynamic_adapting();
                     }
                     _ => {}
                 }
