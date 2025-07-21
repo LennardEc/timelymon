@@ -58,9 +58,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 results
             })
             .exchange(|ix| ix.0 as u64)
-            .map(|i| i.1);
-
-        output
+            .map(|i| i.1)
     }
 
     fn distribute_agg(&self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G> {
@@ -122,8 +120,8 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                         });
                     }
                 })
-            },
-            1 => {//print to stdin
+            }
+            1 => {
                 let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
                 binary_sink(self, &time_stream, Pipeline, Pipeline, "Stdout",move |_| move |time_input, data_input| {
@@ -162,7 +160,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                         });
                 });
                 empty(&self.scope())
-            },
+            }
             2 => {
                 let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
@@ -210,10 +208,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 });
                 empty(&self.scope())
             }
-            _ => {
-                //disregard output
-                empty(&self.scope())
-            }
+            _ => empty(&self.scope())
         };
 
         out_stream
