@@ -84,8 +84,8 @@ fn main() {
     options.set_output_batch(args.batch_output);
 
     options.set_future_temporal_clean_up(args.future_temporal_clean_up);
-    options.set_relational_clean_up(args.rational_temporal_clean_up);
     options.set_past_temporal_clean_up(args.past_temporal_clean_up);
+    options.set_relational_clean_up(args.rational_temporal_clean_up);
 
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,
@@ -315,7 +315,6 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                         max_tp = max(max_tp, tp);
                         threshold = threshold + val.len();
                         input.session(cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
-                        //worker.step();
                     }
                 }
 
@@ -342,7 +341,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
 
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
-            if let Event::Messages(_time, data) = event {
+            if let Event::Messages(_, data) = event {
                 for dat in data {
                     for (val, tps) in dat {
                         for tp in flatten_transmission_ranges(tps) {
