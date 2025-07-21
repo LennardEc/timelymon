@@ -83,6 +83,7 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
                                 break
                             } else {
                                 if inclusive_cut_off+1 <= elem.get_up() {
+                                    state.register_modified();
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
                                 } else {
                                     opt_up = Some(index);
@@ -98,14 +99,17 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
 
         if let Some(up) = opt_up {
             if up+1 == self.satisfactions.len() {
+                state.register_removed();
                 CleanUp::CleanUp
             } else {
                 let _ = self.satisfactions.drain(0..=up);
                 self.min = self.satisfactions[0].get_low();
                 state.insert_range(self.min, self.max, self.satisfactions.len());
+                state.register_modified();
                 CleanUp::Keep
             }
         } else {
+            state.register_nothing();
             CleanUp::Keep
         }
     }

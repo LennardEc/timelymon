@@ -584,17 +584,17 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     if let Some(up) = up_opt {
         //println!("==================> {frontier_tp} ==> Some up {:?}", up);
         if up+1 == betas.satisfactions_sat_0.len() {
-            //state.register_remove();
+            state.register_remove();
             CleanUp::CleanUp
         } else {
             let _ = betas.satisfactions_sat_0.drain(..=up);
-            //state.register_modified();
+            state.register_modified();
             betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_0.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
             Keep
         }
-    } else { /*state.register_nothing(); */ Keep }
+    } else { state.register_nothing(); Keep }
 }
 
 fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp {
@@ -626,6 +626,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
                 if lower_out && upper_out {
                     up_opt = Some(running_index);
                 } else if lower_out {
+                    state.register_modified();
                     beta.lowest_tp = beta.highest_tp;
                     break
                 } else {
@@ -638,6 +639,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
 
     if let Some(up) = up_opt {
         if up + 1 == betas.satisfactions_sat_a.len() {
+            state.register_remove();
             if betas.parked.is_empty() {
                 CleanUp::CleanUp
             } else {
@@ -651,7 +653,8 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
             betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_a.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
+            state.register_modified();
             Keep
         }
-    } else { Keep }
+    } else { state.register_nothing(); Keep }
 }

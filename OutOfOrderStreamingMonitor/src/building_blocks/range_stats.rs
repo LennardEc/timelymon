@@ -18,6 +18,7 @@ impl RangeStats {
     }
 
     pub fn get_minimal_percentage(&mut self) -> f64 { self.minimal_percentage_of_outdated }
+    pub fn update_minimal_percentage(&mut self, val: f64) { self.minimal_percentage_of_outdated = val; }
 
     pub fn add_range(&mut self, min: f64, max: f64, n: usize) {
         self.n += n;
@@ -65,6 +66,11 @@ impl RangeStats {
 
     pub fn register_remove(self: &mut Self) { self.removed += 1; }
     pub fn register_modified(self: &mut Self) { self.modified += 1; }
-    pub fn register_nothing(self: &mut Self) { self.nothing += 1;}
+    pub fn register_nothing(self: &mut Self) { self.nothing += 1; }
+
+    pub fn removed(self: &mut Self) -> usize { self.removed }
+    pub fn modified(self: &mut Self) -> usize { self.modified }
+    pub fn nothing(self: &mut Self) -> usize { self.nothing }
+
     pub fn stats(self: &mut Self) -> (usize, usize, usize) { (self.modified, self.removed, self.nothing) }
 }

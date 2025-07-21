@@ -32,10 +32,10 @@ pub struct ProgArgs {
     /// Policy string. Example: "((ONCE [0, 7] A(x,y)) AND B(y,z)) AND (NOT EVENTUALLY [0, 7] C(z, x))"
     policy: String,
 
-    /// Data set file. Example: data/50K50TS.csv. If not set Timelymon will expect a data stream from stdin
+    /// Data set file. Example: data/50K50TS.csv. If not set TimelyMon will expect a data stream from stdin
     file: Option<PathBuf>,
 
-    ///Number of workers
+    ///Number of parallel worker
     #[structopt(short = "w", long, default_value = "1")]
     workers: usize,
 
@@ -47,11 +47,11 @@ pub struct ProgArgs {
     #[structopt(short = "o", long)]
     output_file: Option<String>,
 
-    /// write to file (0), print to stdin (1) or disregard input (2)
+    /// write to file (0), print to stdin (1), batched print to stdin (2) or disregard input (3)
     #[structopt(short, long, default_value = "0")]
     mode_out_put: usize,
 
-    /// Step size of workers
+    /// Number of events that cause a computation step
     #[structopt(short = "S", long, default_value = "1000")]
     step: usize,
 
@@ -59,14 +59,21 @@ pub struct ProgArgs {
     #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
 
-    #[structopt(short = "ftc", long, default_value = "0.1")]
+    /// initial clean up threshold Future
+    #[structopt(long, default_value = "0.1")]
     future_temporal_clean_up: f64,
 
-    #[structopt(short = "ptc", long, default_value = "0.1")]
+    /// initial clean up threshold Past
+    #[structopt(long, default_value = "0.1")]
     past_temporal_clean_up: f64,
 
-    #[structopt(short = "rtc", long, default_value = "0.1")]
-    rational_temporal_clean_up: f64
+    /// initial clean up threshold Relational
+    #[structopt(long, default_value = "0.1")]
+    relational_clean_up: f64,
+
+    /// dynamic update of the clean-up threshold
+    #[structopt(long = "clean-up-step", default_value = "0.025")]
+    clean_up_step: f64
 }
 
 fn main() {
@@ -85,7 +92,8 @@ fn main() {
 
     options.set_future_temporal_clean_up(args.future_temporal_clean_up);
     options.set_past_temporal_clean_up(args.past_temporal_clean_up);
-    options.set_relational_clean_up(args.rational_temporal_clean_up);
+    options.set_relational_clean_up(args.relational_clean_up);
+    options.set_clean_up_step(args.clean_up_step);
 
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,

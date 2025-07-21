@@ -95,6 +95,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             inner_map.retain(|_, inner| { CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner) });
                             inner_map.is_empty()
                         });
+                        lhs_state_cleaner.debug_stats();
                     }
 
                     rhs_input.for_each(|time, data| {
@@ -114,6 +115,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             inner_map.retain(|_, inner| { CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner) });
                             inner_map.is_empty()
                         });
+                        rhs_state_cleaner.debug_stats();
                     }
                 }
             });

@@ -14,8 +14,10 @@ pub struct RelationalStateCleaner {
 impl RelationalStateCleaner {
     pub fn init(minimal_percentage_of_outdated: f64) -> Self {
         RelationalStateCleaner {
-            notified_until: None, lowest_time_point: None,
-            highest_time_point: None, state_aggregator: RangeStats::init(minimal_percentage_of_outdated)
+            notified_until: None,
+            lowest_time_point: None,
+            highest_time_point: None,
+            state_aggregator: RangeStats::init(minimal_percentage_of_outdated)
         }
     }
 
@@ -34,13 +36,41 @@ impl RelationalStateCleaner {
         self.state_aggregator.add_range(new_min as f64, new_max as f64, n)
     }
 
-    /*pub fn register_removed(&mut self) {
-        self.state_aggregator.register_remove();
+    pub fn register_removed(&mut self) { self.state_aggregator.register_remove(); }
+    pub fn register_modified(&mut self) { self.state_aggregator.register_modified(); }
+    pub fn register_nothing(&mut self) { self.state_aggregator.register_nothing(); }
+
+    pub fn dynamic_adapting(&mut self) {
+        let use_ful_work = self.state_aggregator.modified() + self.state_aggregator.removed();
+        let use_less_work = self.state_aggregator.nothing();
+        let total_num_operations = use_less_work + use_ful_work;
+
+        if total_num_operations == 0 { return; }
+
+        // if either ratio is 1.0 the other one is 0.0
+        // both rations sums up 1.0
+        //  self.state_aggregator.update_minimal_percentage(upd_val);
+        if use_ful_work == total_num_operations {
+            // all useful ==> reduce threshold
+
+        } else if use_less_work == total_num_operations {
+            // all useless ==> increase threshold
+
+        } else {
+            // mixed decide increase or decrease
+            let ratio_use_less = use_less_work as f64 / total_num_operations as f64;
+            let ratio_use_ful = use_ful_work as f64 / total_num_operations as f64;
+        }
     }
 
-    pub fn register_modified(&mut self) {
-        self.state_aggregator.register_modified();
-    }*/
+    pub fn debug_stats(&mut self) {
+
+        println!("\nModified {:?}\nRemoved {:?}\nNothing {:?}\n",
+                 self.state_aggregator.modified(),
+                 self.state_aggregator.removed(),
+                 self.state_aggregator.nothing()
+        )
+    }
 
     pub fn update_range(&mut self, old_min: usize, old_max: usize, new_min: usize, new_max: usize, old_n: usize, new_n: usize) {
         self.state_aggregator.update_range(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_n, new_n)
