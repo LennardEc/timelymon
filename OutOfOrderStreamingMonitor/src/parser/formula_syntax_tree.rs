@@ -1,11 +1,13 @@
-use std::fmt;
+use std::{fmt, mem, ops};
+use std::cmp::Ordering;
+use std::cmp::Ordering::{Equal, Greater, Less};
 
 use crate::constants::CONJ_NEG_ERROR;
 use crate::parser::formula_syntax_tree::Formula::*;
 use std::collections::{BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 use crate::Expr;
-use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
 
 use crate::timeunits::*;
 
@@ -14,7 +16,6 @@ pub enum Formula {
     True,
     False,
     VALUE,
-    Eos,
 
     CstFact(String, Vec<Constant>),
     Fact(String, Vec<Arg>),
@@ -54,13 +55,258 @@ impl Formula {
     }
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Hash, Eq, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Constant {
-    Int(i32),
+    Int(i64),
     Str(String),
+    Flt(DecimalOrInf)
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+impl PartialOrd for Constant {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        match self {
+            Int(x) => if let Int(y) = other { Some(if x < y { Less } else if x == y { Equal } else { Greater }) } else { None }
+            Str(x) => if let Str(y) = other { Some(if x < y { Less } else if x == y { Equal } else { Greater }) } else { None }
+            Flt(dec) => {
+                match dec {
+                    DecimalOrInf::Decimal(x) => {
+                        if let Flt(dec_y) = other {
+                            match dec_y {
+                                DecimalOrInf::Decimal(y) => {
+                                    let x_f = x.clone().to_number();
+                                    let y_f = y.clone().to_number();
+                                    Some(if x_f < y_f { Less } else if x_f == y_f { Equal } else { Greater })
+                                }
+                                DecimalOrInf::MinusInf => Some(Greater),
+                                DecimalOrInf::PlusInf => Some(Less)
+                            }
+                        } else { None }
+                    }
+                    DecimalOrInf::MinusInf => if let Flt(DecimalOrInf::MinusInf) = other { Some(Equal) } else { Some(Greater) }
+                    DecimalOrInf::PlusInf => if let Flt(DecimalOrInf::PlusInf) = other { Some(Equal) } else { Some(Less) }
+                }
+            }
+        }
+    }
+}
+
+impl Ord for Constant {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match self {
+            Int(l) => if let Int(r) = other {
+                l.cmp(r)
+            } else { panic!("Only supports equality on two Constant::Int") },
+            Str(s) => if let Str(s1) = other {
+                s.cmp(s1)
+            } else { panic!("Only supports equality on two Constant::Str") }
+            Flt(f) => if let Flt(f1) = other {
+                match f {
+                    DecimalOrInf::Decimal(f_f) => {
+                        match f1 {
+                            DecimalOrInf::Decimal(y_f) => f_f.clone().reverse().total_cmp(&y_f.clone().reverse()),
+                            DecimalOrInf::MinusInf => Greater,
+                            DecimalOrInf::PlusInf => Less
+                        }
+                    }
+                    DecimalOrInf::MinusInf => if let DecimalOrInf::MinusInf = f1 { Equal } else { Greater }
+                    DecimalOrInf::PlusInf => if let DecimalOrInf::PlusInf = f1 { Equal } else { Less }
+                }
+            } else { panic!("Only supports equality on two Constant::Flt") }
+        }
+    }
+}
+
+impl ops::AddAssign<Constant> for Constant {
+    fn add_assign(&mut self, rhs: Constant) {
+        match self {
+            Int(lhs) => match rhs {
+                Int(rhs) => *lhs += rhs,
+                _ => panic!("Unsupported operation"),
+            }
+            Str(_) => panic!("Unsupported operation"),
+            Flt(lhs) => {
+                match lhs {
+                    DecimalOrInf::Decimal(dec_x) => {
+                        match rhs {
+                            Int(i) => {
+                                *lhs = DecimalOrInf::Decimal(Decimal::new(dec_x.clone().reverse() + i as f64));
+                            },
+                            Flt(DecimalOrInf::Decimal(dec_y)) => {
+                                *lhs = DecimalOrInf::Decimal(Decimal::new(dec_x.clone().reverse() + dec_y.reverse()));
+                            }
+                            _ => panic!("Unsupported operation")
+                        }
+                    }
+                    _ => panic!("Unsupported operation")
+                }
+            }
+        }
+    }
+}
+
+impl ops::SubAssign<Constant> for Constant {
+    fn sub_assign(&mut self, rhs: Constant) {
+        match self {
+            Int(lhs) => match rhs {
+                Int(rhs) => *lhs -= rhs,
+                _ => panic!("Unsupported operation"),
+            }
+            Str(_) => panic!("Unsupported operation"),
+            Flt(DecimalOrInf::Decimal(lhs_f)) => {
+                match rhs {
+                    Int(x) => {
+                        *self = Flt(DecimalOrInf::Decimal(Decimal::new(lhs_f.clone().reverse() - x as f64)));
+                    }
+                    Flt(DecimalOrInf::Decimal(rhs_f)) => {
+                        *self = Flt(DecimalOrInf::Decimal(Decimal::new(lhs_f.clone().reverse() - rhs_f.clone().reverse())))
+                    }
+                    _ => panic!("Unsupported operation")
+                }
+            }
+            _ => panic!("Unsupported operation")
+        }
+    }
+}
+
+impl ops::Add<Constant> for Constant {
+    type Output = Constant;
+
+    fn add(self, rhs: Constant) -> Self::Output {
+        match self {
+            Int(lhs) => if let Int(rhs) = rhs { Int(lhs + rhs) } else { panic!("Unsupported operation") },
+            Str(_lhs) => panic!("Unsupported operation"),
+            Flt(DecimalOrInf::Decimal(lhs)) => match rhs {
+                Int(rhs) => Flt(DecimalOrInf::Decimal(Decimal::new(lhs.reverse() + rhs as f64))),
+                Flt(DecimalOrInf::Decimal(rhs)) => Flt(DecimalOrInf::Decimal(Decimal::new(lhs.reverse() + rhs.reverse()))),
+                _ => panic!("Unsupported operation"),
+            }
+            _ => panic!("Unsupported operation")
+        }
+    }
+}
+
+impl ops::Sub<Constant> for Constant {
+    type Output = Constant;
+
+    fn sub(self, rhs: Constant) -> Self::Output {
+        match self {
+            Int(lhs) => match rhs {
+                Int(rhs) => Int(lhs - rhs),
+                Flt(DecimalOrInf::Decimal(rhs)) => Flt(DecimalOrInf::Decimal(Decimal::new(lhs as f64 - rhs.reverse()))),
+                _ => panic!("Unsupported operation"),
+            },
+            Flt(DecimalOrInf::Decimal(lhs)) => match rhs {
+                Int(rhs) => Flt(DecimalOrInf::Decimal(Decimal::new(lhs.reverse() - rhs as f64))),
+                Flt(DecimalOrInf::Decimal(rhs)) => Flt(DecimalOrInf::Decimal(Decimal::new(lhs.reverse() - rhs.reverse()))),
+                _ => panic!("Unsupported operation"),
+            }
+            _ => panic!("Unsupported operation"),
+        }
+    }
+}
+
+impl ops::Div<Constant> for Constant {
+    type Output = Constant;
+
+    fn div(self, rhs: Constant) -> Self::Output {
+        match self {
+            Int(lhs) => match rhs {
+                Int(rhs) => Flt(DecimalOrInf::Decimal(Decimal::new(lhs as f64 / rhs as f64))),
+                Flt(DecimalOrInf::Decimal(rhs)) => Flt(DecimalOrInf::Decimal(Decimal::new(lhs as f64 / rhs.reverse()))),
+                _ => panic!("Unsupported operation")
+            }
+            Flt(DecimalOrInf::Decimal(lhs)) => match rhs {
+                Int(rhs) => Flt(DecimalOrInf::Decimal(Decimal::new(lhs.reverse() / rhs as f64))),
+                Flt(DecimalOrInf::Decimal(rhs)) => Flt(DecimalOrInf::Decimal(Decimal::new(lhs.reverse() / rhs.reverse()))),
+                _ => panic!("Unsupported operation"),
+            }
+            _ => panic!("Unsupported operation"),
+        }
+    }
+}
+
+
+
+
+#[derive(Hash, Eq, Clone, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+pub enum DecimalOrInf {
+    Decimal(Decimal),
+    MinusInf,
+    PlusInf
+}
+
+impl fmt::Debug for DecimalOrInf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DecimalOrInf::Decimal(n) => write!(f, "{:?}", n.clone().reverse()),
+            DecimalOrInf::MinusInf => write!(f, "-inf"),
+            DecimalOrInf::PlusInf => write!(f, "inf")
+        }
+
+    }
+}
+
+#[derive(Hash, Eq, Clone, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+pub struct Decimal {
+    pub mantissa: u64,
+    pub exponent: i16,
+    pub sign: i8,
+}
+
+impl Decimal {
+    pub fn new(val: f64) -> Decimal {
+        let (mantissa, exponent, sign) = integer_decode(val);
+        Decimal {
+            mantissa,
+            exponent,
+            sign,
+        }
+    }
+    pub fn reverse(self) -> f64 {
+        let Decimal {
+            mantissa,
+            exponent,
+            sign,
+        } = self;
+        integer_encode(mantissa, exponent, sign)
+    }
+
+    pub fn to_number(self) -> f64 {
+        let Decimal { mantissa: m0, exponent: e0, sign: s0, } = self;
+        integer_encode(m0, e0, s0)
+    }
+}
+
+impl fmt::Debug for Decimal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let n = self.clone().reverse();
+        write!(f, "{}", n)
+    }
+}
+
+pub fn integer_decode(val: f64) -> (u64, i16, i8) {
+    let bits: u64 = unsafe { mem::transmute(val) };
+    let sign: i8 = if bits >> 63 == 0 { 1 } else { -1 };
+    let mut exponent: i16 = ((bits >> 52) & 0x7ff) as i16;
+    let mantissa = if exponent == 0 {
+        (bits & 0xfffffffffffff) << 1
+    } else {
+        (bits & 0xfffffffffffff) | 0x10000000000000
+    };
+
+    exponent -= 1023 + 52;
+    (mantissa, exponent, sign)
+}
+
+pub fn integer_encode(mantissa: u64, exponent: i16, sign: i8) -> f64 {
+    let mantissa_f = mantissa as f64;
+    let exponent_f = exponent as f64;
+    let sign_f = sign as f64;
+    return sign_f * mantissa_f * (2f64).powf(exponent_f);
+}
+
+
+#[derive(Hash, Eq, Copy, Clone, Debug, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub enum AggFunc {
     Sum,
     Avg,
@@ -85,6 +331,7 @@ impl fmt::Display for Constant {
             match self {
                 Int(i) => i.to_string(),
                 Str(s) => format!("'{}'", s.to_string()).to_string(),
+                Flt(d) => format!("{:?}", d)
             }
         )
     }
@@ -97,6 +344,7 @@ impl fmt::Display for Arg {
                 Arg::Cst(i) => match i {
                     Int(i) => i.to_string(),
                     Str(s) => format!("'{}'", s.to_string()),
+                    Flt(d) => format!("{:?}", d)
                 },
                 Arg::Var(v) => format!("{}", v),
             }
@@ -274,9 +522,6 @@ impl fmt::Display for Formula {
             False => {
                 str.push_str("false");
             }
-            Eos => {
-                str.push_str("<eos>");
-            },
             VALUE => {
                 str.push_str("value");
             }
@@ -468,10 +713,6 @@ pub fn build_true() -> Formula {
     True
 }
 
-pub fn build_eos() -> Formula {
-    Eos
-}
-
 pub fn build_false() -> Formula {
     False
 }
@@ -497,7 +738,7 @@ pub fn build_fact_const(name: &str, args: Vec<Constant>) -> Formula {
 pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     let mut vec = Vec::new();
     for v in vs {
-        vec.push(if let Ok(i) = v.parse::<i32>() {
+        vec.push(if let Ok(i) = v.parse::<i64>() {
             Arg::Cst(Int(i))
         } else if v.contains("'") {
             Arg::Cst(Str(v[1..v.len() - 1].to_string()))
@@ -508,7 +749,7 @@ pub fn build_fact(name: &str, vs: Vec<&str>) -> Formula {
     Fact(name.into(), vec)
 }
 
-pub fn build_fact_int(name: &str, vs: Vec<i32>) -> Formula {
+pub fn build_fact_int(name: &str, vs: Vec<i64>) -> Formula {
     Fact(name.into(), vs.into_iter().map(|v| Arg::Cst(Int(v))).collect::<Vec<Arg>>())
 }
 

@@ -14,7 +14,6 @@ pub enum Expr {
     Fact(String, Vec<Arg>),
 
     Not(Box<Expr>),
-    // This is a table in the monitor corresponding to a single subformula
     Join(Box<Expr>, Box<Expr>),
     UnionJoin(Box<Expr>, Box<Expr>),
     Equals(String, Box<Arg>, String),
@@ -28,13 +27,18 @@ pub enum Expr {
     MultiTemporal(Vec<(MergedTemporalOperator, TimeInterval)>, Box<Expr>),
     TemporalConnective((MergedTemporalOperator, TimeInterval), (MergedTemporalOperator, TimeInterval), Box<Expr>, Box<Expr>),
 
+    Aggregation(String, AggFunc, String, Vec<String>, Box<Expr>),
+    OnceAgg(String, AggFunc, String, Vec<String>, Box<Expr>, TimeInterval),
+    EventuallyAgg(String, AggFunc, String, Vec<String>, Box<Expr>, TimeInterval),
+    SinceAgg(String, AggFunc, String, Vec<String>, Box<Expr>, Box<Expr>, TimeInterval),
+    UntilAgg(String, AggFunc, String, Vec<String>, Box<Expr>, Box<Expr>, TimeInterval),
+
     LetSimple(String, Vec<Arg>, Box<Expr>, Box<Expr>),
     LetPast(String, Vec<Arg>, Box<Expr>, Box<Expr>),
 
     Next(Box<Expr>, TimeInterval),
     Prev(Box<Expr>, TimeInterval),
-    // This is a table with all columns from the subexpression, but the column
-    // specified by the string is omitted.
+
     VarEquals(String, Arg, String),
     Project(Vec<String>, Box<Expr>),
     ExtendVar(String, String, Box<Expr>),
@@ -43,6 +47,17 @@ pub enum Expr {
     NegFilter(String, Arg, Box<Expr>),
     Antijoin(Box<Expr>, Box<Expr>),
     Error(String),
+}
+
+impl Expr {
+    pub fn is_fact(&self) -> bool {
+        if let Expr::Fact(_,_) = self { true } else { false }
+    }
+    pub fn get_fact(&self) -> (String, Vec<Arg>) {
+        if let Expr::Fact(name, args) = self {
+            (name.clone(), args.clone())
+        } else { panic!("Only call on fact") }
+    }
 }
 
 fn build_nested_multi_temporal(v: &mut Vec<Vec<(MergedTemporalOperator, TimeInterval)>>, rest_expr: Expr) -> Box<Expr> {
@@ -191,12 +206,32 @@ fn multi_temporal_inner(expr: Expr, min_depth: usize, max_depth: usize) -> Expr 
         NegFilter(a, b, c) => NegFilter(a,b, Box::new(multi_temporal_inner(*c, min_depth, max_depth))),
 
         MultiTemporal(_, _) | Error(_) => {panic!("Error")}
+        Expr::Aggregation(result_var, agg_f, term_var, group_by, f) => {
+            Expr::Aggregation(result_var, agg_f, term_var, group_by, Box::new(multi_temporal_inner(*f, min_depth, max_depth)))
+        }
+
+        EventuallyAgg(result_var, agg_f, term_var, group_by,lhs,interval) => {
+            EventuallyAgg(result_var, agg_f, term_var, group_by,Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),interval)
+        }
+        OnceAgg(result_var, agg_f, term_var, group_by, lhs,interval) => {
+            OnceAgg(result_var, agg_f, term_var, group_by,Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),interval)
+        }
+        SinceAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
+            SinceAgg(result_var, agg_f, term_var, group_by,
+                     Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)), Box::new(multi_temporal_inner(*rhs, min_depth, max_depth)), interval)
+        }
+        UntilAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
+            UntilAgg(result_var, agg_f, term_var, group_by,
+                     Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)), Box::new(multi_temporal_inner(*rhs, min_depth, max_depth)), interval)
+        }
+
     }
 }
 
-
+#[allow(unused)]
 enum RecSafety { U, P, NF, A }
 
+#[allow(unused)]
 impl RecSafety {
     fn combine(lhs: RecSafety, rhs: RecSafety) -> RecSafety {
         match (lhs, rhs) {
@@ -217,6 +252,7 @@ impl RecSafety {
     }
 }
 
+#[allow(unused)]
 fn slp(name: String, arity: usize, expr: Expr) -> RecSafety {
     match expr {
         Expr::Fact(f_n, f_args) =>
@@ -261,6 +297,7 @@ fn slp(name: String, arity: usize, expr: Expr) -> RecSafety {
 // assume: all not's are already in the Operator AntiJoin, NegSince/Unitl, NegFilter
 //         join was already seperated into filter, extend, etc
 //         functions are optimized, no true or false might be in let tbc todo
+#[allow(unused)]
 fn monitorable(expr: Expr) -> bool {
     match expr {
         // if lhs intersect rhs = {} it is carthesian product or ()
@@ -303,7 +340,8 @@ fn monitorable(expr: Expr) -> bool {
     }
 }
 
-fn check_let_past(expr: Expr) -> bool {
+#[allow(unused)]
+fn check_let_past(_expr: Expr) -> bool {
     false
 }
 
@@ -392,233 +430,189 @@ impl fmt::Display for Expr {
     }
 }
 
-pub fn generate_evaluation_plan(f: &Formula) -> Expr {
-    generate_boolean_evaluation_plan(f.clone())
-}
+pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
+    fn optimize_cases(plan : Expr) -> Expr {
+        match plan.clone() {
+            FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_,_,_)
+            | Expr::Aggregation(_,_,_,_,_)
+            | SinceAgg(_,_,_,_,_,_,_) | UntilAgg(_,_,_,_,_,_,_) | Filter(_, _, _, _) | NegFilter(_, _, _)
+            | OnceAgg(_,_,_,_,_,_) | EventuallyAgg(_,_,_,_,_,_) | Expr::Equals(_,_,_) => plan,
 
-pub fn optimize_evaluation_plan(plan : Expr) -> Expr { optimize_cases(plan) }
-
-fn contains_fact_inner(fact: Expr, expr: Expr) -> bool {
-    match expr {
-        Expr::Equals(_, _, _) | VarEquals(_, _, _) | FULL | EMPTY => false,
-        Expr::Fact(sub_name, sub_args) =>
-            if let Expr::Fact(name, args) = fact {
-                sub_name == name && sub_args.len() == args.len()
-            } else { false },
-
-        Expr::Not(sub) => contains_fact_inner(fact, *sub),
-
-        Join(lhs, rhs) | UnionJoin(lhs, rhs) | Antijoin(lhs, rhs) |
-        Expr::Since(lhs, rhs, _) | Expr::Until(lhs, rhs, _) |
-        Expr::NegSince(lhs, rhs, _)
-        | Expr::NegUntil(lhs, rhs, _) => contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact, *rhs),
-
-        Expr::Next(lhs, _) | Expr::Prev(lhs, _) | Expr::Once(lhs, _) | Expr::Eventually(lhs, _) => contains_fact_inner(fact, *lhs),
-
-        Expr::LetSimple(pred_name, pred_args, lhs, rhs) |
-        Expr::LetPast(pred_name, pred_args, lhs, rhs) => {
-            let is_pred = if let Expr::Fact(name, args) = fact.clone() { pred_name == name && pred_args.len() == args.len() } else { false };
-            is_pred || contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs)
+            Expr::LetPast(pred, args, lhs, rhs) => {
+                if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
+                    Expr::LetPast(pred.clone(), args.clone(),
+                                  Box::new(optimize_cases(*lhs)),
+                                  Box::new(optimize_cases(*rhs)))
+                }
+            }
+            Expr::LetSimple(pred, args, lhs, rhs)  => {
+                if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
+                    Expr::LetSimple(pred.clone(), args.clone(),
+                                    Box::new(optimize_cases(*lhs)),
+                                    Box::new(optimize_cases(*rhs)))
+                }
+            }
+            Expr::Next(lhs, interval) => {
+                match optimize_cases(*lhs) {
+                    EMPTY => EMPTY,
+                    lhs => Expr::Next(Box::new(lhs), interval)
+                }
+            }
+            Expr::Prev(lhs, interval) => {
+                match optimize_cases(*lhs) {
+                    EMPTY => EMPTY,
+                    lhs => Expr::Prev(Box::new(lhs), interval)
+                }
+            }
+            Project(vals, rhs) => {
+                match optimize_cases(*rhs) {
+                    FULL => FULL,
+                    EMPTY => EMPTY,
+                    rhs => Project(vals, Box::new(rhs))
+                }
+            }
+            Expr::Once(lhs, interval) => {
+                match optimize_cases(*lhs) {
+                    EMPTY => EMPTY,
+                    lhs => Expr::Once(Box::new(lhs), interval)
+                }
+            }
+            Expr::Eventually(lhs, interval) => {
+                match optimize_cases(*lhs) {
+                    EMPTY => EMPTY,
+                    lhs => Expr::Eventually(Box::new(lhs), interval)
+                }
+            }
+            Join(lhs, rhs) => {
+                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
+                    (EMPTY, _) | (_, EMPTY) => EMPTY,
+                    (FULL, FULL) => FULL,
+                    (FULL, expr) | (expr, FULL) => expr,
+                    /*(Expr::Once(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnective((MergedTemporalOperator::Once, lhs_t),
+                                           (MergedTemporalOperator::Once, rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnective((MergedTemporalOperator::Eventually, lhs_t),
+                                           (MergedTemporalOperator::Once, rhs_t), lhs, rhs),
+                    (Expr::Once(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnective((MergedTemporalOperator::Once, lhs_t),
+                                           (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnective((MergedTemporalOperator::Eventually, lhs_t),
+                                           (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),*/
+                    (lhs, rhs) => {
+                        if lhs == rhs { return lhs; }
+                        Join(Box::new(lhs), Box::new(rhs))
+                    }
+                }
+            }
+            Antijoin(lhs, rhs) => {
+                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
+                    (FULL, FULL) | (EMPTY, FULL) | (EMPTY, EMPTY) => EMPTY,
+                    (FULL, EMPTY) => FULL,
+                    (lhs, EMPTY) => lhs,
+                    (EMPTY, _) => EMPTY,
+                    (_, FULL) => EMPTY,
+                    (lhs, rhs) => Antijoin(Box::new(lhs), Box::new(rhs))
+                }
+            }
+            UnionJoin(lhs, rhs) => {
+                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
+                    (FULL, _) | (_, FULL) => FULL,
+                    (EMPTY, EMPTY) => EMPTY,
+                    (expr, EMPTY) | (EMPTY, expr) => expr,
+                    (lhs, rhs) => {
+                        if lhs == rhs { lhs } else {
+                            UnionJoin(Box::new(lhs), Box::new(rhs))
+                        }
+                    }
+                }
+            }
+            Expr::Since(lhs, rhs, interval) => {
+                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
+                    (_, EMPTY) => EMPTY,
+                    (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
+                    (FULL, rhs) => Expr::Once(Box::new(rhs), interval),
+                    (lhs, rhs) => Expr::Since(Box::new(lhs), Box::new(rhs), interval)
+                }
+            }
+            Expr::Until(lhs, rhs, interval) => {
+                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
+                    (_, EMPTY) => EMPTY,
+                    (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
+                    (FULL, rhs) => Expr::Eventually(Box::new(rhs), interval),
+                    (lhs, rhs) => Expr::Until(Box::new(lhs), Box::new(rhs), interval)
+                }
+            }
+            Expr::NegSince(lhs, rhs, interval) => {
+                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
+                    (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
+                    (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
+                    (lhs, rhs) => Expr::NegSince(Box::new(lhs), Box::new(rhs), interval)
+                }
+            }
+            Expr::NegUntil(lhs, rhs, interval) => {
+                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
+                    (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
+                    (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
+                    (lhs, rhs) => Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
+                }
+            }
+            _ => {
+                println!("Plan {:?}", plan);
+                Error("Unhandled Case in optimize cases".to_string())}
         }
-
-        MultiTemporal(_, lhs) => contains_fact_inner(fact.clone(), *lhs),
-        TemporalConnective(_,_, lhs, rhs) => contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs),
-
-        Project(_, rhs) | ExtendVar(_, _, rhs) |
-        ExtendVal(_, _, rhs) | Filter(_, _, rhs, _) |
-        NegFilter(_, _, rhs) => contains_fact_inner(fact, *rhs),
-
-        Error(_) => false,
     }
+
+    optimize_cases(plan)
 }
 
 fn contains_fact(fact_name: String, args: Vec<Arg>, expr: Expr) -> bool {
+    fn contains_fact_inner(fact: Expr, expr: Expr) -> bool {
+        match expr {
+            Expr::Equals(_, _, _) | VarEquals(_, _, _) | FULL | EMPTY => false,
+            Expr::Fact(sub_name, sub_args) =>
+                if let Expr::Fact(name, args) = fact {
+                    sub_name == name && sub_args.len() == args.len()
+                } else { false },
+
+            Expr::Not(sub) => contains_fact_inner(fact, *sub),
+
+            Join(lhs, rhs) | UnionJoin(lhs, rhs) | Antijoin(lhs, rhs) |
+            Expr::Since(lhs, rhs, _) | Expr::Until(lhs, rhs, _) |
+            Expr::NegSince(lhs, rhs, _)
+            | Expr::NegUntil(lhs, rhs, _) => contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact, *rhs),
+
+            Expr::Next(lhs, _) | Expr::Prev(lhs, _) | Expr::Once(lhs, _) | Expr::Eventually(lhs, _) => contains_fact_inner(fact, *lhs),
+
+            Expr::LetSimple(pred_name, pred_args, lhs, rhs) |
+            Expr::LetPast(pred_name, pred_args, lhs, rhs) => {
+                let is_pred = if let Expr::Fact(name, args) = fact.clone() { pred_name == name && pred_args.len() == args.len() } else { false };
+                is_pred || contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs)
+            }
+
+            MultiTemporal(_, lhs) => contains_fact_inner(fact.clone(), *lhs),
+            TemporalConnective(_,_, lhs, rhs) => contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs),
+
+            Project(_, rhs) | ExtendVar(_, _, rhs) |
+            ExtendVal(_, _, rhs) | Filter(_, _, rhs, _) |
+            NegFilter(_, _, rhs) => contains_fact_inner(fact, *rhs),
+
+            Expr::Aggregation(_,_,_,_,lhs) => contains_fact_inner(fact, *lhs),
+
+            EventuallyAgg(_,_,_,_,lhs,_) | OnceAgg(_,_,_,_,lhs,_) => contains_fact_inner(fact, *lhs),
+            SinceAgg(_,_,_,_, lhs, rhs, _) |
+            UntilAgg(_,_,_,_, lhs, rhs, _) => contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs),
+
+            Error(_) => false,
+        }
+    }
+
     let fact = Expr::Fact(fact_name, args);
     contains_fact_inner(fact, expr)
 }
 
-fn optimize_cases(plan : Expr) -> Expr {
-    match plan.clone() {
-        FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_,_,_)
-        | Filter(_, _, _, _) | NegFilter(_, _, _) | Expr::Equals(_,_,_) => plan,
-
-        Expr::LetPast(pred, args, lhs, rhs) => {
-            if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
-                Expr::LetPast(pred.clone(), args.clone(),
-                              Box::new(optimize_cases(*lhs)),
-                              Box::new(optimize_cases(*rhs)))
-            }
-        }
-        Expr::LetSimple(pred, args, lhs, rhs)  => {
-            //println!("========{:?}========\nLet simple P {:?}  args {:?}\n  Alpha: {:?}\n  Beta {:?}\n\n",contains_fact(pred.clone(), args.clone(), *rhs.clone()),  pred, args, lhs, rhs);
-            if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
-                Expr::LetSimple(pred.clone(), args.clone(),
-                              Box::new(optimize_cases(*lhs)),
-                              Box::new(optimize_cases(*rhs)))
-            }
-        }
-        Expr::Next(lhs, interval) => {
-            match optimize_cases(*lhs) {
-                EMPTY => EMPTY,
-                lhs => Expr::Next(Box::new(lhs), interval)
-            }
-        }
-        Expr::Prev(lhs, interval) => {
-            match optimize_cases(*lhs) {
-                EMPTY => EMPTY,
-                lhs => Expr::Prev(Box::new(lhs), interval)
-            }
-        }
-        Project(vals, rhs) => {
-            // if vals not in rhs filter non existent vals, when empty remove
-            match optimize_cases(*rhs) {
-                FULL => FULL,
-                EMPTY => EMPTY,
-                rhs => Project(vals, Box::new(rhs))
-            }
-        }
-        Expr::Once(lhs, interval) => {
-            match optimize_cases(*lhs) {
-                EMPTY => EMPTY,
-                lhs => Expr::Once(Box::new(lhs), interval)
-            }
-        }
-        Expr::Eventually(lhs, interval) => {
-            match optimize_cases(*lhs) {
-                EMPTY => EMPTY,
-                lhs => Expr::Eventually(Box::new(lhs), interval)
-            }
-        }
-        Join(lhs, rhs) => {
-            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
-                (EMPTY, _) | (_, EMPTY) => EMPTY,
-                (FULL, FULL) => FULL,
-                (FULL, expr) | (expr, FULL) => expr,
-                /*(Expr::Once(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
-                    TemporalConnective((MergedTemporalOperator::Once, lhs_t),
-                                       (MergedTemporalOperator::Once, rhs_t), lhs, rhs),
-                (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
-                    TemporalConnective((MergedTemporalOperator::Eventually, lhs_t),
-                                       (MergedTemporalOperator::Once, rhs_t), lhs, rhs),
-                (Expr::Once(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
-                    TemporalConnective((MergedTemporalOperator::Once, lhs_t),
-                                       (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),
-                (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
-                    TemporalConnective((MergedTemporalOperator::Eventually, lhs_t),
-                                       (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),*/
-                (lhs, rhs) => {
-                    if lhs == rhs { return lhs; }
-                    Join(Box::new(lhs), Box::new(rhs))
-                }
-            }
-        }
-        Antijoin(lhs, rhs) => {
-            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
-                (FULL, FULL) | (EMPTY, FULL) | (EMPTY, EMPTY) => EMPTY,
-                (FULL, EMPTY) => FULL,
-                (lhs, EMPTY) => lhs,
-                (EMPTY, _) => EMPTY,
-                (_, FULL) => EMPTY,
-                (lhs, rhs) => Antijoin(Box::new(lhs), Box::new(rhs))
-            }
-        }
-        UnionJoin(lhs, rhs) => {
-            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
-                (FULL, _) | (_, FULL) => FULL,
-                (EMPTY, EMPTY) => EMPTY,
-                (expr, EMPTY) | (EMPTY, expr) => expr,
-                (lhs, rhs) => {
-                    if lhs == rhs { lhs } else {
-                        UnionJoin(Box::new(lhs), Box::new(rhs))
-                    }
-                }
-            }
-        }
-        Expr::Since(lhs, rhs, interval) => {
-            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
-                (_, EMPTY) => EMPTY,
-                (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
-                (FULL, rhs) => Expr::Once(Box::new(rhs), interval),
-                (lhs, rhs) => Expr::Since(Box::new(lhs), Box::new(rhs), interval)
-            }
-        }
-        Expr::Until(lhs, rhs, interval) => {
-            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
-                (_, EMPTY) => EMPTY,
-                (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
-                (FULL, rhs) => Expr::Eventually(Box::new(rhs), interval),
-                (lhs, rhs) => Expr::Until(Box::new(lhs), Box::new(rhs), interval)
-            }
-        }
-        Expr::NegSince(lhs, rhs, interval) => {
-            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
-                (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
-                (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
-                (lhs, rhs) => Expr::NegSince(Box::new(lhs), Box::new(rhs), interval)
-            }
-        }
-        Expr::NegUntil(lhs, rhs, interval) => {
-            match (optimize_cases(*lhs), optimize_cases(*rhs)) {
-                (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
-                (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
-                (lhs, rhs) => Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
-            }
-        }
-        _ => {Error("Unhandled Case in optimize cases".to_string())}
-    }
-}
-
-
-fn generate_boolean_evaluation_plan(f: Formula) -> Expr {
-    match f.clone() {
-        True => FULL,
-        False => EMPTY,
-        Formula::Fact(_, _) => build_assignment(f),
-        Formula::Not(_) => build_assignment(f),
-        Conj(_, _) | Disj(_, _) | AntiConj(_, _) => build_assignment(f),
-        Formula::Equals(var, val, bin_op) => {
-            build_var_equals(var, *val, bin_op)
-        }
-        Formula::LetSimple(name, args, lhs, rhs) => {
-            build_let_simple(name, args, build_assignment(*lhs), build_assignment(*rhs))
-        }
-        Formula::LetPast(name, args, lhs, rhs) => {
-            build_let_past(name, args, build_assignment(*lhs), build_assignment(*rhs))
-        }
-        Formula::Prev(lhs, interval) => {
-            build_prev(build_assignment(*lhs), interval)
-        }
-        Formula::Next(lhs, interval) => {
-            build_next(build_assignment(*lhs), interval)
-        }
-        Formula::Once(lhs, interval) => {
-            build_once(build_assignment(*lhs), interval)
-        }
-        Formula::Eventually(lhs, interval) => {
-            build_eventually(build_assignment(*lhs), interval)
-        }
-        Formula::Since(lhs, rhs, interval) => {
-            build_since(build_assignment(*lhs), build_assignment(*rhs), interval)
-        }
-        Formula::Until(lhs, rhs, interval) => {
-            build_until(build_assignment(*lhs), build_assignment(*rhs), interval)
-        }
-        Formula::NegSince(lhs, rhs, interval) => {
-            build_neg_since(build_assignment(*lhs), build_assignment(*rhs), interval)
-        }
-        Formula::NegUntil(lhs, rhs, interval) => {
-            build_neg_until(build_assignment(*lhs), build_assignment(*rhs), interval)
-        }
-        Exists(var, subf) => {
-            build_neg_projection(var, build_assignment(*subf))
-        }
-        _ => Error(format!("Unrecognised formula for boolean evaluation plan generation: {:?}", f)),
-    }
-}
-
-fn build_var_equals(var: String, lhs: Arg, bin_op: String) -> Expr {
-    VarEquals(var, lhs, bin_op)
-}
+//fn build_var_equals(var: String, lhs: Arg, bin_op: String) -> Expr { VarEquals(var, lhs, bin_op) }
 
 fn build_union(lhs: Expr, rhs: Expr) -> Expr {
     UnionJoin(Box::new(lhs), Box::new(rhs))
@@ -681,7 +675,6 @@ fn build_let_past(name: String, args: Vec<Arg>, alpha: Expr, beta: Expr) -> Expr
     Expr::LetPast(name, args, Box::new(alpha), Box::new(beta))
 }
 
-
 fn build_filter(var: String, val: Arg, expr: Expr, bin_op: String) -> Expr {
     Filter(var, val, Box::new(expr), bin_op)
 }
@@ -701,6 +694,8 @@ fn build_neg_filter(var: String, val: Arg, expr: Expr) -> Expr {
 fn build_expr_equals(var: String, val: Arg, bin_op: String) -> Expr {
     Expr::Equals(var, Box::new(val), bin_op)
 }
+
+pub fn generate_evaluation_plan(f: &Formula) -> Expr { build_assignment(f.clone()) }
 
 pub fn build_assignment(f: Formula) -> Expr {
     match f.clone() {
@@ -787,6 +782,28 @@ pub fn build_assignment(f: Formula) -> Expr {
         Formula::LetPast(name, args, alpha, beta) => {
             build_let_past(name, args, build_assignment(*alpha), build_assignment(*beta))
         }
+        Formula::Aggregation(result_var, agg_func, term, group_by, sub) => {
+            let expr = build_assignment(*sub);
+            if group_by.is_empty() {
+                Expr::Aggregation(result_var, agg_func, term, group_by, Box::new(expr))
+            } else {
+                match expr {
+                    Expr::Since(lhs, rhs, interval) => {
+                        SinceAgg(result_var, agg_func, term, group_by, lhs, rhs, interval)
+                    }
+                    Expr::Until(lhs, rhs, interval) => {
+                        UntilAgg(result_var, agg_func, term, group_by, lhs, rhs, interval)
+                    }
+                    Expr::Once(lhs, interval) => {
+                        OnceAgg(result_var, agg_func, term, group_by, lhs, interval)
+                    }
+                    Expr::Eventually(lhs, interval) => {
+                        EventuallyAgg(result_var, agg_func, term, group_by, lhs, interval)
+                    }
+                    _ => Expr::Aggregation(result_var, agg_func, term, group_by, Box::new(expr)),
+                }
+            }
+        }
         _ => {Error("build assignment missing case".to_string())}
     }
 }
@@ -805,14 +822,6 @@ mod tests {
         let actual = generate_evaluation_plan(&f);
 
         assert_eq!(expected, actual);
-    }
-
-    #[test]
-    fn equals_var_equals() {
-        let f = parse_formula("(x2 = 0)");
-        let expected = build_var_equals("x2".to_string(), Cst(Int(0)), "=".to_string());
-
-        test_bool_formula(f, expected);
     }
 
     #[test]

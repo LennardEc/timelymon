@@ -13,15 +13,11 @@ use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceAInf, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-    // deduplicate here
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
         if sats.timepoints.contains(&tp) { return (valuation, vec![]) }
     }
-    // find relevant partial sequence
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
-    // compute satisfactions
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-    // insert into sats
     insert_into_sats(beta_alpha, valuation.clone(), sat)
 }
 
@@ -81,7 +77,6 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequenceAInf, valuation: Valuation
         sats.max_tp = max_tp(sats.max_tp, sat.current_tp);
         (valuation, if sat.init { insert_into_satisfactions(sats, sat) } else { insert_into_park(sats, sat) })
     } else {
-        //park
         let tps = BTreeSet::from([sat.current_tp]);
         let res = if sat.init {
             let res = sat.lowest_out..sat.highest_out + 1;
@@ -112,7 +107,6 @@ fn insert_into_park(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<usize>> {
 fn insert_into_satisfactions(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<usize>> {
     //park or insert
     if sats.beta_satisfactions_sat_a.is_empty() {
-        // case 1 trivial insert
         let res = vec![sat.lowest_out..sat.highest_out+1];
         sats.beta_satisfactions_sat_a.push(sat);
         return res
@@ -193,7 +187,6 @@ fn insert_handle_pred(betas: &mut PastSatsA, sat: PastSatA, index: usize) -> Vec
     }
 
     pred.current_tp = max(pred.current_tp, sat.current_tp);
-
 
     if pred.highest_out < sat.highest_out {
         res.push(pred.highest_out+1..sat.highest_out+1);
@@ -727,7 +720,6 @@ fn remove_loop_time(betas: &mut PastSatsA, index: usize, highest_out: usize, hig
             if !overlap {
                 break
             } else if overlap && !higher {
-                //highest_seq = next_succ.highest_seq;
                 remove_stack.push(betas.beta_satisfactions_sat_a.remove(index));
                 update_counter += 1;
                 off_set += 1;
@@ -771,12 +763,7 @@ fn perform_time_updates(sats: &mut PastSatsA, pending_updates: Vec<(usize, Range
         // might be out of bounds after modifying the vector add check
         let new_beta = sats.beta_satisfactions_sat_a.get_mut(adjusted_beta_index).unwrap();
 
-        //println!("Remove stack {:?}", remove_stack);
-        //println!("  New beta {:?}", new_beta);
-        //println!("   new lowest {:?}   new upper {:?}", new_lowest, new_highest);
-
         for next_succ in remove_stack {
-            //println!("      loop");
             results.push(new_beta.highest_out+1..next_succ.lowest_out);
             new_beta.current_tp = next_succ.current_tp;
             new_beta.highest_out = next_succ.highest_out;

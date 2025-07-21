@@ -12,12 +12,13 @@ use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, O
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::temporal_shared_functions::ranges_to_result;
 use crate::timeunits::TimeInterval;
-use crate::types::{get_last, MultiTemporal, OperatorOptions, TDataTime, TransmissionRange, Valuation};
+use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use crate::types::TDataTime::{TimePoint, Top};
 
+#[allow(unused)]
 pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
     fn multi_temporal_operator(
-        self, visitor: &mut usize,
+        self,
         time_stream: TimeStream<G>,
         attrs: &Vec<String>,
         interval: TimeInterval,
@@ -29,10 +30,9 @@ pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream<G> {
-    fn multi_temporal_operator(self, visitor: &mut usize, time_stream: TimeStream<G>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn multi_temporal_operator(self, time_stream: TimeStream<G>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         println!("Multi temporal");
         // todo use different data structure or store references, such that the vector is not reallocating the whole time
-        *visitor += 1;
         let mut obs_seq = ObservationSequence::init();
 
         let (mut top_level_state, interval, seq_constructor, relevant_range_fn, truncate_fn) = init_temporal(operator, init_interval);
@@ -50,6 +50,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
             let mut highest_tp: usize = 0;
 
             let mut c = 0usize;
+            let mut c1 = 0usize;
 
             move |time_input, data_input, output| {
                 time_input.for_each(|time, data| {
@@ -69,7 +70,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                 });
 
                 data_input.for_each(|time, data| {
-                    if let TimePoint(tp) = time.time().clone() {
+                    if let TimePoint(_tp) = time.time().clone() {
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if !top_level_state.contains_key(&tuple) {
@@ -77,7 +78,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                                 }
 
                                 let beta_sats = top_level_state.get_mut(&tuple).unwrap();
-                                beta_sats.wrapper_set_max_tp(max( highest_tp, get_last(&sats)));
+                                beta_sats.wrapper_set_max_tp(max(highest_tp, get_last_elem(&sats)));
                                 let vals = truncate_fn(sats, interval, &mut obs_seq).iter().flat_map(|tp| {
                                     beta_sats.wrapper_insert(*tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
@@ -89,6 +90,8 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                     }
                 });
 
+
+                c1 += if ts_stack.is_empty() && top_level_results.is_empty() { 1 } else { 0 };
                 // there needs to be a case handling the top_level is empty
                 let mut result = process_pipeline(&mut sub_level_operators, ts_stack.clone(), top_level_results.clone(), &mut obs_seq, highest_tp);
                 c += 1usize;
@@ -102,6 +105,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
 
                 if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     println!("Pipeline calls {:?}", c);
+                    println!("Empty calls {:?}", c1);
                     cap = None;
                 }
 
@@ -126,7 +130,7 @@ fn process_pipeline(operator_pipeline: &mut OperatorPipeline, ts_stack: Vec<(usi
     input
 }
 
-fn process_pipe(transmission_data: &mut HashMap<Valuation, Vec<TransmissionRange>>, op: &mut OperatorPipe, obs_seq: &mut ObservationSequence, ts_stack: &Vec<(usize, usize)>, highest_tp: usize) -> HashMap<Valuation, Vec<TransmissionRange>> {
+fn process_pipe(transmission_data: &mut HashMap<Valuation, Vec<TransmissionRange>>, op: &mut OperatorPipe, obs_seq: &mut ObservationSequence, ts_stack: &Vec<(usize, usize)>, _highest_tp: usize) -> HashMap<Valuation, Vec<TransmissionRange>> {
     let mut results = HashMap::new();
     let (state, interval, seq_constructor, relevant_range_fn, truncate_fn) = op;
 
@@ -147,7 +151,7 @@ fn process_pipe(transmission_data: &mut HashMap<Valuation, Vec<TransmissionRange
         }
 
         let beta_sats = state.get_mut(&tuple).unwrap();
-        beta_sats.wrapper_set_max_tp(get_last(&sats));
+        beta_sats.wrapper_set_max_tp(get_last_elem(&sats));
         let vals = truncate_fn(sats, *interval, obs_seq).iter().flat_map(|tp| {
             beta_sats.wrapper_insert(*tp, obs_seq)
         }).collect::<Vec<Range<usize>>>();

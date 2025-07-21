@@ -314,6 +314,7 @@ impl Ord for NextSat {
     }
 }
 
+#[allow(unused)]
 pub trait TemporalSatisfactionSequence {
     fn insert_beta_into(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;

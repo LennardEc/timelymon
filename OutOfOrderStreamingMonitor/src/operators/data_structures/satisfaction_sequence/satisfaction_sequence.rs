@@ -1,12 +1,12 @@
 use std::cmp::{max,min};
 use std::ops::Range;
+use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{insert_inner, ranges_to_transmission_range};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
-use crate::operators::data_structures::shared_functionalities::to_clean_up_or_not_to_clean_up;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
-use crate::types::{transmission_range_to_intervals, TransmissionRange};
+use crate::types::{transmission_range_to_interval, TransmissionRange};
 
 
 pub fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
@@ -171,10 +171,10 @@ pub trait SatisfactionSequence {
     fn insert(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
 
     fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange>;
-    // could be refined with enum type complete | partially | not
-    //fn contains_time_point(self: &mut Self, to_find: usize) -> bool;
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp;
+
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 impl SatisfactionSequence for SatisfactionSequenceData {
@@ -188,7 +188,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         let mut results : Vec<TransmissionRange> = Vec::new();
         for range in ranges.into_iter() {
             if range.start() > self.max || range.end() < self.min { continue }
-            let interval = transmission_range_to_intervals(range);
+            let interval = transmission_range_to_interval(range);
             match find_join_index(&self.satisfactions, interval) {
                 JoinPlacing::Identical => { results.push(range.clone()); }
                 JoinPlacing::Overlap(overlap_type) => {
@@ -215,17 +215,11 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         results
     }
 
-    /*fn contains_time_point(self: &mut Self, to_find: usize) -> bool {
-        if to_find < self.min || to_find > self.max { false } else {
-            match find_join_index(&self.satisfactions, Literal(to_find)) {
-                JoinPlacing::Identical | JoinPlacing::Overlap(_) => { true }
-                JoinPlacing::Ignore => { false }
-            }
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp {
+        if inclusive_cut_off < self.min {
+            state.insert_range(self.min, self.max, self.satisfactions.len());
+            return Keep
         }
-    }*/
-
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp {
-        if to_clean_up_or_not_to_clean_up(Some(self.min), Some(self.max), inclusive_cut_off, self.satisfactions.len()) { return Keep }
 
         let mut opt_up: Option<usize> = None;
         let mut index = 0usize;
@@ -241,7 +235,10 @@ impl SatisfactionSequence for SatisfactionSequenceData {
                                 break
                             } else {
                                 if inclusive_cut_off+1 <= elem.get_up() {
+                                    //state.register_modified();
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
+                                    self.min = self.satisfactions[0].get_low();
+                                    state.insert_range(self.min, self.max, self.satisfactions.len());
                                 } else {
                                     opt_up = Some(index);
                                 }
@@ -256,16 +253,21 @@ impl SatisfactionSequence for SatisfactionSequenceData {
 
         if let Some(up) = opt_up {
             if up+1 == self.satisfactions.len() {
+                //state.register_removed();
                 CleanUp::CleanUp
             } else {
                 let _ = self.satisfactions.drain(0..=up);
                 self.min = self.satisfactions[0].get_low();
-                CleanUp::Keep
+                //state.register_modified();
+                state.insert_range(self.min, self.max, self.satisfactions.len());
+                Keep
             }
         } else {
-            CleanUp::Keep
+            Keep
         }
     }
+
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
 }
 
 
@@ -291,7 +293,6 @@ mod test {
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{SatisfactionSequenceData, SatisfactionSequence};
     use crate::operators::data_structures::satisfaction_sequence::shared_functions::range_to_transmission_range;
-    use crate::operators::data_structures::types::CleanUp;
     use crate::types::TransmissionRange;
 
     fn range_to_tr(x: Vec<Range<usize>>) -> Vec<TransmissionRange> {
@@ -606,18 +607,5 @@ mod test {
             assert_eq!(result, correct_output);
             c += 1;
         }
-    }
-
-    #[test]
-    fn clean_up_test_2() {
-        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
-        x.insert(range_to_tr(vec![0..3, 4..6, 8..11, 12..13]));
-        assert_eq!(x.min, 0);
-        assert_eq!(x.max, 12);
-
-        x.clean_up_to(2);
-        assert_eq!(x.satisfactions, vec![Interval(4,5), Interval(8, 10), Literal(12)]);
-        assert_eq!(x.min, 4);
-        assert_eq!(x.max, 12);
     }
 }

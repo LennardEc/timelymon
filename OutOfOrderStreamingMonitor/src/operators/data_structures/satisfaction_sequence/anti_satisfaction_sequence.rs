@@ -1,9 +1,8 @@
-use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{find_join_index, JoinPlacing};
+use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::insert_inner;
 use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo, SatsIntervals};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals::{Interval, Literal};
-use crate::operators::data_structures::shared_functionalities::to_clean_up_or_not_to_clean_up;
 use crate::operators::data_structures::types::CleanUp;
 use crate::types::{TransmissionRange};
 use crate::types::TransmissionRange::{Multiple, Single};
@@ -20,33 +19,28 @@ pub struct AntiSatisfactionSequenceAlphaData {
 pub trait AntiSatisfactionSequenceAlpha {
     fn insert_alpha(self: &mut Self, ranges: Vec<TransmissionRange>, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
     fn unpark_stashed_alphas(self: &mut Self, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
-    fn contains_time_point(self: &mut Self, to_find: usize) -> bool;
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp;
-    fn has_stashed_data(self: &mut Self) -> bool;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp;
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
     fn insert_alpha(self: &mut Self, ranges: Vec<TransmissionRange>, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange> {
         match beta_frontier {
             AllElapsed => {
-                //println!("All elapsed");
                 let mut res = self.unpark_stashed_alphas(AllElapsed);
                 res.append(&mut insert_into_alpha_satisfaction(self, ranges));
                 res
             }
             BetaFrontierInfo::NoneElapsed => {
-                //println!("None elapsed");
                 insert_into_alpha_stashed(self, ranges);
                 vec![]
             }
             ElapsedUpTo(tp) => {
-                //println!("Elapsed upto {tp}");
                 let mut res = if self.processed_until < tp {
                     self.processed_until = tp;
                     self.unpark_stashed_alphas(ElapsedUpTo(tp))
                 } else { vec![] };
                 let (new_sats, new_stash) = split_ranges_at(ranges, tp);
-                //println!("New sats {:?}      New stash {:?}", new_sats, new_stash);
                 insert_into_alpha_stashed(self, new_stash);
                 res.append(&mut insert_into_alpha_satisfaction(self, new_sats));
                 res
@@ -55,8 +49,6 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
     }
 
     fn unpark_stashed_alphas(self: &mut Self, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange> {
-        // unpark_inner    that returns SatsInterval
-        //println!("  Beta frontier {:?}", beta_frontier);
         let tmp_res = match beta_frontier {
             AllElapsed => { self.stash.drain(..).collect() }
             ElapsedUpTo(tp) => { split_stash_at(&mut self.stash, tp) }
@@ -64,29 +56,18 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         };
 
         if tmp_res.is_empty() { return vec![] }
-        //println!("UNPARK");
-        //println!("  tmp_res {:?}", tmp_res);
         let ranges = tmp_res.iter()
             .map(|x| x.intervals_to_transmission_ranges())
             .collect::<Vec<TransmissionRange>>();
 
-        //println!("Insert into stash {:?}", ranges);
-        let x = insert_from_stash(self, ranges);
-        //println!("  x {:?}", x);
-        x
+        insert_from_stash(self, ranges)
     }
 
-    fn contains_time_point(self: &mut Self, to_find: usize) -> bool {
-        if to_find < self.min || to_find > self.max { false } else {
-            match find_join_index(&self.satisfactions, Literal(to_find)) {
-                JoinPlacing::Identical | JoinPlacing::Overlap(_) => { true }
-                JoinPlacing::Ignore => { false }
-            }
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp {
+        if inclusive_cut_off < self.min {
+            state.insert_range(self.min, self.max, self.satisfactions.len());
+            return CleanUp::Keep
         }
-    }
-
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp {
-        if to_clean_up_or_not_to_clean_up(Some(self.min), Some(self.max), inclusive_cut_off, self.satisfactions.len()) { return CleanUp::Keep }
 
         let mut opt_up: Option<usize> = None;
         let mut index = 0usize;
@@ -121,6 +102,7 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
             } else {
                 let _ = self.satisfactions.drain(0..=up);
                 self.min = self.satisfactions[0].get_low();
+                state.insert_range(self.min, self.max, self.satisfactions.len());
                 CleanUp::Keep
             }
         } else {
@@ -128,7 +110,7 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         }
     }
 
-    fn has_stashed_data(self: &mut Self) -> bool { !self.stash.is_empty() }
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
 }
 
 
@@ -138,13 +120,7 @@ fn insert_from_stash(alpha: &mut AntiSatisfactionSequenceAlphaData, ranges: Vec<
 
 
 pub fn init_anti_satisfaction_sequence_alpha() -> Box<dyn AntiSatisfactionSequenceAlpha> {
-    Box::new(AntiSatisfactionSequenceAlphaData {
-        satisfactions: vec![],
-        stash: vec![],
-        min: 0,
-        max: 0,
-        processed_until: 0,
-    })
+    Box::new(AntiSatisfactionSequenceAlphaData { satisfactions: vec![], stash: vec![], min: 0, max: 0, processed_until: 0 })
 }
 
 
@@ -160,7 +136,8 @@ pub struct AntiSatisfactionSequenceBetaData {
 pub trait AntiSatisfactionSequenceBeta {
     fn insert_beta(self: &mut Self, ranges: Vec<TransmissionRange>);
     fn anti_join(self: &mut Self, alphas: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp;
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp;
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
@@ -172,8 +149,11 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
         insert_inner(&mut self.satisfactions.clone(), &mut 0, &mut 0, alphas)
     }
 
-    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize) -> CleanUp {
-        if to_clean_up_or_not_to_clean_up(Some(self.min), Some(self.max), inclusive_cut_off, self.satisfactions.len()) { return CleanUp::Keep }
+    fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp {
+        if inclusive_cut_off < self.min {
+            state.insert_range(self.min, self.max, self.satisfactions.len());
+            return CleanUp::Keep
+        }
 
         let mut opt_up: Option<usize> = None;
         let mut index = 0usize;
@@ -208,20 +188,19 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
             } else {
                 let _ = self.satisfactions.drain(0..=up);
                 self.min = self.satisfactions[0].get_low();
+                state.insert_range(self.min, self.max, self.satisfactions.len());
                 CleanUp::Keep
             }
         } else {
             CleanUp::Keep
         }
     }
+
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
 }
 
 pub fn init_anti_satisfaction_sequence_beta() -> Box<dyn AntiSatisfactionSequenceBeta> {
-    Box::new(AntiSatisfactionSequenceBetaData {
-        satisfactions: vec![],
-        min: 0,
-        max: 0,
-    })
+    Box::new(AntiSatisfactionSequenceBetaData { satisfactions: vec![], min: 0, max: 0, })
 }
 
 

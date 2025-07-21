@@ -9,11 +9,10 @@ extern crate nom;
 use std::collections::{HashMap};
 use std::fs::File;
 use std::{io};
-use std::io::{BufRead, BufReader, Write};
-use std::{println, writeln};
+use std::io::{BufWriter, Read, Write};
+use std::{println};
 use std::cmp::max;
 
-use ooomonitor::parser::formula_syntax_tree::{Constant};
 use ooomonitor::{create_dataflow, Formula, parse_formula};
 use std::path::PathBuf;
 
@@ -23,9 +22,9 @@ use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
 use ooomonitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
 use ooomonitor::types::TDataTime::{TimePoint};
+use ooomonitor::operators::support::support_operators::format_record_ref;
 
 use ooomonitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
-use ooomonitor::types::FlowControl::{Controlled, Uncontrolled};
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Timelymon", about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers.")]
@@ -37,11 +36,15 @@ pub struct ProgArgs {
     file: Option<PathBuf>,
 
     ///Number of workers
-    #[structopt(short, long, default_value = "1")]
+    #[structopt(short = "w", long, default_value = "1")]
     workers: usize,
 
+    ///Signature file
+    #[structopt(short = "sig", long)]
+    sig_file: Option<String>,
+
     /// Save output to file
-    #[structopt(short, long)]
+    #[structopt(short = "o", long)]
     output_file: Option<String>,
 
     /// write to file (0), print to stdin (1) or disregard input (2)
@@ -49,23 +52,12 @@ pub struct ProgArgs {
     mode_out_put: usize,
 
     /// Step size of workers
-    #[structopt(short, long, default_value = "1000")]
+    #[structopt(short = "S", long, default_value = "1000")]
     step: usize,
 
-    /// Duplication: default deduplication (0), or allows for duplicates (1)
-    #[structopt(short, long)]
-    deduplication: bool,
-
     /// Batched output: number of outputs grouped together when -o 2 is set
-    #[structopt(short, long, default_value = "1")]
+    #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
-
-    /// Batched output: number of outputs grouped together when -o 2 is set
-    #[structopt(short, long)]
-    flow_control_deactivated: bool,
-
-    #[structopt(short, long, default_value = "0")]
-    advanced_flow_control_off: usize,
 }
 
 fn main() {
@@ -74,40 +66,28 @@ fn main() {
 
     let policy = args.policy;
     let some_path_data = args.file;
+    let sig_file = args.sig_file;
 
+    options.set_signature_file(sig_file);
     options.set_workers(args.workers);
-    options.set_flow_control(if args.flow_control_deactivated {Uncontrolled} else {Controlled});
     options.set_output_file(args.output_file);
     options.set_step(args.step);
     options.set_output_batch(args.batch_output);
-    options.set_deduplication(args.deduplication);
-
-    if args.advanced_flow_control_off == 1 {
-        options.set_advanced_flow_control(false);
-    } else {
-        options.set_advanced_flow_control(true);
-    }
 
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,
-        _ => {
-            println!("Passed output mode is invalid!");
-            3
-        },
+        _ => 3
     };
+    if out_put_mode == 3 { println!("Passed output mode is invalid!"); }
     options.set_output_mode(out_put_mode);
 
 
     // Check if policy is a file
-    let new_policy = if let Ok(f) = File::open(policy.clone()) {
-        let mut res = "".to_string();
-        for line in BufReader::new(&f).lines() {
-            res = res + &*line.unwrap()
-        }
-        res.to_string()
-    }else {
-        policy
-    };
+    let new_policy = if let Ok(mut f) = File::open(policy.clone()) {
+        let mut res = String::with_capacity(8);
+        let _ = f.read_to_string(&mut res);
+        res
+    } else { policy };
 
     // todo check if formula is monitorable
 
@@ -120,59 +100,19 @@ fn main() {
     };
 
     // support multiple output formats
-    if !res.is_empty() {
-        if let Some(file_name) = options.get_output_file() {
+    if let Some(file_name) = options.get_output_file() {
+        if !res.is_empty() {
             match File::create(file_name) {
-                Ok(mut file) => {
-                    //println!("{:?}", res);
+                Ok(file) => {
+                    let mut buff = BufWriter::new(file);
                     res.iter().for_each(|(tp, flow)| {
-                        //println!("@{tp} {:?}\n\n", flow);
-                        let mut out = format!("");
-                        flow.iter().for_each(|vals| {
-                            if !vals.is_empty() {
-                                if vals.len() == 1 {
-                                    match vals[0] {
-                                        Constant::Int(x) => {
-                                            out += &format!(" ({:?}) ", x);
-                                        }
-                                        _ => {}
-                                    }
-                                } else if vals.len() == 2 {
-                                    match vals[0] {
-                                        Constant::Int(x) => {
-                                            match vals[1] {
-                                                Constant::Int(y) => {
-                                                    out += &format!(" ({:?},{:?}) ", x, y);
-                                                }
-                                                _ => {}
-                                            }
-                                        }
-                                        _ => {}
-                                    }
-                                } else {
-                                    out += "(";
-                                    for v in 0..vals.len()-1 {
-                                        match vals[v] {
-                                            Constant::Int(x) => {
-                                                out += &format!("{:?},", x)
-                                            }
-                                            _ => {}
-                                        }
-                                    }
-                                    match vals[vals.len()-1] {
-                                        Constant::Int(x) => {
-                                            out += &format!("{:?})", x);
-                                        }
-                                        Constant::Str(_) => {}
-                                    }
-                                }
-                            }
-                        });
+                        let out = flow.iter().flat_map(|val| {
+                            if val.is_empty() { None } else { Some(format_record_ref(val)) }
+                        }).collect::<Vec<String>>().join(" ");
+
                         let ts = *tp_to_ts.entry(*tp).or_default();
-                        match writeln!(file, "@{ts} (time point {tp}): {}", out) {
-                            Err(err) => println!("Error writing: {}", err),
-                            _ => (),
-                        };
+                        let res = format!("@{ts} (time point {tp}): {}\n", out);
+                        let _ = buff.write(res.as_bytes());
                     });
                 }
                 Err(e) => println!("Error {:?}", e),
@@ -210,12 +150,17 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
         if worker.index() == 0 {
             let mut current = 0;
             let mut current_is_set = false;
+            let mut send = false;
 
             for line_res in io::stdin().lines() {
                 if let Ok(line) = line_res {
                     match parser_extended_wrapper(&line) {
                         ParserReturn::Data(tp, ts, val) => {
-                            tp_to_ts.entry(tp).or_insert(ts);
+                            if !tp_to_ts.contains_key(&tp) {
+                                tp_to_ts.entry(tp).or_insert(ts);
+                                send = true;
+                            }
+
                             if current_is_set {
                                 if tp == current {
                                     if options.get_step() == 1 {
@@ -226,7 +171,10 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                         threshold += 1;
                                     }
                                 } else {
-                                    time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
+                                    if send {
+                                        time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
+                                        send = false;
+                                    }
 
                                     if options.get_step() == 1 {
                                         input.session(cap.delayed(&TimePoint(tp))).give(val.clone());
@@ -238,7 +186,10 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                                     input.session(cap.delayed(&TimePoint(tp))).give(val);
                                 }
                             } else {
-                                time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
+                                if send {
+                                    time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
+                                    send = false;
+                                }
                                 current = tp;
                                 current_is_set = true;
 
@@ -334,9 +285,8 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
 
         // Send data and step the workers
         if worker.index() == 0 {
-            let segments = parse_file_to_segments(path_data.clone());
             let mut max_tp = 0;
-            for segs in segments {
+            for segs in parse_file_to_segments(path_data.clone()) {
                 match segs {
                     Segment::Epoch(wm) => {
                         let t = if wm < 0 { 0 } else { wm as usize };
@@ -345,12 +295,14 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                         worker.step();
                     }
                     Segment::Seg(tp, ts, val) => {
-                        time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
-                        tp_to_ts.entry(tp).or_insert(ts);
+                        if !tp_to_ts.contains_key(&tp) {
+                            time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
+                            tp_to_ts.entry(tp).or_insert(ts);
+                        }
                         max_tp = max(max_tp, tp);
                         threshold = threshold + val.len();
                         input.session(cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
-                        worker.step();
+                        //worker.step();
                     }
                 }
 
@@ -359,6 +311,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                     threshold = 0;
                 }
             }
+
             worker.step();
 
             if output_mode == 0 {
@@ -372,10 +325,8 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
     if output_mode == 0 {
         x.unwrap();
         let mut tp_to_ts = HashMap::with_capacity(8);
-        for (tp, ts) in tp_recv.iter() {
-            tp_to_ts.entry(tp).or_insert(ts);
-        }
-        // Vector holding a tuple (timepoint, vector with data for each timestamp)
+        for (tp, ts) in tp_recv.iter() { tp_to_ts.entry(tp).or_insert(ts); }
+
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {

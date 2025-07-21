@@ -10,7 +10,6 @@ use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
-    // deduplicate here
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
         if sats.timepoints.contains(&tp) { return (valuation, vec![]) }
     }
@@ -195,21 +194,15 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tp: usize) -
     if let Some(new_interval) = beta_alpha.satisfactions.insert(tp) {
         let mut result = Vec::with_capacity(4);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-            // find relevant entries
             if sats.beta_satisfactions_sat_0.len() > 0 {
                 if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
-                    // perform the update
                     let res = insert_alpha_sats_update(sats, lower, upper, new_interval);
-                    if !res.is_empty() {
-                        result.push((valuation.clone(), res));
-                    }
+                    if !res.is_empty() { result.push((valuation.clone(), res)); }
                 }
             }
         }
         result
-    } else {
-        vec![]
-    }
+    } else { vec![] }
 }
 
 fn insert_alpha_sats_update(sats: &mut PastSats0, lower_ind: usize, upper_ind: usize, new_interval: Intervals) -> Vec<Range<usize>> {

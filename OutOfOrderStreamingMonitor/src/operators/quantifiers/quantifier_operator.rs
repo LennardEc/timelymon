@@ -13,7 +13,7 @@ pub trait QuantifierOperators<G: Scope<Timestamp = TDataTime>> {
 impl<G: Scope<Timestamp = TDataTime>> QuantifierOperators<G> for MonitorStream<G> {
     fn projection(&self, attrs: &Vec<String>, unwanted_vars: &Vec<String>) -> MonitorReturn<G> {
         let (indices, new_attrs) = get_wanted_indices(&attrs, &unwanted_vars);
-        let stream = self.map(move |mut transmission_type| {
+        let stream = self.map(move |transmission_type| {
             transmission_type.into_iter()
                 .map(|(tuple, range)|
                     (get_wanted_values(tuple, &indices), range)).collect()

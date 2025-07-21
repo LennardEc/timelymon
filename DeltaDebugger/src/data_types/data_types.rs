@@ -31,4 +31,5 @@ impl History {
 }
 
 #[derive(Copy, Clone)]
+#[allow(unused)]
 pub enum Cut { Take(usize), Half, Filter}

@@ -1,2 +1,3 @@
 pub mod aggregation;
-mod aggregation_types;
+pub mod aggregation_types;
+pub mod aggregation_sequences;

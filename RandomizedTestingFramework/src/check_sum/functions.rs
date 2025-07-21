@@ -50,6 +50,7 @@ impl DirectoryChecksum {
         new_stripped.iter().all(|(p, _)| ground_stripped.contains_key(p))
     }
 
+    #[allow(unused)]
     pub fn verify(&mut self, new_check: Self) -> bool {
         let ground_stripped: HashMap<PathBuf, String> = inner_strip(self.clone());
         let new_stripped: HashMap<PathBuf, String> = inner_strip(new_check);

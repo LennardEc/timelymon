@@ -5,16 +5,21 @@ use crate::types::{Valuation, TDataTime};
 use crate::types::Intervals::{Interval, Literal};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[allow(unused)]
 pub enum StreamData { D(usize, Vec<i32>), M(usize, bool)}
+#[allow(unused)]
 pub const NUM_WORKERS: usize = 2;
+#[allow(unused)]
 pub const NUMBER_OF_ROUNDS: usize = 100;
 
+#[allow(unused)]
 pub fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
     let mut tmp = x.clone();
     tmp.reverse();
     tmp
 }
 
+#[allow(unused)]
 pub fn new_order_shuffle(x: Vec<usize>) -> Vec<usize> {
     let mut t = x.clone();
     let mut rng = rand::thread_rng();
@@ -22,8 +27,10 @@ pub fn new_order_shuffle(x: Vec<usize>) -> Vec<usize> {
     t
 }
 
+#[allow(unused)]
 pub fn id(x: Vec<usize>) -> Vec<usize> { x }
 
+#[allow(unused)]
 pub fn print_output_result(res: Vec<(usize, Vec<Arg>)>) {
     println!("Output: ");
     for (tp, rs) in res.clone() {
@@ -33,6 +40,7 @@ pub fn print_output_result(res: Vec<(usize, Vec<Arg>)>) {
     println!();
 }
 
+#[allow(unused)]
 pub fn print_rec(rec: Vec<Arg>) {
     for r in rec.clone() {
         print!("{}  ", r);
@@ -40,6 +48,7 @@ pub fn print_rec(rec: Vec<Arg>) {
     println!()
 }
 
+#[allow(unused)]
 pub fn record_eq(rec1: Vec<Arg>, rec2: Vec<Arg>) -> bool {
     if rec1.len() != rec2.len() {
         return false;
@@ -52,6 +61,7 @@ pub fn record_eq(rec1: Vec<Arg>, rec2: Vec<Arg>) -> bool {
     return true;
 }
 
+#[allow(unused)]
 pub fn ts_vec_eq(res: Vec<(usize, usize, Vec<Arg>)>, expected: Vec<(usize, usize, Vec<Arg>)>, ) -> bool {
     if res.len() != expected.len() {
         return false;
@@ -71,6 +81,7 @@ pub fn ts_vec_eq(res: Vec<(usize, usize, Vec<Arg>)>, expected: Vec<(usize, usize
     return true;
 }
 
+#[allow(unused)]
 pub fn sort_operator_result(res: &mut Vec<(TDataTime, Vec<Valuation>)>) {
     res.sort();
     for (_ts, tuples) in res.iter_mut() {
@@ -78,6 +89,7 @@ pub fn sort_operator_result(res: &mut Vec<(TDataTime, Vec<Valuation>)>) {
     }
 }
 
+#[allow(unused)]
 pub fn print_operator_result(res: &Vec<(usize, Vec<Valuation>)>) {
     res.iter().for_each(|(time, tuples)| {
         println!("Tp {}: ", time.to_string());
@@ -90,6 +102,7 @@ pub fn print_operator_result(res: &Vec<(usize, Vec<Valuation>)>) {
     });
 }
 
+#[allow(unused)]
 pub fn print_operator_result_t(res: &Vec<(TDataTime, Vec<Valuation>)>) {
     let mut res = res.clone();
     res.sort();
@@ -104,6 +117,7 @@ pub fn print_operator_result_t(res: &Vec<(TDataTime, Vec<Valuation>)>) {
     });
 }
 
+#[allow(unused)]
 pub fn interval_eq(int1: Intervals, int2: Intervals) -> bool {
     let res = match int1 {
         Literal(a) => match int2 {
@@ -119,6 +133,7 @@ pub fn interval_eq(int1: Intervals, int2: Intervals) -> bool {
     return res;
 }
 
+#[allow(unused)]
 pub fn interval_vec_eq(vec1: Vec<Intervals>, vec2: Vec<Intervals>) -> bool {
     let l1 = vec1.len();
     let l2 = vec2.len();
@@ -136,6 +151,7 @@ pub fn interval_vec_eq(vec1: Vec<Intervals>, vec2: Vec<Intervals>) -> bool {
     return true;
 }
 
+#[allow(unused)]
 pub fn permutations(v: &[usize]) -> Vec<Vec<usize>> {
     if v.len() == 0 {
         vec![]

@@ -44,3 +44,14 @@ pub(crate) fn eventually_relevant_range_a_b_special(ts: usize, interval: TimeInt
         _ => { Some(tp..tp) }
     }
 }
+
+pub(crate) fn safe_cut_off(tp: usize, upper_bound: usize, obs_seq: &mut ObservationSequence) -> Option<usize> {
+    if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(tp, tp, Future) {
+        if upper_bound > current_ts { return None }
+        let cut_off = current_ts - upper_bound;
+        match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
+            Literal(a) | InfinityIntervalsReturn::Interval(a, _) => { Some(a) }
+            _ => None
+        }
+    } else { None }
+}

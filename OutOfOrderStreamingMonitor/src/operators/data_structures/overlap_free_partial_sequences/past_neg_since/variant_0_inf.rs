@@ -191,27 +191,6 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_frontier: u
     result
 }
 
-pub fn compute_beta_subset(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_frontier: usize, beta_updates: Vec<Valuation>) -> Vec<(Valuation, Vec<Range<usize>>)> {
-    let mut result = Vec::new();
-    for beta_key in beta_updates {
-        if let Some(beta) = betas.subscribers.get_mut(&beta_key) {
-            let mut updates = Vec::new();
-            for (index, b) in beta.beta_satisfactions_sat_0.iter().enumerate() {
-                let lower = if b.tp < b.highest_out {b.highest_out} else {b.tp};
-                if lower < alpha_frontier {
-                    if let Some(intervals) = betas.satisfactions.past_from_to(lower+1, alpha_frontier) {
-                        updates.push((index, intervals));
-                    }
-                } else { break }
-            }
-            // process updates
-            result.push((beta_key.clone(), update_loop(beta, updates)));
-        }
-    }
-    result
-}
-
-
 
 fn update_loop(sats: &mut PastSats0, updates: Vec<(usize, AntiIntervals)>) -> Vec<Range<usize>> {
     if updates.is_empty() { return vec![] }

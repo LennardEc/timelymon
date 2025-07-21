@@ -4,7 +4,7 @@
 use nom::branch::alt;
 use nom::IResult;
 use nom::bytes::complete::{tag, tag_no_case, take, take_until, take_while};
-use nom::character::complete::{alpha1, alphanumeric1, digit1, multispace0};
+use nom::character::complete::{alpha1, alphanumeric1, char, digit1, multispace0};
 use nom::combinator::{opt, peek};
 
 use nom::multi::{separated_list0, separated_list1};
@@ -233,7 +233,7 @@ fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     alt((true_f, false_f, base_value, once,
             eventually, bracketted_formula, prev, next, forall, exists, let_past, let_simple,
-            empty_fact, fact, eos, equals, always, historically, aggregation))(remaining)
+            empty_fact, fact, equals, always, historically, aggregation))(remaining)
 }
 
 fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
@@ -358,6 +358,21 @@ fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
                                         }
                                     } else { unreachable!() }
                                 }
+                                Constant::Flt(DecimalOrInf::Decimal(x_)) => {
+                                    if let Constant::Flt(DecimalOrInf::Decimal(y_)) = rhs_x {
+                                        let x = x_.to_number();
+                                        let y = y_.to_number();
+                                        match bin_op {
+                                            "=" => if x == y { build_true() } else { build_false() },
+                                            "<" => if x < y { build_true() } else { build_false() },
+                                            ">" => if x > y { build_true() } else { build_false() },
+                                            "<=" => if x <= y { build_true() } else { build_false() },
+                                            ">=" => if x >= y { build_true() } else { build_false() },
+                                            _ => unreachable!()
+                                        }
+                                    } else { unreachable!() }
+                                }
+                                _ => { unreachable!() }
                             }
                         }
                         _ => { unreachable!() }
@@ -486,14 +501,6 @@ fn empty_args(input: &str) -> IResult<&str, Vec<Arg>, nom::error::Error<&str>> {
     Ok((remaining, vec![]))
 }
 
-fn eos(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(input)?;
-    let (remaining, _) = tag("<eos>")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    Ok((remaining, build_eos()))
-}
-
 fn true_f(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("TRUE")(remaining)?;
@@ -590,32 +597,31 @@ fn arg(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(input)?;
     let (remaining, res) = alt((string, number, variable))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-
     Ok((remaining, res))
 }
 
 /// String arguments are of the form:
-///   - 'hey'
+///   - 'hey' or "hey"
 fn string(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(input)?;
+    alt((single_quote_string, double_quote_string))(remaining)
+}
+
+fn single_quote_string(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(input)?;
     let (remaining, _) = tag("'")(remaining)?;
     let (remaining, s) = take_until("'")(remaining)?;
     let (remaining, _) = tag("'")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    /*let (remaining, _) = multispace0(input)?;
-    let part = alt((
-        is_not("'\""), // Anything except ' or "
-        map(tag("'"), |s: &str| s), // Single '
-        map(tag("\""), |s: &str| s), // Single "
-    ));
+    Ok((remaining, Arg::Cst(Str(s.to_string()))))
+}
 
-    // Combine parts into a single parsed result
-    let parser = many0(part);
-
-    let x = map(parser, |parts| parts.concat())(remaining);
-    match x {
-
-    }*/
+fn double_quote_string(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(input)?;
+    let (remaining, _) = char('"')(remaining)?;
+    let (remaining, s) = take_until("\"")(remaining)?;
+    let (remaining, _) = char('"')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, Arg::Cst(Str(s.to_string()))))
 }
 
@@ -626,7 +632,7 @@ fn number(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, n) = digit1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
-    Ok((remaining, Arg::Cst(Int(n.parse::<i32>().unwrap()))))
+    Ok((remaining, Arg::Cst(Int(n.parse::<i64>().unwrap()))))
 }
 
 /// Variable arguments are of the form:
@@ -1235,15 +1241,6 @@ mod tests {
     }
 
     #[test]
-    fn eos() {
-        let input = &format!("<eos>");
-
-        let expected = build_eos();
-        let actual = parse_formula(input);
-        assert_eq!(expected, actual);
-    }
-
-    #[test]
     fn randy1() {
         let input = &format!("(ONCE(0,177) ((NOT (ONCE[0,312] (P0() AND P1()))) SINCE[0,301) P2(x2,x1)))");
 
@@ -1479,14 +1476,11 @@ mod tests {
     }
 
 
-    /*#[test]
+    #[test]
     fn find_parser_error() {
-        /*parse_formula("(ONCE[5,14] ((EXISTS y1. (LET P24(z1,z2) = (P19(z2,z1)) IN (P24(y1,x2)) AND (38 = y1)))) AND (x2 <= 100))");
-        parse_formula("P7() UNTIL[4,9] P27(x2,x1,x2) UNTIL[5,24] P42(x1,x2,x1,x2,x2)");
-        parse_formula("P17() UNTIL[1,16] (P49(x1,x2,x2)) UNTIL[0,3] ((P32(x1,x2,x3,x4,x5)))");
-        parse_formula("P7() UNTIL[4,9] (P27(x2,x1,x2)) UNTIL[5,24] (P42(x1,x2,x1,x2,x2) AND (P36(x2,x2,x1)) AND (x1 < x2))");
-        parse_formula("(EVENTUALLY[5,32] ((y1 <- SUM x2; x1, x2 (P9(x1,x2,x2)))))");*/
-
-        //parse_formula("(P0(x1,x2,x1) SINCE[5,34] ((P4(x2,x1,x2,x1,x1)) SINCE[0,5] (P0(x2,x1,x1) AND (NOT (P8(x2,x1,x2,x1,x2))))))");
-    }*/
+        //let s = "(delete(x,\"db3\",y,data) AND (NOT data = \"[unknown]\")) AND (NOT ONCE[0,60) EXISTS u,v. delete(u,\"db2\",v,data))";
+        let s = r#"delete(x,"db3",y,data)"#;
+        let x = parse_formula(s);
+        println!("{x}");
+    }
 }

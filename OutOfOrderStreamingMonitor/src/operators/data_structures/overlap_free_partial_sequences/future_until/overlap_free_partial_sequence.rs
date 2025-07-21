@@ -17,7 +17,6 @@ pub trait OverlapFreePartialSequencesFuture {
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
-    fn contains_tp(self: &mut Self, tp: usize) -> bool;
 }
 
 pub trait SearchableSats0 {
@@ -332,10 +331,6 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
-
-    fn contains_tp(self: &mut Self, tp: usize) -> bool {
-        self.satisfactions.contains(tp)
-    }
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
@@ -355,10 +350,6 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
-    }
-
-    fn contains_tp(self: &mut Self, tp: usize) -> bool {
-        self.satisfactions.contains(tp)
     }
 }
 
@@ -394,10 +385,6 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
-
-    fn contains_tp(self: &mut Self, tp: usize) -> bool {
-        self.satisfactions.contains(tp)
-    }
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
@@ -419,9 +406,5 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
-    }
-
-    fn contains_tp(self: &mut Self, tp: usize) -> bool {
-        self.satisfactions.contains(tp)
     }
 }

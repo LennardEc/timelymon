@@ -9,7 +9,6 @@ mod tests {
     use crate::parser::formula_syntax_tree::Arg::Var;
     use crate::parser::formula_syntax_tree::Arg::Cst;
     use crate::types::Valuation;
-    use crate::dataflow_constructor::dataflow_constructor::match_vars;
     use std::collections::HashMap;
     use ::{timely};
     use timely::dataflow::operators::Capture;
@@ -18,6 +17,7 @@ mod tests {
     use timely::dataflow::operators::capture::Event;
 
     use crate::{TS};
+    use crate::operators::source::source::match_vars;
     use crate::parser::formula_parser::parse_formula_fact;
     use crate::parser::formula_syntax_tree::{build_conj, build_fact, build_once};
     use crate::types::default_options;

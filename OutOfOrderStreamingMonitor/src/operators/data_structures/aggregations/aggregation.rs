@@ -1,59 +1,26 @@
-use std::collections::HashMap;
-use crate::types::{TransmissionRange, Valuation};
-use std::ops::Range;
+use std::any::Any;
+use crate::parser::formula_syntax_tree::{Constant};
+use dyn_clone::{clone_trait_object, DynClone};
 
-pub struct Aggr {
-    // store a satisfaction sequence with all valid points
-    // and a set of betas
-    //     get all beta alpha sequences
-    //     map the aggregator
-    //     combine overlapping
-    ds: HashMap<Valuation, HashMap<Valuation, (Vec<TransmissionRange>, Box<dyn AggregationLogic>)>>,
-    term_index: usize,
-    group_by_indices : Vec <usize>,
+
+pub trait AggregationLogic : DynClone + Any {
+    fn init(cst: Constant) -> Box<dyn AggregationLogic> where Self: Sized + 'static { Box::new(Self::lift(cst)) }
+
+    fn lift(cst: Constant) -> Self where Self: Sized;
+
+    fn extract(&mut self) -> Constant;
+
+    fn add_cst(&mut self, cst: Constant);
+
+    fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool;
+
+    fn as_any(&self) -> &dyn Any;
 }
 
-
-trait AggregationLogic {
-    fn lift(&self);
-
-    fn lower(&self);
-
-    fn combine(&self);
-
-    fn add(&self);
-
-    fn subtract(&self);
-}
-
-
-// todo finish once clean up and measure performance
-
-
-pub fn compute_overlaps(intervals: &[Range<usize>]) -> Vec<(Range<usize>, usize)> {
-    if intervals.is_empty() { return vec![]; }
-
-    // Create events: (position, delta) where delta is +1 (start) or -1 (end)
-    let mut events: Vec<(usize, i32)> = intervals.iter()
-        .flat_map(|range| vec![(range.start, 1), (range.end, -1)])
-        .collect();
-
-    // Sort events by position. For equal positions, end events come first (delta = -1 < +1)
-    events.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-
-    let mut result = Vec::new();
-    let mut current_count = 0;
-    let mut prev_pos = None;
-
-    for (pos, delta) in events {
-        if let Some(prev) = prev_pos {
-            if pos > prev && current_count > 0 {
-                result.push((prev..pos - 1, current_count as usize));
-            }
-        }
-        current_count += delta;
-        prev_pos = Some(pos);
+impl PartialEq for dyn AggregationLogic {
+    fn eq(&self, other: &Self) -> bool {
+        self.eq_dyn(other)
     }
-
-    result
 }
+
+clone_trait_object!(AggregationLogic);

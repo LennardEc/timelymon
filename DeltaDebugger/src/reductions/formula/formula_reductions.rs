@@ -1,7 +1,7 @@
 use std::fs;
 use std::process::{Command, Stdio};
 use ooomonitor::Expr;
-use ooomonitor::parser::formula_syntax_tree::Arg;
+use ooomonitor::parser::formula_syntax_tree::{AggFunc, Arg};
 use ooomonitor::timeunits::TimeInterval;
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
 use crate::paths::PATH_TO_DELTA_DEBUG;
@@ -13,6 +13,18 @@ pub fn expr_to_formula_string(expr: Expr) -> String {
     fn _inner_to_fact(name: String, args: Vec<Arg>) -> String {
         format!("{name}({})", args.into_iter().map(|x| format!("{}", x)).collect::<Vec<String>>().join(","))
     }
+
+    fn _agg_to_string(agg: AggFunc) -> String {
+        match agg {
+            AggFunc::Sum => "SUM".to_string(),
+            AggFunc::Avg => "AVG".to_string(),
+            AggFunc::Cnt => "CNT".to_string(),
+            AggFunc::Max => "MAX".to_string(),
+            AggFunc::Min => "MIN".to_string(),
+            AggFunc::Med => "MED".to_string()
+        }
+    }
+
     fn _inner(expr: Expr) -> String {
         match expr {
             Expr::FULL => "True".to_string(),
@@ -40,7 +52,11 @@ pub fn expr_to_formula_string(expr: Expr) -> String {
             Expr::Filter(x, y, lhs, bin_op) => format!("({} AND ({} {} {}))", _inner(*lhs), x, bin_op, y),
             Expr::NegFilter(x, y, lhs) => format!("({} AND ({} != {}))", _inner(*lhs), x, y),
             Expr::TemporalConnective(_, _, lhs, rhs) => format!("({} AND {})", _inner(*lhs), _inner(*rhs)),
-            Expr::MultiTemporal(_, _) | Expr::Error(_) => panic!("Expr not expected {:?}", expr)
+            Expr::MultiTemporal(_, _) | Expr::Error(_) => panic!("Expr not expected {:?}", expr),
+            Expr::Aggregation(result_var, func, term, group_by, f) => format!("({} <- {} {}; {} ({}))", result_var, _agg_to_string(func), term, group_by.join(","), _inner(*f)),
+            //Expr::OnceAgg(_, _, _, _, _, _) | Expr::EventuallyAgg(_, _, _, _, _, _) => ,
+            //Expr::SinceAgg(_,_,_,_,_,_,_) | Expr::UntilAgg(_,_,_,_,_,_,_) => ,*/
+            _ => {panic!("Aggregation not implemented")}
         }
     }
 
@@ -99,7 +115,11 @@ pub fn get_all_valid_formulas(expr: Expr, path: String) -> Vec<String> {
                 res.append(&mut _collect_all_formulas(*lhs));
                 res
             }
-            Expr::Error(_) => panic!("Expr::Error encountered")
+            Expr::Aggregation(_, _, _, _, f) => {
+                res.append(&mut _collect_all_formulas(*f));
+                res
+            }
+            _ => panic!("Expr::Error encountered or Aggregation")
         }
     }
 
@@ -112,6 +132,7 @@ pub fn get_all_valid_formulas(expr: Expr, path: String) -> Vec<String> {
         .collect::<Vec<String>>()
 }
 
+#[allow(unused)]
 pub fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {
     fn inner_modify_interval(expr: Expr, t: TimeInterval) -> Expr {
         match expr {
@@ -161,12 +182,13 @@ pub fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {
             Expr::Filter(x,y,lhs,a) => Expr::Filter(x,y,Box::new(inner_modify_interval(*lhs, t)),a),
             Expr::NegFilter(x,y,lhs) => Expr::NegFilter(x,y,Box::new(inner_modify_interval(*lhs, t))),
 
-            Expr::MultiTemporal(_, _) | Expr::TemporalConnective(_, _, _, _) | Expr::Error(_) => panic!("")
+            Expr::MultiTemporal(_, _) | Expr::TemporalConnective(_, _, _, _) | Expr::Error(_) | _ => panic!("")
         }
     }
     inner_modify_interval(expr, t)
 }
 
+#[allow(unused)]
 pub fn count_operators(expr: Expr) -> usize {
     fn _inner(expr: Expr) -> usize {
         match expr {
@@ -199,7 +221,7 @@ pub fn count_operators(expr: Expr) -> usize {
             | Expr::Filter(_, _, lhs, _)
             | Expr::NegFilter(_, _, lhs) => _inner(*lhs) + 1usize,
 
-            Expr::Error(_) => panic!()
+            _ => panic!("Error or Aggregation")
         }
     }
     _inner(expr)

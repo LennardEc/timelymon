@@ -100,8 +100,7 @@ fn search_lowest_past(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usize,
         if last_literal_set { Some(last_literal) } else { None }
     } else {
         match tmp[0] {
-            Literal(tp, ts) => {
-                if tp == 0 && lower_ts != 0 && lower_ts < ts {return None}
+            Literal(_, _) => {
                 if compare_ts(&tmp[0], lower_ts) <= 0 { Some(0) } else { None }
             }
             Interval(_, _, _, b) => {
@@ -135,7 +134,7 @@ fn search_lowest_future(tmp : &Vec<InfinityIntervals>, k: usize, lower_ts : usiz
         // preventing future operators to incorrectly assume that the sequence starts there
         match tmp[0] {
             Literal(tp, ts) => {
-                if tp == 0 && lower_ts != 0 && lower_ts < ts { return None }
+                if tp == 0 && upper_ts < ts { return None }
                 let comp = compare_ts(&tmp[0], lower_ts);
                 if cleaned_up {
                     if comp == 0 { Some(0) } else { None }

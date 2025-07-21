@@ -81,7 +81,7 @@ mod test {
             let (mut input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (_time_input, time_stream) = scope.new_input::<usize>();
                 let (input, stream) = scope.new_input::<TransmissionType>();
-                let output = stream.projection(&attrs, &unwanted_attrs).1.sink_costume(&mut 0, time_stream.broadcast(), default_options());
+                let output = stream.projection(&attrs, &unwanted_attrs).1.sink_costume(time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -93,7 +93,7 @@ mod test {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|tuple| {
                         let (ts, tup) = tuple.clone();
-                        let event : Vec<Constant> = tup.iter().cloned().map(|arg| (Int(arg))).collect();
+                        let event : Vec<Constant> = tup.iter().cloned().map(|arg| (Int(arg as i64))).collect();
                         input.send(vec![(event, vec![Single(ts)])]);
                     });
                 }
@@ -124,7 +124,7 @@ mod test {
             for tup in tuples.iter() {
                 let mut tmp_vec = vec![];
                 for t in tup {
-                    tmp_vec.push(Int(*t))
+                    tmp_vec.push(Int(*t as i64))
                 }
                 tmp_vec_in.push(tmp_vec);
             }

@@ -6,7 +6,11 @@ members = [
 ]
 resolver = "2"  # Better dependency resolution
 
+#[workspace.dependencies]
+#columnar = "0.8"
+#columnar_derive = "0.2.7"
+
 [profile.release]
 opt-level = 3
-#debug = true
+debug = true
 #lto = true

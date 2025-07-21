@@ -97,10 +97,10 @@ pub fn reset_data(setting: DeltaSetting, name: String) {
     let path_data = format!("{}/src_data.csv", path_prefix);
     let _ = fs::copy(path_data, setting.data_file_current);
 
-    let path_formula = format!("{}/src_formula.csv", path_prefix);
+    let path_formula = format!("{}/src_formula.mfotl", path_prefix);
     let _ = fs::copy(path_formula, setting.formula_current);
 
-    let path_sig = format!("{}/src_signature.csv", path_prefix);
+    let path_sig = format!("{}/src_signature.sig", path_prefix);
     let _ = fs::copy(path_sig, setting.signature_current);
 }
 

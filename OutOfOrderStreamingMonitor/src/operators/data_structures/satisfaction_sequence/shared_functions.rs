@@ -5,7 +5,7 @@ use crate::operators::data_structures::satisfaction_sequence::shared_functions::
 use crate::operators::data_structures::satisfaction_sequence::types::{AdjOrdering, AdjResultInsert, IntervalRelationsship, SatsIntervals};
 use crate::operators::data_structures::satisfaction_sequence::types::AdjResultInsert::NoResult;
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals::{Interval, Literal};
-use crate::types::{transmission_range_to_intervals, TransmissionRange};
+use crate::types::{transmission_range_to_interval, TransmissionRange};
 
 pub fn compare_insert_adj(existing_interval : &SatsIntervals, new_interval : SatsIntervals) -> AdjOrdering {
     //println!("   ==> new {:?}     old {:?}", new_interval, existing_interval);
@@ -100,7 +100,7 @@ pub fn insert_inner(satisfactions: &mut Vec<SatsIntervals>, min: &mut usize, max
     let range_iter = if satisfactions.is_empty() {
         if let Some(new_min) = ranges.first() { *min = new_min.start(); }
         if let Some(new_max) = ranges.last() { *max = new_max.end() }
-        satisfactions.push(transmission_range_to_intervals(&ranges[0]));
+        satisfactions.push(transmission_range_to_interval(&ranges[0]));
         new_elems.push(ranges[0].clone());
         ranges.iter().skip(1)
     } else {
@@ -111,7 +111,7 @@ pub fn insert_inner(satisfactions: &mut Vec<SatsIntervals>, min: &mut usize, max
 
     for range in range_iter.into_iter() {
         // find next and check successor
-        let new = transmission_range_to_intervals(range);
+        let new = transmission_range_to_interval(range);
         match find_insert_index(&satisfactions, new) {
             LowerBorder => {
                 satisfactions.insert(0, new);

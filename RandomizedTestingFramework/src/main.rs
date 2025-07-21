@@ -28,9 +28,9 @@ use ooomonitor::tools::paths::{PATH_TO_EXPERIMENTS, PATH_TO_LOCAL_STORAGE, PATH_
 use ooomonitor::tools::shared_functions::write_data_file;
 use ooomonitor::tools::shared_types::{InputMode, output_mode_to_file_suffix};
 use ooomonitor::types::extract_base_blue_prints;
-use crate::analysis::data_types::{ExperimentResults, RunResult, RunResultAggregator};
+use crate::analysis::data_types::{ExperimentResults, RunResult};
 
-use crate::analysis::functions::{create_data_base, multiple_run_analysis, single_run_analysis};
+use crate::analysis::functions::{create_data_base};
 use crate::check_sum::functions::{DirectoryChecksum, load_from_string};
 use crate::data_creation::data_types::FormulaGeneratorSetup;
 use crate::data_creation::functions::{create_base_data_set, create_input_modes_file, missing_input_modes, setup_python, try_to_create_ground_truth};
@@ -59,6 +59,7 @@ pub struct ExperimentSetup {
     maximum_distance: usize
 }
 
+#[allow(unused)]
 impl ExperimentSetup {
     fn init(ops: Vec<usize>, fv: Vec<usize>, num_formulas: Vec<usize>,
             data_sets: Vec<usize>, num_runs: usize, num_workers: Vec<usize>,
@@ -194,7 +195,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
         /* todo constantly fails to reuse, probably old result files or similar causes havoc */
 
         let full_path = format!("{}/{}", PATH_TO_LOCAL_STORAGE, name);
-        let mut pe = load_from_file(&*full_path);
+        let pe = load_from_file(&*full_path);
         let mut settings = vec![];
         for num_ops in pe.setup.experiment_data.data_setup.operator_number_settings.iter() {
             for num_fv in pe.setup.experiment_data.data_setup.free_variables_number_settings.iter() {
@@ -297,7 +298,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
                 }
 
                 let verimon_result_file = PathBuf::from(format!("{out_file_name}_result_verimon_{data_set}"));
-                if !stored_dir.identical_file(&mut stripped_checksums, verimon_result_file, PATH_TO_EXPERIMENTS) {
+                if !stored_dir.identical_file(&mut stripped_checksums, verimon_result_file.clone(), PATH_TO_EXPERIMENTS) {
                     // unclean work around to disable the valid time-interval
                     println!("create base:    out_file_name {:?}", verimon_result_file);
                     create_base_data_set(out_file_name.clone(), data_set, 0usize, pe.setup.experiment_data.time_out_seconds*2);
@@ -307,7 +308,7 @@ impl ExecuteRerunableExperiment for RerunableExperiment {
             // build csv
             for (mode, data_set) in missing_input_modes(out_file_name.clone(), pe.setup.experiment_data.data_setup.length_of_data_set.clone(), pe.setup.experiment_data.data_setup.input_modes.clone()) {
                 let file_name = PathBuf::from(format!("{out_file_name}_{data_set}{}.csv", output_mode_to_file_suffix(mode)));
-                if !stored_dir.identical_file(&mut stripped_checksums, file_name, PATH_TO_EXPERIMENTS) {
+                if !stored_dir.identical_file(&mut stripped_checksums, file_name.clone(), PATH_TO_EXPERIMENTS) {
                     println!("input modes:   out_file_name {:?}", file_name);
                     create_input_modes_file(out_file_name.clone(), vec![data_set], vec![mode], pe.setup.experiment_data.data_setup.delay_std_dev.clone(), pe.setup.experiment_data.data_setup.maximum_distance.clone());
                 }
@@ -521,23 +522,23 @@ fn main() {
         fn __formula_generator_settings() -> FormulaGeneratorSetup {
             FormulaGeneratorSetup {
                 sig_file: None, out_file: None, seed: None,
-                num_preds: 10, max_arity: 5, non_zero: false, aggregation: false,
+                num_preds: 10, max_arity: 5, non_zero: false, aggregation: true,
                 prob_and: None, prob_or: None, prob_eand: None,
-                prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.4), prob_next: None,
-                prob_eventually: Some(0.4), prob_since: None, prob_until: None,
-                prob_exists: None, prob_let: None, prob_aggreg: None,
+                prob_nand: None, prob_rand: None, prob_prev: None, prob_once: Some(0.125), prob_next: None,
+                prob_eventually: Some(0.125), prob_since: Some(0.125), prob_until: Some(0.125),
+                prob_exists: None, prob_let: None, prob_aggreg: Some(0.5),
             }
         }
 
         fn __experiment_setup() -> ExperimentSetup {
             ExperimentSetup {
-                operator_number_settings: vec![10,20,30,40,50,60,70,80],//,20,25],//15, 25, 35],//, 40, 60],
-                free_variables_number_settings: vec![2, 4],//, 10],
-                number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..9]),
-                length_of_data_set: vec![250],
+                operator_number_settings: vec![10],//10,20,30,40,50,60,70,80],//,20,25],//15, 25, 35],//, 40, 60],
+                free_variables_number_settings: vec![4],//, 4],//, 10],
+                number_of_formulas_per_setting: _ranges_to_flat_vec(vec![0..50]),
+                length_of_data_set: vec![5],
                 number_of_runs_per_setting: 1,
                 number_of_workers: vec![1,6],
-                set_of_tools: vec![Tools::TimelyMon, Tools::MonPoly, Tools::VeriMon],
+                set_of_tools: vec![Tools::TimelyMon],//, Tools::MonPoly, Tools::VeriMon],
                 input_modes: vec![InputMode::InOrder, InputMode::Reverse, InputMode::Delay, InputMode::OooEpoch, InputMode::OooTuple],
                 delay_std_dev: 25.0,
                 maximum_distance: 5,

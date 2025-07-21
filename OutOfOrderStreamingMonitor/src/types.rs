@@ -7,8 +7,6 @@ use timely::progress::{PathSummary, Timestamp};
 use timely::progress::timestamp::Refines;
 use crate::types::TDataTime::TimePoint;
 use crate::parser::formula_syntax_tree::Constant;
-use crate::types::FlowControl::Controlled;
-use crate::types::FlowControlSetting::Advanced;
 use crate::types::Intervals::{Interval, Literal};
 use serde::{Serialize, Deserialize};
 use crate::Expr;
@@ -90,7 +88,7 @@ pub fn range_to_transmission_range(input: Range<usize>) -> Option<TransmissionRa
     }
 }
 
-pub fn transmission_range_to_intervals(v: &TransmissionRange) -> SatsIntervals {
+pub fn transmission_range_to_interval(v: &TransmissionRange) -> SatsIntervals {
     match v {
         Single(a) => SatsIntervals::Literal(*a),
         Multiple(a, b) => SatsIntervals::Interval(*a,*b)
@@ -101,13 +99,17 @@ impl TransmissionRange {
     fn to_vec(self: Self) -> Vec<usize> {
         match self {
             Single(a) => {vec![a]}
-            Multiple(a,b) => {(a..b+1).collect::<Vec<usize>>()}
+            Multiple(a,b) => {(a..b+1).collect()}
         }
     }
 }
 
 pub fn flatten_transmission_ranges(vec: Vec<TransmissionRange>) -> Vec<usize> {
-    vec.into_iter().flat_map(|t| t.to_vec() ).collect::<Vec<usize>>()
+    vec.into_iter().flat_map(|t| t.to_vec()).collect()
+}
+
+pub fn flatten_ranges(vec: Vec<Range<usize>>) -> Vec<usize> {
+    vec.into_iter().flat_map(|t| t.collect::<Vec<usize>>() ).collect()
 }
 
 pub fn get_first_and_last(vec: &Vec<TransmissionRange>) -> (usize, usize) {
@@ -127,8 +129,16 @@ pub fn get_first_and_last(vec: &Vec<TransmissionRange>) -> (usize, usize) {
     }
 }
 
-pub fn get_last(vec: &Vec<TransmissionRange>) -> usize {
+pub fn get_last_elem(vec: &Vec<TransmissionRange>) -> usize {
     match vec.last().unwrap() { Single(b) | Multiple(_, b) => {*b} }
+}
+
+pub fn get_last(vec: Vec<TransmissionRange>) -> Vec<usize> {
+    match vec.last().unwrap() { Single(b) | Multiple(_, b) => {vec![*b]} }
+}
+
+pub fn get_first(vec: Vec<TransmissionRange>) -> Vec<usize> {
+    match vec.first().unwrap() { Single(b) | Multiple(b, _) => {vec![*b]} }
 }
 
 impl PartialEq for TransmissionRange {
@@ -177,14 +187,10 @@ pub enum TDataTime {
     TimePoint(usize), Top
 }
 
-#[derive(PartialEq, Clone)]
-pub enum FlowControlSetting {
-    Simple, Medium, Advanced
-}
-
-#[derive(PartialEq, Clone)]
-pub enum FlowControl {
-    Controlled, Uncontrolled
+impl TDataTime {
+    pub fn unwrap(&self) -> usize {
+        if let TimePoint(x) = self { *x } else { 0 }
+    }
 }
 
 #[derive(PartialEq, Clone)]
@@ -366,26 +372,18 @@ impl Display for Profiling {
 pub fn default_options() -> OperatorOptions {
     let mut ops = OperatorOptions::new();
     ops.set_output_mode(0);
-    ops.set_deduplication(false);
-    ops.set_flow_control(Controlled);
-
-    ops.set_flow_control_batches(50);
     ops
 }
 
 pub struct OperatorOptions {
     workers: usize,
-    deduplication: bool,
     step: usize,
     output_mode: usize,
     output_file: Option<String>,
     output_batch: usize,
-    flow_control: FlowControl,
-    flow_control_batches: usize,
-    advanced_flow_control: bool,
-    min_max_depth: (usize, usize),
-    past_flow_control_level: FlowControlSetting, // 0: no flow control; 1: time flow control; 2: data flow control; 3: both
-    future_flow_control_level: FlowControlSetting // 0: no flow control; 1: data flow control; 2: time flow control; 3: both
+    signature_file: Option<String>,
+    is_in_let_past: bool,
+    min_max_depth: (usize, usize)
 }
 
 impl OperatorOptions {
@@ -393,34 +391,26 @@ impl OperatorOptions {
     pub fn new() -> Self {
         Self {
             workers: 1,
-            deduplication: false,
             step: 1000,
             output_mode: 1,
             output_file: None,
             output_batch: 1000,
-            flow_control: Controlled,
-            flow_control_batches: 1000,
-            advanced_flow_control: true,
-            min_max_depth: (1, 5),
-            past_flow_control_level: Advanced,
-            future_flow_control_level: Advanced,
+            signature_file: None,
+            is_in_let_past: false,
+            min_max_depth: (1, 5)
         }
     }
 
     pub fn clone(&self) -> OperatorOptions {
         Self {
             workers: self.workers,
-            deduplication: self.deduplication,
             step: self.step,
             output_mode: self.output_mode,
             output_file: self.output_file.clone(),
             output_batch: self.output_batch,
-            flow_control: self.flow_control.clone(),
-            flow_control_batches: self.flow_control_batches,
-            advanced_flow_control: self.advanced_flow_control,
-            min_max_depth: self.min_max_depth.clone(),
-            past_flow_control_level: self.past_flow_control_level.clone(),
-            future_flow_control_level: self.future_flow_control_level.clone(),
+            signature_file: self.signature_file.clone(),
+            is_in_let_past: self.is_in_let_past.clone(),
+            min_max_depth: self.min_max_depth.clone()
         }
     }
 
@@ -431,22 +421,8 @@ impl OperatorOptions {
     pub fn get_min_max_depth(&self) -> (usize, usize) {
         self.min_max_depth.clone()
     }
-    pub fn get_past_flow_control_level(&self) -> FlowControlSetting { self.past_flow_control_level.clone() }
-    pub fn get_future_flow_control_level(&self) -> FlowControlSetting { self.future_flow_control_level.clone() }
-    pub fn get_advanced_flow_control(&self) -> bool {
-        self.advanced_flow_control
-    }
-    pub fn get_flow_control_batches(&self) -> usize {
-        self.flow_control_batches
-    }
-    pub fn get_flow_control(&self) -> FlowControl {
-        self.flow_control.clone()
-    }
     pub fn get_output_batch(&self) -> usize {
         self.output_batch
-    }
-    pub fn get_deduplication(&self) -> bool {
-        self.deduplication
     }
     pub fn get_step(&self) -> usize {
         self.step
@@ -457,24 +433,16 @@ impl OperatorOptions {
     pub fn get_output_file(&self) -> Option<String> {
         self.output_file.clone()
     }
+    pub fn get_signature_file(&self) -> Option<String> { self.signature_file.clone() }
+    pub fn get_is_in_let_past(&self) -> bool { self.is_in_let_past }
 
     // Setters
     pub fn set_workers(&mut self, workers: usize) {
         self.workers = workers;
     }
     pub fn set_min_max_depth(&mut self, min_max: (usize, usize)) { self.min_max_depth = min_max }
-    pub fn set_past_flow_control_level(&mut self, level: FlowControlSetting) { self.past_flow_control_level = level; }
-    pub fn set_future_flow_control_level(&mut self, level: FlowControlSetting) { self.future_flow_control_level = level; }
-    pub fn set_advanced_flow_control(&mut self, advanced_flow_control: bool) { self.advanced_flow_control = advanced_flow_control; }
-    pub fn set_flow_control_batches(&mut self, flow_control_batches: usize) { self.flow_control_batches = flow_control_batches; }
-    pub fn set_flow_control(&mut self, flow: FlowControl) {
-        self.flow_control = flow;
-    }
     pub fn set_output_batch(&mut self, output_batch: usize) {
         self.output_batch = output_batch;
-    }
-    pub fn set_deduplication(&mut self, deduplication: bool) {
-        self.deduplication = deduplication;
     }
     pub fn set_step(&mut self, step: usize) {
         self.step = step;
@@ -483,6 +451,11 @@ impl OperatorOptions {
         self.output_mode = output_mode;
     }
     pub fn set_output_file(&mut self, output_file: Option<String>) { self.output_file = output_file; }
+    pub fn set_signature_file(&mut self, path: Option<String>) {
+        if path.is_none() { println!("No valid signature, fall back to default Type System"); }
+        self.signature_file = path;
+    }
+    pub fn set_is_in_let_past(&mut self, is_in: bool) { self.is_in_let_past = is_in }
 }
 
 pub enum Conjunction {
@@ -530,6 +503,7 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
             x.push(plan)
         }
 
+        Expr::SinceAgg(_,_,_,_,lhs,rhs,_) | Expr::UntilAgg(_,_,_,_,lhs,rhs,_) |
         Expr::TemporalConnective(_, _, lhs, rhs) |
         Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
         | Expr::Antijoin(lhs, rhs) | Expr::Since(lhs, rhs, _) |
@@ -543,17 +517,16 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
         Expr::LetSimple(name, args, alpha, beta) => {
             let mut tmp_res = Vec::new();
             extract_base(*alpha, x);
-            extract_base(*beta,  &mut tmp_res);
+            extract_base(*beta, &mut tmp_res);
             tmp_res.retain(|expr| {
                 match expr.clone() {
-                    Expr::Fact(n, vs) => {
-                        !(n == name && vs.len() == args.len())
-                    }
-                    _ => { true }
+                    Expr::Fact(n, vs) => !(n == name && vs.len() == args.len()),
+                    _ => true
                 }});
             x.append(&mut tmp_res);
         }
 
+        Expr::OnceAgg(_,_,_,_,lhs,_) | Expr::EventuallyAgg(_,_,_,_,lhs,_) |
         Expr::MultiTemporal(_, lhs) | Expr::Not(lhs) | Expr::Once(lhs, _)
         | Expr::Eventually(lhs, _) | Expr::Next(lhs, _) | Expr::Prev(lhs, _) => {
             extract_base(*lhs, x)
@@ -563,6 +536,8 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
         Expr::Filter(_, _, lhs, _) | Expr::NegFilter(_, _, lhs) => {
             extract_base(*lhs, x)
         }
+
+        Expr::Aggregation(_,_,_,_,lhs) => extract_base(*lhs, x),
 
         Expr::FULL | Expr::EMPTY | Expr::VarEquals(_, _, _) |
         Expr::Error(_) | Expr::Equals(_, _, _)=> {}

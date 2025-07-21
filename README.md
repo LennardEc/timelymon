@@ -107,22 +107,22 @@ cargo build -r && ./target/release/rv24
 Running all experiments at once can be time intensive. The experiments can be configured by changing the following variables:
 
 - `let policys = ...` (Vector of Tuples)
-    - The name of the policies/formulas, the policies and the folder the data.
+  - The name of the policies/formulas, the policies and the folder the data.
 
 - `let functions = ...` (Vector of Input Modes)
-    - The input order of the data for TimelyMon. The data for MonPoly and VeriMon is in order by default.
+  - The input order of the data for TimelyMon. The data for MonPoly and VeriMon is in order by default.
 
 - `let data_specs = ...` (Vector of Integers)
-    - The number of time points in the data sets.
+  - The number of time points in the data sets.
 
 - `let num_workers = ...` (Vector of Integers)
-    - The number of parallel workers TimelyMon uses. The number of workers should be less or equal to the number of physical P-cores to effectively utilize parallelism. Once the number of workers exceeds the physical P-cores, the parallelism switches to concurrency.
+  - The number of parallel workers TimelyMon uses. The number of workers should be less or equal to the number of physical P-cores to effectively utilize parallelism. Once the number of workers exceeds the physical P-cores, the parallelism switches to concurrency.
 
 - `let num_runs = ...` (Integer)
-    - The number of runs the average time is calculated over.
+  - The number of runs the average time is calculated over.
 
 - `let include_verimon = ...` (bool)
-    - The flag disables the evaluation of the tool VeriMon that can get substantially slow on formulas such as Negated Triangle for data set sizes over 200.
+  - The flag disables the evaluation of the tool VeriMon that can get substantially slow on formulas such as Negated Triangle for data set sizes over 200.
 
 The experiments can be configured by commenting out input methods and/or formulas with `//` for a single line or `/* */` for multiple lines. The number of data sets and respective time points can be specified as a vector, a valid data set is any number `x*50 ∈ [1, 10]`.
 

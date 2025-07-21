@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct FormulaGeneratorSetup {
+pub struct FormulaGeneratorSetup {
     pub(crate) sig_file: Option<String>,
     pub(crate) out_file: Option<String>,
     pub(crate) seed: Option<usize>,
@@ -33,6 +33,7 @@ pub(crate) struct FormulaGeneratorSetup {
     pub(crate) prob_aggreg: Option<f64>,
 }
 
+#[allow(unused)]
 impl FormulaGeneratorSetup {
     fn init(sig_file: Option<String>, out_file: Option<String>, seed: Option<usize>, num_preds: usize, max_arity: usize, non_zero: bool, aggregation: bool, weights: HashMap<String, Option<f64>>) -> Self {
         FormulaGeneratorSetup {

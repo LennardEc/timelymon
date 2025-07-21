@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
+use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::{insert_variant_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_inf::{insert_variant_0_inf};
@@ -9,7 +10,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_next::vari
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::temporal_inner_join;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA, NextSat, TemporalSatisfactionSequence};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, to_clean_up_or_not_to_clean_up};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, TransmissionRange};
@@ -17,8 +18,9 @@ use crate::types::{MultiTemporal, TransmissionRange};
 pub trait OverlapFreeSequencesFuture {
     fn insert_beta(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp;
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp;
     fn set_max_tp(self: &mut Self, max_tp: usize);
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
@@ -199,12 +201,14 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
         next_general_update(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleaner) -> CleanUp {
         self.timepoints.remove(&frontier_tp);
         clean_up(self, frontier_tp)
     }
 
     fn set_max_tp(self: &mut Self, _max_tp: usize) {}
+
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (0,0, self.satisfactions.len()) }
 }
 
 
@@ -277,7 +281,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -305,7 +309,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -347,16 +351,16 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         update_variant_0_b(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
-        self.timepoints.remove(&frontier_tp);
-        if to_clean_up_or_not_to_clean_up(self.min_tp, self.max_tp, frontier_tp, self.satisfactions_sat_0.len()) {
-            clean_up_0_b(self, frontier_tp)
-        } else { CleanUp::Keep }
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp {
+        self.timepoints.retain(|tp| *tp > frontier_tp);
+        clean_up_0_b(self, frontier_tp, state)
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
+
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions_sat_0.len()) }
 }
 
 impl OverlapFreeSequencesFuture for BetaSatisfaction0Inf {
@@ -366,14 +370,16 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0Inf {
 
     fn update(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {vec![]}
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
-        self.timepoints.remove(&frontier_tp);
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleaner) -> CleanUp {
+        self.timepoints.retain(|tp| *tp > frontier_tp);
         CleanUp::Keep
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
+
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), 1) }
 }
 
 
@@ -405,7 +411,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -437,7 +443,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
         todo!()
     }
 }
@@ -480,16 +486,16 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         update_variant_a_b(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
-        self.timepoints.remove(&frontier_tp);
-        if to_clean_up_or_not_to_clean_up(self.min_tp, self.max_tp, frontier_tp, self.satisfactions_sat_a.len()) {
-            clean_up_a_b(self, frontier_tp)
-        } else { CleanUp::Keep }
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp {
+        self.timepoints.retain(|tp| *tp > frontier_tp);
+        clean_up_a_b(self, frontier_tp, state)
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
+
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions_sat_a.len()) }
 }
 
 impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
@@ -501,19 +507,21 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
         update_variant_a_inf(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
-        self.timepoints.remove(&frontier_tp);
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleaner) -> CleanUp {
+        self.timepoints.retain(|tp| *tp > frontier_tp);
         CleanUp::Keep
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
+
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), 1) }
 }
 
 
 
-fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> CleanUp {
+fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, state: &mut TemporalStateCleaner) -> CleanUp {
     fn _inner_new_min_tp(fst: Option<&FutureSat0>, prev_min: Option<usize>) -> Option<usize> {
         if let Some(fs) = fst { min_tp(prev_min, fs.tp) } else { prev_min }
     }
@@ -529,17 +537,21 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize) -> CleanUp {
 
     if let Some(up) = opt_up {
         if up+1 == betas.satisfactions_sat_0.len() {
+            //state.register_remove();
             CleanUp::CleanUp
         } else {
             let _ = betas.satisfactions_sat_0.drain(0..=up);
             betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_0.first(), betas.min_tp);
+            let (n_min, n_max, n_n) = betas.min_max_len();
+            state.insert_range(n_min, n_max, n_n);
+            //state.register_modified();
             CleanUp::Keep
         }
     } else { CleanUp::Keep }
 }
 
 
-fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> CleanUp {
+fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, state: &mut TemporalStateCleaner) -> CleanUp {
     fn _inner_new_min_tp(fst: Option<&FutureSatA>, prev_min: Option<usize>) -> Option<usize> {
         if let Some(fs) = fst { min_tp(prev_min, fs.lowest_tp) } else { prev_min }
     }
@@ -558,6 +570,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> CleanUp {
                 if upper_out {
                     opt_up = Some(running_index);
                 } else if !lower_out {
+                    //state.register_modified();
                     beta.lowest_tp = beta.highest_tp;
                     break
                 } else { break }
@@ -569,6 +582,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> CleanUp {
     if let Some(up) = opt_up {
         if up + 1 == betas.satisfactions_sat_a.len() {
             if betas.parked.is_empty() {
+                //state.modified_removed();
                 CleanUp::CleanUp
             } else {
                 let _ = betas.satisfactions_sat_a.clear();
@@ -579,6 +593,9 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize) -> CleanUp {
         } else {
             let _ = betas.satisfactions_sat_a.drain(..=up);
             betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_a.first(), betas.min_tp);
+            let (n_min, n_max, n_n) = betas.min_max_len();
+            state.insert_range(n_min, n_max, n_n);
+            //state.register_modified();
             CleanUp::Keep
         }
     } else { CleanUp::Keep }

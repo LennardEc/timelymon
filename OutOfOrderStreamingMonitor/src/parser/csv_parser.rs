@@ -278,12 +278,13 @@ fn parse_timely_result(s: &str) -> IResult<&str, (usize, Vec<Vec<Constant>>), no
 fn tuples_cst(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
     let mut res = Vec::with_capacity(2);
     let mut str = input;
-    // repeat calling tuple
-    loop {
-        if let Ok((st, r)) = ntuple_cst(str) {
-            res.push(r);
-            str = st;
-        } else { break }
+    if str == "true" { res.push(vec![]); } else {
+        loop {
+            if let Ok((st, r)) = ntuple_cst(str) {
+                res.push(r);
+                str = st;
+            } else { break }
+        }
     }
 
     return Ok((str, res));
@@ -495,14 +496,14 @@ fn constant_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> 
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(")")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, Int(n.parse::<i32>().unwrap())))
+    Ok((remaining, Int(n.parse::<i64>().unwrap())))
 }
 
 fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, n) = digit1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, Int(n.parse::< i32> ().unwrap())))
+    Ok((remaining, Int(n.parse::<i64> ().unwrap())))
 }
 
 #[cfg(test)]

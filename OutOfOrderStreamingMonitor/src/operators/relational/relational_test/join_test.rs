@@ -359,16 +359,16 @@ mod test {
                 let (rhs_input, rhs_stream) = scope.new_input::<TransmissionType>();
 
                 let (_attr, output) = match join_var {
-                    0 => lhs_stream.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                        .join(&mut 0, &rhs_stream.distribute(&mut 0, RHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
-                    1 => lhs_stream.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                        .union(&mut 0, &rhs_stream.distribute(&mut 0, RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
-                    2 => lhs_stream.distribute(&mut 0, LHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs)
-                        .anti_join(&mut 0, &rhs_stream.distribute(&mut 0, RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
+                    0 => lhs_stream.distribute( LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
+                        .join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
+                    1 => lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
+                        .union(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
+                    2 => lhs_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs)
+                        .anti_join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
                     _ => panic!(),
                 };
 
-                let output = output.sink_costume(&mut 0, time_stream.broadcast(), default_options());
+                let output = output.sink_costume(time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
@@ -380,14 +380,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
                             lhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
                             rhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
@@ -432,7 +432,7 @@ mod test {
                 for (_ts, tup) in tuples.iter() {
                     let mut tmp_vec = vec![];
                     for t in tup {
-                        tmp_vec.push(Int(*t))
+                        tmp_vec.push(Int(*t as i64))
                     }
 
                     tmp_vec_in.push(tmp_vec);
@@ -469,28 +469,28 @@ mod test {
                         println!("lhs {:?} == rhs {:?}", lhs_attrs, rhs_attrs);
                         if lhs_attrs == rhs_attrs {
                             println!("join with equal");
-                            lhs_stream.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                                .join_equal_attrs(&mut 0, &rhs_stream.distribute(&mut 0, RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs)
+                            lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
+                                .join_equal_attrs(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs)
                         } else {
-                            lhs_stream.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs)
-                                .join(&mut 0, &rhs_stream.distribute(&mut 0, RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs)
+                            lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs)
+                                .join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs)
                         }
                     },
                     1 => {
                         if lhs_attrs == rhs_attrs {
-                            lhs_stream.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                                .union_equal_attrs(&mut 0, &rhs_stream.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs)
+                            lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
+                                .union_equal_attrs(&rhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs)
                         } else {
-                            lhs_stream.distribute(&mut 0, LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                                .union(&mut 0, &rhs_stream.distribute(&mut 0, RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs)
+                            lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
+                                .union(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs)
                         }
                     },
-                    2 => lhs_stream.distribute(&mut 0, LHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs)
-                        .anti_join(&mut 0, &rhs_stream.distribute(&mut 0, RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
+                    2 => lhs_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs)
+                        .anti_join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs),
                     _ => panic!(),
                 };
 
-                let output = output.sink_costume(&mut 0, time_stream.broadcast(), default_options());
+                let output = output.sink_costume(time_stream.broadcast(), default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);
