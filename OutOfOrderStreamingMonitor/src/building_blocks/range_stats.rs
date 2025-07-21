@@ -20,7 +20,12 @@ impl RangeStats {
     pub fn get_update_step(&mut self) -> f64 { self.update_step }
 
     pub fn get_minimal_percentage(&mut self) -> f64 { self.minimal_percentage_of_outdated }
-    pub fn update_minimal_percentage(&mut self, val: f64) { self.minimal_percentage_of_outdated = val; }
+    pub fn increment_minimal_percentage(&mut self) {
+        self.minimal_percentage_of_outdated += self.update_step;
+    }
+    pub fn decrement_minimal_percentage(&mut self) {
+        if self.minimal_percentage_of_outdated > self.update_step { self.minimal_percentage_of_outdated -= self.update_step; }
+    }
 
     pub fn add_range(&mut self, min: f64, max: f64, n: usize) {
         self.n += n;

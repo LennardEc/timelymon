@@ -47,19 +47,20 @@ impl RelationalStateCleaner {
 
         if total_num_operations == 0 { return; }
 
-        // if either ratio is 1.0 the other one is 0.0
-        // both rations sums up 1.0
-        //  self.state_aggregator.update_minimal_percentage(upd_val);
         if use_ful_work == total_num_operations {
             // all useful ==> reduce threshold
-
+            self.state_aggregator.decrement_minimal_percentage();
         } else if use_less_work == total_num_operations {
             // all useless ==> increase threshold
-
+            self.state_aggregator.increment_minimal_percentage();
         } else {
             // mixed decide increase or decrease
             let ratio_use_less = use_less_work as f64 / total_num_operations as f64;
             let ratio_use_ful = use_ful_work as f64 / total_num_operations as f64;
+
+            // only update the threshold if
+            if ratio_use_less > 0.75 { self.state_aggregator.increment_minimal_percentage(); }
+            if ratio_use_ful > 0.75 { self.state_aggregator.decrement_minimal_percentage(); }
         }
     }
 
