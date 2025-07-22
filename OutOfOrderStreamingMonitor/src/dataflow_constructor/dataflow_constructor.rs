@@ -24,6 +24,7 @@ use crate::parser::formula_syntax_tree::*;
 use crate::operators::let_stream::let_stream::{LetBase, reorder_attributes};
 use crate::operators::filter::filters::FilterOperators;
 use crate::operators::future_temporal::future_operators::FutureOperators;
+use crate::operators::merged_operators::merged_connective_operator::MergedConnectiveOperator;
 use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
@@ -456,6 +457,20 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                     );
                 (new_sig, new_attrs, new_stream)
             }*/
+            TemporalConnectiveRHS((rhs_op, rhs_interval), lhs, rhs) => {
+                let (sig, at, lhs_stream) = self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
+                let (sig1, at1, rhs_stream) = self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
+
+                let new_sig = merge_signature(at.clone(), sig.clone(), at1.clone(), sig1.clone());
+                let new_attrs = merge_variables_string(at.clone(), at1.clone());
+                let (_, new_stream) = lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1).
+                    merged_connective_operator_rhs(
+                        rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                        self.time_stream.broadcast(), &at, &at1,
+                        rhs_op, rhs_interval, options
+                    );
+                (new_sig, new_attrs, new_stream)
+            }
             Error(m) => { panic!("{:?}", m); }
             _ => panic!("Evaluation operator not recognised: {:?}", plan),
         };

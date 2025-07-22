@@ -72,6 +72,12 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut lhs_stash : HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>> = HashMap::with_capacity(8);
         let mut rhs_stash : HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>> = HashMap::with_capacity(8);
 
+        let index = self.scope().index();
+        let top_chain = Antichain::from_elem(Top);
+
+        let mut lhs_in = 0usize;
+        let mut rhs_in = 0usize;
+
         let output_stream =
             self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Join", |_, _| {
                 let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
@@ -81,6 +87,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     lhs_input.for_each(|time, data| {
                         for transmission_type in data.drain(..) {
                             for (lhs_key, ranges) in transmission_type {
+                                lhs_in += 1;
                                 let (key, non_key) = split_keys(lhs_key.clone(), &lhs_key_indices);
                                 let tmp_res = insert_into_nested_stash(key.clone(), non_key.clone(), ranges, &mut lhs_stash, &mut lhs_state_cleaner);
                                 let join_res = join_with_stash(key, non_key, tmp_res, lhs_key_indices.clone(),Lhs, &mut rhs_stash);
@@ -101,6 +108,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     rhs_input.for_each(|time, data| {
                         for transmission_type in data.drain(..) {
                             for (rhs_key, ranges) in transmission_type {
+                                rhs_in += ranges.iter().fold(0usize, |acc, x| acc + x.clone().length());
                                 let (key, non_key) = split_keys(rhs_key.clone(), &rhs_key_indices);
                                 let tmp_res = insert_into_nested_stash(key.clone(), non_key.clone(), ranges, &mut rhs_stash, &mut rhs_state_cleaner);
                                 let join_res = join_with_stash(key, non_key, tmp_res, lhs_key_indices.clone(),Rhs, &mut lhs_stash);
@@ -116,6 +124,10 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             inner_map.is_empty()
                         });
                         lhs_state_cleaner.dynamic_adapting();
+                    }
+
+                    if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                        println!("\nIndex {}\n  lhs {:?}\nrhs  {:?}\n", index, lhs_in, rhs_in);
                     }
                 }
             });
@@ -609,7 +621,7 @@ fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constan
 #[derive(PartialEq)]
 pub enum JoinWithSide { Lhs, Rhs }
 
-fn insert_into_nested_stash(key: Vec<Constant>, non_key: Vec<Constant>, input_ranges: Vec<TransmissionRange>, stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>, stats: &mut RelationalStateCleaner) -> Vec<TransmissionRange> {
+pub fn insert_into_nested_stash(key: Vec<Constant>, non_key: Vec<Constant>, input_ranges: Vec<TransmissionRange>, stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>, stats: &mut RelationalStateCleaner) -> Vec<TransmissionRange> {
     let inner_map = stash.entry(key).or_insert_with(HashMap::new);
     insert_into_shallow_stash(non_key, input_ranges, inner_map, stats)
 }
