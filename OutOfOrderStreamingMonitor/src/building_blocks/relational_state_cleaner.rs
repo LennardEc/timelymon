@@ -64,15 +64,6 @@ impl RelationalStateCleaner {
         }
     }
 
-    pub fn debug_stats(&mut self) {
-
-        println!("\nModified {:?}\nRemoved {:?}\nNothing {:?}\n",
-                 self.state_aggregator.modified(),
-                 self.state_aggregator.removed(),
-                 self.state_aggregator.nothing()
-        )
-    }
-
     pub fn update_range(&mut self, old_min: usize, old_max: usize, new_min: usize, new_max: usize, old_n: usize, new_n: usize) {
         self.state_aggregator.update_range(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_n, new_n)
     }

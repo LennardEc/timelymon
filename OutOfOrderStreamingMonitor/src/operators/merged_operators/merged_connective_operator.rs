@@ -6,6 +6,7 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::Scope;
 use timely::progress::Antichain;
 use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
+use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::types::TemporalSatisfactionSequence;
@@ -23,12 +24,19 @@ use crate::timeunits::TimeInterval;
 use crate::types::{flatten_transmission_ranges, get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use crate::types::TDataTime::{TimePoint, Top};
 
-// temp temp
-
-// temp normal / normal temp
-
 #[allow(unused)]
 pub trait MergedConnectiveOperator<G: Scope<Timestamp = TDataTime>> {
+    fn merged_connective_operator_lhs(
+        self,
+        rhs_stream: MonitorStream<G>,
+        time_stream: TimeStream<G>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        lhs_operator: MergedTemporalOperator,
+        lhs_interval: TimeInterval,
+        options: OperatorOptions
+    ) -> (Vec<String>, MonitorStream<G>);
+
     fn merged_connective_operator_rhs(
         self,
         rhs_stream: MonitorStream<G>,
@@ -39,6 +47,7 @@ pub trait MergedConnectiveOperator<G: Scope<Timestamp = TDataTime>> {
         rhs_interval: TimeInterval,
         options: OperatorOptions
     ) -> (Vec<String>, MonitorStream<G>);
+
     fn merged_connective_operator_both_sides(
         self,
         rhs_stream: MonitorStream<G>,
@@ -54,13 +63,123 @@ pub trait MergedConnectiveOperator<G: Scope<Timestamp = TDataTime>> {
 }
 
 impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStream<G> {
+    fn merged_connective_operator_lhs(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_operator: MergedTemporalOperator, lhs_interval: TimeInterval, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+        println!("merged join, lhs normal, lhs temp");
+        let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Connective Temporal Normal",move |capability, _| {
+            let mut cap = Some(capability);
+            let top_chain = Antichain::from_elem(Top);
+
+            let mut obs_seq = ObservationSequence::init();
+            let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+
+            let mut highest_tp = 0usize;
+
+            let (tmp_clean, clean_step) = match lhs_operator {
+                MergedTemporalOperator::Eventually | MergedTemporalOperator::Next => (options.get_future_temporal_clean_up(), options.get_clean_up_step()),
+                MergedTemporalOperator::Once | MergedTemporalOperator::Prev => (options.get_past_temporal_clean_up(), options.get_clean_up_step())
+            };
+
+            let mut lhs_state_cleaner = TemporalStateCleaner::init(tmp_clean, clean_step);
+            let mut rhs_state_cleaner = RelationalStateCleaner::init(options.get_relational_clean_up(), options.get_clean_up_step());
+            let mut rhs_state= HashMap::new();
+            let (mut lhs_state, lhs_interval, lhs_constructor, rhs_relevant_range) = init_connective(lhs_operator, lhs_interval);
+
+            move |time_input, lhs_input,  rhs_input, output| {
+                time_input.for_each(|time, data| {
+                    if let TimePoint(tp) = time.time().clone() {
+                        highest_tp = max(highest_tp, tp);
+                        let ts = data.pop().unwrap();
+                        obs_seq.insert(tp, ts);
+
+                        if let Some(relevant_range) = rhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp) {
+                            lhs_state.iter_mut().for_each(|(key, alphas)| {
+                                alphas.iter_mut().for_each(|(non_key, alpha)| {
+                                    let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
+                                    let join_res = join_with_non_temporal_stash_range(key, non_key, vals, rhs_key_indices.clone(), Rhs, &mut rhs_state);
+                                    if !join_res.is_empty() {
+                                        join_res.into_iter().for_each(|(tup, val)| {
+                                            transmission_ranges_to_result(tup, val, &mut results);
+                                        });
+                                    }
+                                });
+                            });
+                        }
+
+                    }
+                });
+
+                lhs_input.for_each(|time, data| {
+                    if let TimePoint(_) = time.time().clone() {
+                        for transmission_vector in data.drain(..) {
+                            for (tuple, sats) in transmission_vector {
+                                let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+                                if !rhs_state.contains_key(&key) {
+                                    rhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), lhs_constructor(lhs_interval))]));
+                                } else {
+                                    let inner = rhs_state.get_mut(&key).unwrap();
+                                    if !inner.contains_key(&non_key) {
+                                        inner.insert(non_key.clone(), lhs_constructor(lhs_interval));
+                                    }
+                                }
+
+                                let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
+                                pseq.set_max_tp_into(max(highest_tp, get_last_elem(&sats)));
+                                flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
+                                    let vals = pseq.insert_beta_into(tp, &mut obs_seq);
+                                    let join_res = join_with_non_temporal_stash_range(&key, &non_key, vals, rhs_key_indices.clone(), Rhs, &mut lhs_state);
+                                    if !join_res.is_empty() {
+                                        join_res.into_iter().for_each(|(tup, val)| {
+                                            transmission_ranges_to_result(tup, val, &mut results);
+                                        });
+                                    }
+                                });
+                            };
+                        }
+                    }
+                });
+
+                rhs_input.for_each(|time, data| {
+                    if let TimePoint(_) = time.time().clone() {
+                        for transmission_vector in data.drain(..) {
+                            for (rhs_key, sats) in transmission_vector {
+                                let (key, non_key) = split_keys(rhs_key.clone(), &rhs_key_indices);
+                                let tmp_res = insert_into_nested_stash(key.clone(), non_key.clone(), sats, &mut lhs_state, &mut rhs_state_cleaner);
+                                if !tmp_res.is_empty() {
+                                    let join_res = join_with_stash_transmission_range(&key, &non_key, tmp_res, lhs_key_indices.clone(), Lhs, &mut rhs_state);
+                                    if !join_res.is_empty() { output.session(&time).give(join_res); }
+                                }
+                            }
+                        };
+                    }
+                });
+
+
+                if !results.is_empty() {
+                    let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    if let Some(capas) = cap.as_mut() {
+                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                    }
+                }
+
+                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                    cap = None;
+                }
+            }
+        });
+
+        (new_attrs, output_stream)
+    }
+
     fn merged_connective_operator_rhs(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, rhs_operator: MergedTemporalOperator, rhs_interval: TimeInterval, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         println!("merged join, lhs normal, rhs temp");
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let index = self.scope().index();
 
-        let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Connective Temporal Temporal",move |capability, _| {
+        let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Connective Normal Temporal",move |capability, _| {
             //let mut notificator = FrontierNotificator::new();
             let mut cap = Some(capability);
             let top_chain = Antichain::from_elem(Top);
@@ -135,9 +254,9 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 }
 
                                 let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                                pseq.set_max_tp_into(max(highest_tp, get_last_elem(&sats)));
+                                pseq.set_max_tp_wrapper(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
-                                    let vals = pseq.insert_beta_into(tp, &mut obs_seq);
+                                    let vals = pseq.insert_beta_wrapper(tp, &mut obs_seq);
                                     ot += vals.iter().fold(0usize, |acc, x| acc + x.len());
                                     let join_res = join_with_non_temporal_stash_range(&key, &non_key, vals, lhs_key_indices.clone(), Rhs, &mut lhs_state);
                                     if !join_res.is_empty() {
@@ -246,9 +365,9 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 //println!("lhs keys {:?}", lhs_state.keys());
 
                                 let pseq = lhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                                pseq.set_max_tp_into(max(highest_tp, get_last_elem(&sats)));
+                                pseq.set_max_tp_wrapper(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
-                                    let vals = pseq.insert_beta_into(tp, &mut obs_seq);
+                                    let vals = pseq.insert_beta_wrapper(tp, &mut obs_seq);
                                     let join_res = join_with_stash_range(&key, &non_key, vals, lhs_key_indices.clone(), Lhs, &mut rhs_state);
                                     if !join_res.is_empty() {
                                         join_res.into_iter().for_each(|(tup, val)|  {
@@ -281,9 +400,9 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 //println!("rhs keys {:?}", lhs_state.keys());
 
                                 let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                                pseq.set_max_tp_into(max(highest_tp, get_last_elem(&sats)));
+                                pseq.set_max_tp_wrapper(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
-                                    let vals = pseq.insert_beta_into(tp, &mut obs_seq);
+                                    let vals = pseq.insert_beta_wrapper(tp, &mut obs_seq);
                                     let join_res = join_with_stash_range(&key, &non_key, vals, lhs_key_indices.clone(), Rhs, &mut lhs_state);
                                     if !join_res.is_empty() {
                                         join_res.into_iter().for_each(|(tup, val)| {

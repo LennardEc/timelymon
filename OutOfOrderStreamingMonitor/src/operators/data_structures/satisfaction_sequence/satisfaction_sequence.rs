@@ -156,9 +156,9 @@ pub fn find_join_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> JoinPlaci
 }
 
 pub struct SatisfactionSequenceData {
-    satisfactions: Vec<SatsIntervals>,
-    min: usize,
-    max: usize
+    pub(crate) satisfactions: Vec<SatsIntervals>,
+    pub(crate) min: usize,
+    pub(crate) max: usize
 }
 
 pub fn init_satisfaction_sequence() -> Box<dyn SatisfactionSequence> {

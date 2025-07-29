@@ -1,0 +1,189 @@
+use std::collections::BTreeSet;
+use std::ops::Range;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA, BetaSatisfactionAInf, OverlapFreeSequencesPast};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
+use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
+use crate::operators::merged_operators::merged_relational_operators::shared_functions::temporal_inner_join;
+use crate::operators::merged_operators::types::TemporalSatisfactionSequence;
+use crate::timeunits::TimeInterval;
+use crate::types::TransmissionRange;
+
+pub fn init_once_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalSatisfactionSequence> {
+    let is_infinite = interval.is_infinite();
+    let based_0 = interval.get_raw_start() == 0;
+
+    if !based_0 && ! is_infinite {
+        Box::new(BetaSatisfactionA {
+            timepoints: BTreeSet::new(),
+            satisfactions_sat_a: Vec::new(),
+            parked: Vec::new(),
+            min_tp: None,
+            max_tp: None,
+            min_tp_parked: None,
+            max_tp_parked: None,
+            interval,
+        })
+    } else {
+        if is_infinite {
+            if based_0 {
+                Box::new(BetaSatisfaction0Inf {
+                    timepoints: BTreeSet::new(),
+                    satisfactions_sat_0: PastSat0 {
+                        tp: 0,
+                        lowest: 0,
+                        highest: 0,
+                        init: false,
+                    },
+                    min_tp: None,
+                    max_tp: None
+                })
+            } else {
+                Box::new(BetaSatisfactionAInf {
+                    timepoints: BTreeSet::new(),
+                    satisfactions_sat_0: Vec::new(),
+                    min_tp: None,
+                    max_tp: None,
+                    interval
+                })
+            }
+        } else {
+            Box::new(BetaSatisfaction0 {
+                timepoints: BTreeSet::new(),
+                satisfactions_sat_0: Vec::new(),
+                min_tp: None,
+                max_tp: None,
+                interval,
+            })
+        }
+    }
+}
+
+
+impl TemporalSatisfactionSequence for BetaSatisfaction0 {
+    fn insert_beta_wrapper(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.insert_beta(tp, obs_seq)
+    }
+
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        self.update(obs_seq, relevant_tp)
+    }
+
+    fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+        fn inner_cast(input: &Vec<PastSat0>) -> Vec<SatsIntervals> {
+            input.into_iter().map(|x|
+                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
+            ).collect()
+        }
+
+        let mut casted_data = inner_cast(&self.satisfactions_sat_0);
+        let tp_min = self.min_tp.unwrap();
+        let tp_max = self.max_tp.unwrap();
+
+        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+    }
+
+    fn set_max_tp_wrapper(self: &mut Self, max_tp: usize) {
+        self.set_max_tp(max_tp)
+    }
+
+    fn clean_up_wrapper(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+        todo!()
+    }
+}
+
+impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
+    fn insert_beta_wrapper(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.insert_beta(tp, obs_seq)
+    }
+
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        self.update(obs_seq, relevant_tp)
+    }
+
+    fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+        fn inner_cast(x: PastSat0) -> Vec<SatsIntervals> {
+            vec![if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }]
+        }
+
+        let mut casted_data = inner_cast(self.satisfactions_sat_0.clone());
+        let tp_min = self.min_tp.unwrap();
+        let tp_max = self.max_tp.unwrap();
+
+        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+    }
+
+    fn set_max_tp_wrapper(self: &mut Self, max_tp: usize) {
+        self.set_max_tp(max_tp)
+    }
+
+    fn clean_up_wrapper(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+        todo!()
+    }
+}
+
+
+impl TemporalSatisfactionSequence for BetaSatisfactionA {
+    fn insert_beta_wrapper(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.insert_beta(tp, obs_seq)
+    }
+
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        self.update(obs_seq, relevant_tp)
+    }
+
+    fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+        fn inner_cast(input: &Vec<PastSatA>) -> Vec<SatsIntervals> {
+            input.into_iter().map(|x|
+                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
+            ).collect()
+        }
+
+        let mut casted_data = inner_cast(&self.satisfactions_sat_a);
+        let tp_min = self.min_tp.unwrap_or(0usize);
+        let tp_max = self.max_tp.unwrap_or(0usize);
+
+        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+    }
+
+    fn set_max_tp_wrapper(self: &mut Self, max_tp: usize) {
+        self.set_max_tp(max_tp)
+    }
+
+    fn clean_up_wrapper(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+        todo!()
+    }
+}
+
+impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
+    fn insert_beta_wrapper(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.insert_beta(tp, obs_seq)
+    }
+
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
+        self.update(obs_seq, relevant_tp)
+    }
+
+    fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+        fn inner_cast(input: &Vec<PastSat0>) -> Vec<SatsIntervals> {
+            input.into_iter().map(|x|
+                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
+            ).collect()
+        }
+
+        let mut casted_data = inner_cast(&self.satisfactions_sat_0);
+        let tp_min = self.min_tp.unwrap_or(0usize);
+        let tp_max = self.max_tp.unwrap_or(0usize);
+
+        temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
+    }
+
+    fn set_max_tp_wrapper(self: &mut Self, max_tp: usize) {
+        self.set_max_tp(max_tp)
+    }
+
+    fn clean_up_wrapper(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+        todo!()
+    }
+}
+
