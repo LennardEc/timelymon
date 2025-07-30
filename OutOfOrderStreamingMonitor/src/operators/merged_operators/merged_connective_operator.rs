@@ -9,11 +9,11 @@ use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
 use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
-use crate::operators::data_structures::overlap_free_sequences::types::TemporalSatisfactionSequence;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatisfactionSequence;
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::range_to_transmission_range;
 use crate::operators::merged_operators::shared_functions::{init_connective};
 use crate::operators::merged_operators::shared_types::MergedTemporalOperator;
+use crate::operators::merged_operators::types::TemporalSatisfactionSequence;
 use crate::operators::non_temporal_shared_functions::split_keys;
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::relational::relational_operators::{common_bound_variables, insert_into_nested_stash, join_matching_tuples, JoinWithSide};
@@ -472,7 +472,7 @@ fn join_with_stash_range(key: &Vec<Constant>, non_key: &Vec<Constant>, input_ran
     let mut res = Vec::new();
     for (ohs_non_key, sats_seq) in inner_stash {
         //println!("    Ohs non key {:?}", ohs_non_key);
-        let sub_res = sats_seq.join(&ranges);
+        let sub_res = sats_seq.join_wrapper(&ranges);
         //println!("    {:?}", sub_res);
         if !sub_res.is_empty() {
             let (v1,v2) = if join_with == Lhs { (non_key, ohs_non_key) } else { (ohs_non_key, non_key) };
@@ -520,7 +520,7 @@ fn join_with_stash_transmission_range(key: &Vec<Constant>, non_key: &Vec<Constan
     let mut res = Vec::new();
     for (ohs_non_key, sats_seq) in inner_stash {
         //println!("    Ohs non key {:?}", ohs_non_key);
-        let sub_res = sats_seq.join(&ranges);
+        let sub_res = sats_seq.join_wrapper(&ranges);
         //println!("    {:?}", sub_res);
         if !sub_res.is_empty() {
             let (v1,v2) = if join_with == Lhs { (non_key, ohs_non_key) } else { (ohs_non_key, non_key) };

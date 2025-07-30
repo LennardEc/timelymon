@@ -116,8 +116,8 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up_wrapper(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state_cleaner: &mut StateCleaner) -> CleanUp {
-        CleanUp::Keep
+    fn clean_up_wrapper(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp {
+        self.clean_up(frontier_tp, state_cleaner.get_mut_temporal())
     }
 
 
@@ -169,7 +169,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
         self.update(obs_seq, relevant_tp)
     }
 
-    fn insert_wrapper(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> { vec![] }
+    fn insert_wrapper(self: &mut Self, _ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> { vec![] }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         fn inner_cast(input: &Vec<FutureSatA>) -> Vec<SatsIntervals> {

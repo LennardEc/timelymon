@@ -1,10 +1,6 @@
 use std::cmp::min;
 use std::ops::Range;
-use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{find_join_index, join_full, join_left, join_right, JoinPlacing, overlap, OverlapType};
-use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
-use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
 use crate::operators::data_structures::types::{CompressedUpdateVariant0b, CompressedUpdateVariantab};
-use crate::types::{transmission_range_to_interval, TransmissionRange};
 
 pub fn collect_compressed_intervals_0b(input: Vec<(usize, usize)>) -> Vec<CompressedUpdateVariant0b> {
     if input.is_empty() { return vec![]; }

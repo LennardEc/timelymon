@@ -1,8 +1,4 @@
 use std::cmp::Ordering;
-use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::types::TransmissionRange;
-
 
 #[derive(Hash, Eq, Clone, Debug)]
 pub struct FutureSatA {

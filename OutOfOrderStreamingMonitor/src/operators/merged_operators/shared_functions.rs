@@ -1,15 +1,20 @@
 use std::collections::{HashMap};
+use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually_multi, init_overlap_free_future_next_multi};
-use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once_multi, init_overlap_free_past_once_sats, init_overlap_free_past_prev_multi};
+use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once_multi, init_overlap_free_past_prev_multi};
 use crate::operators::data_structures::overlap_free_sequences::truncation_functions::TruncationFunction;
 
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b_special, eventually_relevant_range_a_b_special};
+use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::future_ops::init_eventually_merged_connectives;
+use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::past_ops::init_once_merged_connectives;
+use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::relational_ops::init_base_merged_connectives;
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, RelevantRangeFunction, SequenceConstructor, SequenceConstructorConnective};
 use crate::operators::merged_operators::types::TemporalSatisfactionSequence;
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b_special, once_relevant_range_a_b_special};
 use crate::timeunits::TimeInterval;
+use crate::TS;
 use crate::types::{flatten_transmission_ranges, MultiTemporal, TransmissionRange, Valuation};
 
 pub fn init_temporal(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterval, SequenceConstructor, RelevantRangeFunction, TruncationFunction) {
@@ -40,31 +45,41 @@ pub fn constructor_temporal(operator: MergedTemporalOperator) -> SequenceConstru
 
 
 pub fn init_connective(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, HashMap<Valuation, Box<dyn TemporalSatisfactionSequence>>>, TimeInterval, SequenceConstructorConnective, RelevantRangeFunction) {
-    (HashMap::new(), interval, constructor_connective(operator.clone()), init_relevant_range_function(operator, interval))
+    (HashMap::new(), interval, constructor_connective_old(operator.clone()), init_relevant_range_function(operator, interval))
 }
 
-pub fn constructor_connective(operator: MergedTemporalOperator) -> SequenceConstructorConnective {
+
+
+
+
+pub fn constructor_connective(operator: OperatorTyp) -> SequenceConstructorConnective {
     match operator {
-        MergedTemporalOperator::Eventually => init_overlap_free_future_eventually_sats,
-        _ => init_overlap_free_past_once_sats,
+        OperatorTyp::FutureOp(_) => init_eventually_merged_connectives,
+        OperatorTyp::PastOp(_) => init_once_merged_connectives,
+        OperatorTyp::BaseOp => init_base_merged_connectives
     }
 }
 
+fn get_interval_connective(operator: OperatorTyp) -> TimeInterval {
+    match operator {
+        OperatorTyp::FutureOp(interval) => interval,
+        OperatorTyp::PastOp(interval) => interval,
+        OperatorTyp::BaseOp => TimeInterval::new(TS::FINITE(0), TS::FINITE(0))
+    }
+}
 
+fn default_base_op(_ts: usize, _interval: TimeInterval, _obs: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> { None }
+
+pub fn init_relevant_range_connective(operator: OperatorTyp) -> RelevantRangeFunction {
+    match operator {
+        OperatorTyp::FutureOp(interval) => if interval.get_raw_start() == 0 { eventually_relevant_range_0_b_special } else { eventually_relevant_range_a_b_special },
+        OperatorTyp::PastOp(interval) => if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } },
+        OperatorTyp::BaseOp => default_base_op
+    }
+}
 
 pub type MergedConnectiveStash = HashMap<Valuation, HashMap<Valuation, Box<dyn TemporalSatisfactionSequence>>>;
 
-
-
 pub fn unfold_operator_typ(operator: OperatorTyp) -> (MergedConnectiveStash, TimeInterval, SequenceConstructorConnective, RelevantRangeFunction) {
-
-
-
-    let () = match operator {
-        OperatorTyp::FutureOp(_) => {}
-        OperatorTyp::PastOp(_) => {}
-        OperatorTyp::BaseOp => {}
-    };
-    //(HashMap::new())
-    todo!()
+    (HashMap::new(), get_interval_connective(operator.clone()), constructor_connective(operator.clone()), init_relevant_range_connective(operator))
 }
