@@ -115,25 +115,23 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                         for transmission_vector in data.drain(..) {
                             for (tuple, sats) in transmission_vector {
                                 let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                                if !rhs_state.contains_key(&key) {
-                                    rhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), lhs_constructor(lhs_interval))]));
+                                if !lhs_state.contains_key(&key) {
+                                    lhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), lhs_constructor(lhs_interval))]));
                                 } else {
-                                    let inner = rhs_state.get_mut(&key).unwrap();
+                                    let inner = lhs_state.get_mut(&key).unwrap();
                                     if !inner.contains_key(&non_key) {
                                         inner.insert(non_key.clone(), lhs_constructor(lhs_interval));
                                     }
                                 }
 
-                                let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
+                                let pseq = lhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
                                 pseq.set_max_tp_into(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
                                     let vals = pseq.insert_beta_into(tp, &mut obs_seq);
                                     let join_res = join_with_non_temporal_stash_range(&key, &non_key, vals, rhs_key_indices.clone(), Rhs, &mut lhs_state);
-                                    if !join_res.is_empty() {
-                                        join_res.into_iter().for_each(|(tup, val)| {
-                                            transmission_ranges_to_result(tup, val, &mut results);
-                                        });
-                                    }
+                                    join_res.into_iter().for_each(|(tup, val)| {
+                                        transmission_ranges_to_result(tup, val, &mut results);
+                                    });
                                 });
                             };
                         }
@@ -254,7 +252,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 }
 
                                 let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                                pseq.set_max_tp_wrapper(max(highest_tp, get_last_elem(&sats)));
+                                pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
                                     let vals = pseq.insert_beta_wrapper(tp, &mut obs_seq);
                                     ot += vals.iter().fold(0usize, |acc, x| acc + x.len());
@@ -365,7 +363,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 //println!("lhs keys {:?}", lhs_state.keys());
 
                                 let pseq = lhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                                pseq.set_max_tp_wrapper(max(highest_tp, get_last_elem(&sats)));
+                                pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
                                     let vals = pseq.insert_beta_wrapper(tp, &mut obs_seq);
                                     let join_res = join_with_stash_range(&key, &non_key, vals, lhs_key_indices.clone(), Lhs, &mut rhs_state);
@@ -400,7 +398,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedConnectiveOperator<G> for MonitorStr
                                 //println!("rhs keys {:?}", lhs_state.keys());
 
                                 let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                                pseq.set_max_tp_wrapper(max(highest_tp, get_last_elem(&sats)));
+                                pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
                                     let vals = pseq.insert_beta_wrapper(tp, &mut obs_seq);
                                     let join_res = join_with_stash_range(&key, &non_key, vals, lhs_key_indices.clone(), Rhs, &mut lhs_state);

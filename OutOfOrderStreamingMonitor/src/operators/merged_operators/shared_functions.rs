@@ -1,5 +1,7 @@
 use std::collections::{HashMap};
 use std::ops::Range;
+use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
+use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually_multi, init_overlap_free_future_next_multi};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once_multi, init_overlap_free_past_prev_multi};
@@ -11,11 +13,11 @@ use crate::operators::merged_operators::merged_relational_operators::operator_in
 use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::relational_ops::init_base_merged_connectives;
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, RelevantRangeFunction, SequenceConstructor, SequenceConstructorConnective};
-use crate::operators::merged_operators::types::TemporalSatisfactionSequence;
+use crate::operators::merged_operators::types::{CleanUpMode, StateCleaner, TemporalSatisfactionSequence};
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b_special, once_relevant_range_a_b_special};
 use crate::timeunits::TimeInterval;
 use crate::TS;
-use crate::types::{flatten_transmission_ranges, MultiTemporal, TransmissionRange, Valuation};
+use crate::types::{flatten_transmission_ranges, MultiTemporal, OperatorOptions, TransmissionRange, Valuation};
 
 pub fn init_temporal(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, Box<dyn MultiTemporal>>, TimeInterval, SequenceConstructor, RelevantRangeFunction, TruncationFunction) {
     (HashMap::new(), interval, constructor_temporal(operator.clone()), init_relevant_range_function(operator, interval), place_holder_truncate)
@@ -43,12 +45,36 @@ pub fn constructor_temporal(operator: MergedTemporalOperator) -> SequenceConstru
 }
 
 
-
-pub fn init_connective(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, HashMap<Valuation, Box<dyn TemporalSatisfactionSequence>>>, TimeInterval, SequenceConstructorConnective, RelevantRangeFunction) {
-    (HashMap::new(), interval, constructor_connective_old(operator.clone()), init_relevant_range_function(operator, interval))
+/*pub fn constructor_connective_old(operator: MergedTemporalOperator) -> SequenceConstructorConnective {
+    match operator {
+        MergedTemporalOperator::Eventually => init_eventually_merged_connectives,
+        _ => init_once_merged_connectives,
+    }
 }
 
 
+
+pub fn init_connective(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, HashMap<Valuation, Box<dyn TemporalSatisfactionSequence>>>, TimeInterval, SequenceConstructorConnective, RelevantRangeFunction) {
+    (HashMap::new(), interval, constructor_connective_old(operator.clone()), init_relevant_range_function(operator, interval))
+}*/
+
+
+pub fn operator_typ_to_state_cleaner(operator_typ: OperatorTyp, options: OperatorOptions) -> StateCleaner {
+    match operator_typ {
+        OperatorTyp::FutureOp(_) => {
+            let cleaner = TemporalStateCleaner::init(options.get_future_temporal_clean_up(), options.get_clean_up_step());
+            StateCleaner::TemporalCleaner(cleaner, CleanUpMode::Future)
+        },
+        OperatorTyp::PastOp(_) => {
+            let cleaner = TemporalStateCleaner::init(options.get_past_temporal_clean_up(), options.get_clean_up_step());
+            StateCleaner::TemporalCleaner(cleaner, CleanUpMode::Past)
+        }
+        OperatorTyp::BaseOp => {
+            let cleaner = RelationalStateCleaner::init(options.get_relational_clean_up(), options.get_clean_up_step());
+            StateCleaner::RelationalCleaner(cleaner)
+        }
+    }
+}
 
 
 

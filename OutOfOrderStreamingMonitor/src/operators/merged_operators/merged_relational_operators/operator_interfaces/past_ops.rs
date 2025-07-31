@@ -3,12 +3,13 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA, BetaSatisfactionAInf, OverlapFreeSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
+use crate::operators::data_structures::satisfaction_sequence::shared_functions::{ranges_to_transmission_range};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::temporal_inner_join;
 use crate::operators::merged_operators::types::{StateCleaner, TemporalSatisfactionSequence};
 use crate::timeunits::TimeInterval;
-use crate::types::TransmissionRange;
+use crate::types::{flatten_transmission_ranges, get_first_and_last, TransmissionRange};
 
 pub fn init_once_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalSatisfactionSequence> {
     let is_infinite = interval.is_infinite();
@@ -62,15 +63,15 @@ pub fn init_once_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalS
 
 
 impl TemporalSatisfactionSequence for BetaSatisfaction0 {
-    fn insert_beta_wrapper(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<TransmissionRange> {
+        ranges_to_transmission_range(self.update(obs_seq, relevant_tp))
     }
 
-    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
+    fn insert_into(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange> {
+        flatten_transmission_ranges(ranges).into_iter().flat_map(|tp| {
+            ranges_to_transmission_range(self.insert_beta(tp, obs_seq))
+        }).collect()
     }
-
-    fn insert_wrapper(self: &mut Self, _ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> { vec![] }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         fn inner_cast(input: &Vec<PastSat0>) -> Vec<SatsIntervals> {
@@ -86,27 +87,25 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
         temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
     }
 
-    fn set_max_tp_wrapper(self: &mut Self, max_tp: usize) {
+    fn setting_max_tp(self: &mut Self, max_tp: usize) {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up_wrapper(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp {
+    fn cleaning_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp {
         self.clean_up(frontier_tp, obs_seq, state_cleaner.get_mut_temporal())
     }
 
-    fn get_min_max_len_wrapper(self: &mut Self) -> (usize, usize, usize) { self.min_max_len() }
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { self.min_max_len() }
 }
 
 impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
-    fn insert_beta_wrapper(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<TransmissionRange> {
+        ranges_to_transmission_range(self.update(obs_seq, relevant_tp))
     }
 
-    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
+    fn insert_into(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange> {
+        ranges_to_transmission_range(self.insert_beta(get_first_and_last(&ranges).0, obs_seq))
     }
-
-    fn insert_wrapper(self: &mut Self, _ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> { vec![] }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         fn inner_cast(x: PastSat0) -> Vec<SatsIntervals> {
@@ -120,28 +119,28 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
         temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
     }
 
-    fn set_max_tp_wrapper(self: &mut Self, max_tp: usize) {
+    fn setting_max_tp(self: &mut Self, max_tp: usize) {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up_wrapper(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp {
+    fn cleaning_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp {
         self.clean_up(frontier_tp, obs_seq, state_cleaner.get_mut_temporal())
     }
 
-    fn get_min_max_len_wrapper(self: &mut Self) -> (usize, usize, usize) { self.min_max_len() }
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { self.min_max_len() }
 }
 
 
 impl TemporalSatisfactionSequence for BetaSatisfactionA {
-    fn insert_beta_wrapper(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<TransmissionRange> {
+        ranges_to_transmission_range(self.update(obs_seq, relevant_tp))
     }
 
-    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
+    fn insert_into(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange> {
+        flatten_transmission_ranges(ranges).into_iter().flat_map(|tp| {
+            ranges_to_transmission_range(self.insert_beta(tp, obs_seq))
+        }).collect()
     }
-
-    fn insert_wrapper(self: &mut Self, _ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> { vec![] }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         fn inner_cast(input: &Vec<PastSatA>) -> Vec<SatsIntervals> {
@@ -157,29 +156,29 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
         temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
     }
 
-    fn set_max_tp_wrapper(self: &mut Self, max_tp: usize) {
+    fn setting_max_tp(self: &mut Self, max_tp: usize) {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up_wrapper(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp {
+    fn cleaning_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp {
         self.clean_up(frontier_tp, obs_seq, state_cleaner.get_mut_temporal())
     }
 
-    fn get_min_max_len_wrapper(self: &mut Self) -> (usize, usize, usize) {
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) {
         self.min_max_len()
     }
 }
 
 impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
-    fn insert_beta_wrapper(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<TransmissionRange> {
+        ranges_to_transmission_range(self.update(obs_seq, relevant_tp))
     }
 
-    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
+    fn insert_into(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange> {
+        flatten_transmission_ranges(ranges).into_iter().flat_map(|tp| {
+            ranges_to_transmission_range(self.insert_beta(tp, obs_seq))
+        }).collect()
     }
-
-    fn insert_wrapper(self: &mut Self, _ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> { vec![] }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         fn inner_cast(input: &Vec<PastSat0>) -> Vec<SatsIntervals> {
@@ -195,14 +194,14 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
         temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
     }
 
-    fn set_max_tp_wrapper(self: &mut Self, max_tp: usize) {
+    fn setting_max_tp(self: &mut Self, max_tp: usize) {
         self.set_max_tp(max_tp)
     }
 
-    fn clean_up_wrapper(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp {
+    fn cleaning_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp {
         self.clean_up(frontier_tp, obs_seq, state_cleaner.get_mut_temporal())
     }
 
-    fn get_min_max_len_wrapper(self: &mut Self) -> (usize, usize, usize) { self.min_max_len() }
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { self.min_max_len() }
 }
 

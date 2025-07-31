@@ -525,7 +525,6 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
         }
 
         Expr::SinceAgg(_,_,_,_,lhs,rhs,_) | Expr::UntilAgg(_,_,_,_,lhs,rhs,_) |
-        Expr::TemporalConnectiveRHS(_, lhs, rhs) |
         Expr::TemporalConnective(_, _, lhs, rhs) |
         Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
         | Expr::Antijoin(lhs, rhs) | Expr::Since(lhs, rhs, _) |

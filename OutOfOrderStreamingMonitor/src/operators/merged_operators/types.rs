@@ -3,17 +3,16 @@ use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
 use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::types::CleanUp;
-use crate::types::TransmissionRange;
+use crate::types::{TDataTime, TransmissionRange};
 
 #[allow(unused)]
 pub trait TemporalSatisfactionSequence {
-    fn insert_beta_wrapper(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
-    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
-    fn insert_wrapper(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
+    fn update_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<TransmissionRange>;
+    fn insert_into(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange>;
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange>;
-    fn set_max_tp_wrapper(self: &mut Self, max_tp: usize);
-    fn clean_up_wrapper(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp;
-    fn get_min_max_len_wrapper(self: &mut Self) -> (usize, usize, usize);
+    fn setting_max_tp(self: &mut Self, max_tp: usize);
+    fn cleaning_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state_cleaner: &mut StateCleaner) -> CleanUp;
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 pub enum CleanUpMode {
@@ -31,6 +30,21 @@ impl StateCleaner {
 
     pub fn get_mut_temporal(&mut self) -> &mut TemporalStateCleaner {
         if let StateCleaner::TemporalCleaner(state, _) = self { state } else { panic!("Called on Relational State Cleaner") }
+    }
+
+    pub fn register_time(&mut self, tp: TDataTime) {
+        match self {
+            StateCleaner::RelationalCleaner(x) => x.register_time(tp),
+            StateCleaner::TemporalCleaner(x, _) => x.register_time(tp)
+
+        }
+    }
+
+    pub fn update_range(&mut self, old_min: usize, old_max: usize, new_min: usize, new_max: usize, old_n: usize, new_n: usize) {
+        match self {
+            StateCleaner::RelationalCleaner(x) => x.update_range(old_min, old_max, new_min, new_max, old_n, new_n),
+            StateCleaner::TemporalCleaner(x, _) => x.update_range(old_min, old_max, new_min, new_max, old_n, new_n)
+        }
     }
 }
 

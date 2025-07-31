@@ -630,16 +630,16 @@ fn insert_into_shallow_stash(key: Vec<Constant>, input_ranges: Vec<TransmissionR
     match stash.entry(key) {
         Entry::Occupied(mut entry) => {
             let inner = entry.get_mut();
-            let (old_min, old_max, old_n) = inner.get_min_max_len();
+            let (old_min, old_max, old_n) = inner.min_max_len();
             let res = inner.insert(input_ranges);
-            let (new_min, new_max, new_n) = inner.get_min_max_len();
+            let (new_min, new_max, new_n) = inner.min_max_len();
             stats.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
             res
         }
         Entry::Vacant(entry) => {
             let mut val = init_satisfaction_sequence();
             let res = val.insert(input_ranges);
-            let (new_min, new_old, n) = val.get_min_max_len();
+            let (new_min, new_old, n) = val.min_max_len();
             stats.insert_range(new_min, new_old, n);
             entry.insert(val);
             res

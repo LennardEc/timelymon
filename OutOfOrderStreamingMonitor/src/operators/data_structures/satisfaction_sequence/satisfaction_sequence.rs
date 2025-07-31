@@ -174,7 +174,7 @@ pub trait SatisfactionSequence {
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp;
 
-    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 impl SatisfactionSequence for SatisfactionSequenceData {
@@ -268,7 +268,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         }
     }
 
-    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
 }
 
 
