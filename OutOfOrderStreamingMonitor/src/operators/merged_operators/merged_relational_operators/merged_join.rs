@@ -1,15 +1,15 @@
 use std::cmp::max;
 use std::collections::HashMap;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::operators::FrontierNotificator;
 use timely::dataflow::Scope;
 use timely::progress::Antichain;
+use crate::building_blocks::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::SafeCleanUp;
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
-use crate::operators::merged_operators::shared_functions::{MergedConnectiveStash, operator_typ_to_state_cleaner, unfold_operator_typ};
+use crate::operators::merged_operators::shared_functions::{MergedConnectiveNestedStash, operator_typ_to_state_cleaner, unfold_operator_typ_nested};
 use crate::operators::non_temporal_shared_functions::split_keys;
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::relational::relational_operators::{common_bound_variables, join_matching_tuples, JoinWithSide};
@@ -30,6 +30,8 @@ pub trait MergedJoinOperator<G: Scope<Timestamp = TDataTime>> {
         rhs_operator: OperatorTyp,
         options: OperatorOptions
     ) -> (Vec<String>, MonitorStream<G>);
+
+    // todo consider variant with equal attrs removing the outer HashMap and Key reordering
 }
 
 impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G> {
@@ -43,21 +45,19 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
         rhs_operator: OperatorTyp,
         options: OperatorOptions
     ) -> (Vec<String>, MonitorStream<G>) {
-        println!("Mmmmerged");
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
-        let (mut lhs_state, lhs_interval, lhs_constructor, lhs_relevant_range) = unfold_operator_typ(lhs_operator.clone());
-        let (mut rhs_state, rhs_interval, rhs_constructor, rhs_relevant_range) = unfold_operator_typ(rhs_operator.clone());
+        let (mut lhs_state, lhs_interval, lhs_constructor, lhs_relevant_range) = unfold_operator_typ_nested(lhs_operator.clone());
+        let (mut rhs_state, rhs_interval, rhs_constructor, rhs_relevant_range) = unfold_operator_typ_nested(rhs_operator.clone());
 
         let mut safe_clean_up = SafeCleanUp::init(lhs_operator.clone(), rhs_operator.clone());
-
-        let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Connective Temporal Temporal",move |capability, _| {
+        let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Join",move |capability, _| {
             let mut cap = Some(capability);
             let top_chain = Antichain::from_elem(Top);
-            let mut notificator = FrontierNotificator::default();
+            let mut notificator = NotificatorWithMemory::init();
 
             let mut highest_tp = 0usize;
             let mut lhs_state_cleaner = operator_typ_to_state_cleaner(lhs_operator, options.clone());
@@ -67,7 +67,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                 time_input.for_each(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
                     rhs_state_cleaner.register_time(time.time().clone());
-                    notificator.notify_at(time.delayed(&time.clone()));
+                    notificator.register_time_point(time.time().unwrap());
 
                     if let TimePoint(tp) = time.time().clone() {
                         highest_tp = max(highest_tp, tp);
@@ -99,7 +99,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                                     let (old_min, old_max, old_n) = alpha.get_min_max_len();
                                     let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
                                     let (new_min, new_max, new_n) = alpha.get_min_max_len();
-                                    lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                    rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
                                     join_with_ohs(key, non_key, vals, lhs_key_indices.clone(), Rhs, &mut lhs_state)
                                         .into_iter()
@@ -114,11 +114,11 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
 
                 lhs_input.for_each(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
-                    notificator.notify_at(time.delayed(&time.clone()));
+                    notificator.register_time_point(time.time().unwrap());
                     for transmission_vector in data.drain(..) {
                         for (tuple, sats) in transmission_vector {
                             let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                            if !rhs_state.contains_key(&key) {
+                            if !lhs_state.contains_key(&key) {
                                 lhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), lhs_constructor(lhs_interval))]));
                             } else {
                                 let inner = lhs_state.get_mut(&key).unwrap();
@@ -139,7 +139,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                                 });
 
                             let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                         };
                     }
                 });
@@ -155,7 +155,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
 
                 rhs_input.for_each(|time, data| {
                     rhs_state_cleaner.register_time(time.time().clone());
-                    notificator.notify_at(time.delayed(&time.clone()));
+                    notificator.register_time_point(time.time().unwrap());
                     for transmission_vector in data.drain(..) {
                         for (tuple, sats) in transmission_vector {
                             let (key, non_key) = split_keys(tuple, &rhs_key_indices);
@@ -202,11 +202,11 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 }
 
-                notificator.for_each(&vec![lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()], |inner_cap, _| {
-                    if let Some(tp) = safe_clean_up.safe_clean_up(inner_cap.time().unwrap(), &mut obs_seq) {
-                        if let Some(capability) = cap.as_mut() { capability.downgrade(&TimePoint(tp)); }
+                if let Some(tp) = notificator.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                    if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
+                        if let Some(capability) = cap.as_mut() { capability.downgrade(&TimePoint(tp+1)); }
                     }
-                });
+                }
 
                 if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
@@ -218,7 +218,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
     }
 }
 
-fn join_with_ohs(key: &Vec<Constant>, non_key: &Vec<Constant>, ranges: Vec<TransmissionRange>, key_indices: Vec<usize>, join_with: JoinWithSide, stash: &mut MergedConnectiveStash) -> Vec<(Valuation, Vec<TransmissionRange>)> {
+fn join_with_ohs(key: &Vec<Constant>, non_key: &Vec<Constant>, ranges: Vec<TransmissionRange>, key_indices: Vec<usize>, join_with: JoinWithSide, stash: &mut MergedConnectiveNestedStash) -> Vec<(Valuation, Vec<TransmissionRange>)> {
     if ranges.is_empty() || !stash.contains_key(key) { return vec![] }
     let inner_stash = stash.get_mut(key).unwrap() ;
 

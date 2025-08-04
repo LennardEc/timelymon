@@ -614,7 +614,7 @@ pub fn common_bound_variables(fst: Vec<String>, snd: Vec<String>, ) -> (Vec<Stri
     (new_var_name_order, lhs_key_indices, rhs_key_indices)
 }
 
-fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
+pub fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
     indices.iter().map(|i| tuple[*i].clone()).collect()
 }
 

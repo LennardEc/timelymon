@@ -104,7 +104,14 @@ pub fn init_relevant_range_connective(operator: OperatorTyp) -> RelevantRangeFun
     }
 }
 
-pub type MergedConnectiveStash = HashMap<Valuation, HashMap<Valuation, Box<dyn TemporalSatisfactionSequence>>>;
+pub type MergedConnectiveNestedStash = HashMap<Valuation, HashMap<Valuation, Box<dyn TemporalSatisfactionSequence>>>;
+pub type MergedConnectiveStash = HashMap<Valuation, Box<dyn TemporalSatisfactionSequence>>;
+
+
+
+pub fn unfold_operator_typ_nested(operator: OperatorTyp) -> (MergedConnectiveNestedStash, TimeInterval, SequenceConstructorConnective, RelevantRangeFunction) {
+    (HashMap::new(), get_interval_connective(operator.clone()), constructor_connective(operator.clone()), init_relevant_range_connective(operator))
+}
 
 pub fn unfold_operator_typ(operator: OperatorTyp) -> (MergedConnectiveStash, TimeInterval, SequenceConstructorConnective, RelevantRangeFunction) {
     (HashMap::new(), get_interval_connective(operator.clone()), constructor_connective(operator.clone()), init_relevant_range_connective(operator))
