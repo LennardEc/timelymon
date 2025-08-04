@@ -3,6 +3,7 @@ use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
 use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::types::CleanUp;
+use crate::timeunits::TimeInterval;
 use crate::types::{TDataTime, TransmissionRange};
 
 #[allow(unused)]
@@ -36,7 +37,6 @@ impl StateCleaner {
         match self {
             StateCleaner::RelationalCleaner(x) => x.register_time(tp),
             StateCleaner::TemporalCleaner(x, _) => x.register_time(tp)
-
         }
     }
 
@@ -44,6 +44,18 @@ impl StateCleaner {
         match self {
             StateCleaner::RelationalCleaner(x) => x.update_range(old_min, old_max, new_min, new_max, old_n, new_n),
             StateCleaner::TemporalCleaner(x, _) => x.update_range(old_min, old_max, new_min, new_max, old_n, new_n)
+        }
+    }
+
+    pub fn highest_tp(&mut self, frontier: Vec<Option<&TDataTime>>, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Option<usize> {
+        if interval.is_infinite() { return None }
+        match self {
+            StateCleaner::RelationalCleaner(x) => x.highest_tp_to_clean_up(frontier),
+            StateCleaner::TemporalCleaner(x, direction) =>
+                match direction {
+                    CleanUpMode::Past => x.highest_tp_to_clean_up_past(frontier),
+                    CleanUpMode::Future => x.highest_tp_to_clean_up_future(frontier, interval.get_raw_end(), obs_seq)
+                }
         }
     }
 }

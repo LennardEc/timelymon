@@ -829,12 +829,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
 
-        let index = self.scope().index();
-
-        let mut et = 0usize;
-        let mut tt = 0usize;
-        let mut ot = 0usize;
-
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
 
@@ -846,7 +840,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut highest_tp = 0;
             move |time_input, data_input, output| {//}, time_feedback, data_feedback| {
                 time_input.for_each(|time, data| {
-                    tt += 1;
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.register_time_point(tp);
                         time_notifier.notify_at(time.delayed(&TimePoint(tp)));
@@ -868,7 +861,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notifier.register_time_point(tp);
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
-                                et += 1;
                                 if !betas.contains_key(&tuple) {
                                     betas.insert(tuple.clone(), init_overlap_free_past_once(interval));
                                 }
@@ -890,11 +882,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
-                    let c = send_result.iter().fold(0usize,|acc, (_,v)| {
-                       acc + v.iter().fold(0usize, |acc, x| acc + x.clone().length())
-                    });
-                    ot += c;
-
                     if let Some(capas) = cap.as_mut() {
                         output.session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp))).give(send_result);
                     } else {
@@ -903,29 +890,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 }
 
                 minimal_beta_cap.reset();
-
-                /*for tp in notifier.process_until(vec![data_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
-                    betas.retain(|_, beta| {
-                        !beta.clean_up(tp, interval, &mut obs_seq)
-                    });
-
-                    let mut flag = false;
-                    let mut min_active_tp = 0usize;
-                    for (_, beta) in betas.iter_mut() {
-                        if let Some(tp) = beta.min_tp() {
-                            if !flag {
-                                min_active_tp = tp; flag = true;
-                            } else { min_active_tp = min(min_active_tp, tp); }
-                        }
-                    }
-
-                    if flag && interval.get_raw_start() != 0 && min_active_tp > 0 {
-                        let to_remove = min_active_tp-1;
-                        if to_remove <= tp {
-                            obs_seq.clean_up(to_remove);
-                        }
-                    }
-                }*/
 
                 time_notifier.for_each(&[time_input.frontier], |time, _| {
                     if let Some(capa) = cap.as_mut() {
@@ -936,7 +900,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                    println!("\nIndex {}\nOnce Events {:?}\nTimes  {:?}\nOutput {}\n", index, et, tt, ot);
                     cap = None;
                 }
             }

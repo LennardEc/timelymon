@@ -1,10 +1,13 @@
 use std::cmp::max;
 use std::collections::HashMap;
 use timely::dataflow::channels::pact::Pipeline;
+use timely::dataflow::operators::FrontierNotificator;
 use timely::dataflow::Scope;
 use timely::progress::Antichain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::types::CleanUp;
+use crate::operators::merged_operators::merged_relational_operators::shared_functions::SafeCleanUp;
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_functions::{MergedConnectiveStash, operator_typ_to_state_cleaner, unfold_operator_typ};
 use crate::operators::non_temporal_shared_functions::split_keys;
@@ -40,6 +43,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
         rhs_operator: OperatorTyp,
         options: OperatorOptions
     ) -> (Vec<String>, MonitorStream<G>) {
+        println!("Mmmmerged");
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
@@ -48,9 +52,12 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
         let (mut lhs_state, lhs_interval, lhs_constructor, lhs_relevant_range) = unfold_operator_typ(lhs_operator.clone());
         let (mut rhs_state, rhs_interval, rhs_constructor, rhs_relevant_range) = unfold_operator_typ(rhs_operator.clone());
 
+        let mut safe_clean_up = SafeCleanUp::init(lhs_operator.clone(), rhs_operator.clone());
+
         let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Connective Temporal Temporal",move |capability, _| {
             let mut cap = Some(capability);
             let top_chain = Antichain::from_elem(Top);
+            let mut notificator = FrontierNotificator::default();
 
             let mut highest_tp = 0usize;
             let mut lhs_state_cleaner = operator_typ_to_state_cleaner(lhs_operator, options.clone());
@@ -60,6 +67,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                 time_input.for_each(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
                     rhs_state_cleaner.register_time(time.time().clone());
+                    notificator.notify_at(time.delayed(&time.clone()));
 
                     if let TimePoint(tp) = time.time().clone() {
                         highest_tp = max(highest_tp, tp);
@@ -106,6 +114,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
 
                 lhs_input.for_each(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
+                    notificator.notify_at(time.delayed(&time.clone()));
                     for transmission_vector in data.drain(..) {
                         for (tuple, sats) in transmission_vector {
                             let (key, non_key) = split_keys(tuple, &lhs_key_indices);
@@ -135,8 +144,18 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 });
 
+                if let Some(tp) = rhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()], rhs_interval, &mut obs_seq) {
+                    rhs_state.retain(|_, inner| {
+                        inner.retain(|_, seq| {
+                            CleanUp::Keep == seq.cleaning_up(tp, &mut obs_seq, &mut rhs_state_cleaner)
+                        });
+                        !inner.is_empty()
+                    })
+                }
+
                 rhs_input.for_each(|time, data| {
                     rhs_state_cleaner.register_time(time.time().clone());
+                    notificator.notify_at(time.delayed(&time.clone()));
                     for transmission_vector in data.drain(..) {
                         for (tuple, sats) in transmission_vector {
                             let (key, non_key) = split_keys(tuple, &rhs_key_indices);
@@ -166,6 +185,15 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 });
 
+                if let Some(tp) = lhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()], lhs_interval, &mut obs_seq) {
+                    lhs_state.retain(|_, inner| {
+                        inner.retain(|_, seq| {
+                            CleanUp::Keep == seq.cleaning_up(tp, &mut obs_seq, &mut lhs_state_cleaner)
+                        });
+                        !inner.is_empty()
+                    });
+                }
+
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
@@ -173,6 +201,12 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                         output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
                     }
                 }
+
+                notificator.for_each(&vec![lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()], |inner_cap, _| {
+                    if let Some(tp) = safe_clean_up.safe_clean_up(inner_cap.time().unwrap(), &mut obs_seq) {
+                        if let Some(capability) = cap.as_mut() { capability.downgrade(&TimePoint(tp)); }
+                    }
+                });
 
                 if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
