@@ -69,46 +69,45 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     rhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
 
-                    if let TimePoint(tp) = time.time().clone() {
-                        highest_tp = max(highest_tp, tp);
-                        let ts = data.pop().unwrap();
-                        obs_seq.insert(tp, ts);
+                    let tp = time.time().unwrap();
+                    highest_tp = max(highest_tp, tp);
+                    let ts = data.pop().unwrap();
+                    obs_seq.insert(tp, ts);
 
-                        // time update lhs
-                        if let Some(relevant_range) = lhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp) {
-                            lhs_state.iter_mut().for_each(|(key, alphas)| {
-                                alphas.iter_mut().for_each(|(non_key, alpha)| {
-                                    let (old_min, old_max, old_n) = alpha.get_min_max_len();
-                                    let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
-                                    let (new_min, new_max, new_n) = alpha.get_min_max_len();
-                                    lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                    // time update lhs
+                    if let Some(relevant_range) = lhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp) {
+                        lhs_state.iter_mut().for_each(|(key, alphas)| {
+                            alphas.iter_mut().for_each(|(non_key, alpha)| {
+                                let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                                let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
+                                let (new_min, new_max, new_n) = alpha.get_min_max_len();
+                                lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
-                                    join_with_ohs(key, non_key, vals, rhs_key_indices.clone(), Lhs, &mut rhs_state)
-                                        .into_iter()
-                                        .for_each(|(tup, val)| {
-                                            transmission_ranges_to_result(tup, val, &mut results);
-                                        });
-                                });
+                                join_with_ohs(key, non_key, vals, rhs_key_indices.clone(), Lhs, &mut rhs_state)
+                                    .into_iter()
+                                    .for_each(|(tup, val)| {
+                                        transmission_ranges_to_result(tup, val, &mut results);
+                                    });
                             });
-                        }
+                        });
+                    }
 
-                        // time update rhs
-                        if let Some(relevant_range) = rhs_relevant_range(ts, rhs_interval, &mut obs_seq, tp) {
-                            rhs_state.iter_mut().for_each(|(key, alphas)| {
-                                alphas.iter_mut().for_each(|(non_key, alpha)| {
-                                    let (old_min, old_max, old_n) = alpha.get_min_max_len();
-                                    let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
-                                    let (new_min, new_max, new_n) = alpha.get_min_max_len();
-                                    rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                    // time update rhs
+                    if let Some(relevant_range) = rhs_relevant_range(ts, rhs_interval, &mut obs_seq, tp) {
+                        rhs_state.iter_mut().for_each(|(key, alphas)| {
+                            alphas.iter_mut().for_each(|(non_key, alpha)| {
+                                let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                                let vals = alpha.update_time(&mut obs_seq, relevant_range.clone());
+                                let (new_min, new_max, new_n) = alpha.get_min_max_len();
+                                rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
-                                    join_with_ohs(key, non_key, vals, lhs_key_indices.clone(), Rhs, &mut lhs_state)
-                                        .into_iter()
-                                        .for_each(|(tup, val)| {
-                                            transmission_ranges_to_result(tup, val, &mut results);
-                                        });
-                                });
+                                join_with_ohs(key, non_key, vals, lhs_key_indices.clone(), Rhs, &mut lhs_state)
+                                    .into_iter()
+                                    .for_each(|(tup, val)| {
+                                        transmission_ranges_to_result(tup, val, &mut results);
+                                    });
                             });
-                        }
+                        });
                     }
                 });
 

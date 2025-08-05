@@ -72,20 +72,17 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
 
 impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
-        // get the common subset and the location of the key variables in the rhs
-        let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
-        // data structures
-        // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
         let mut obs_seq = ObservationSequence::init();
+        let relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { relevant_range_since_a_b };
+
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
         let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
-
         let top_chain = Antichain::from_elem(Top);
-        let relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { relevant_range_since_a_b };
 
         let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since finite", summary, move |capability, _| {
             let mut notificator = FrontierNotificator::default();
@@ -106,9 +103,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                             alphas.iter_mut().for_each(|(_, alpha)| {
+                                // instrument previous state here
                                 alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
                                     if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
                                 });
+                                // update here
                             });
                         }
                     }
@@ -117,7 +116,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
-                        //notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if !alphas.contains_key(&tuple) {
@@ -126,9 +124,11 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
+                                    // instrument previous state here
                                     pseq.insert_alpha(*tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
                                         if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
                                     });
+                                    // update here
                                 });
                             }
                         }
@@ -148,8 +148,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
+                                    // instrument previous state here
                                     let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
                                     if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
+                                    // update here
                                 });
                             }
                         }
@@ -159,7 +161,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                     let send_result = results.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                    //println!("Lowest tp {:?}\nSend result {:?}\nCapas {:?}\nminimal {:?}", lowest_tp, send_result, cap, minimal_beta_cap.capas_opt);
                     if let Some(capas) = cap.as_mut() {
                         output
                             .session(&minimal_beta_cap.compare_and_get_lower(capas.clone()).delayed(&TimePoint(lowest_tp)))

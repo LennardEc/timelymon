@@ -20,8 +20,7 @@ mod test {
     fn test_neg_since_property() {
         //alphas
         let data_lhs = vec![
-            vec![StreamData::M(0, true)
-            ],
+            vec![StreamData::M(0, true)],
             vec![StreamData::D(1, vec![1]),
                  StreamData::D(1, vec![3])
             ],

@@ -1,6 +1,7 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
+use itertools::Itertools;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf, PastSats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::ReducedSatisfactionDs;
@@ -295,6 +296,24 @@ fn insert_alpha_sats_update_multiple(sats: &mut PastSats0, new_interval: Interva
         }
     }
     res
+}
+
+pub fn get_beta_information(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation) -> (usize, usize, usize) {
+    let past = beta_alpha.subscribers.get(&valuation).unwrap();
+    (past.beta_satisfactions_sat_0.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))
+}
+
+pub fn get_all_information(beta_alpha: &mut BetaAlphaSequence0Inf) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    let mut mins = Vec::with_capacity(beta_alpha.subscribers.len());
+    let mut maxs = Vec::with_capacity(beta_alpha.subscribers.len());
+    let mut lens = Vec::with_capacity(beta_alpha.subscribers.len());
+    for key in beta_alpha.subscribers.keys().sorted() {
+        let past = beta_alpha.subscribers.get(key).unwrap();
+        lens.push(past.beta_satisfactions_sat_0.len());
+        mins.push(past.min_tp.unwrap_or(0));
+        maxs.push(past.max_tp.unwrap_or(0));
+    }
+    (mins, maxs, lens)
 }
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0Inf, frontier_tp: usize) -> bool {

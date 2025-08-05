@@ -1,6 +1,6 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
-use crate::types::Intervals;
+use crate::types::{Intervals};
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn find_neighbours_sat_0(v: &Vec<PastSat0>, tp: usize) -> (Option<usize>, Option<usize>) {

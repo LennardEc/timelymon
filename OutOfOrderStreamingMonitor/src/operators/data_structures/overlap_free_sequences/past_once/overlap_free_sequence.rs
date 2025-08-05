@@ -23,7 +23,6 @@ pub trait OverlapFreeSequencesPast {
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
-    fn printer(self: &mut Self);
 }
 
 pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
@@ -166,10 +165,6 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
     fn min_tp(self: &mut Self) -> Option<usize> { None }
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (0,0,1) }
-
-    fn printer(self: &mut Self) {
-        todo!()
-    }
 }
 
 
@@ -261,10 +256,6 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
     fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions_sat_0.get(0) { Some(beta.tp) } else { None } }
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions_sat_0.len()) }
-
-    fn printer(self: &mut Self) {
-        todo!()
-    }
 }
 
 impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
@@ -288,10 +279,6 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
     fn min_tp(self: &mut Self) -> Option<usize> { Some(self.satisfactions_sat_0.tp) }
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), 1) }
-
-    fn printer(self: &mut Self) {
-        todo!()
-    }
 }
 
 
@@ -345,10 +332,6 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
     fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions_sat_a.get(0) { Some(beta.lowest_tp) } else { None } }
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions_sat_a.len()) }
-
-    fn printer(self: &mut Self) {
-        println!("Val {:?}", self.satisfactions_sat_a)
-    }
 }
 
 impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
@@ -371,10 +354,6 @@ impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
     fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions_sat_0.get(0) { Some(beta.lowest) } else { None } }
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions_sat_0.len())}
-
-    fn printer(self: &mut Self) {
-        todo!()
-    }
 }
 
 
@@ -393,7 +372,6 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     let mut up_opt: Option<usize> = None;
     loop {
         if let Some(beta) = betas.satisfactions_sat_0.get(running_index) {
-            // check min of obsseq and if beta.tp is smaller, remove and go to next one
             if beta.tp > frontier_tp { break }
             let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.tp)]);
             if beta_ts + interval.get_raw_start() < frontier_ts { up_opt = Some(running_index); } else { break }
@@ -402,7 +380,6 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     }
 
     if let Some(up) = up_opt {
-        //println!("==================> {frontier_tp} ==> Some up {:?}", up);
         if up+1 == betas.satisfactions_sat_0.len() {
             state.register_remove();
             CleanUp::CleanUp

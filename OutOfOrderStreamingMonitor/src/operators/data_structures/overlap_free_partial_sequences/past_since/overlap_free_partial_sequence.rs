@@ -1,8 +1,8 @@
-use std::cmp::{min, Ordering};
+use std::cmp::{Ordering};
 use std::collections::{BTreeSet, HashMap};
-use std::fmt;
-use std::fmt::{Debug, Display, Formatter};
+use std::fmt::{Debug};
 use std::ops::Range;
+use timely::Container;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
@@ -17,6 +17,8 @@ pub trait OverlapFreePartialSequencesPast {
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
     fn min_tp(self: &mut Self) -> Option<usize>;
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
+    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
 }
 
 pub trait SearchableSats0 {
@@ -28,38 +30,6 @@ pub trait SearchableSatsA {
     fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
     fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-}
-
-impl Display for PastSatsA {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let str_tps = format!("{:?}", self.timepoints);
-        let mut beta_sat_a = "Sat_a\n".to_string();
-        for sat in self.beta_satisfactions_sat_a.clone() {
-            beta_sat_a.push_str(&format!("{:?}\n", sat));
-        }
-        beta_sat_a.pop();
-
-        let mut parked = "Parked\n".to_string();
-        for sat in self.parked.clone() {
-            parked.push_str(&format!("{:?}\n", sat));
-        }
-        parked.pop();
-
-        write!(f, "{}", format!("{}\n{}\n{}", str_tps, beta_sat_a, parked))
-    }
-}
-
-impl Display for PastSats0 {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let str_tps = format!("{:?}", self.timepoints);
-        let mut beta_sat_a = "Sat_a\n".to_string();
-        for sat in self.beta_satisfactions_sat_0.clone() {
-            beta_sat_a.push_str(&format!("{:?}\n", sat));
-        }
-        beta_sat_a.pop();
-
-        write!(f, "{}", format!("{}\n{}", str_tps, beta_sat_a))
-    }
 }
 
 
@@ -108,10 +78,7 @@ impl SearchableSats0 for PastSats0 {
 
 impl SearchableSatsA for PastSatsA {
     fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        //println!("RELEVANT SATS A: {:?}", intervals);
-        if self.beta_satisfactions_sat_a.is_empty() {
-            return None
-        }
+        if self.beta_satisfactions_sat_a.is_empty() { return None }
 
         match intervals {
             Intervals::Literal(lower) => {
@@ -283,14 +250,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         variant_0_b::clean_up(self, frontier_tp, obs_seq)
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        let mut minimum = None;
-        for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions_sat_0.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.tp)) } else { minimum = Some(sat.tp) }
-            }
-        }
-        minimum
+    fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
+
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_0_b::get_beta_information(self, valuation)
+    }
+
+    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_0_b::get_all_information(self)
     }
 }
 
@@ -309,15 +276,21 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
         variant_0_inf::clean_up(self, frontier_tp)
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        let mut minimum = None;
-        for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions_sat_0.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.tp)) } else { minimum = Some(sat.tp) }
-            }
-        }
-        minimum
+    fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
+
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_0_inf::get_beta_information(self, valuation)
     }
+
+    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_0_inf::get_all_information(self)
+    }
+}
+
+fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, PastSats0>) -> Option<usize> {
+    subs.iter()
+        .filter(|(_, past)| past.min_tp.is_some())
+        .map(|(_, past)| past.min_tp.unwrap()).min()
 }
 
 
@@ -351,18 +324,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         variant_a_b::clean_up(self, frontier_tp, obs_seq)
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        let mut minimum = None;
-        for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions_sat_a.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.prev_tp)) } else { minimum = Some(sat.prev_tp) }
-            }
+    fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
 
-            if let Some(sat) = past.parked.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.current_tp)) } else { minimum = Some(sat.current_tp) }
-            }
-        }
-        minimum
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_a_b::get_beta_information(self, valuation)
+    }
+
+    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_a_b::get_all_information(self)
     }
 }
 
@@ -383,17 +352,19 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         variant_a_inf::clean_up(self, frontier_tp, obs_seq)
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        let mut minimum = None;
-        for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions_sat_a.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.prev_tp)) } else { minimum = Some(sat.prev_tp) }
-            }
+    fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
 
-            if let Some(sat) = past.parked.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.current_tp)) } else { minimum = Some(sat.current_tp) }
-            }
-        }
-        minimum
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_a_inf::get_beta_information(self, valuation)
     }
+
+    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_a_inf::get_all_information(self)
+    }
+}
+
+fn inner_past_a_min_tp(subs: &mut HashMap<Vec<Constant>, PastSatsA>) -> Option<usize> {
+    subs.iter()
+        .filter(|(_, past)| past.min_tp.is_some())
+        .map(|(_, past)| past.min_tp.unwrap()).min()
 }

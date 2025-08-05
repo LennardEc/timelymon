@@ -1,6 +1,7 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
+use itertools::Itertools;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0, PastSats0, SearchableSats0};
@@ -11,10 +12,6 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
-
-// alpha and betas, highest_out is <= highest_seq
-// time can have highest_out > highest_seq
-
 
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
@@ -490,6 +487,24 @@ fn time_update_multiple(sats: &mut PastSats0, new_interval: Intervals, interval:
 }
 
 
+pub fn get_beta_information(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation) -> (usize, usize, usize) {
+    let past = beta_alpha.subscribers.get(&valuation).unwrap();
+    (past.beta_satisfactions_sat_0.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))
+}
+
+pub fn get_all_information(beta_alpha: &mut BetaAlphaSequence0) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    let mut mins = Vec::with_capacity(beta_alpha.subscribers.len());
+    let mut maxs = Vec::with_capacity(beta_alpha.subscribers.len());
+    let mut lens = Vec::with_capacity(beta_alpha.subscribers.len());
+    for key in beta_alpha.subscribers.keys().sorted() {
+        let past = beta_alpha.subscribers.get(key).unwrap();
+        lens.push(past.beta_satisfactions_sat_0.len());
+        mins.push(past.min_tp.unwrap_or(0));
+        maxs.push(past.max_tp.unwrap_or(0));
+    }
+    (mins, maxs, lens)
+}
+
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool {
     beta_alpha.subscribers.retain(|_, betas| {
@@ -502,7 +517,7 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
                 if beta.tp <= frontier_tp && beta.highest_out <= frontier_tp {
                     if let InfinityIntervalsReturn::Literal(beta_ts) = obs_seq.associated_interval_tp(beta.tp) {
                         let max_relevant_ts = beta_ts + beta_alpha.interval.get_raw_end();
-                        let relevant_tp = beta.highest_out+1;
+                        let relevant_tp = beta.highest_out + 1;
                         if let InfinityIntervalsReturn::Literal(upper_ts) = obs_seq.associated_interval_tp(relevant_tp) {
                             if max_relevant_ts < upper_ts {
                                 remove = true;
@@ -528,7 +543,7 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
     }
 
     if min_tp <= frontier_tp && min_tp > 0 {
-        beta_alpha.satisfactions.clean_up(min_tp-1);
+        beta_alpha.satisfactions.clean_up(min_tp - 1);
     }
 
     !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())

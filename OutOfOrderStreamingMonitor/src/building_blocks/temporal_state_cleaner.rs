@@ -26,7 +26,7 @@ impl TemporalStateCleaner {
     pub fn register_modified(&mut self) { self.state_aggregator.register_modified() }
     pub fn register_nothing(&mut self) { self.state_aggregator.register_nothing() }
 
-    pub fn verdict(&mut self, highest_elapsed: usize) -> bool {
+    fn verdict(&mut self, highest_elapsed: usize) -> bool {
         let mean_min_val = self.state_aggregator.mean_min();
         if mean_min_val > highest_elapsed as f64 { return false }
 
