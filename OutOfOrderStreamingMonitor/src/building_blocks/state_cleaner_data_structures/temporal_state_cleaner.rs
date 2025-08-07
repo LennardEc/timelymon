@@ -1,6 +1,7 @@
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use crate::building_blocks::shared::{max_opt, min_opt};
-use crate::building_blocks::range_stats::RangeStats;
+use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
@@ -132,7 +133,7 @@ pub struct TemporalStateCleanerGeneral {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,
     highest_time_point: Option<usize>,
-    state_aggregators: HashMap<Valuation, RangeStats>,
+    pub state_aggregators: HashMap<Valuation, RangeStats>,
     minimal_percentage_of_outdated: f64,
     update_step: f64
 }
@@ -146,7 +147,39 @@ impl TemporalStateCleanerGeneral {
         }
     }
 
-    pub fn register_remove(&mut self) { self.state_aggregator.register_remove() }
+    pub fn register_alpha(&mut self, valuation: Valuation) {
+        if let Entry::Vacant(entry) = self.state_aggregators.entry(valuation) {
+            let _ = entry.insert(RangeStats::init(self.minimal_percentage_of_outdated, self.update_step));
+        }
+    }
+
+    pub fn update_alpha(&mut self, valuation: Valuation, old_vals: (Vec<usize>, Vec<usize>, Vec<usize>), new_vals: (Vec<usize>, Vec<usize>, Vec<usize>)) {
+        let sub_range = self.state_aggregators.get_mut(&valuation).unwrap();
+
+        let (old_min, old_max, old_len) = old_vals;
+        let (new_min, new_max, new_len) = new_vals;
+
+        for i in 0..old_min.len() {
+            sub_range.update_range(old_min[i] as f64, old_max[i] as f64, new_min[i] as f64,
+                                   new_max[i] as f64, old_len[i], new_len[i]);
+        }
+    }
+
+    pub fn update_beta(&mut self, valuation: Valuation, old_vals: (usize, usize, usize), new_vals: (usize, usize, usize)) {
+        let sub_range = self.state_aggregators.get_mut(&valuation).unwrap();
+
+        sub_range.update_range(old_vals.0 as f64, old_vals.1 as f64, new_vals.0 as f64, new_vals.1 as f64, old_vals.2, new_vals.2)
+    }
+
+    /*pub fn register_remove(&mut self) { self.state_aggregator.register_remove() }
     pub fn register_modified(&mut self) { self.state_aggregator.register_modified() }
-    pub fn register_nothing(&mut self) { self.state_aggregator.register_nothing() }
+    pub fn register_nothing(&mut self) { self.state_aggregator.register_nothing() }*/
+
+    pub fn debug(&mut self) {
+        println!("\n{:?}\n", self.state_aggregators.keys())
+    }
+
+    pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
+        todo!()
+    }
 }

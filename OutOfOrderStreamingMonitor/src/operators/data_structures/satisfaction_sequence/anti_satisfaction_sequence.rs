@@ -1,4 +1,4 @@
-use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
+use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::insert_inner;
 use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo, SatsIntervals};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo};

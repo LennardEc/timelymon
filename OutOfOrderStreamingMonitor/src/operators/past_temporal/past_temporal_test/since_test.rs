@@ -1703,6 +1703,7 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::new(3));
 
         for _x in 0..NUMBER_OF_ROUNDS {
+            println!("===========================");
             test_temporal_reordered(
                 data_lhs.clone(),
                 data_rhs.clone(),
@@ -1713,6 +1714,8 @@ mod test {
                 new_order_shuffle,
                 time_interval.clone(),
             );
+
+            println!("===========================");
 
             test_temporal_reordered(
                 data_lhs.clone(),

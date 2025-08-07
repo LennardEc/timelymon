@@ -1,6 +1,6 @@
 use std::ops::Range;
-use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
-use crate::building_blocks::temporal_state_cleaner::TemporalStateCleanerSpecial;
+use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
+use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;

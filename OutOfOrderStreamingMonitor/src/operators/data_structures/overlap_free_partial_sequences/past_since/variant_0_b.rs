@@ -488,8 +488,9 @@ fn time_update_multiple(sats: &mut PastSats0, new_interval: Intervals, interval:
 
 
 pub fn get_beta_information(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation) -> (usize, usize, usize) {
-    let past = beta_alpha.subscribers.get(&valuation).unwrap();
-    (past.beta_satisfactions_sat_0.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))
+    if let Some(past) = beta_alpha.subscribers.get(&valuation) {
+        (past.beta_satisfactions_sat_0.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))
+    } else { (0,0,0) }
 }
 
 pub fn get_all_information(beta_alpha: &mut BetaAlphaSequence0) -> (Vec<usize>, Vec<usize>, Vec<usize>) {

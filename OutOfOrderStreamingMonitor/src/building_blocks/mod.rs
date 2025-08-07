@@ -1,6 +1,4 @@
-pub mod frontiered_notificator_with_state;
-pub mod minimal_capability_retainer;
-pub mod relational_state_cleaner;
-pub mod range_stats;
-pub mod temporal_state_cleaner;
 mod shared;
+pub mod stats_data_structures;
+pub mod state_cleaner_data_structures;
+pub mod progress_data_strucutres;

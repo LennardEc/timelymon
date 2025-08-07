@@ -1,6 +1,6 @@
 use std::cmp::{max,min};
 use std::ops::Range;
-use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
+use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{insert_inner, ranges_to_transmission_range};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;

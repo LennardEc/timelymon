@@ -790,8 +790,9 @@ fn perform_time_updates(sats: &mut PastSatsA, pending_updates: Vec<(usize, Range
 
 
 pub fn get_beta_information(beta_alpha: &mut BetaAlphaSequenceAInf, valuation: Valuation) -> (usize, usize, usize) {
-    let past = beta_alpha.subscribers.get(&valuation).unwrap();
-    (past.beta_satisfactions_sat_a.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))
+    if let Some(past) = beta_alpha.subscribers.get(&valuation) {
+        (past.beta_satisfactions_sat_a.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))
+    } else { (0,0,0) }
 }
 
 pub fn get_all_information(beta_alpha: &mut BetaAlphaSequenceAInf) -> (Vec<usize>, Vec<usize>, Vec<usize>) {

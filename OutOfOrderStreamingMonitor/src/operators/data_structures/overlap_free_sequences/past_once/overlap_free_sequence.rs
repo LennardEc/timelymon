@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
-use crate::building_blocks::temporal_state_cleaner::TemporalStateCleanerSpecial;
+use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, ObservationSequence};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_b::{insert_variant_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_inf::{insert_variant_0_inf, update_variant_0_inf};

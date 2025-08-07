@@ -118,10 +118,7 @@ impl SearchableSatsA for PastSatsA {
                 for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
                     let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
                     let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    if connect_tp || connect_seq {
-                        lower_op = Some(ind);
-                        break
-                    }
+                    if connect_tp || connect_seq { lower_op = Some(ind);break }
                 }
             }
         }
