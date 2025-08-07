@@ -16,9 +16,7 @@ pub trait TemporalSatisfactionSequence {
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
-pub enum CleanUpMode {
-    Past, Future
-}
+pub enum CleanUpMode { Past, Future }
 pub enum StateCleaner {
     RelationalCleaner(RelationalStateCleaner),
     TemporalCleaner(TemporalStateCleanerSpecial, CleanUpMode)
@@ -59,6 +57,3 @@ impl StateCleaner {
         }
     }
 }
-
-
-

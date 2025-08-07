@@ -10,7 +10,7 @@ use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::channels::pact::{Pipeline};
 use timely::progress::Antichain;
-use crate::building_blocks::progress_data_strucutres::minimal_capability_retainer::MinimalCapabilityRetainer;
+use crate::building_blocks::progress_data_structures::minimal_capability_retainer::MinimalCapabilityRetainer;
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{AntiSatisfactionSequenceAlpha, AntiSatisfactionSequenceBeta, init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta};

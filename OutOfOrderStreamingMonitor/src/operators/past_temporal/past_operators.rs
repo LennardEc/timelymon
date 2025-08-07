@@ -7,8 +7,8 @@ use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Antichain;
-use crate::building_blocks::progress_data_strucutres::frontiered_notificator_with_state::NotificatorWithMemory;
-use crate::building_blocks::progress_data_strucutres::minimal_capability_retainer::MinimalCapabilityRetainer;
+use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
+use crate::building_blocks::progress_data_structures::minimal_capability_retainer::MinimalCapabilityRetainer;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{TemporalStateCleanerGeneral, TemporalStateCleanerSpecial};
 
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};

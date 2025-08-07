@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::Scope;
 use timely::progress::Antichain;
-use crate::building_blocks::progress_data_strucutres::frontiered_notificator_with_state::NotificatorWithMemory;
+use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{init_satisfaction_sequence, SatisfactionSequence};
