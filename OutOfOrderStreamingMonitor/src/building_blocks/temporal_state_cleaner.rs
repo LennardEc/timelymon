@@ -1,20 +1,21 @@
+use std::collections::HashMap;
 use crate::building_blocks::shared::{max_opt, min_opt};
 use crate::building_blocks::range_stats::RangeStats;
 
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
 
-use crate::types::TDataTime;
+use crate::types::{TDataTime, Valuation};
 use crate::types::TDataTime::TimePoint;
 
-pub struct TemporalStateCleaner {
+pub struct TemporalStateCleanerSpecial {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,
     highest_time_point: Option<usize>,
     state_aggregator: RangeStats
 }
 
-impl TemporalStateCleaner {
+impl TemporalStateCleanerSpecial {
     pub fn init(minimal_percentage_of_outdated: f64, update_step: f64) -> Self {
         Self {
             notified_until: None, lowest_time_point: None,
@@ -25,17 +26,6 @@ impl TemporalStateCleaner {
     pub fn register_remove(&mut self) { self.state_aggregator.register_remove() }
     pub fn register_modified(&mut self) { self.state_aggregator.register_modified() }
     pub fn register_nothing(&mut self) { self.state_aggregator.register_nothing() }
-
-    fn verdict(&mut self, highest_elapsed: usize) -> bool {
-        let mean_min_val = self.state_aggregator.mean_min();
-        if mean_min_val > highest_elapsed as f64 { return false }
-
-        let mean_max_val = self.state_aggregator.mean_max();
-        if mean_max_val == mean_min_val { return false }
-
-        let percentage_above_threshold_tmp = (highest_elapsed as f64 - mean_min_val / mean_max_val - mean_min_val) * 0.01f64;
-        percentage_above_threshold_tmp > self.state_aggregator.get_minimal_percentage()
-    }
 
     pub fn dynamic_adapting(&mut self) {
         let use_ful_work = self.state_aggregator.modified() + self.state_aggregator.removed();
@@ -76,21 +66,17 @@ impl TemporalStateCleaner {
         }
     }
 
-    pub fn reset(self: &mut Self) {
-        self.state_aggregator = RangeStats::init(self.state_aggregator.get_minimal_percentage(), self.state_aggregator.get_update_step());
-    }
-
     pub fn highest_tp_to_clean_up_future(self: &mut Self, frontier: Vec<Option<&TDataTime>>, upper_bound: usize, obs_seq: &mut ObservationSequence) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
         if frontier.is_empty() { return None }
-        let new_high = if let Some(val) = get_new_highest(frontier, self.highest_time_point) { val } else { return None };
+        let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
 
         return if _inner(self.notified_until, new_high) { None } else {
             if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
                 self.notified_until = Some(safe_tp);
-                if !self.verdict(safe_tp) { None } else {
-                    self.reset();
+                if !verdict_special(self, safe_tp) { None } else {
+                    reset_special(self);
                     Some(safe_tp)
                 }
             } else { None }
@@ -101,19 +87,19 @@ impl TemporalStateCleaner {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
         if frontier.is_empty() { return None }
-        let new_high = if let Some(val) = get_new_highest(frontier, self.highest_time_point) { val } else { return None };
+        let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
 
         return if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
-            if !self.verdict(new_high) { None } else {
-                self.reset();
+            if !verdict_special(self, new_high) { None } else {
+                reset_special(self);
                 Some(new_high)
             }
         }
     }
 }
 
-fn get_new_highest(frontier: Vec<Option<&TDataTime>>, highest_time_point: Option<usize>) -> Option<usize> {
+fn get_new_highest_special(frontier: Vec<Option<&TDataTime>>, highest_time_point: Option<usize>) -> Option<usize> {
     if frontier.iter().all(|x| x.is_none()) { highest_time_point } else {
         let tps = frontier.iter()
             .filter(|opt| opt.is_some())
@@ -123,4 +109,44 @@ fn get_new_highest(frontier: Vec<Option<&TDataTime>>, highest_time_point: Option
         if new_min == 0 { return None }
         Some(new_min-1)
     }
+}
+
+fn reset_special(stc: &mut TemporalStateCleanerSpecial) {
+    stc.state_aggregator = RangeStats::init(stc.state_aggregator.get_minimal_percentage(), stc.state_aggregator.get_update_step());
+}
+
+fn verdict_special(stc: &mut TemporalStateCleanerSpecial, highest_elapsed: usize) -> bool {
+    let mean_min_val = stc.state_aggregator.mean_min();
+    if mean_min_val > highest_elapsed as f64 { return false }
+
+    let mean_max_val = stc.state_aggregator.mean_max();
+    if mean_max_val == mean_min_val { return false }
+
+    let percentage_above_threshold_tmp = (highest_elapsed as f64 - mean_min_val / mean_max_val - mean_min_val) * 0.01f64;
+    percentage_above_threshold_tmp > stc.state_aggregator.get_minimal_percentage()
+}
+
+
+
+pub struct TemporalStateCleanerGeneral {
+    notified_until: Option<usize>,
+    lowest_time_point: Option<usize>,
+    highest_time_point: Option<usize>,
+    state_aggregators: HashMap<Valuation, RangeStats>,
+    minimal_percentage_of_outdated: f64,
+    update_step: f64
+}
+
+impl TemporalStateCleanerGeneral {
+    pub fn init(minimal_percentage_of_outdated: f64, update_step: f64) -> Self {
+        Self {
+            notified_until: None, lowest_time_point: None,
+            highest_time_point: None, state_aggregators: HashMap::new(),
+            minimal_percentage_of_outdated, update_step
+        }
+    }
+
+    pub fn register_remove(&mut self) { self.state_aggregator.register_remove() }
+    pub fn register_modified(&mut self) { self.state_aggregator.register_modified() }
+    pub fn register_nothing(&mut self) { self.state_aggregator.register_nothing() }
 }

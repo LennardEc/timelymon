@@ -1,6 +1,6 @@
 use std::ops::Range;
 use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
-use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
+use crate::building_blocks::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
@@ -21,7 +21,7 @@ pub enum CleanUpMode {
 }
 pub enum StateCleaner {
     RelationalCleaner(RelationalStateCleaner),
-    TemporalCleaner(TemporalStateCleaner, CleanUpMode)
+    TemporalCleaner(TemporalStateCleanerSpecial, CleanUpMode)
 }
 
 impl StateCleaner {
@@ -29,7 +29,7 @@ impl StateCleaner {
         if let StateCleaner::RelationalCleaner(state) = self { state } else { panic!("Called on Temporal State Cleaner") }
     }
 
-    pub fn get_mut_temporal(&mut self) -> &mut TemporalStateCleaner {
+    pub fn get_mut_temporal(&mut self) -> &mut TemporalStateCleanerSpecial {
         if let StateCleaner::TemporalCleaner(state, _) = self { state } else { panic!("Called on Relational State Cleaner") }
     }
 

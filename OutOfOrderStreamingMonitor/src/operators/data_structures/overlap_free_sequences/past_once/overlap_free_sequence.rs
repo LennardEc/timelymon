@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
-use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
+use crate::building_blocks::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, ObservationSequence};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_b::{insert_variant_0_b, update_variant_0_b};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_inf::{insert_variant_0_inf, update_variant_0_inf};
@@ -19,7 +19,7 @@ use crate::types::{MultiTemporal};
 pub trait OverlapFreeSequencesPast {
     fn insert_beta(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp;
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleanerSpecial) -> CleanUp;
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
@@ -155,7 +155,7 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
         prev_general_update(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleaner) -> CleanUp {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleanerSpecial) -> CleanUp {
         self.timepoints.retain(|tp| tp > &frontier_tp);
         variant_general::clean_up(self, frontier_tp)
     }
@@ -244,7 +244,7 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
         update_variant_0_b(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp {
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
         self.timepoints.retain(|tp| tp > &frontier_tp);
         clean_up_0_b(self, frontier_tp, self.interval, obs_seq, state)
     }
@@ -267,7 +267,7 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
         update_variant_0_inf(self, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleaner) -> CleanUp {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleanerSpecial) -> CleanUp {
         self.timepoints.retain(|tp| tp > &frontier_tp);
         Keep
     }
@@ -320,7 +320,7 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         update_variant_a_b(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp {
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
         self.timepoints.retain(|tp| tp > &frontier_tp);
         clean_up_a_b(self, frontier_tp, self.interval, obs_seq, state)
     }
@@ -343,7 +343,7 @@ impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
         update_variant_a_inf(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleaner) -> CleanUp {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleanerSpecial) -> CleanUp {
         self.timepoints.retain(|tp| tp > &frontier_tp); Keep
     }
 
@@ -357,7 +357,7 @@ impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
 }
 
 
-fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp {
+fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
     fn _inner_new_min_tp(fst: Option<&PastSat0>, prev_min: Option<usize>) -> Option<usize> {
         if let Some(fs) = fst { min_tp(prev_min, fs.tp) } else { prev_min }
     }
@@ -394,7 +394,7 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     } else { state.register_nothing(); Keep }
 }
 
-fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleaner) -> CleanUp {
+fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
     fn _inner_new_min_tp(fst: Option<&PastSatA>, prev_min: Option<usize>) -> Option<usize> {
         if let Some(fs) = fst { min_tp(prev_min, fs.lowest_tp) } else { prev_min }
     }

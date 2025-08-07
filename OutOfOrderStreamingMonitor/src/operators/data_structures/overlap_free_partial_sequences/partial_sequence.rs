@@ -42,7 +42,6 @@ pub trait ReducedSatisfactionDs {
     fn get_seq_suffix(self: &Self, time_point: usize) -> Option<Intervals>;
     fn get_suffix(self: &mut Self, tp: usize) -> Option<Intervals>;
     fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals>;
-    // cutoff at tp but do not connect
     fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals>;
     fn contains(self: &mut Self, tp: usize) -> bool;
     fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize>;
@@ -53,6 +52,7 @@ pub trait ReducedSatisfactionDs {
 pub struct PartialSequence {
     pub(crate) satisfactions: Vec<Intervals>,
 }
+
 impl ReducedSatisfactionDs for PartialSequence {
     fn empty() -> Self {
         PartialSequence {
@@ -166,22 +166,14 @@ impl ReducedSatisfactionDs for PartialSequence {
             Interval(a, b) => time_point as u64 <= b && time_point as u64 >= a
         };
 
-        if succ {
-            return None;
-        }
+        if succ { return None; }
 
         let left_connect = compare(&self.satisfactions[index - 1], time_point - 1) == 0;
         let right_connect = compare(&self.satisfactions[index], time_point+1) == 0;
 
         if left_connect && right_connect {
-            let left_border = match &self.satisfactions[index - 1] {
-                Literal(a) => *a,
-                Interval(a, _) => *a,
-            };
-            let right_border = match &self.satisfactions[index] {
-                Literal(b) => *b,
-                Interval(_, b) => *b,
-            };
+            let left_border = match &self.satisfactions[index - 1] { Literal(a) | Interval(a, _) => *a, };
+            let right_border = match &self.satisfactions[index] { Literal(b) | Interval(_, b) => *b, };
             let tmp = Interval(left_border, right_border);
             self.satisfactions[index] = tmp;
             self.satisfactions.remove(index - 1);
@@ -357,9 +349,7 @@ impl ReducedSatisfactionDs for PartialSequence {
     fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize> {
         if self.satisfactions.is_empty() { return None }
         if let Some(index) = find_index_neg(&self.satisfactions, inclusive_bound) {
-            if index == self.satisfactions.len() {
-                return Some(inclusive_bound)
-            }
+            if index == self.satisfactions.len() { return Some(inclusive_bound) }
 
             match self.satisfactions[index] {
                 Literal(x) => {
@@ -367,12 +357,8 @@ impl ReducedSatisfactionDs for PartialSequence {
                         if x == 0 { None } else { Some(x as usize - 1) }
                     }
                 }
-                Interval(x, y) => {
-                    if inclusive_bound >= x as usize && inclusive_bound <= y as usize {
-                        if x == 0 { None } else { Some(x as usize - 1) }
-                    } else {
-                        if x == 0 { None } else { Some(x as usize - 1) }
-                    }
+                Interval(x, _) => {
+                    if x == 0 { None } else { Some(x as usize - 1) }
                 }
             }
         } else {
@@ -390,11 +376,7 @@ impl ReducedSatisfactionDs for PartialSequence {
 
             let (update_index, new_elem) = match self.satisfactions[index] {
                 Literal(a) => {
-                    if tp < a as usize {
-                        (true, Literal(a))
-                    } else {
-                        (false, Literal(0))
-                    }
+                    if tp < a as usize { (true, Literal(a)) } else { (false, Literal(0)) }
                 }
                 Interval(a, b) => {
                     if b as usize == tp || tp > b as usize {
@@ -411,9 +393,7 @@ impl ReducedSatisfactionDs for PartialSequence {
 
             let _ = self.satisfactions.drain(..=index);
 
-            if update_index {
-                self.satisfactions.insert(0, new_elem);
-            }
+            if update_index { self.satisfactions.insert(0, new_elem); }
         }
     }
 }

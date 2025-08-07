@@ -18,7 +18,7 @@ pub trait OverlapFreePartialSequencesPast {
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
-    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
 }
 
 pub trait SearchableSats0 {
@@ -256,7 +256,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         variant_0_b::get_beta_information(self, valuation)
     }
 
-    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         variant_0_b::get_all_information(self)
     }
 }
@@ -282,7 +282,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
         variant_0_inf::get_beta_information(self, valuation)
     }
 
-    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         variant_0_inf::get_all_information(self)
     }
 }
@@ -330,7 +330,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         variant_a_b::get_beta_information(self, valuation)
     }
 
-    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         variant_a_b::get_all_information(self)
     }
 }
@@ -358,7 +358,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         variant_a_inf::get_beta_information(self, valuation)
     }
 
-    fn get_all_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         variant_a_inf::get_all_information(self)
     }
 }

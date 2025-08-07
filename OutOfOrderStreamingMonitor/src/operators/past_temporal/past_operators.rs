@@ -10,7 +10,7 @@ use timely::progress::Antichain;
 
 use crate::building_blocks::frontiered_notificator_with_state::{NotificatorWithMemory};
 use crate::building_blocks::minimal_capability_retainer::{MinimalCapabilityRetainer};
-use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
+use crate::building_blocks::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::types::{
     OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges,
@@ -72,6 +72,25 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
 
 impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
+        /*
+           a-HashMap -> b-HashMap x Satisfaction Sequence
+           b-HashMap -> Length of HashMap, Min and Max
+                        Gaps in Satisfaction Sequence below frontier
+
+
+           On time update : iterate through complete a-HashMap
+           On alpha update: iterate through one b-HashMap
+           On beta update : address single beta
+
+
+           Alternative:
+              1. Maintain a HashMap of TemporalStateCleaners   (precise but high-cost, how to decide clean-up)
+              2. Maintain a single TemporalStateCleaner        (imprecise but low-cost)
+              3. Maintain a TemporalStateCleaner for the
+                 a-HashMap that encapsulated a StateCleaner
+                 for each b-HashMap                            (precise but high-cost, entails decision strategy)
+        */
+
         let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
@@ -730,7 +749,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut state_cleaner = TemporalStateCleaner::init(options.get_past_temporal_clean_up(), options.get_clean_up_step());
+            let mut state_cleaner = TemporalStateCleanerSpecial::init(options.get_past_temporal_clean_up(), options.get_clean_up_step());
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, data_input, output| {//} , time_feedback, data_feedback| {
@@ -1221,39 +1240,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         if let Some(capas) = cap.as_mut() {
                             capas.downgrade(&TimePoint(tp));
                         }
-
-                        /*alphas.retain(|_, beta| {
-                            beta.clean_up(tp, &mut obs_seq)
-                        });
-
-                        // alphas clean up
-                        if !interval.is_infinite() {
-                            if let InfinityIntervalsReturn::Literal(frontier_ts) = obs_seq.associated_interval_tp(tp) {
-                                if frontier_ts > interval.get_raw_end() {
-                                    obs_seq.clean_up(frontier_ts - interval.get_raw_end())
-                                }
-                            }
-                        }
-
-                        if interval.get_raw_start() != 0 && interval.is_infinite() {
-                            let mut flag = false;
-                            let mut min_active_tp = 0usize;
-                            for (_, beta) in alphas.iter_mut() {
-                                if let Some(tp) = beta.min_tp() {
-                                    if !flag {
-                                        min_active_tp = tp;
-                                        flag = true;
-                                    } else {
-                                        min_active_tp = min(min_active_tp, tp);
-                                    }
-                                }
-                            }
-
-                            if flag && min_active_tp > 0 {
-                                let to_remove = min_active_tp-1;
-                                if to_remove <= tp { obs_seq.clean_up(to_remove); }
-                            }
-                        }*/
                     }
                 });
 

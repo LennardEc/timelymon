@@ -1,7 +1,7 @@
 use std::collections::{HashMap};
 use std::ops::Range;
 use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
-use crate::building_blocks::temporal_state_cleaner::TemporalStateCleaner;
+use crate::building_blocks::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually_multi, init_overlap_free_future_next_multi};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once_multi, init_overlap_free_past_prev_multi};
@@ -62,11 +62,11 @@ pub fn init_connective(operator: MergedTemporalOperator, interval: TimeInterval)
 pub fn operator_typ_to_state_cleaner(operator_typ: OperatorTyp, options: OperatorOptions) -> StateCleaner {
     match operator_typ {
         OperatorTyp::FutureOp(_) => {
-            let cleaner = TemporalStateCleaner::init(options.get_future_temporal_clean_up(), options.get_clean_up_step());
+            let cleaner = TemporalStateCleanerSpecial::init(options.get_future_temporal_clean_up(), options.get_clean_up_step());
             StateCleaner::TemporalCleaner(cleaner, CleanUpMode::Future)
         },
         OperatorTyp::PastOp(_) => {
-            let cleaner = TemporalStateCleaner::init(options.get_past_temporal_clean_up(), options.get_clean_up_step());
+            let cleaner = TemporalStateCleanerSpecial::init(options.get_past_temporal_clean_up(), options.get_clean_up_step());
             StateCleaner::TemporalCleaner(cleaner, CleanUpMode::Past)
         }
         OperatorTyp::BaseOp => {

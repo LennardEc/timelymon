@@ -21,17 +21,6 @@ impl RelationalStateCleaner {
         }
     }
 
-    pub fn verdict(&mut self, highest_elapsed: usize) -> bool {
-        let mean_min_val = self.state_aggregator.mean_min();
-        if mean_min_val > highest_elapsed as f64 { return false }
-
-        let mean_max_val = self.state_aggregator.mean_max();
-        if mean_max_val == mean_min_val { return false }
-
-        let percentage_above_threshold_tmp = (highest_elapsed as f64 - mean_min_val / mean_max_val - mean_min_val) * 0.01f64;
-        percentage_above_threshold_tmp > self.state_aggregator.get_minimal_percentage()
-    }
-
     pub fn insert_range(&mut self, new_min: usize, new_max: usize, n: usize) {
         self.state_aggregator.add_range(new_min as f64, new_max as f64, n)
     }
@@ -75,10 +64,6 @@ impl RelationalStateCleaner {
         }
     }
 
-    pub fn reset(self: &mut Self) {
-        self.state_aggregator = RangeStats::init(self.state_aggregator.get_minimal_percentage(), self.state_aggregator.get_update_step());
-    }
-
     pub fn highest_tp_to_clean_up(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
@@ -95,10 +80,25 @@ impl RelationalStateCleaner {
 
         return if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
-            if self.verdict(new_high) {
-                self.reset();
+            if verdict(self, new_high) {
+                reset(self);
                 Some(new_high)
             } else { None }
         }
     }
+}
+
+fn verdict(rts: &mut RelationalStateCleaner, highest_elapsed: usize) -> bool {
+    let mean_min_val = rts.state_aggregator.mean_min();
+    if mean_min_val > highest_elapsed as f64 { return false }
+
+    let mean_max_val = rts.state_aggregator.mean_max();
+    if mean_max_val == mean_min_val { return false }
+
+    let percentage_above_threshold_tmp = (highest_elapsed as f64 - mean_min_val / mean_max_val - mean_min_val) * 0.01f64;
+    percentage_above_threshold_tmp > rts.state_aggregator.get_minimal_percentage()
+}
+
+fn reset(rts: &mut RelationalStateCleaner) {
+    rts.state_aggregator = RangeStats::init(rts.state_aggregator.get_minimal_percentage(), rts.state_aggregator.get_update_step());
 }
