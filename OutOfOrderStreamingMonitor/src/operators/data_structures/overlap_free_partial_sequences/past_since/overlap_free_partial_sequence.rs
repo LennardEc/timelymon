@@ -18,6 +18,7 @@ pub trait OverlapFreePartialSequencesPast {
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
+    // todo also access SatisfactionSequence get length min max
     fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
 }
 

@@ -493,6 +493,11 @@ pub enum Intervals {
     Literal(u64), Interval(u64, u64),
 }
 
+impl Intervals {
+    pub fn minimum_of(self) -> u64 { match self { Literal(a) | Interval(a, _) => a } }
+    pub fn maximum_of(self) -> u64 { match self { Literal(b) | Interval(_, b) => b } }
+}
+
 impl Display for Intervals {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{}",
