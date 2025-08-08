@@ -17,15 +17,8 @@ pub fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
     while start <= end {
         let mid = (start + end) / 2;
         if mid < 0 { return None; }
-
         let comp = compare(&tmp[mid as usize], k);
-        if comp == 0 {
-            return Some(mid as usize);
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
-        }
+        if comp == 0 { return Some(mid as usize); } else if comp == 1 { start = mid + 1; } else { end = mid - 1; }
     }
     return Some((end + 1) as usize);
 }
@@ -43,9 +36,7 @@ pub trait ReducedSatisfactionDs {
 }
 
 #[derive(Hash, Default, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
-pub struct PartialSequence {
-    pub(crate) satisfactions: Vec<Intervals>,
-}
+pub struct PartialSequence { pub(crate) satisfactions: Vec<Intervals>, }
 
 impl ReducedSatisfactionDs for PartialSequence {
     fn empty() -> Self { PartialSequence { satisfactions: Vec::with_capacity(8) } }
