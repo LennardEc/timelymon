@@ -213,7 +213,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
-        variant_0_b::clean_up(self, frontier_tp, obs_seq)
+        variant_0_b::clean_up(self, frontier_tp, obs_seq, stats)
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
@@ -243,7 +243,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
     fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
-        variant_0_inf::clean_up(self, frontier_tp)
+        variant_0_inf::clean_up(self, frontier_tp, stats)
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
@@ -295,7 +295,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
-        variant_a_b::clean_up(self, frontier_tp, obs_seq)
+        variant_a_b::clean_up(self, frontier_tp, obs_seq, stats)
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
@@ -327,7 +327,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
-        variant_a_inf::clean_up(self, frontier_tp, obs_seq)
+        variant_a_inf::clean_up(self, frontier_tp, obs_seq, stats)
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }

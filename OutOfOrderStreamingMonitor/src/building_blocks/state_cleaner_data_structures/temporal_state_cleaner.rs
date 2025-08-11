@@ -183,6 +183,13 @@ impl TemporalStateCleanerGeneral {
         pseq_range.update_sequence(gap);
     }
 
+    pub fn register_time(self: &mut Self, time_point: TDataTime) {
+        if let TimePoint(time_point) = time_point {
+            self.lowest_time_point = min_opt(self.lowest_time_point, time_point);
+            self.highest_time_point = max_opt(self.highest_time_point, time_point);
+        }
+    }
+
     pub fn update_beta(&mut self, valuation: Valuation, old_vals: (usize, usize, usize), new_vals: (usize, usize, usize)) {
         let (sub_range, _) = self.state_aggregators.get_mut(&valuation).unwrap();
         sub_range.update_range(old_vals.0 as f64, old_vals.1 as f64, new_vals.0 as f64, new_vals.1 as f64, old_vals.2, new_vals.2)

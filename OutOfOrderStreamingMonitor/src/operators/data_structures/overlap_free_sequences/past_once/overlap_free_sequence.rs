@@ -155,9 +155,9 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
         prev_general_update(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleanerSpecial) -> CleanUp {
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
         self.timepoints.retain(|tp| tp > &frontier_tp);
-        variant_general::clean_up(self, frontier_tp)
+        variant_general::clean_up(self, frontier_tp, state)
     }
 
     fn set_max_tp(self: &mut Self, _max_tp: usize) {  }

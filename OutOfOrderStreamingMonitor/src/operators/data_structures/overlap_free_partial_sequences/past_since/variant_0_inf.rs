@@ -2,10 +2,13 @@ use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use itertools::Itertools;
+use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf, PastSats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::types::CleanUp;
+use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
@@ -316,7 +319,7 @@ pub fn get_all_information(beta_alpha: &mut BetaAlphaSequence0Inf) -> (Vec<usize
     (mins, maxs, lens)
 }
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0Inf, frontier_tp: usize) -> bool {
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0Inf, frontier_tp: usize, stats: &mut RangeStats) -> CleanUp  {
     beta_alpha.subscribers.retain(|_, subs| {
         let mut remove = false;
         if let Some(beta) = subs.beta_satisfactions_sat_0.get(0) {
@@ -341,5 +344,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0Inf, frontier_tp: usize) -> b
         beta_alpha.satisfactions.clean_up(min_tp-1);
     }
 
-    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
+    // !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
+    Keep
 }
