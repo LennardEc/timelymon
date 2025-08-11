@@ -149,6 +149,10 @@ impl TemporalStateCleanerGeneral {
         }
     }
 
+    pub fn get_mut(&mut self, valuation: &Valuation) -> &mut RangeStats {
+        &mut self.state_aggregators.get_mut(valuation).unwrap().0
+    }
+
     pub fn register_alpha(&mut self, valuation: Valuation) {
         if let Entry::Vacant(entry) = self.state_aggregators.entry(valuation) {
             let _ = entry.insert((RangeStats::init(self.minimal_percentage_of_outdated, self.update_step), SequenceStats::init()));
@@ -169,7 +173,6 @@ impl TemporalStateCleanerGeneral {
 
     pub fn update_alpha(&mut self, valuation: Valuation, old_vals: (Vec<usize>, Vec<usize>, Vec<usize>), new_vals: (Vec<usize>, Vec<usize>, Vec<usize>), gap: Option<usize>) {
         let (sub_range, pseq_range) = self.state_aggregators.get_mut(&valuation).unwrap();
-
         let (old_min, old_max, old_len) = old_vals;
         let (new_min, new_max, new_len) = new_vals;
 
@@ -177,13 +180,11 @@ impl TemporalStateCleanerGeneral {
             sub_range.update_range(old_min[i] as f64, old_max[i] as f64, new_min[i] as f64,
                                    new_max[i] as f64, old_len[i], new_len[i]);
         }
-
         pseq_range.update_sequence(gap);
     }
 
     pub fn update_beta(&mut self, valuation: Valuation, old_vals: (usize, usize, usize), new_vals: (usize, usize, usize)) {
         let (sub_range, _) = self.state_aggregators.get_mut(&valuation).unwrap();
-
         sub_range.update_range(old_vals.0 as f64, old_vals.1 as f64, new_vals.0 as f64, new_vals.1 as f64, old_vals.2, new_vals.2)
     }
 
@@ -191,19 +192,15 @@ impl TemporalStateCleanerGeneral {
     pub fn register_modified(&mut self) { self.state_aggregator.register_modified() }
     pub fn register_nothing(&mut self) { self.state_aggregator.register_nothing() }*/
 
-    pub fn debug(&mut self) {
-        println!("\n{:?}\n", self.state_aggregators.keys())
-    }
-
-    pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
+    pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<(usize, Vec<Valuation>)> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
         let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
         return if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
             if let Some(to_reset) = verdict_general(self, new_high) {
-                reset_general(self, to_reset);
-                Some(new_high)
+                reset_general(self, to_reset.clone());
+                Some((new_high, to_reset))
             } else { None }
         }
     }

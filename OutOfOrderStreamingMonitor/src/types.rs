@@ -387,6 +387,7 @@ pub struct OperatorOptions {
     future_temporal_clean_up: f64,
     past_temporal_clean_up: f64,
     relational_clean_up: f64,
+    clean_up_threshold: f64,
     clean_up_step: f64
 }
 
@@ -405,6 +406,7 @@ impl OperatorOptions {
             future_temporal_clean_up: 0.1,
             past_temporal_clean_up: 0.1,
             relational_clean_up: 0.1,
+            clean_up_threshold: 0.1,
             clean_up_step: 0.025,
         }
     }
@@ -422,6 +424,7 @@ impl OperatorOptions {
             future_temporal_clean_up: self.future_temporal_clean_up.clone(),
             past_temporal_clean_up: self.past_temporal_clean_up.clone(),
             relational_clean_up: self.relational_clean_up.clone(),
+            clean_up_threshold: self.clean_up_threshold.clone(),
             clean_up_step: self.clean_up_step.clone(),
         }
     }
@@ -451,6 +454,7 @@ impl OperatorOptions {
     pub fn get_past_temporal_clean_up(&self) -> f64 { self.past_temporal_clean_up }
     pub fn get_relational_clean_up(&self) -> f64 { self.future_temporal_clean_up }
     pub fn get_clean_up_step(&self) -> f64 { self.clean_up_step }
+    pub fn get_clean_up_threshold(&self) -> f64 { self.clean_up_threshold }
 
 
     // Setters
@@ -477,6 +481,7 @@ impl OperatorOptions {
     pub fn set_past_temporal_clean_up(&mut self, val: f64) { self.past_temporal_clean_up = val; }
     pub fn set_relational_clean_up(&mut self, val: f64) { self.future_temporal_clean_up = val; }
     pub fn set_clean_up_step(&mut self, val: f64) { self.clean_up_step = val; }
+    pub fn set_clean_up_threshold(&mut self, val: f64) { self.clean_up_threshold = val; }
 }
 
 pub enum Conjunction {

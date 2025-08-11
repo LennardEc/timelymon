@@ -3,10 +3,12 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::{Debug};
 use std::ops::Range;
 use timely::Container;
+use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
+use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
@@ -15,7 +17,7 @@ pub trait OverlapFreePartialSequencesPast {
     fn insert_alpha(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool;
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp;
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
     fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
@@ -210,7 +212,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
         variant_0_b::clean_up(self, frontier_tp, obs_seq)
     }
 
@@ -240,7 +242,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
 
     fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool{
+    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
         variant_0_inf::clean_up(self, frontier_tp)
     }
 
@@ -292,7 +294,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
         variant_a_b::clean_up(self, frontier_tp, obs_seq)
     }
 
@@ -324,7 +326,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> bool{
+    fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
         variant_a_inf::clean_up(self, frontier_tp, obs_seq)
     }
 

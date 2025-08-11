@@ -89,7 +89,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Since finite", summary, move |capability, _| {
             let mut notificator = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut temporal_state_cleaner = TemporalStateCleanerGeneral::init(options.get_past_temporal_clean_up(), options.get_clean_up_step());
+            let mut temporal_state_cleaner = TemporalStateCleanerGeneral::init(options.get_past_temporal_clean_up(), options.get_clean_up_step(), options.get_clean_up_threshold());
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, lhs_input,  rhs_input, output| {
@@ -180,8 +180,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 }
                 minimal_beta_cap.reset();
 
-                if let Some(_frontier_tp) = temporal_state_cleaner.highest_tp_to_clean_up_past(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
 
+                if let Some((frontier_tp, to_clean)) = temporal_state_cleaner.highest_tp_to_clean_up_past(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                    let mut to_remove = Vec::new();
+                    for a_key in to_clean.iter() {
+                        if let Some(inner_map) = alphas.get_mut(a_key) {
+                            if CleanUp::CleanUp == inner_map.clean_up(frontier_tp, &mut obs_seq, temporal_state_cleaner.get_mut(a_key)) { to_remove.push(a_key.clone()); }
+                        }
+                    }
+                    for key in to_remove { let _ = alphas.remove(&key); }
                 }
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier()], |time, _| {
