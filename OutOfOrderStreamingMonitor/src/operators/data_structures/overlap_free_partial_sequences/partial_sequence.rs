@@ -3,8 +3,8 @@ use crate::types::Intervals::{Interval, Literal};
 
 pub fn compare(interval : &Intervals, time_point : usize) -> i8 {
     match interval {
-        Interval(a, b) => if time_point < *a as usize { -1 } else if time_point > *b as usize { 1 } else { 0 },
-        Literal(a) => if time_point < *a as usize { -1 } else if time_point > *a as usize { 1 } else { 0 },
+        Interval(a, b) => if time_point < *a { -1 } else if time_point > *b { 1 } else { 0 },
+        Literal(a) => if time_point < *a { -1 } else if time_point > *a { 1 } else { 0 },
     }
 }
 
@@ -31,7 +31,7 @@ impl PartialSequence {
 
     pub(crate) fn insert(&mut self, time_point: usize) -> Option<Intervals> {
         if self.satisfactions.is_empty() {
-            let tmp = Literal(time_point as u64);
+            let tmp = Literal(time_point);
             self.satisfactions.push(tmp);
             return Some(tmp);
         }
@@ -42,12 +42,12 @@ impl PartialSequence {
             let min_val = prev_max.minimum_of();
             let max_val = prev_max.maximum_of();
 
-            return if max_val == (time_point - 1) as u64 {
-                let val = Interval(min_val, time_point as u64);
+            return if max_val == (time_point - 1)  {
+                let val = Interval(min_val, time_point);
                 self.satisfactions[length] = val;
                 Some(val)
             } else {
-                let val = Literal(time_point as u64);
+                let val = Literal(time_point);
                 self.satisfactions.push(val);
                 Some(val)
             }
@@ -58,12 +58,12 @@ impl PartialSequence {
             let min_val = prev_min.minimum_of();
             let max_val = prev_min.maximum_of();
 
-            return if min_val == (time_point + 1) as u64 {
-                let val = Interval(time_point as u64, max_val);
+            return if min_val == (time_point + 1) {
+                let val = Interval(time_point, max_val);
                 self.satisfactions[0] = val;
                 Some(val)
             } else {
-                let val = Literal(time_point as u64);
+                let val = Literal(time_point);
                 self.satisfactions.insert(0, val);
                 Some(val)
             }
@@ -73,8 +73,8 @@ impl PartialSequence {
         if index == 0 { return None; }
 
         let succ = match self.satisfactions[index] {
-            Literal(a) => a == time_point as u64,
-            Interval(a, b) => time_point as u64 <= b && time_point as u64 >= a
+            Literal(a) => a == time_point,
+            Interval(a, b) => time_point <= b && time_point >= a
         };
 
         if succ { return None; }
@@ -91,15 +91,15 @@ impl PartialSequence {
             return Some(val);
         } else if left_connect {
             let new_low = self.satisfactions[index - 1].minimum_of();
-            let new_elem = Interval(new_low, time_point as u64);
+            let new_elem = Interval(new_low, time_point);
             self.satisfactions[index - 1] = new_elem;
             return Some(new_elem);
         } else if right_connect {
-            let new_elem = Interval(time_point as u64, self.satisfactions[index].maximum_of());
+            let new_elem = Interval(time_point, self.satisfactions[index].maximum_of());
             self.satisfactions[index] = new_elem;
             return Some(new_elem)
         } else {
-            let val = Literal(time_point as u64);
+            let val = Literal(time_point);
             self.satisfactions.insert(index, val);
             return Some(val);
         }
@@ -111,17 +111,17 @@ impl PartialSequence {
             if index == self.satisfactions.len() { None } else {
                 match self.satisfactions[index] {
                     Literal(a) => {
-                        if tp == a as usize {
+                        if tp == a {
                             Some(Literal(a))
-                        } else if tp+1 == a as usize {
-                            Some(Interval(tp as u64, a))
+                        } else if tp+1 == a {
+                            Some(Interval(tp, a))
                         } else { None }
                     }
                     Interval(a, b) => {
-                        if tp >= a as usize && tp <= b as usize {
+                        if tp >= a && tp <= b {
                             Some(Interval(a, b))
-                        } else if tp + 1 == a as usize {
-                            Some(Interval(tp as u64, b))
+                        } else if tp + 1 == a {
+                            Some(Interval(tp, b))
                         } else { None }
                     }
                 }
@@ -142,10 +142,10 @@ impl PartialSequence {
         fn _inner(satisfaction: &Vec<Intervals>, index: usize, tp: usize) -> Option<Intervals> {
             match satisfaction[index-1] {
                 Literal(a) => {
-                    if a as usize == tp { Some(Literal(a)) } else if (a+1) as usize == tp { Some(Interval(a, tp as u64)) } else { None }
+                    if a == tp { Some(Literal(a)) } else if (a+1) == tp { Some(Interval(a, tp)) } else { None }
                 }
                 Interval(a, b) => {
-                    if b as usize == tp || (b + 1) as usize == tp { Some(Interval(a, tp as u64)) } else { None }
+                    if b == tp || (b + 1) == tp { Some(Interval(a, tp)) } else { None }
                 }
             }
         }
@@ -156,16 +156,16 @@ impl PartialSequence {
 
             match self.satisfactions[index] {
                 Literal(a) => {
-                    if tp == a as usize { Some(Literal(a)) } else if (a+1) as usize == tp {
-                        Some(Interval(a, tp as u64))
-                    } else if tp < a as usize && has_pred {
+                    if tp == a { Some(Literal(a)) } else if (a+1) == tp {
+                        Some(Interval(a, tp))
+                    } else if tp < a && has_pred {
                         _inner(&self.satisfactions, index, tp)
                     } else { None }
                 }
                 Interval(a, b) => {
-                    if tp >= a as usize && (tp <= b as usize || (b + 1) as usize == tp) {
-                        Some(if a == tp as u64 { Literal(a) } else { Interval(a, tp as u64) })
-                    } else if tp < a as usize && has_pred {
+                    if tp >= a && (tp <= b || (b + 1) == tp) {
+                        Some(if a == tp { Literal(a) } else { Interval(a, tp) })
+                    } else if tp < a && has_pred {
                         _inner(&self.satisfactions, index, tp)
                     } else { None }
                 }
@@ -180,16 +180,16 @@ impl PartialSequence {
             let has_pred = index > 0;
             match self.satisfactions[index] {
                 Literal(a) => {
-                    if tp == a as usize || (a+1) as usize == tp {
+                    if tp == a || (a+1) == tp {
                         Some(Literal(a))
-                    } else if tp < a as usize && has_pred {
+                    } else if tp < a && has_pred {
                         Some(self.satisfactions[index-1])
                     } else { None }
                 }
                 Interval(a, b) => {
-                    if ((b+1) as usize == tp ) || tp >= a as usize && tp <= b as usize{
+                    if ((b+1) == tp ) || tp >= a && tp <= b {
                         Some(Interval(a,b))
-                    } else if tp < a as usize && has_pred {
+                    } else if tp < a && has_pred {
                         Some(self.satisfactions[index-1])
                     } else { None }
                 }
@@ -203,12 +203,12 @@ impl PartialSequence {
 
             match self.satisfactions[index] {
                 Literal(x) => {
-                    if inclusive_bound == x as usize { None } else {
-                        if x == 0 { None } else { Some(x as usize - 1) }
+                    if inclusive_bound == x { None } else {
+                        if x == 0 { None } else { Some(x - 1) }
                     }
                 }
                 Interval(x, _) => {
-                    if x == 0 { None } else { Some(x as usize - 1) }
+                    if x == 0 { None } else { Some(x - 1) }
                 }
             }
         } else { None }
@@ -224,17 +224,17 @@ impl PartialSequence {
 
             let (update_index, new_elem) = match self.satisfactions[index] {
                 Literal(a) => {
-                    if tp < a as usize { (true, Literal(a)) } else { (false, Literal(0)) }
+                    if tp < a { (true, Literal(a)) } else { (false, Literal(0)) }
                 }
                 Interval(a, b) => {
-                    if b as usize == tp || tp > b as usize {
+                    if b == tp || tp > b {
                         (false, Literal(0))
-                    } else if tp+1 == b as usize {
+                    } else if tp+1 == b {
                         (true, Literal(b))
-                    } else if tp < a as usize {
+                    } else if tp < a {
                         (true, Interval(a, b))
                     } else {
-                        (true, Interval((tp + 1) as u64, b))
+                        (true, Interval(tp + 1, b))
                     }
                 }
             };

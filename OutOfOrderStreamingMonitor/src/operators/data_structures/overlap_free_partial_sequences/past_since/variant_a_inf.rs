@@ -346,10 +346,7 @@ fn insert_alpha_sats_unpark(sats: &mut PastSatsA, lower: usize, upper: usize, ne
     let mut to_remove : Vec<usize> = Vec::new();
     for index in lower..upper+1 {
         if let Some(sat) = sats.parked.get_mut(index) {
-            let (lower, upper) = match new_interval {
-                Literal(a) => { (a as usize, a as usize) }
-                Interval(a, b) => { (a as usize, b as usize) }
-            };
+            let (lower, upper) = new_interval.flatten();
 
             if (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) &&
                 (sat.highest_seq < upper || sat.highest_out < sat.highest_seq) {
@@ -391,10 +388,7 @@ fn insert_alpha_sats_update_same_tp(sats: &mut PastSatsA, new_interval: Interval
     let mut lower_op = None;
     let mut upper_op = None;
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
-        let (lower, upper) = match new_interval {
-            Literal(a) => {(a as usize, a as usize)}
-            Interval(a, b) => {(a as usize, b as usize)}
-        };
+        let (lower, upper) = new_interval.flatten();
 
         let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower || (sat.highest_seq >= lower && sat.highest_seq < upper);
         if (sat.highest_seq < upper || sat.lowest_out > lower) && connects {
@@ -423,10 +417,7 @@ fn insert_alpha_sats_update_different_tp(sats: &mut PastSatsA, new_interval: Int
     let mut lower_op = None;
     let mut upper_op = None;
     if let Some(sat) = sats.beta_satisfactions_sat_a.get_mut(index) {
-        let (lower, upper) = match new_interval {
-            Literal(a) => {(a as usize, a as usize)}
-            Interval(a, b) => {(a as usize, b as usize)}
-        };
+        let (lower, upper) = new_interval.flatten();
 
         let connects = sat.lowest_seq >= lower || sat.lowest_seq+1 == lower ||
             (sat.highest_seq >= lower && sat.highest_seq < upper);
@@ -541,7 +532,7 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceAInf, obs_seq: &mut
 
 fn update_time_sats(sats: &mut PastSatsA, new_interval_op: Option<Intervals>, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>, _tp: usize) -> Vec<Range<usize>> {
     if let Some(new_interval) = new_interval_op {
-        let relevant_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
+        let relevant_interval = Interval(relevant_range.start, relevant_range.end);
         let range_opt = sats.relevant_sats_a_inf(relevant_interval);
         let parked_opt = sats.relevant_sats_parked_a_inf(relevant_interval);
 
@@ -667,10 +658,7 @@ fn time_sats_unpark(sats: &mut PastSatsA, lower: usize, upper: usize, new_interv
     let mut to_remove : Vec<usize> = Vec::new();
     for index in lower..upper+1 {
         if let Some(sat) = sats.parked.get_mut(index) {
-            let (lower, upper) = match new_interval {
-                Literal(a) => { (a as usize, a as usize) }
-                Interval(a, b) => { (a as usize, b as usize) }
-            };
+            let (lower, upper) = new_interval.flatten();
 
             if (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) && sat.highest_seq <= upper {
                 sat.highest_seq = upper;

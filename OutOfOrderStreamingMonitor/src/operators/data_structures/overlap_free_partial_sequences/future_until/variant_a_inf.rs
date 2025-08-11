@@ -388,10 +388,7 @@ fn insert_alpha_sats_update_same_tp(sats: &mut FutureSatsA, new_interval: Interv
     let mut lower_op = None;
     let mut upper_op = None;
     if let Some(sat) = sats.satisfactions_sat_a.get_mut(index) {
-        let (lower, upper) = match new_interval {
-            Literal(a) => {(a as usize, a as usize)}
-            Interval(a, b) => {(a as usize, b as usize)}
-        };
+        let (lower, upper) = new_interval.flatten();
 
         let connects_to_tp = upper+1 == sat.lowest_seq || upper >= sat.lowest_seq || upper+1 == sat.prev_tp || upper+1 == sat.current_tp;
         let relevant = lower < sat.lowest_seq || sat.highest_seq < upper;
@@ -425,11 +422,7 @@ fn insert_alpha_sats_update_different_tp(sats: &mut FutureSatsA, new_interval: I
     let mut lower_op = None;
     let mut upper_op = None;
     if let Some(sat) = sats.satisfactions_sat_a.get_mut(index) {
-        let (lower, upper) = match new_interval {
-            Literal(a) => {(a as usize, a as usize)}
-            Interval(a, b) => {(a as usize, b as usize)}
-        };
-
+        let (lower, upper) = new_interval.flatten();
         let connects_to_tp = upper+1 == sat.lowest_seq || upper >= sat.lowest_seq;
         let relevant = lower < sat.lowest_seq || sat.highest_seq < upper;
         if connects_to_tp && relevant {
@@ -483,8 +476,6 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
 
 
 
-
-
 pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceAInf, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     if beta_alpha.satisfactions.satisfactions.len() > 0 {
@@ -501,11 +492,9 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequenceAInf, obs_seq: &mut
 
 fn update_time_sats(sats: &mut FutureSatsA, new_interval_op: Option<Intervals>, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>, _tp: usize) -> Vec<Range<usize>> {
     if let Some(new_interval) = new_interval_op {
-        let relevant_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
+        let relevant_interval = Interval(relevant_range.start, relevant_range.end);
         let range_opt = sats.relevant_sats_a_inf(relevant_interval);
         let parked_opt = sats.relevant_sats_parked_a_inf(relevant_interval);
-
-        //println!("parked {:?}   ind {:?}", parked_opt, range_opt);
 
         if range_opt.is_none() && parked_opt.is_none() { return vec![] }
 
@@ -728,10 +717,7 @@ fn unpark_sats(sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_i
     let mut pending_updates = Vec::new();
     let mut to_remove : Vec<usize> = Vec::new();
 
-    let (lower, upper) = match new_interval {
-        Literal(a) => { (a as usize, a as usize) }
-        Interval(a, b) => { (a as usize, b as usize) }
-    };
+    let (lower, upper) = new_interval.flatten();
 
     for index in lower_ind..upper_ind+1 {
         if let Some(sat) = sats.parked.get_mut(index) {

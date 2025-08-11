@@ -316,10 +316,7 @@ fn insert_alpha_sats_update_simple(sats: &mut PastSats0, new_interval: Intervals
     let mut res = Vec::new();
     let sat = sats.beta_satisfactions_sat_0.get_mut(0).unwrap();
 
-    let (lower, upper) = match new_interval {
-        Literal(a) => {(a as usize, a as usize)}
-        Interval(a, b) => {(a as usize, b as usize)}
-    };
+    let (lower, upper) = new_interval.flatten();
     if (sat.highest_seq < upper) && (sat.lowest_seq >= lower || sat.lowest_seq+1 == lower) {
         sat.highest_seq = max(upper, sat.highest_seq);
         if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
@@ -340,10 +337,7 @@ fn insert_alpha_sats_update_simple(sats: &mut PastSats0, new_interval: Intervals
 fn insert_alpha_sats_update_multiple(sats: &mut PastSats0, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
     let mut res = None;
     if let Some(sat) = sats.beta_satisfactions_sat_0.get_mut(index) {
-        let (lower, upper) = match new_interval {
-            Literal(a) => { (a as usize, a as usize) }
-            Interval(a, b) => { (a as usize, b as usize) }
-        };
+        let (lower, upper) = new_interval.flatten();
 
         if (sat.highest_seq < upper) && (sat.tp >= lower || sat.tp + 1 == lower) {
             sat.highest_seq = upper;
@@ -394,7 +388,7 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence0, obs_seq: &mut Ob
 }
 
 fn update_time_sats(sats: &mut PastSats0, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>) -> Vec<Range<usize>> {
-    let new_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
+    let new_interval = Interval(relevant_range.start, relevant_range.end);
     let range_opt = sats.relevant_sats_0_b(new_interval);
     if range_opt.is_none() { return vec![] }
 
@@ -470,10 +464,7 @@ fn time_update_single(sat: &mut PastSat0, interval: TimeInterval, obs_seq: &mut 
 fn time_update_multiple(sats: &mut PastSats0, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
     let mut res = None;
     if let Some(sat) = sats.beta_satisfactions_sat_0.get_mut(index) {
-        let upper = match new_interval {
-            Literal(a) => { a as usize }
-            Interval(_a, b) => { b as usize }
-        };
+        let (_, upper) = new_interval.flatten();
         if sat.tp <= upper {
             if let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
                 if new_up > sat.highest_out {

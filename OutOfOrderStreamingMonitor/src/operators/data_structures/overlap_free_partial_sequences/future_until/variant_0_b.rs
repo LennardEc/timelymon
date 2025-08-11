@@ -11,18 +11,12 @@ use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
-// alpha and betas, highest_out is <= highest_seq
-// time can have highest_out > highest_seq
-
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
     if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
         if sats.timepoints.contains(&tp) { return (valuation, vec![]) }
     }
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-    //println!("obs {:?}", obs_seq.observations);
-    //println!("seq {:?}", beta_alpha.satisfactions.satisfactions);
-    //println!("Sat {:?}", sat);
     insert_into_sats(beta_alpha, valuation.clone(), sat)
 }
 
@@ -31,15 +25,12 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
         Interval(seq_low, seq_up) => {
             match obs_seq.associated_interval_tp(tp) {
                 InfinityIntervalsReturn::Literal(beta_ts) => {
-                    //println!("Literal {beta_ts}");
                     let low_ts = if beta_ts >= interval.get_raw_end() {beta_ts - interval.get_raw_end()} else {0};
-                    //println!("  Low ts {low_ts}");
-                    //println!("   {:?}", obs_seq.associated_interval_ts_exact(low_ts, beta_ts));
                     match obs_seq.associated_interval_ts_exact(low_ts, beta_ts, Future) {
                         InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                            let lower = if a < seq_low as usize { seq_low as usize } else { a };
-                            init_sat_0(tp, seq_low as usize, lower, seq_up as usize, tp) }
-                        _ => { init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp) }
+                            let lower = if a < seq_low { seq_low } else { a };
+                            init_sat_0(tp, seq_low, lower, seq_up, tp) }
+                        _ => { init_sat_0(tp, seq_low, tp, seq_up, tp) }
                     }
                 }
                 InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
@@ -47,12 +38,12 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                     if up_low < low_ts {
                         match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
                             InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                let lower = if a < seq_low as usize { seq_low as usize } else { a };
-                                init_sat_0(tp, seq_low as usize, lower, seq_up as usize, tp)
-                            } _ => { init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp) }
+                                let lower = if a < seq_low { seq_low } else { a };
+                                init_sat_0(tp, seq_low, lower, seq_up, tp)
+                            } _ => { init_sat_0(tp, seq_low , tp, seq_up, tp) }
                         }
-                    } else { init_sat_0(tp, seq_low as usize, tp, tp, tp) }
-                } _ => { init_sat_0(tp, seq_low as usize, tp, tp, tp) }
+                    } else { init_sat_0(tp, seq_low, tp, tp, tp) }
+                } _ => { init_sat_0(tp, seq_low, tp, tp, tp) }
             }
         }
         Literal(_) => { init_sat_0(tp, tp, tp, tp, tp) }
@@ -99,7 +90,6 @@ fn insert_into_satisfactions(sats: &mut FutureSats0, sat: FutureSat0) -> Vec<Ran
     } else { false };
 
     if !pred_overlap && !succ_overlap {
-        // trivial insert no overlap
         let index = if opt_succ.is_some() { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
         let res = sat.lowest_out..sat.highest_out+1;
         sats.satisfactions_sat_0.insert(index, sat);
@@ -292,10 +282,7 @@ fn insert_alpha_sats_update_simple(sats: &mut FutureSats0, new_interval: Interva
     let mut res = Vec::new();
     let sat = sats.satisfactions_sat_0.get_mut(0).unwrap();
 
-    let (lower, upper) = match new_interval {
-        Literal(a) => {(a as usize, a as usize)}
-        Interval(a, b) => {(a as usize, b as usize)}
-    };
+    let (lower, upper) = new_interval.flatten();
 
     if (lower < sat.lowest_seq) && (sat.tp <= upper || sat.tp == upper + 1) {
         sat.lowest_seq = lower;
@@ -316,10 +303,7 @@ fn insert_alpha_sats_update_simple(sats: &mut FutureSats0, new_interval: Interva
 
 fn insert_alpha_sats_update_multiple(sats: &mut FutureSats0, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
     if let Some(sat) = sats.satisfactions_sat_0.get_mut(index) {
-        let (lower, upper) = match new_interval {
-            Literal(a) => { (a as usize, a as usize) }
-            Interval(a, b) => { (a as usize, b as usize) }
-        };
+        let (lower, upper) = new_interval.flatten();
 
         if (lower < sat.lowest_seq) && (sat.tp <= upper || sat.tp == upper + 1) {
             sat.lowest_seq = lower;
@@ -407,7 +391,7 @@ fn remove_loop_time(betas: &mut FutureSats0, pred_index: usize, lowest_out: usiz
 }
 
 fn update_time_sats(sats: &mut FutureSats0, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>) -> Vec<Range<usize>> {
-    let new_interval = Interval(relevant_range.start as u64, relevant_range.end as u64);
+    let new_interval = Interval(relevant_range.start, relevant_range.end);
     let range_opt = sats.relevant_sats_0_b(new_interval);
     if range_opt.is_none() { return vec![] }
 
@@ -483,7 +467,7 @@ fn time_update_single(sat: &mut FutureSat0, interval: TimeInterval, obs_seq: &mu
 
 fn time_update_multiple(sats: &mut FutureSats0, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
     if let Some(sat) = sats.satisfactions_sat_0.get_mut(index) {
-        let lower = match new_interval { Literal(a) | Interval(a, _) => { a as usize } };
+        let (lower, _) = new_interval.flatten();
         if lower <= sat.tp && sat.lowest_seq < sat.lowest_out{
             if let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
                 if new_low < sat.lowest_out {

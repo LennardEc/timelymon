@@ -490,12 +490,13 @@ pub enum Temporal {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
 pub enum Intervals {
-    Literal(u64), Interval(u64, u64),
+    Literal(usize), Interval(usize, usize),
 }
 
 impl Intervals {
-    pub fn minimum_of(self) -> u64 { match self { Literal(a) | Interval(a, _) => a } }
-    pub fn maximum_of(self) -> u64 { match self { Literal(b) | Interval(_, b) => b } }
+    pub fn minimum_of(self) -> usize { match self { Literal(a) | Interval(a, _) => a } }
+    pub fn maximum_of(self) -> usize { match self { Literal(b) | Interval(_, b) => b } }
+    pub fn flatten(self) -> (usize, usize) { match self {Literal(a) => (a, a), Interval(a, b) => (a, b)}}
 }
 
 impl Display for Intervals {

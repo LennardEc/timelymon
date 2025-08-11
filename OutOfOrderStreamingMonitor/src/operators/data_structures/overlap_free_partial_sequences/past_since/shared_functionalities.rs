@@ -98,22 +98,20 @@ pub fn find_neighbours_sat_a(v: &Vec<PastSatA>, tp: usize) -> (Option<usize>, Op
 
 pub fn insert_beta_relevant_sequence(beta_alpha: &PartialSequence, tp: usize) -> Intervals {
     match beta_alpha.get_seq_suffix(tp) {
-        None => Literal(tp as u64),
+        None => Literal(tp),
         Some(intervals) => match intervals {
             Literal(a) => {
-                //println!("    Literal {a}");
-                if a + 1 == tp as u64 {
-                    Interval(tp as u64, a)
+                if a + 1 == tp {
+                    Interval(tp, a)
                 } else {
-                    Literal(tp as u64)
+                    Literal(tp)
                 }
             }
             Interval(a, b) => {
-                //println!("    Interval {:?}", (a,b));
-                if tp+1 < a as usize || tp >= b as usize {
-                    Literal(tp as u64)
+                if tp+1 < a || tp >= b {
+                    Literal(tp)
                 } else {
-                    Interval(tp as u64, b)
+                    Interval(tp, b)
                 }
             }
         }
