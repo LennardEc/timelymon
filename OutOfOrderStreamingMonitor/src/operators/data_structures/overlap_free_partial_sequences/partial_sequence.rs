@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
 
@@ -23,25 +22,14 @@ pub fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-pub trait ReducedSatisfactionDs {
-    fn empty() -> Self;
-    fn insert(self: &mut Self, time_point: usize) -> Option<Intervals>;
-    fn get_seq_suffix(self: &Self, time_point: usize) -> Option<Intervals>;
-    fn get_suffix(self: &mut Self, tp: usize) -> Option<Intervals>;
-    fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals>;
-    fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals>;
-    fn contains(self: &mut Self, tp: usize) -> bool;
-    fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize>;
-    fn clean_up(self: &mut Self, time_point: usize);
-}
 
 #[derive(Hash, Default, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
-pub struct PartialSequence { pub(crate) satisfactions: Vec<Intervals>, }
+pub struct PartialSequence { pub(crate) satisfactions: Vec<Intervals> }
 
-impl ReducedSatisfactionDs for PartialSequence {
-    fn empty() -> Self { PartialSequence { satisfactions: Vec::with_capacity(8) } }
+impl PartialSequence {
+    pub(crate) fn empty() -> Self { PartialSequence { satisfactions: Vec::with_capacity(8) } }
 
-    fn insert(&mut self, time_point: usize) -> Option<Intervals> {
+    pub(crate) fn insert(&mut self, time_point: usize) -> Option<Intervals> {
         if self.satisfactions.is_empty() {
             let tmp = Literal(time_point as u64);
             self.satisfactions.push(tmp);
@@ -118,7 +106,7 @@ impl ReducedSatisfactionDs for PartialSequence {
     }
 
     // cutoff at tp
-    fn get_seq_suffix(self: &Self, tp: usize) -> Option<Intervals> {
+    pub(crate) fn get_seq_suffix(self: &Self, tp: usize) -> Option<Intervals> {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             if index == self.satisfactions.len() { None } else {
                 match self.satisfactions[index] {
@@ -142,7 +130,7 @@ impl ReducedSatisfactionDs for PartialSequence {
     }
 
     // cutoff at tp but do not connect
-    fn get_suffix(self: &mut Self, tp: usize) -> Option<Intervals> {
+    pub(crate) fn get_suffix(self: &mut Self, tp: usize) -> Option<Intervals> {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             if index == self.satisfactions.len() { None } else {
                 Some(self.satisfactions[index])
@@ -150,7 +138,7 @@ impl ReducedSatisfactionDs for PartialSequence {
         } else { None }
     }
 
-    fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals> {
+    pub(crate) fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals> {
         fn _inner(satisfaction: &Vec<Intervals>, index: usize, tp: usize) -> Option<Intervals> {
             match satisfaction[index-1] {
                 Literal(a) => {
@@ -186,7 +174,7 @@ impl ReducedSatisfactionDs for PartialSequence {
     }
 
     // cutoff at tp but do not connect
-    fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals> {
+    pub(crate) fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals> {
         if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
             let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
             let has_pred = index > 0;
@@ -209,18 +197,7 @@ impl ReducedSatisfactionDs for PartialSequence {
         } else { None }
     }
 
-    fn contains(self: &mut Self, tp: usize) -> bool {
-        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
-            if index == self.satisfactions.len() { false } else {
-                match self.satisfactions[index] {
-                    Literal(a) => {tp == a as usize }
-                    Interval(a, b) => {tp >= a as usize && tp <= b as usize}
-                }
-            }
-        } else { false }
-    }
-
-    fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize> {
+    pub(crate) fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize> {
         if let Some(index) = find_index_neg(&self.satisfactions, inclusive_bound) {
             if index == self.satisfactions.len() { return Some(inclusive_bound) }
 
@@ -237,7 +214,7 @@ impl ReducedSatisfactionDs for PartialSequence {
         } else { None }
     }
 
-    fn clean_up(self: &mut Self, tp: usize) {
+    pub(crate) fn clean_up(self: &mut Self, tp: usize) {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             // handle index
             if index == self.satisfactions.len() {
@@ -273,7 +250,7 @@ impl ReducedSatisfactionDs for PartialSequence {
 #[cfg(test)]
 mod test {
     use itertools::Itertools;
-    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
+    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
     use crate::types::Intervals::{Interval, Literal};
 
     #[test]
@@ -373,30 +350,8 @@ mod test {
     }
 
     #[test]
-    fn contains_test() {
-        let data = vec![Interval(1, 7), Literal(9), Interval(15, 56), Literal(58), Interval(60, 78)];
-        let mut ds = PartialSequence::empty();
-        ds.satisfactions = data.clone();
-
-        assert!(ds.contains(1));
-        assert!(ds.contains(5));
-        assert!(!ds.contains(8));
-        assert!(ds.contains(9));
-
-        assert!(ds.contains(30));
-        assert!(!ds.contains(57));
-        assert!(ds.contains(58));
-
-        assert!(ds.contains(65));
-        assert!(ds.contains(78));
-
-        assert!(!ds.contains(100));
-    }
-
-    #[test]
     fn insert_property_in_order_gap_6() {
         let correct = vec![Interval(0,2), Interval(4,6)];
-
         let items = [0,1,2,4,5,6];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -413,7 +368,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap2_6() {
         let correct = vec![Literal(0), Literal(2), Interval(4,6), Literal(10)];
-
         let items = [0,2,4,5,6,10];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -430,7 +384,6 @@ mod test {
     #[test]
     fn insert_property_in_order_8() {
         let correct = vec![Interval(0,7)];
-
         let items = [0,1,2,3,4,5,6,7];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -447,7 +400,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap_8() {
         let correct = vec![Interval(0,2), Interval(4,6), Interval(8,9)];
-
         let items = [0,1,2,4,5,6,8,9];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -464,7 +416,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap2_8() {
         let correct = vec![Literal(0), Literal(2), Interval(4,6), Interval(10, 12)];
-
         let items = [0,2,4,5,6,10, 11, 12];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -481,7 +432,6 @@ mod test {
     #[test]
     fn insert_property_in_order_10() {
         let correct = vec![Interval(0,9)];
-
         let items = [0,1,2,3,4,5,6,7,8,9];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -498,7 +448,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap_10() {
         let correct = vec![Interval(0,2), Interval(4,6), Interval(8,9), Interval(100, 101)];
-
         let items = [0,1,2,4,5,6,8,9,100,101];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -515,7 +464,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap2_10() {
         let correct = vec![Literal(0), Literal(2), Interval(4,6), Interval(10, 12), Literal(14), Literal(16)];
-
         let items = [0,2,4,5,6,10,11,12,14,16];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();

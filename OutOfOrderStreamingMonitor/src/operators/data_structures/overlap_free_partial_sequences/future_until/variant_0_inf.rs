@@ -3,7 +3,6 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0Inf, FutureSats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
-use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::ReducedSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::types::Intervals::{Interval, Literal};

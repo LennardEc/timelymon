@@ -455,7 +455,7 @@ mod test {
     use itertools::Itertools;
     use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs, find_existing_element, find_index_neg};
     use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals::{InfInterval, Interval, Literal};
-    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
+    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 
     #[test]
     fn past_from_to_test() {
