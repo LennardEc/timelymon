@@ -56,7 +56,6 @@ fn insert_into_sats(sats: &mut FutureSats0, sat: FutureSat0) -> Vec<Range<usize>
     } else { false };
 
     if !pred_overlap && !succ_overlap {
-        // trivial insert no overlap
         let index = if opt_succ.is_some() { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
         let res = sat.lowest_out..sat.highest_out+1;
         sats.satisfactions_sat_0.insert(index, sat);

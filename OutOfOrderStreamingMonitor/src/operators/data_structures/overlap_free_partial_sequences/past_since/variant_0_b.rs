@@ -29,17 +29,17 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                 InfinityIntervalsReturn::Literal(beta_ts) => {
                     match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end(), Past) {
                         InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => {
-                            init_sat_0(tp, seq_low as usize, tp, seq_up as usize, min(seq_up as usize, b))
-                        } _ => { init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp) }
+                            init_sat_0(tp, seq_low, tp, seq_up, min(seq_up, b))
+                        } _ => { init_sat_0(tp, seq_low, tp, seq_up, tp) }
                     }
                 }
                 InfinityIntervalsReturn::Interval(low_ts, up_ts) => {
                     match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
                         InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => {
-                            init_sat_0(tp, seq_low as usize, tp, seq_up as usize, min(seq_up as usize, b))
-                        } _ => { init_sat_0(tp, seq_low as usize, tp, seq_up as usize, tp) }
+                            init_sat_0(tp, seq_low, tp, seq_up, min(seq_up, b))
+                        } _ => { init_sat_0(tp, seq_low, tp, seq_up, tp) }
                     }
-                } _ => { init_sat_0(tp, tp, tp, seq_up as usize, tp) }
+                } _ => { init_sat_0(tp, tp, tp, seq_up, tp) }
             }
         }
         Literal(_) => { init_sat_0(tp, tp, tp, tp, tp) }
@@ -88,12 +88,7 @@ fn insert_into_satisfactions(sats: &mut PastSats0, sat: PastSat0) -> Vec<Range<u
     } else { false };
 
     if !pred_overlap && !succ_overlap {
-        // trivial insert no overlap
-        let index = if has_succ {
-            opt_succ.unwrap()
-        } else {
-            opt_pred.unwrap()+1
-        };
+        let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
         let res = sat.lowest_out..sat.highest_out+1;
         sats.beta_satisfactions_sat_0.insert(index, sat);
         vec![res]
@@ -128,7 +123,6 @@ fn remove_loop_time(betas: &mut PastSats0, index: usize, highest_out: usize, hig
             if !overlap {
                 break
             } else if overlap && !higher {
-                //highest_seq = next_succ.highest_seq;
                 remove_stack.push(betas.beta_satisfactions_sat_0.remove(index));
                 update_counter += 1;
                 off_set += 1;
@@ -243,19 +237,13 @@ fn handle_pred_succ(betas: &mut PastSats0, sat: PastSat0, pred_index: usize, suc
 
 
 
-
-// insert alpha
 pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
     if let Some(new_interval) = beta_alpha.satisfactions.insert(tp) {
         let mut result = Vec::with_capacity(4);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-            if sats.beta_satisfactions_sat_0.len() > 0 {
-                if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
-                    let res = insert_alpha_sats_update(sats, lower, upper, new_interval, beta_alpha.interval, obs_seq);
-                    if !res.is_empty() {
-                        result.push((valuation.clone(), res));
-                    }
-                }
+            if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
+                let res = insert_alpha_sats_update(sats, lower, upper, new_interval, beta_alpha.interval, obs_seq);
+                if !res.is_empty() { result.push((valuation.clone(), res)); }
             }
         }
         result
@@ -376,12 +364,8 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence0, obs_seq: &mut Ob
     let mut result = Vec::new();
     if beta_alpha.satisfactions.satisfactions.len() > 0 {
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-            if sats.beta_satisfactions_sat_0.len() > 0 {
-                let res = update_time_sats(sats, beta_alpha.interval, obs_seq, &relevant_range);
-                if !res.is_empty() {
-                    result.push((valuation.clone(), res));
-                }
-            }
+            let res = update_time_sats(sats, beta_alpha.interval, obs_seq, &relevant_range);
+            if !res.is_empty() { result.push((valuation.clone(), res)); }
         }
     }
     result

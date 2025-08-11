@@ -1,6 +1,6 @@
 use std::collections::{HashMap};
 use std::ops::Range;
-use crate::types::{merge_and_sort_ranges, range_to_transmission_range, TransmissionRange, Valuation};
+use crate::types::{merge_and_sort_ranges, range_to_transmission_range, TDataTime, TransmissionRange, Valuation};
 use crate::parser::formula_syntax_tree::Constant;
 
 pub fn ranges_to_result(tuple: Vec<Constant>, vals: Vec<Range<usize>>, results : &mut HashMap<Valuation, Vec<TransmissionRange>>) {
@@ -20,4 +20,11 @@ pub fn transmission_ranges_to_result(tuple: Vec<Constant>, ranges: Vec<Transmiss
 
 pub fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
     if tp < range.end { tp..range.end } else if tp > range.end { range.start..tp } else { range }
+}
+
+pub fn preprocess_frontier(opt: Option<&TDataTime>) -> Option<usize> {
+    if let Some(tp_opt) = opt {
+        let tp = tp_opt.unwrap();
+        if tp == 0 { None } else { Some(tp-1) }
+    } else { None }
 }

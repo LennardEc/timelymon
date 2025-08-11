@@ -216,11 +216,9 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tp: usize, obs_
     if let Some(new_interval) = beta_alpha.satisfactions.insert(tp) {
         let mut result = Vec::with_capacity(4);
         for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-            if sats.satisfactions_sat_0.len() > 0 {
-                if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
-                    let res = insert_alpha_sats_update(sats, lower, upper, new_interval, beta_alpha.interval, obs_seq);
-                    if !res.is_empty() { result.push((valuation.clone(), res)); }
-                }
+            if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
+                let res = insert_alpha_sats_update(sats, lower, upper, new_interval, beta_alpha.interval, obs_seq);
+                if !res.is_empty() { result.push((valuation.clone(), res)); }
             }
         }
         result
@@ -471,10 +469,10 @@ fn time_update_multiple(sats: &mut FutureSats0, new_interval: Intervals, interva
         if lower <= sat.tp && sat.lowest_seq < sat.lowest_out{
             if let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
                 if new_low < sat.lowest_out {
-                    if new_low < sat.lowest_seq {
-                        return Some(sat.lowest_seq)
+                    return if new_low < sat.lowest_seq {
+                        Some(sat.lowest_seq)
                     } else {
-                        return Some(new_low)
+                        Some(new_low)
                     }
                 }
             }

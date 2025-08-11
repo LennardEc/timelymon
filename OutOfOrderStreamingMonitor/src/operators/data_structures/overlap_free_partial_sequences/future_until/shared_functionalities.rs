@@ -5,11 +5,7 @@ use crate::types::Intervals::{Interval, Literal};
 
 pub fn find_neighbours_sat_0(v: &Vec<FutureSat0>, tp: usize) -> (Option<usize>, Option<usize>) {
     if v.len() == 1 {
-        if v[0].lowest_out > tp {
-            (None, Some(0))
-        } else {
-            (Some(0), None)
-        }
+        if v[0].lowest_out > tp { (None, Some(0)) } else { (Some(0), None) }
     } else {
         let index = find_index_sat_0(v, tp);
         if index.is_none() {
@@ -57,16 +53,9 @@ fn compare_sat_0(tup : &FutureSat0, time_point : usize) -> i8 {
 }
 
 
-// assumptions
-//  v is not empty
-//  the sat with tp will be unparked and hence have prev_tp==current_tp
 pub fn find_neighbours_sat_a(v: &Vec<FutureSatA>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
-        if v[0].lowest_out > tp {
-            (None, Some(0))
-        } else {
-            (Some(0), None)
-        }
+        if v[0].lowest_out > tp { (None, Some(0)) } else { (Some(0), None) }
     } else {
         let index = find_index_sat_a(v, tp);
         if index.is_none() {

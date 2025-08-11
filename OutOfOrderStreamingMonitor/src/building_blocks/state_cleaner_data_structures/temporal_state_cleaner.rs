@@ -155,7 +155,7 @@ impl TemporalStateCleanerGeneral {
         }
     }
 
-    pub fn update_alpha(&mut self, valuation: Valuation, old_vals: (Vec<usize>, Vec<usize>, Vec<usize>), new_vals: (Vec<usize>, Vec<usize>, Vec<usize>)) {
+    pub fn update_time(&mut self, valuation: Valuation, old_vals: (Vec<usize>, Vec<usize>, Vec<usize>), new_vals: (Vec<usize>, Vec<usize>, Vec<usize>)) {
         let (sub_range, _) = self.state_aggregators.get_mut(&valuation).unwrap();
 
         let (old_min, old_max, old_len) = old_vals;
@@ -165,6 +165,20 @@ impl TemporalStateCleanerGeneral {
             sub_range.update_range(old_min[i] as f64, old_max[i] as f64, new_min[i] as f64,
                                    new_max[i] as f64, old_len[i], new_len[i]);
         }
+    }
+
+    pub fn update_alpha(&mut self, valuation: Valuation, old_vals: (Vec<usize>, Vec<usize>, Vec<usize>), new_vals: (Vec<usize>, Vec<usize>, Vec<usize>), gap: Option<usize>) {
+        let (sub_range, pseq_range) = self.state_aggregators.get_mut(&valuation).unwrap();
+
+        let (old_min, old_max, old_len) = old_vals;
+        let (new_min, new_max, new_len) = new_vals;
+
+        for i in 0..old_min.len() {
+            sub_range.update_range(old_min[i] as f64, old_max[i] as f64, new_min[i] as f64,
+                                   new_max[i] as f64, old_len[i], new_len[i]);
+        }
+
+        pseq_range.update_sequence(gap);
     }
 
     pub fn update_beta(&mut self, valuation: Valuation, old_vals: (usize, usize, usize), new_vals: (usize, usize, usize)) {

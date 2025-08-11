@@ -12,7 +12,6 @@ pub fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
     if tmp.len() == 0 { return None }
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
-    // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
         if mid < 0 { return None; }
@@ -198,20 +197,12 @@ impl PartialSequence {
     }
 
     pub(crate) fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize> {
-        if let Some(index) = find_index_neg(&self.satisfactions, inclusive_bound) {
-            if index == self.satisfactions.len() { return Some(inclusive_bound) }
-
-            match self.satisfactions[index] {
-                Literal(x) => {
-                    if inclusive_bound == x { None } else {
-                        if x == 0 { None } else { Some(x - 1) }
-                    }
-                }
-                Interval(x, _) => {
-                    if x == 0 { None } else { Some(x - 1) }
-                }
-            }
-        } else { None }
+        let index_opt = find_index_neg(&self.satisfactions, inclusive_bound);
+        if index_opt.is_none() { return None }
+        let index = index_opt.unwrap();
+        if index == self.satisfactions.len() { return Some(inclusive_bound) }
+        let val = self.satisfactions[index].minimum_of();
+        if val == 0 { None } else { Some(val - 1)}
     }
 
     pub(crate) fn clean_up(self: &mut Self, tp: usize) {
@@ -227,7 +218,7 @@ impl PartialSequence {
                     if tp < a { (true, Literal(a)) } else { (false, Literal(0)) }
                 }
                 Interval(a, b) => {
-                    if b == tp || tp > b {
+                    if tp >= b {
                         (false, Literal(0))
                     } else if tp+1 == b {
                         (true, Literal(b))

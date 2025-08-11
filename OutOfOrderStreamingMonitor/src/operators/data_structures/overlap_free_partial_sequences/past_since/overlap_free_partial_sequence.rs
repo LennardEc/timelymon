@@ -19,6 +19,7 @@ pub trait OverlapFreePartialSequencesPast {
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
     fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize>;
 }
 
 pub trait SearchableSats0 {
@@ -52,22 +53,20 @@ pub struct PastSatsA {
 
 impl SearchableSats0 for PastSats0 {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.beta_satisfactions_sat_0.is_empty() {
-            return None
-        }
+        if self.beta_satisfactions_sat_0.is_empty() { return None }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp > upper { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -82,16 +81,16 @@ impl SearchableSatsA for PastSatsA {
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp > upper { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -103,30 +102,14 @@ impl SearchableSatsA for PastSatsA {
         if self.beta_satisfactions_sat_a.is_empty() { return None }
 
         let mut lower_op = None;
-        match intervals {
-            Intervals::Literal(lower) => {
-                for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
-                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
-                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    if connect_tp || connect_seq {
-                        lower_op = Some(ind);
-                        break
-                    }
-                }
-            }
-            Intervals::Interval(lower, _upper) => {
-                for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
-                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
-                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    if connect_tp || connect_seq { lower_op = Some(ind);break }
-                }
-            }
+        let lower = intervals.minimum_of();
+        for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
+            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
+            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
+            if connect_tp || connect_seq { lower_op = Some(ind);break }
         }
 
-        match lower_op {
-            None => None,
-            Some(l_id) => Some((l_id, self.beta_satisfactions_sat_a.len()))
-        }
+        if let Some(l_id) = lower_op { Some((l_id, self.parked.len())) } else { None }
     }
 
     fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
@@ -134,18 +117,18 @@ impl SearchableSatsA for PastSatsA {
 
         match intervals {
             Intervals::Literal(lower) => {
-                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
+                let lower = if lower > 0 { lower-1 } else { lower };
                 match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower = if lower > 0 { (lower-1) as usize } else { lower as usize };
+                let lower = if lower > 0 { lower-1 } else { lower };
                 let lower_index = match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.parked.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.parked.binary_search_by(|x| { if x.current_tp > upper { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -157,33 +140,17 @@ impl SearchableSatsA for PastSatsA {
         if self.parked.is_empty() { return None }
 
         let mut lower_op = None;
-        match intervals {
-            Intervals::Literal(lower) => {
-                for (ind, p) in self.parked.iter().enumerate() {
-                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
-                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    if connect_tp || connect_seq {
-                        lower_op = Some(ind);
-                        break
-                    }
-                }
-            }
-            Intervals::Interval(lower, _upper) => {
-                for (ind, p) in self.parked.iter().enumerate() {
-                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
-                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    if connect_tp || connect_seq {
-                        lower_op = Some(ind);
-                        break
-                    }
-                }
+        let lower = intervals.minimum_of();
+        for (ind, p) in self.parked.iter().enumerate() {
+            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
+            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
+            if connect_tp || connect_seq {
+                lower_op = Some(ind);
+                break
             }
         }
 
-        match lower_op {
-            None => None,
-            Some(l_id) => Some((l_id, self.parked.len()))
-        }
+        if let Some(l_id) = lower_op { Some((l_id, self.parked.len())) } else { None }
     }
 }
 
@@ -256,6 +223,10 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
     fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         variant_0_b::get_all_information(self)
     }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
+    }
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
@@ -281,6 +252,10 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
 
     fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         variant_0_inf::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }
 
@@ -330,6 +305,10 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
     fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         variant_a_b::get_all_information(self)
     }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
+    }
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
@@ -357,6 +336,10 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
 
     fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         variant_a_inf::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }
 

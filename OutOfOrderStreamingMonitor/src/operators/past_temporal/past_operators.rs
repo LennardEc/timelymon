@@ -35,7 +35,7 @@ use crate::operators::past_temporal::past_shared_functionalities::{
     once_relevant_range_0_b_special, once_relevant_range_a_b,
     once_relevant_range_a_b_special, relevant_range_since_a_b
 };
-use crate::operators::temporal_shared_functions::{ranges_to_result};
+use crate::operators::temporal_shared_functions::{preprocess_frontier, ranges_to_result};
 
 pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
     fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
@@ -70,27 +70,10 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
         rhs_attrs: &Vec<String>, interval: TimeInterval) -> MonitorReturn<G>;
 }
 
+// todo Since and Until iterate over sequences of alpha instead of doing batch updates
+
 impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G> {
-        /*
-           a-HashMap -> b-HashMap x Satisfaction Sequence
-           b-HashMap -> Length of HashMap, Min and Max
-                        Gaps in Satisfaction Sequence below frontier
-
-
-           On time update : iterate through complete a-HashMap
-           On alpha update: iterate through one b-HashMap
-           On beta update : address single beta
-
-
-           Alternative:
-              1. Maintain a HashMap of TemporalStateCleaners   (precise but high-cost, how to decide clean-up)
-              2. Maintain a single TemporalStateCleaner        (imprecise but low-cost)
-              3. Maintain a TemporalStateCleaner for the
-                 a-HashMap that encapsulated a StateCleaner
-                 for each b-HashMap                            (precise but high-cost, entails decision strategy)
-        */
-
         let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
@@ -121,18 +104,20 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         let b = interval.get_raw_end();
                         let upper = if b > ts { None } else { Some(ts - b) };
 
+                        // upon a new update give alpha frontier and probe
                         if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                             alphas.iter_mut().for_each(|(tuple, alpha)| {
                                 let old_vals = alpha.get_alpha_information();
                                 alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
                                     ranges_to_result(tup, vals, &mut results);
                                 });
-                                temporal_state_cleaner.update_alpha(tuple.clone(), old_vals, alpha.get_alpha_information());
+                                temporal_state_cleaner.update_time(tuple.clone(), old_vals, alpha.get_alpha_information());
                             });
                         }
                     }
                 });
 
+                let new_alpha_frontier = preprocess_frontier(lhs_input.frontier().frontier().as_option());
                 lhs_input.for_each(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
@@ -150,7 +135,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                         ranges_to_result(tup, vals, &mut results);
                                     });
                                 });
-                                temporal_state_cleaner.update_alpha(tuple, old_vals, pseq.get_alpha_information());
+                                temporal_state_cleaner.update_alpha(tuple, old_vals, pseq.get_alpha_information(), pseq.get_pseq_information(new_alpha_frontier));
                             }
                         }
                     }
@@ -193,7 +178,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             .give(send_result)
                     }
                 }
-
                 minimal_beta_cap.reset();
 
                 if let Some(_frontier_tp) = temporal_state_cleaner.highest_tp_to_clean_up_past(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {

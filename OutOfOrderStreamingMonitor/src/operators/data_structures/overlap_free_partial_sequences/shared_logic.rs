@@ -137,4 +137,3 @@ pub fn compressed_updates_future_ab(pending_updates_raw: Vec<(usize, usize, usiz
 
     (pending_updates, decompression_results)
 }
-
