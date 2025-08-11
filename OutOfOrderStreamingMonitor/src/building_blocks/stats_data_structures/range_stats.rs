@@ -24,6 +24,19 @@ impl RangeStats {
         }
     }
 
+    pub fn reset(&mut self) {
+        self.n = 0;
+        self.global_min = f64::INFINITY;
+        self.global_max = f64::NEG_INFINITY;
+        self.sum_min = 0.0;
+        self.sum_max = 0.0;
+        self.sum_min_sq = 0.0;
+        self.sum_max_sq = 0.0;
+        self.removed = 0;
+        self.modified = 0;
+        self.nothing = 0;
+    }
+
     pub fn get_update_step(&mut self) -> f64 { self.update_step }
 
     pub fn get_minimal_percentage(&mut self) -> f64 { self.minimal_percentage_of_outdated }

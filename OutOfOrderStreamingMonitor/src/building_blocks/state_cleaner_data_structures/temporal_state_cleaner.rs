@@ -77,7 +77,7 @@ impl TemporalStateCleanerSpecial {
         return if _inner(self.notified_until, new_high) { None } else {
             if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
                 self.notified_until = Some(safe_tp);
-                if !verdict_special(self, safe_tp) { None } else {
+                if !verdict_range_stats(&mut self.state_aggregator, safe_tp) { None } else {
                     reset_special(self);
                     Some(safe_tp)
                 }
@@ -88,12 +88,11 @@ impl TemporalStateCleanerSpecial {
     pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
-        if frontier.is_empty() { return None }
         let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
 
         return if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
-            if !verdict_special(self, new_high) { None } else {
+            if !verdict_range_stats(&mut self.state_aggregator, new_high) { None } else {
                 reset_special(self);
                 Some(new_high)
             }
@@ -117,15 +116,15 @@ fn reset_special(stc: &mut TemporalStateCleanerSpecial) {
     stc.state_aggregator = RangeStats::init(stc.state_aggregator.get_minimal_percentage(), stc.state_aggregator.get_update_step());
 }
 
-fn verdict_special(stc: &mut TemporalStateCleanerSpecial, highest_elapsed: usize) -> bool {
-    let mean_min_val = stc.state_aggregator.mean_min();
+fn verdict_range_stats(state_aggregator: &mut RangeStats, highest_elapsed: usize) -> bool {
+    let mean_min_val = state_aggregator.mean_min();
     if mean_min_val > highest_elapsed as f64 { return false }
 
-    let mean_max_val = stc.state_aggregator.mean_max();
+    let mean_max_val = state_aggregator.mean_max();
     if mean_max_val == mean_min_val { return false }
 
     let percentage_above_threshold_tmp = (highest_elapsed as f64 - mean_min_val / mean_max_val - mean_min_val) * 0.01f64;
-    percentage_above_threshold_tmp > stc.state_aggregator.get_minimal_percentage()
+    percentage_above_threshold_tmp > state_aggregator.get_minimal_percentage()
 }
 
 
@@ -136,16 +135,17 @@ pub struct TemporalStateCleanerGeneral {
     highest_time_point: Option<usize>,
     pub state_aggregators: HashMap<Valuation, (RangeStats, SequenceStats)>,
     minimal_percentage_of_outdated: f64,
+    clean_up_threshold: f64,
     update_step: f64
 }
 
 
 impl TemporalStateCleanerGeneral {
-    pub fn init(minimal_percentage_of_outdated: f64, update_step: f64) -> Self {
+    pub fn init(minimal_percentage_of_outdated: f64, update_step: f64, threshold: f64) -> Self {
         Self {
             notified_until: None, lowest_time_point: None,
             highest_time_point: None, state_aggregators: HashMap::new(),
-            minimal_percentage_of_outdated, update_step
+            minimal_percentage_of_outdated, clean_up_threshold: threshold, update_step
         }
     }
 
@@ -196,6 +196,32 @@ impl TemporalStateCleanerGeneral {
     }
 
     pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
-        todo!()
+        fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
+
+        let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
+        return if _inner(self.notified_until, new_high) { None } else {
+            self.notified_until = Some(new_high);
+            if let Some(to_reset) = verdict_general(self, new_high) {
+                reset_general(self, to_reset);
+                Some(new_high)
+            } else { None }
+        }
     }
+}
+
+fn verdict_general(tsc: &mut TemporalStateCleanerGeneral, cut_off: usize) -> Option<Vec<Valuation>> {
+    let mut to_remove = Vec::new();
+    for (a_valuation, (range_stats, pseq_stats)) in tsc.state_aggregators.iter_mut() {
+        let (has_gap, gap_pct) = pseq_stats.has_gap_below(cut_off, range_stats.mean_min(), range_stats.mean_max());
+        let seqs_verdict = has_gap && gap_pct > range_stats.get_minimal_percentage();
+
+        let range_verdict = verdict_range_stats(range_stats, cut_off);
+        if range_verdict || seqs_verdict { to_remove.push(a_valuation.clone()) }
+    }
+
+    if (to_remove.len() / tsc.state_aggregators.len()) as f64 > tsc.clean_up_threshold { Some(to_remove) } else { None }
+}
+
+fn reset_general(tsc: &mut TemporalStateCleanerGeneral, to_reset: Vec<Valuation>) {
+    for key in to_reset.iter() { let _ = tsc.state_aggregators.remove(key); }
 }
