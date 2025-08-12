@@ -17,7 +17,7 @@ pub fn init_eventually_merged_connectives(interval: TimeInterval) -> Box<dyn Tem
         if interval.is_infinite() {
             Box::new(BetaSatisfactionAInf {
                 timepoints: BTreeSet::new(),
-                satisfactions_sat_a: Vec::new(),
+                satisfactions: Vec::new(),
                 parked: Vec::new(),
                 min_tp: None,
                 max_tp: None,
@@ -26,7 +26,7 @@ pub fn init_eventually_merged_connectives(interval: TimeInterval) -> Box<dyn Tem
         } else {
             Box::new(BetaSatisfactionA {
                 timepoints: BTreeSet::new(),
-                satisfactions_sat_a: Vec::new(),
+                satisfactions: Vec::new(),
                 parked: Vec::new(),
                 min_tp: None,
                 max_tp: None,
@@ -39,7 +39,7 @@ pub fn init_eventually_merged_connectives(interval: TimeInterval) -> Box<dyn Tem
         if interval.is_infinite() {
             Box::new(BetaSatisfaction0Inf {
                 timepoints: BTreeSet::new(),
-                satisfactions_sat_0: FutureSat0 { tp: 0, lowest: 0, highest: 0, },
+                satisfactions: FutureSat0 { tp: 0, lowest: 0, highest: 0, },
                 init: false,
                 min_tp: None,
                 max_tp: None
@@ -47,7 +47,7 @@ pub fn init_eventually_merged_connectives(interval: TimeInterval) -> Box<dyn Tem
         } else {
             Box::new(BetaSatisfaction0 {
                 timepoints: BTreeSet::new(),
-                satisfactions_sat_0: Vec::new(),
+                satisfactions: Vec::new(),
                 min_tp: None,
                 max_tp: None,
                 interval,
@@ -74,7 +74,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
             ).collect()
         }
 
-        let mut casted_data = inner_cast(&self.satisfactions_sat_0);
+        let mut casted_data = inner_cast(&self.satisfactions);
         let tp_min = self.min_tp.unwrap_or(0usize);
         let tp_max = self.max_tp.unwrap_or(0usize);
 
@@ -105,7 +105,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
             vec![if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }]
         }
 
-        let mut casted_data = inner_cast(self.satisfactions_sat_0.clone());
+        let mut casted_data = inner_cast(self.satisfactions.clone());
         let tp_min = self.min_tp.unwrap_or(0usize);
         let tp_max = self.max_tp.unwrap_or(0usize);
 
@@ -142,7 +142,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
             ).collect()
         }
 
-        let mut casted_data = inner_cast(&self.satisfactions_sat_a);
+        let mut casted_data = inner_cast(&self.satisfactions);
         let tp_min = self.min_tp.unwrap_or(0usize);
         let tp_max = self.max_tp.unwrap_or(0usize);
 
@@ -178,7 +178,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
             ).collect()
         }
 
-        let mut casted_data = inner_cast(&self.satisfactions_sat_a);
+        let mut casted_data = inner_cast(&self.satisfactions);
         let tp_min = self.min_tp.unwrap_or(0usize);
         let tp_max = self.max_tp.unwrap_or(0usize);
 
