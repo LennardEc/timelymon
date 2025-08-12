@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
-use std::fmt;
-use std::fmt::{Debug, Display, Formatter};
+use std::fmt::{Debug};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
@@ -17,6 +16,9 @@ pub trait OverlapFreePartialSequencesFuture {
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, minimal_gap: Option<&usize>) -> bool;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize>;
 }
 
 pub trait SearchableSats0 {
@@ -30,43 +32,10 @@ pub trait SearchableSatsA {
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
 }
 
-impl Display for FutureSatsA {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let str_tps = format!("{:?}", self.timepoints);
-        let mut beta_sat_a = "Sat_a\n".to_string();
-        for sat in self.satisfactions_sat_a.clone() {
-            beta_sat_a.push_str(&format!("{:?}\n", sat));
-        }
-        beta_sat_a.pop();
-
-        let mut parked = "Parked\n".to_string();
-        for sat in self.parked.clone() {
-            parked.push_str(&format!("{:?}\n", sat));
-        }
-        parked.pop();
-
-        write!(f, "{}", format!("{}\n{}\n{}", str_tps, beta_sat_a, parked))
-    }
-}
-
-impl Display for FutureSats0 {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let str_tps = format!("{:?}", self.timepoints);
-        let mut beta_sat_a = "Sat_a\n".to_string();
-        for sat in self.satisfactions_sat_0.clone() {
-            beta_sat_a.push_str(&format!("{:?}\n", sat));
-        }
-        beta_sat_a.pop();
-
-        write!(f, "{}", format!("{}\n{}", str_tps, beta_sat_a))
-    }
-}
-
-
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct FutureSats0 {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_0: Vec<FutureSat0>,
+    pub(crate) satisfactions: Vec<FutureSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
@@ -74,7 +43,7 @@ pub struct FutureSats0 {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct FutureSatsA {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_a: Vec<FutureSatA>,
+    pub(crate) satisfactions: Vec<FutureSatA>,
     pub(crate) parked: Vec<FutureSatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
@@ -82,22 +51,22 @@ pub struct FutureSatsA {
 
 impl SearchableSats0 for FutureSats0 {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.satisfactions_sat_0.is_empty() {
+        if self.satisfactions.is_empty() {
             return None
         }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                match self.satisfactions.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.satisfactions.binary_search_by(|x| { if x.tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.satisfactions_sat_0.binary_search_by(|x| { if x.tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.satisfactions.binary_search_by(|x| { if x.tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -108,23 +77,20 @@ impl SearchableSats0 for FutureSats0 {
 
 impl SearchableSatsA for FutureSatsA {
     fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        //println!("RELEVANT SATS A: {:?}", intervals);
-        if self.satisfactions_sat_a.is_empty() {
-            return None
-        }
+        if self.satisfactions.is_empty() { return None }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                match self.satisfactions.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.satisfactions.binary_search_by(|x| { if x.current_tp < lower as usize { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.satisfactions_sat_a.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.satisfactions.binary_search_by(|x| { if x.current_tp > upper as usize { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -133,57 +99,23 @@ impl SearchableSatsA for FutureSatsA {
     }
 
     fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        //println!("RELEVANT SATS A: {:?}", intervals);
-        if self.satisfactions_sat_a.is_empty() {
-            return None
-        }
-
-        //println!("relevant_sats_a_inf");
+        if self.satisfactions.is_empty() { return None }
 
         let mut lower_op = None;
-        match intervals {
-            Intervals::Literal(lower) => {
-                //println!("  Lit Lower {:?}", lower);
-                for (ind, p) in self.satisfactions_sat_a.iter().enumerate() {
-                    //println!("   Index {:?} -> {:?}", ind, p);
-                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
-                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
-                    if connect_tp || connect_seq {
-                        //println!("     ind {ind}");
-                        lower_op = Some(ind);
-                        break
-                    }
-                }
-            }
-            Intervals::Interval(lower, _upper) => {
-                //println!("  Int Lower {:?}", lower);
-                for (ind, p) in self.satisfactions_sat_a.iter().enumerate() {
-                    //println!("   Index {:?} -> {:?}", ind, p);
-                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
-                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
-                    if connect_tp || connect_seq {
-                        //println!("     ind {ind}");
-                        lower_op = Some(ind);
-                        break
-                    }
-                }
+        let lower = intervals.minimum_of();
+        for (ind, p) in self.satisfactions.iter().enumerate() {
+            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
+            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
+            if connect_tp || connect_seq {
+                lower_op = Some(ind);
+                break
             }
         }
 
-
-        match lower_op {
-            None => None,
-            Some(l_id) => {
-                //println!("Some({:?})", (l_id, self.beta_satisfactions_sat_a.len()));
-                Some((l_id, self.satisfactions_sat_a.len()))
-            }
-        }
+        if let Some(l_id) = lower_op { Some((l_id, self.satisfactions.len())) } else { None }
     }
 
     fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        //println!("RELEVANT SATS PARKED: {:?}", intervals);
         if self.parked.is_empty() {
             return None
         }
@@ -192,7 +124,7 @@ impl SearchableSatsA for FutureSatsA {
             let mut lower_ind_opt = None;
             let mut upper_ind_opt = None;
 
-            let lower = lower as usize;
+            let lower = lower;
             for (index, x) in self.parked.iter().enumerate() {
                 if x.prev_tp >= lower || x.current_tp >= lower  {
                     lower_ind_opt = Some(index);
@@ -200,7 +132,7 @@ impl SearchableSatsA for FutureSatsA {
                 }
             }
 
-            let upper = upper as usize;
+            let upper = upper;
             for (index, x) in self.parked.iter().enumerate().rev() {
                 if upper >= x.current_tp || upper >= x.prev_tp {
                     upper_ind_opt = Some(index);
@@ -222,49 +154,20 @@ impl SearchableSatsA for FutureSatsA {
     }
 
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.parked.is_empty() {
-            return None
-        }
-
-        //println!("relevant_sats_parked_a_inf");
+        if self.parked.is_empty() { return None }
 
         let mut lower_op = None;
-        match intervals {
-            Intervals::Literal(lower) => {
-                //println!("  Lit Lower {:?}", lower);
-                for (ind, p) in self.parked.iter().enumerate() {
-                    //println!("   Index {:?} -> {:?}", ind, p);
-                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
-                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
-                    if connect_tp || connect_seq {
-                        //println!("     ind {ind}");
-                        lower_op = Some(ind);
-                        break
-                    }
-                }
-            }
-            Intervals::Interval(lower, _upper) => {
-                //println!("  Int Lower {:?}", lower);
-                for (ind, p) in self.parked.iter().enumerate() {
-                    //println!("   Index {:?} -> {:?}", ind, p);
-                    let connect_tp = p.current_tp >= lower as usize || p.current_tp+1 == lower as usize;
-                    let connect_seq = p.highest_seq >= lower as usize || p.highest_seq+1 == lower as usize;
-                    //println!("    connect_tp {:?}   connect_seq {:?}", connect_tp, connect_seq);
-                    if connect_tp || connect_seq {
-                        lower_op = Some(ind);
-                        break
-                    }
-                }
+        let lower = intervals.minimum_of();
+        for (ind, p) in self.parked.iter().enumerate() {
+            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
+            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
+            if connect_tp || connect_seq {
+                lower_op = Some(ind);
+                break
             }
         }
 
-        match lower_op {
-            None => None,
-            Some(l_id) => {
-                Some((l_id, self.parked.len()))
-            }
-        }
+        if let Some(l_id) = lower_op { Some((l_id, self.parked.len())) } else { None }
     }
 }
 
@@ -331,6 +234,18 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
+
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_0_b::get_beta_information(self, valuation)
+    }
+
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_0_b::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
+    }
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
@@ -350,6 +265,18 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
+    }
+
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_0_inf::get_beta_information(self, valuation)
+    }
+
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_0_inf::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }
 
@@ -385,6 +312,18 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
+
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_a_b::get_beta_information(self, valuation)
+    }
+
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_a_b::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
+    }
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
@@ -406,5 +345,17 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
+    }
+
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_a_inf::get_beta_information(self, valuation)
+    }
+
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_a_inf::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }
