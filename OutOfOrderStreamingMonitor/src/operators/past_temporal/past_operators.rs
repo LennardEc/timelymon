@@ -1202,7 +1202,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             .give(send_result)
                     }
                 }
-
                 minimal_beta_cap.reset();
 
                 if let Some((frontier_tp, to_clean)) = state_cleaner.highest_tp_to_clean_up_past(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
