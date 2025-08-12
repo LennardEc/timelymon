@@ -7,7 +7,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
-use crate::operators::data_structures::types::CleanUp;
+use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::{Keep};
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::{Interval, Literal};
@@ -307,22 +307,43 @@ pub fn get_all_information(beta_alpha: &mut BetaAlphaSequence0Inf) -> (Vec<usize
 }
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0Inf, frontier_tp: usize, stats: &mut RangeStats) -> CleanUp  {
+    fn _inner_new_min_tp(fst: Option<&PastSat0>, prev_min: Option<usize>) -> Option<usize> {
+        if let Some(fs) = fst {  min_tp(prev_min, fs.tp) } else { prev_min }
+    }
+
     let verdict = if let Some(_) = beta_alpha.satisfactions.has_gap(frontier_tp) {
         beta_alpha.subscribers.retain(|_, subs| {
-            subs.beta_satisfactions.retain(|sub| sub.tp >= frontier_tp && sub.highest_seq >= frontier_tp);
-            subs.beta_satisfactions.is_empty()
+            subs.timepoints.retain(|tp| tp > &frontier_tp);
+            let sub_length = subs.beta_satisfactions.len();
+            let mut running_index = 0usize;
+            let mut up_opt: Option<usize> = None;
+            loop {
+                if let Some(sub) = subs.beta_satisfactions.get(running_index) {
+                    if sub.tp < frontier_tp && sub.highest_seq < frontier_tp { up_opt = Some(running_index); } else { break }
+                } else { break }
+                if running_index < sub_length { running_index += 1 } else { break }
+            }
+
+            if let Some(up) = up_opt {
+                if up+1 == subs.beta_satisfactions.len() { stats.register_remove(); } else {
+                    let _ = subs.beta_satisfactions.drain(..=up);
+                    stats.register_modified();
+                    subs.min_tp = _inner_new_min_tp(subs.beta_satisfactions.first(), subs.min_tp);
+                    let (n_min, n_max, n_n) = (subs.min_tp.unwrap_or(0), subs.max_tp.unwrap_or(0), subs.beta_satisfactions.len());
+                    stats.add_range(n_min as f64, n_max as f64, n_n);
+                }
+            } else { stats.register_nothing(); }
+            !subs.beta_satisfactions.is_empty()
         });
         if beta_alpha.subscribers.is_empty() { CleanUp::CleanUp } else { Keep }
     } else { Keep };
 
-    match verdict { CleanUp::CleanUp => stats.register_remove(), Keep => stats.register_nothing() }
-    let min_tp = beta_alpha.subscribers.iter()
+    let min_tps = beta_alpha.subscribers.iter()
         .map(|(_, beta)| beta.beta_satisfactions.first())
         .filter(|opt| opt.is_some())
         .map(|opt| opt.unwrap().tp).collect::<Vec<usize>>()
         .into_iter().min().unwrap_or(usize::MAX);
 
-    if min_tp <= frontier_tp && min_tp > 0 { beta_alpha.satisfactions.clean_up(min_tp-1); }
-
-    verdict
+    if min_tps <= frontier_tp && min_tps > 0 { beta_alpha.satisfactions.clean_up(min_tps-1); }
+    combined_verdict(verdict, if beta_alpha.satisfactions.satisfactions.is_empty() { CleanUp::CleanUp } else { Keep })
 }

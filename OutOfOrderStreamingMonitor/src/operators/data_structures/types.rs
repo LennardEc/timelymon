@@ -6,6 +6,10 @@ pub enum CleanUp {
     Keep
 }
 
+pub fn combined_verdict(c0: CleanUp, c1: CleanUp) -> CleanUp {
+    if let (CleanUp::CleanUp, CleanUp::CleanUp) = (c0, c1) { CleanUp::CleanUp } else { CleanUp::Keep }
+}
+
 #[derive(Clone, Debug)]
 pub enum CompressedUpdateVariant0b {
     Uncompressed(usize, usize),
