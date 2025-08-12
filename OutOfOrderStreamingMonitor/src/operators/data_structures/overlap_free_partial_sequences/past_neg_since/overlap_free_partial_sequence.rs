@@ -46,7 +46,7 @@ pub struct NegativeBetaAlphaSequenceAInf {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct PastSats0 {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) beta_satisfactions_sat_0: Vec<PastSat0>,
+    pub(crate) beta_satisfactions: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
@@ -96,7 +96,7 @@ impl Ord for PastSat0 {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct PastSatsA {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) beta_satisfactions_sat_a: Vec<PastSatA>,
+    pub(crate) beta_satisfactions: Vec<PastSatA>,
     pub(crate) parked: Vec<PastSatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
@@ -196,7 +196,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
     fn min_tp(self: &mut Self) -> Option<usize> {
         let mut minimum = None;
         for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions_sat_0.get(0) {
+            if let Some(sat) = past.beta_satisfactions.get(0) {
                 if let Some(m) = minimum { minimum = Some(min(m, sat.tp)) } else { minimum = Some(sat.tp) }
             }
         }
@@ -224,7 +224,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
     fn min_tp(self: &mut Self) -> Option<usize> {
         let mut minimum = None;
         for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions_sat_0.get(0) {
+            if let Some(sat) = past.beta_satisfactions.get(0) {
                 if let Some(m) = minimum { minimum = Some(min(m, sat.tp)) } else { minimum = Some(sat.tp) }
             }
         }
@@ -252,7 +252,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
     fn min_tp(self: &mut Self) -> Option<usize> {
         let mut minimum = None;
         for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions_sat_a.get(0) {
+            if let Some(sat) = past.beta_satisfactions.get(0) {
                 if let Some(m) = minimum { minimum = Some(min(m, sat.prev_tp)) } else { minimum = Some(sat.prev_tp) }
             }
 
@@ -284,7 +284,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
     fn min_tp(self: &mut Self) -> Option<usize> {
         let mut minimum = None;
         for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions_sat_a.get(0) {
+            if let Some(sat) = past.beta_satisfactions.get(0) {
                 if let Some(m) = minimum { minimum = Some(min(m, sat.prev_tp)) } else { minimum = Some(sat.prev_tp) }
             }
 
