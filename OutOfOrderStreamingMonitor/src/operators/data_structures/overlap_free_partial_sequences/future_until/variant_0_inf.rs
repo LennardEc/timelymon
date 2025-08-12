@@ -2,10 +2,13 @@ use std::cmp::min;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use itertools::Itertools;
+use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0Inf, FutureSats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::types::CleanUp;
+use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::Intervals::{Interval, Literal};
 use crate::types::{Intervals, Valuation};
 
@@ -282,17 +285,40 @@ pub fn get_all_information(beta_alpha: &mut BetaAlphaSequence0Inf) -> (Vec<usize
     (mins, maxs, lens)
 }
 
-pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0Inf, frontier_tp: usize, minimal_gap: Option<&usize>) -> bool {
-    beta_alpha.subscribers.retain(|_, betas| {
-        betas.timepoints.remove(&frontier_tp);
-        let mut remove = false;
-        if let Some(beta) = betas.satisfactions.get(0) {
-            remove = (beta.tp <= frontier_tp && beta.highest_out < frontier_tp) || (beta.highest_out <= frontier_tp);
-        }
-        if remove { let _ = betas.satisfactions.remove(0); }
-        !betas.satisfactions.is_empty()
-    });
+pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0Inf, frontier_tp: usize, stats: &mut RangeStats) -> CleanUp {
+    fn _inner_new_min_tp(fst: Option<&FutureSat0>, prev_min: Option<usize>) -> Option<usize> {
+        if let Some(fs) = fst { min_tp(prev_min, fs.tp) } else { prev_min }
+    }
 
-    if let Some(min) = minimal_gap { beta_alpha.satisfactions.clean_up(*min); }
-    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
+    if let Some(gap_tp) = beta_alpha.satisfactions.has_gap(frontier_tp) {
+        beta_alpha.subscribers.retain(|_, subs| {
+            subs.timepoints.retain(|tp| *tp > frontier_tp);
+
+            let mut running_index = 0usize;
+            let mut up_opt: Option<usize> = None;
+            loop {
+                if let Some(beta) = subs.satisfactions.get(running_index) {
+                    if beta.tp < gap_tp { up_opt = Some(running_index); } else { break }
+                } else { break }
+                if running_index < subs.satisfactions.len() { running_index += 1 } else { break }
+            }
+
+            if let Some(up) = up_opt {
+                if up+1 == subs.satisfactions.len() { stats.register_remove(); } else {
+                    let _ = subs.satisfactions.drain(..=up);
+                    stats.register_modified();
+                    subs.min_tp = _inner_new_min_tp(subs.satisfactions.first(), subs.min_tp);
+                    let (n_min, n_max, n_n) = (subs.min_tp.unwrap_or(0), subs.max_tp.unwrap_or(0), subs.satisfactions.len());
+                    stats.add_range(n_min as f64, n_max as f64, n_n);
+                }
+            } else { stats.register_nothing(); }
+
+            !subs.satisfactions.is_empty()
+        });
+
+        beta_alpha.satisfactions.clean_up(gap_tp);
+        if beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty() { CleanUp::CleanUp } else { Keep }
+    } else {
+        Keep
+    }
 }

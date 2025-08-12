@@ -409,7 +409,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, state: &mut T
     if let Some(up) = opt_up {
         if up + 1 == betas.satisfactions.len() {
             if betas.parked.is_empty() {
-                state.modified_removed();
+                state.register_remove();
                 CleanUp::CleanUp
             } else {
                 let _ = betas.satisfactions.clear();
