@@ -762,19 +762,16 @@ fn perform_time_updates(sats: &mut PastSatsA, pending_updates: Vec<(usize, Range
         }
 
         if new_lowest < new_beta.lowest_out {
-            //println!("    new lowest");
             results.push(new_lowest..new_beta.lowest_out);
             new_beta.lowest_out = new_lowest;
         }
 
         if new_beta.highest_out < new_highest && new_highest <= new_beta.highest_seq {
-            //println!("    new highest");
             results.push(new_beta.highest_out+1..new_highest+1);
             new_beta.highest_out = new_highest;
         }
     }
 
-    //println!("results {:?}", results);
     results
 }
 

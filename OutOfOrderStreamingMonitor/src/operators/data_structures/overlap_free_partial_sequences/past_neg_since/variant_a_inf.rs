@@ -1,6 +1,7 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
+use itertools::Itertools;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
@@ -105,14 +106,12 @@ fn insert_handle_pred_succ(betas: &mut PastSatsA, highest: usize, pred_index: us
 
     let mut res = vec![new_elem.highest_out+1..succ.lowest_out];
 
-    // succ_index is shifted one left !remember
     let (remove_stack, _, _) = remove_loop(betas, pred_index, highest);
     let mut curr_succ = remove_stack[0].clone();
     for next_succ in remove_stack.iter().skip(1) {
         res.push(curr_succ.highest_out+1..next_succ.lowest_out);
         curr_succ.highest_out = next_succ.highest_out;
         curr_succ.current_tp  = next_succ.current_tp;
-        //curr_succ.highest_seq = next_succ.highest_seq;
     }
 
     if curr_succ.highest_out < highest {
@@ -122,7 +121,6 @@ fn insert_handle_pred_succ(betas: &mut PastSatsA, highest: usize, pred_index: us
         new_elem.highest_out = curr_succ.highest_out;
     };
 
-    //new_elem.highest_seq = max(curr_succ.highest_seq, highest);
     new_elem.current_tp  = max(curr_succ.current_tp, new_elem.current_tp);
 
     if !betas.beta_satisfactions.is_empty() {
@@ -155,7 +153,6 @@ fn insert_handle_pred(betas: &mut PastSatsA, sat: PastSatA, index: usize) -> Vec
         pred.highest_out = sat.highest_out
     }
 
-    //pred.highest_seq = max(pred.highest_seq, sat.highest_seq);
     res
 }
 
@@ -166,28 +163,24 @@ fn insert_handle_succ(betas: &mut PastSatsA, sat: PastSatA, index: usize) -> Vec
     if sat.lowest_out < succ.lowest_out {
         ranges.push(sat.lowest_out..succ.lowest_out);
         succ.lowest_out = sat.lowest_out;
-        //succ.lowest_seq = min(succ.lowest_seq, sat.lowest_seq);
     }
 
     for next_succ in remove_loop(betas, index+1, sat.highest_out).0 {
         ranges.push(succ.highest_out+1..next_succ.lowest_out);
         succ.current_tp  = next_succ.current_tp;
         succ.highest_out = next_succ.highest_out;
-        //succ.highest_seq = next_succ.highest_seq;
     }
 
     if succ.current_tp < sat.current_tp {
         ranges.push(succ.highest_out+1..sat.highest_out+1);
         succ.current_tp = sat.current_tp;
         succ.highest_out = sat.highest_out;
-        //succ.highest_seq = sat.highest_seq;
     }
 
     // lower current tp but higher out
     if succ.highest_out < sat.highest_out {
         ranges.push(succ.highest_out+1..sat.highest_out+1);
         succ.highest_out = sat.highest_out;
-        //succ.highest_seq = sat.highest_seq;
     }
 
     succ.prev_tp = min(succ.prev_tp, sat.prev_tp);
@@ -232,7 +225,6 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_frontier: u
     for (tuple, beta) in betas.subscribers.iter_mut() {
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
 
-        //println!("Before\nSats {:?}\n{:?}", betas.satisfactions.satisfactions, beta);
         for (index, b) in beta.parked.iter().enumerate() {
             if let Some(intervals) = betas.satisfactions.past_from_to(b.current_tp+1, alpha_frontier) {
                 if b.current_tp < alpha_frontier {
@@ -242,8 +234,6 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_frontier: u
                 }
             }
         }
-
-        //println!("  unpark {:?}", remove);
 
         let mut offset = 0;
         for (index, new_low, new_high) in remove {
@@ -267,11 +257,8 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_frontier: u
             } else { break }
         }
 
-        //println!("  updates {:?}", updates);
-
         // process updates
         result.push((tuple.clone(), update_loop(beta, updates)));
-        //println!("After {:?}", beta);
     }
     result
 }
@@ -294,9 +281,6 @@ fn compute_sats(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: u
         }
         _ => { None }
     };
-
-    //println!("   tmp res {:?}", tmp_res);
-    //println!("   Intervals {:?}", intervals);
 
     if let Some(new_low) = tmp_res {
         match intervals {
@@ -372,7 +356,24 @@ fn update_loop(sats: &mut PastSatsA, pending_updates: Vec<(usize, usize, usize)>
 
 
 
+pub fn get_beta_information(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, valuation: Valuation) -> (usize, usize, usize) {
+    if let Some(past) = beta_alpha.subscribers.get(&valuation) {
+        (past.beta_satisfactions.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))
+    } else { (0,0,0) }
+}
 
+pub fn get_all_information(beta_alpha: &mut NegativeBetaAlphaSequenceAInf) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+    let mut mins = Vec::with_capacity(beta_alpha.subscribers.len());
+    let mut maxs = Vec::with_capacity(beta_alpha.subscribers.len());
+    let mut lens = Vec::with_capacity(beta_alpha.subscribers.len());
+    for key in beta_alpha.subscribers.keys().sorted() {
+        let past = beta_alpha.subscribers.get(key).unwrap();
+        lens.push(past.beta_satisfactions.len());
+        mins.push(past.min_tp.unwrap_or(0));
+        maxs.push(past.max_tp.unwrap_or(0));
+    }
+    (mins, maxs, lens)
+}
 
 pub fn clean_up_a_inf(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, frontier_tp: usize, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp  {
     fn _inner_new_min_tp(fst: Option<&PastSatA>, prev_min: Option<usize>) -> Option<usize> {

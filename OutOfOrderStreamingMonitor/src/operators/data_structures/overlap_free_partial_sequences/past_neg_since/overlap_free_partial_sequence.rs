@@ -1,11 +1,10 @@
-use std::cmp::{min, Ordering};
+use std::cmp::{Ordering};
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiPartialSequence, AntiSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::{variant_0_b, variant_a_b, variant_a_inf};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::variant_0_inf::{clean_up_0_inf, compute_beta, insert_alpha_variant_0_inf, insert_beta_variant_0_inf};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -17,6 +16,9 @@ pub trait OverlapFreePartialSequencesPast {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut RangeStats) -> CleanUp;
     fn min_tp(self: &mut Self) -> Option<usize>;
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize>;
 }
 
 pub struct NegativeBetaAlphaSequence0Inf {
@@ -178,29 +180,33 @@ pub fn init_overlap_free_partial_neg_since(interval: TimeInterval) -> Box<dyn Ov
 
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
     fn compute_sats(self: &mut Self, alpha_frontier: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        compute_beta(self, alpha_frontier)
+        variant_0_inf::compute_beta(self, alpha_frontier)
     }
 
     fn insert_alpha(self: &mut Self, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        insert_alpha_variant_0_inf(self, tp); vec![]
+        variant_0_inf::insert_alpha_variant_0_inf(self, tp); vec![]
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-        insert_beta_variant_0_inf(self, tuple, tp)
+        variant_0_inf::insert_beta_variant_0_inf(self, tuple, tp)
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, state: &mut RangeStats) -> CleanUp {
-        clean_up_0_inf(self, frontier_tp, state)
+        variant_0_inf::clean_up_0_inf(self, frontier_tp, state)
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        let mut minimum = None;
-        for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.tp)) } else { minimum = Some(sat.tp) }
-            }
-        }
-        minimum
+    fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
+
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_0_inf::get_beta_information(self, valuation)
+    }
+
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_0_inf::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }
 
@@ -221,15 +227,25 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         variant_0_b::clean_up_0_b(self, frontier_tp, obs_seq, state)
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        let mut minimum = None;
-        for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.tp)) } else { minimum = Some(sat.tp) }
-            }
-        }
-        minimum
+    fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
+
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_0_b::get_beta_information(self, valuation)
     }
+
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_0_b::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
+    }
+}
+
+fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, PastSats0>) -> Option<usize> {
+    subs.iter()
+        .filter(|(_, past)| past.min_tp.is_some())
+        .map(|(_, past)| past.min_tp.unwrap()).min()
 }
 
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
@@ -249,18 +265,18 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         variant_a_b::clean_up_a_b(self, frontier_tp, obs_seq, state)
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        let mut minimum = None;
-        for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.prev_tp)) } else { minimum = Some(sat.prev_tp) }
-            }
+    fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
 
-            if let Some(sat) = past.parked.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.current_tp)) } else { minimum = Some(sat.current_tp) }
-            }
-        }
-        minimum
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_a_b::get_beta_information(self, valuation)
+    }
+
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_a_b::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }
 
@@ -281,17 +297,23 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         variant_a_inf::clean_up_a_inf(self, frontier_tp, obs_seq, state)
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        let mut minimum = None;
-        for (_, past) in self.subscribers.iter() {
-            if let Some(sat) = past.beta_satisfactions.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.prev_tp)) } else { minimum = Some(sat.prev_tp) }
-            }
+    fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
 
-            if let Some(sat) = past.parked.get(0) {
-                if let Some(m) = minimum { minimum = Some(min(m, sat.current_tp)) } else { minimum = Some(sat.current_tp) }
-            }
-        }
-        minimum
+    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
+        variant_a_inf::get_beta_information(self, valuation)
     }
+
+    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
+        variant_a_inf::get_all_information(self)
+    }
+
+    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
+        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
+    }
+}
+
+fn inner_past_a_min_tp(subs: &mut HashMap<Vec<Constant>, PastSatsA>) -> Option<usize> {
+    subs.iter()
+        .filter(|(_, past)| past.min_tp.is_some())
+        .map(|(_, past)| past.min_tp.unwrap()).min()
 }
