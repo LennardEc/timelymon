@@ -30,7 +30,7 @@ pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn Mult
     let based_0 = interval.get_raw_start() == 0;
     if !based_0 && ! is_infinite {
         Box::new(BetaSatisfactionA {
-            timepoints: BTreeSet::new(), satisfactions_sat_a: Vec::new(),
+            timepoints: BTreeSet::new(), satisfactions: Vec::new(),
             parked: Vec::new(), min_tp: None, max_tp: None,
             min_tp_parked: None,
             max_tp_parked: None,
@@ -41,18 +41,18 @@ pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn Mult
             if based_0 {
                 Box::new(BetaSatisfaction0Inf {
                     timepoints: BTreeSet::new(),
-                    satisfactions_sat_0: PastSat0 { tp: 0, lowest: 0, highest: 0, init: false, },
+                    satisfactions: PastSat0 { tp: 0, lowest: 0, highest: 0, init: false, },
                     min_tp: None, max_tp: None
                 })
             } else {
                 Box::new(BetaSatisfactionAInf {
-                    timepoints: BTreeSet::new(), satisfactions_sat_0: Vec::new(),
+                    timepoints: BTreeSet::new(), satisfactions: Vec::new(),
                     min_tp: None, max_tp: None, interval
                 })
             }
         } else {
             Box::new(BetaSatisfaction0 {
-                timepoints: BTreeSet::new(), satisfactions_sat_0: Vec::new(),
+                timepoints: BTreeSet::new(), satisfactions: Vec::new(),
                 min_tp: None, max_tp: None, interval,
             })
         }
@@ -66,7 +66,7 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
     if !based_0 && ! is_infinite {
         Box::new(BetaSatisfactionA {
             timepoints: BTreeSet::new(),
-            satisfactions_sat_a: Vec::new(),
+            satisfactions: Vec::new(),
             parked: Vec::new(),
             min_tp: None,
             max_tp: None,
@@ -79,7 +79,7 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
             if based_0 {
                 Box::new(BetaSatisfaction0Inf {
                     timepoints: BTreeSet::new(),
-                    satisfactions_sat_0: PastSat0 {
+                    satisfactions: PastSat0 {
                         tp: 0,
                         lowest: 0,
                         highest: 0,
@@ -91,7 +91,7 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
             } else {
                 Box::new(BetaSatisfactionAInf {
                     timepoints: BTreeSet::new(),
-                    satisfactions_sat_0: Vec::new(),
+                    satisfactions: Vec::new(),
                     min_tp: None,
                     max_tp: None,
                     interval
@@ -100,7 +100,7 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
         } else {
             Box::new(BetaSatisfaction0 {
                 timepoints: BTreeSet::new(),
-                satisfactions_sat_0: Vec::new(),
+                satisfactions: Vec::new(),
                 min_tp: None,
                 max_tp: None,
                 interval,
@@ -171,7 +171,7 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0 {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_0: Vec<PastSat0>,
+    pub(crate) satisfactions: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
     pub(crate) interval: TimeInterval
@@ -180,7 +180,7 @@ pub struct BetaSatisfaction0 {
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0Inf {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_0: PastSat0,
+    pub(crate) satisfactions: PastSat0,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>
 }
@@ -188,7 +188,7 @@ pub struct BetaSatisfaction0Inf {
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfactionAInf {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_0: Vec<PastSat0>,
+    pub(crate) satisfactions: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
     pub(crate) interval: TimeInterval
@@ -197,7 +197,7 @@ pub struct BetaSatisfactionAInf {
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfactionA {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions_sat_a: Vec<PastSatA>,
+    pub(crate) satisfactions: Vec<PastSatA>,
     pub(crate) parked: Vec<PastSatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
@@ -253,9 +253,9 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions_sat_0.get(0) { Some(beta.tp) } else { None } }
+    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions.get(0) { Some(beta.tp) } else { None } }
 
-    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions_sat_0.len()) }
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions.len()) }
 }
 
 impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
@@ -276,7 +276,7 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> { Some(self.satisfactions_sat_0.tp) }
+    fn min_tp(self: &mut Self) -> Option<usize> { Some(self.satisfactions.tp) }
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), 1) }
 }
@@ -329,9 +329,9 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions_sat_a.get(0) { Some(beta.lowest_tp) } else { None } }
+    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions.get(0) { Some(beta.lowest_tp) } else { None } }
 
-    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions_sat_a.len()) }
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions.len()) }
 }
 
 impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
@@ -351,9 +351,9 @@ impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions_sat_0.get(0) { Some(beta.lowest) } else { None } }
+    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions.get(0) { Some(beta.lowest) } else { None } }
 
-    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions_sat_0.len())}
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions.len())}
 }
 
 
@@ -371,22 +371,22 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;
     loop {
-        if let Some(beta) = betas.satisfactions_sat_0.get(running_index) {
+        if let Some(beta) = betas.satisfactions.get(running_index) {
             if beta.tp > frontier_tp { break }
             let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.tp)]);
             if beta_ts + interval.get_raw_start() < frontier_ts { up_opt = Some(running_index); } else { break }
         } else { break }
-        if running_index < betas.satisfactions_sat_0.len() { running_index += 1 } else { break }
+        if running_index < betas.satisfactions.len() { running_index += 1 } else { break }
     }
 
     if let Some(up) = up_opt {
-        if up+1 == betas.satisfactions_sat_0.len() {
+        if up+1 == betas.satisfactions.len() {
             state.register_remove();
             CleanUp::CleanUp
         } else {
-            let _ = betas.satisfactions_sat_0.drain(..=up);
+            let _ = betas.satisfactions.drain(..=up);
             state.register_modified();
-            betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_0.first(), betas.min_tp);
+            betas.min_tp = _inner_new_min_tp(betas.satisfactions.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
             Keep
@@ -408,7 +408,7 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;
     loop {
-        if let Some(beta) = betas.satisfactions_sat_a.get_mut(running_index) {
+        if let Some(beta) = betas.satisfactions.get_mut(running_index) {
             if beta.lowest_tp > frontier_tp { break }
             if beta.lowest_tp == beta.highest_tp {
                 let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.lowest_tp)]);
@@ -431,23 +431,23 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
                 }
             }
         } else { break }
-        if running_index < betas.satisfactions_sat_a.len() { running_index += 1 } else { break }
+        if running_index < betas.satisfactions.len() { running_index += 1 } else { break }
     }
 
     if let Some(up) = up_opt {
-        if up + 1 == betas.satisfactions_sat_a.len() {
+        if up + 1 == betas.satisfactions.len() {
             state.register_remove();
             if betas.parked.is_empty() {
                 CleanUp::CleanUp
             } else {
-                let _ = betas.satisfactions_sat_a.clear();
+                let _ = betas.satisfactions.clear();
                 betas.min_tp = None;
                 betas.max_tp = None;
                 Keep
             }
         } else {
-            let _ = betas.satisfactions_sat_a.drain(..=up);
-            betas.min_tp = _inner_new_min_tp(betas.satisfactions_sat_a.first(), betas.min_tp);
+            let _ = betas.satisfactions.drain(..=up);
+            betas.min_tp = _inner_new_min_tp(betas.satisfactions.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
             state.register_modified();

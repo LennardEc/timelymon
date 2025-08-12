@@ -1,11 +1,14 @@
 use std::cmp::{max, min};
 use std::collections::BTreeSet;
 use std::ops::Range;
+use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequenceAInf, PastSatA, PastSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::shared_functionalities::{find_index_sat_a, find_neighbours_sat_a};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::types::CleanUp;
+use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 
@@ -371,7 +374,7 @@ fn update_loop(sats: &mut PastSatsA, pending_updates: Vec<(usize, usize, usize)>
 
 
 
-pub fn clean_up_a_inf(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> bool {
+pub fn clean_up_a_inf(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, frontier_tp: usize, _obs_seq: &mut ObservationSequence, state: &mut RangeStats) -> CleanUp {
     beta_alpha.subscribers.retain(|_, subs| {
         let mut remove = false;
         if let Some(beta) = subs.beta_satisfactions_sat_a.get(0) {
@@ -402,5 +405,6 @@ pub fn clean_up_a_inf(beta_alpha: &mut NegativeBetaAlphaSequenceAInf, frontier_t
         beta_alpha.satisfactions.clean_up(min_tp-1);
     }
 
-    !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
+    // !(beta_alpha.subscribers.is_empty() && beta_alpha.satisfactions.satisfactions.is_empty())
+    Keep
 }

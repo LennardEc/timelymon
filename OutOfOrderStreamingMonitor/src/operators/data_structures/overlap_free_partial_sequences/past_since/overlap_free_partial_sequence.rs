@@ -39,7 +39,7 @@ pub trait SearchableSatsA {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct PastSats0 {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) beta_satisfactions_sat_0: Vec<PastSat0>,
+    pub(crate) beta_satisfactions: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
@@ -47,7 +47,7 @@ pub struct PastSats0 {
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct PastSatsA {
     pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) beta_satisfactions_sat_a: Vec<PastSatA>,
+    pub(crate) beta_satisfactions: Vec<PastSatA>,
     pub(crate) parked: Vec<PastSatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
@@ -55,20 +55,20 @@ pub struct PastSatsA {
 
 impl SearchableSats0 for PastSats0 {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.beta_satisfactions_sat_0.is_empty() { return None }
+        if self.beta_satisfactions.is_empty() { return None }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                match self.beta_satisfactions.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.beta_satisfactions.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.beta_satisfactions_sat_0.binary_search_by(|x| { if x.tp > upper { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.beta_satisfactions.binary_search_by(|x| { if x.tp > upper { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -79,20 +79,20 @@ impl SearchableSats0 for PastSats0 {
 
 impl SearchableSatsA for PastSatsA {
     fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.beta_satisfactions_sat_a.is_empty() { return None }
+        if self.beta_satisfactions.is_empty() { return None }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                match self.beta_satisfactions.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.beta_satisfactions.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.beta_satisfactions_sat_a.binary_search_by(|x| { if x.current_tp > upper { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.beta_satisfactions.binary_search_by(|x| { if x.current_tp > upper { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -101,11 +101,11 @@ impl SearchableSatsA for PastSatsA {
     }
 
     fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.beta_satisfactions_sat_a.is_empty() { return None }
+        if self.beta_satisfactions.is_empty() { return None }
 
         let mut lower_op = None;
         let lower = intervals.minimum_of();
-        for (ind, p) in self.beta_satisfactions_sat_a.iter().enumerate() {
+        for (ind, p) in self.beta_satisfactions.iter().enumerate() {
             let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
             let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
             if connect_tp || connect_seq { lower_op = Some(ind);break }

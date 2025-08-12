@@ -18,8 +18,8 @@ fn once_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize,
     if betas.timepoints.contains(&tp) { return vec![] }
 
     betas.timepoints.insert(tp);
-    if betas.satisfactions_sat_0.is_empty() {
-        betas.satisfactions_sat_0.push(PastSat0::new((tp, lowest, highest, init)));
+    if betas.satisfactions.is_empty() {
+        betas.satisfactions.push(PastSat0::new((tp, lowest, highest, init)));
         if init {
             betas.min_tp = min_tp(betas.min_tp, lowest);
             betas.max_tp = max_tp(betas.max_tp, highest);
@@ -32,7 +32,7 @@ fn once_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize,
     betas.max_tp = max_tp(betas.max_tp, highest);
 
     let mut result = Vec::new();
-    let beta = betas.satisfactions_sat_0.get_mut(0).unwrap();
+    let beta = betas.satisfactions.get_mut(0).unwrap();
     if beta.init && init {
         if beta.lowest > lowest {
             result.push(lowest..beta.lowest);
@@ -105,9 +105,9 @@ pub fn update_variant_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: Tim
 
 fn process_time_once_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut res = Vec::new();
-    if betas.satisfactions_sat_0.is_empty() { return res }
+    if betas.satisfactions.is_empty() { return res }
 
-    let beta = betas.satisfactions_sat_0.get_mut(0).unwrap();
+    let beta = betas.satisfactions.get_mut(0).unwrap();
     let (start, end, init) = process_data_once_a_inf(beta.tp, betas.max_tp, time_interval, obs_seq);
     if !init { return res }
 

@@ -11,7 +11,7 @@ use timely::dataflow::{Stream, Scope};
 
 use crate::parse_formula;
 use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
-use crate::types::{DistributeOperatorType, extract_base_blue_prints, OperatorOptions, TDataTime, TransmissionType};
+use crate::types::{default_options, DistributeOperatorType, extract_base_blue_prints, OperatorOptions, TDataTime, TransmissionType};
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
@@ -318,7 +318,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 let (sig, at1, rhs) = self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
                 let (attrs, stream) = lhs.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).neg_since(
                      rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
-                    self.time_stream.broadcast().clone(), &at, &at1, interval);
+                    self.time_stream.broadcast().clone(), &at, &at1, interval, default_options());
                 (sig, attrs, stream)
             }
             NegUntil(e1, e2, interval) => {

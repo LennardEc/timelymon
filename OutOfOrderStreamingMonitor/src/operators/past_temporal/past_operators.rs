@@ -69,7 +69,7 @@ pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
                 agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G>;
 
     fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>, interval: TimeInterval) -> MonitorReturn<G>;
+        rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
 }
 
 // todo Since and Until iterate over sequences of alpha instead of doing batch updates
@@ -1092,7 +1092,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (new_attrs, output_stream)
     }
 
-    fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval) -> MonitorReturn<G> {
+    fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -1110,10 +1110,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let output_stream = self.past_ternary_frontier(&rhs_stream, &time_stream,Pipeline, Pipeline, Pipeline, "Negative Since", summary,move |capability, _| {
             let mut clean_up_notificator = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
+            let mut state_cleaner = TemporalStateCleanerGeneral::init(options.get_past_temporal_clean_up(), options.get_clean_up_step(), options.get_clean_up_threshold());
             let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |time_input, lhs_input,  rhs_input, output| {
                 time_input.for_each(|time, data| {
+                    state_cleaner.register_time(time.time().clone());
                     if let TimePoint(tp) = time.time().clone() {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set)));
@@ -1125,7 +1127,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                     }
                 });
 
+                let new_alpha_frontier = preprocess_frontier(lhs_input.frontier().frontier().as_option());
                 lhs_input.for_each(|time, data| {
+                    state_cleaner.register_time(time.time().clone());
                     if let TimePoint(tp) = time.time().clone() {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
@@ -1145,6 +1149,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 });
 
                 rhs_input.for_each(|time, data| {
+                    state_cleaner.register_time(time.time().clone());
                     if let TimePoint(tp) = time.time().clone() {
                         max_tp = if let Some(curr_max_tp) = max_tp { Some(max(curr_max_tp, tp)) } else { Some(tp) };
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
@@ -1197,6 +1202,16 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 }
 
                 minimal_beta_cap.reset();
+
+                if let Some((frontier_tp, to_clean)) = state_cleaner.highest_tp_to_clean_up_past(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                    let mut to_remove = Vec::new();
+                    for a_key in to_clean.iter() {
+                        if let Some(inner_map) = alphas.get_mut(a_key) {
+                            if CleanUp::CleanUp == inner_map.clean_up(frontier_tp, &mut obs_seq, state_cleaner.get_mut(a_key)) { to_remove.push(a_key.clone()); }
+                        }
+                    }
+                    for key in to_remove { let _ = alphas.remove(&key); }
+                }
 
                 clean_up_notificator.for_each(&[time_input.frontier(), lhs_input.frontier()],|time, _| {
                     if let Some(capas) = cap.as_mut() { capas.downgrade(&TimePoint(time.time().clone().unwrap())); }

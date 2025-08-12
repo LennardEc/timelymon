@@ -1,10 +1,13 @@
 use std::cmp::{max, min};
 use std::collections::{BTreeSet};
 use std::ops::Range;
+use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequence0Inf, PastSat0, PastSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::shared_functionalities::find_neighbours_sat_0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::types::CleanUp;
+use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::Valuation;
 
 pub fn insert_alpha_variant_0_inf(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_tp: usize) { betas.satisfactions.insert(alpha_tp); }
@@ -234,7 +237,7 @@ fn update_loop(sats: &mut PastSats0, updates: Vec<(usize, AntiIntervals)>) -> Ve
     results
 }
 
-pub fn clean_up_0_inf(alphas: &mut NegativeBetaAlphaSequence0Inf, frontier_tp: usize) -> bool {
+pub fn clean_up_0_inf(alphas: &mut NegativeBetaAlphaSequence0Inf, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
     alphas.subscribers.retain(|_,beta| {
         beta.timepoints.remove(&frontier_tp);
         let mut remove = false;
@@ -259,5 +262,5 @@ pub fn clean_up_0_inf(alphas: &mut NegativeBetaAlphaSequence0Inf, frontier_tp: u
         alphas.satisfactions.clean_up(min_tp-1);
     }
 
-    true
+    Keep
 }
