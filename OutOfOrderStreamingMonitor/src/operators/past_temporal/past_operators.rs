@@ -265,6 +265,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if !alphas.contains_key(&tuple) {
+                                    state_cleaner.register_alpha(tuple.clone());
                                     alphas.insert(tuple.clone(), init_overlap_free_partial_since(interval));
                                 }
 
@@ -290,6 +291,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             for (tuple, sats) in transmission_data {
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                                 if !alphas.contains_key(&key_assignments) {
+                                    state_cleaner.register_alpha(key_assignments.clone());
                                     alphas.insert(key_assignments.clone(), init_overlap_free_partial_since(interval));
                                 }
 
@@ -317,7 +319,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                 minimal_beta_cap.reset();
 
-                if let Some((frontier_tp, to_clean)) = state_cleaner.highest_tp_to_clean_up_past(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                /*if let Some((frontier_tp, to_clean)) = state_cleaner.highest_tp_to_clean_up_past(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
                     let mut to_remove = Vec::new();
                     for a_key in to_clean.iter() {
                         if let Some(inner_map) = alphas.get_mut(a_key) {
@@ -325,7 +327,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         }
                     }
                     for key in to_remove { let _ = alphas.remove(&key); }
-                }
+                }*/
 
                 notificator.for_each(&[time_input.frontier(), lhs_input.frontier()], |time, _| {
                     if let Some(capas) = cap.as_mut() { capas.downgrade(&TimePoint(time.time().unwrap())); }
@@ -637,7 +639,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         let relevant_range = (if tp > 0 { tp - 1 } else { 0 })..tp + 1;
                         betas.iter_mut().for_each(|(tup, sats)| {
+                            let (old_min, old_max, old_n) = sats.min_max_len();
                             let vals = sats.update(&mut obs_seq, relevant_range.clone());
+                            let (new_min, new_max, new_n) = sats.min_max_len();
+                            state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                             if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results); }
                         });
                     }
@@ -662,9 +667,13 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                                 }
 
                                 let pseq = betas.get_mut(&tuple).unwrap();
+                                let (old_min, old_max, old_n) = pseq.min_max_len();
                                 let vals = flatten_transmission_ranges(sats).iter().flat_map(|tp| {
                                     pseq.insert_beta(*tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
+
+                                let (new_min, new_max, new_n) = pseq.min_max_len();
+                                state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
                                 if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
                             }
@@ -1134,6 +1143,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
                                 if !alphas.contains_key(&tuple) {
+                                    state_cleaner.register_alpha(tuple.clone());
                                     alphas.insert(tuple.clone(), init_overlap_free_partial_neg_since(interval));
                                 }
 
@@ -1157,6 +1167,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             for (tuple, sats) in transmission_data {
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                                 if !alphas.contains_key(&key_assignments) {
+                                    state_cleaner.register_alpha(key_assignments.clone());
                                     alphas.insert(key_assignments.clone(), init_overlap_free_partial_neg_since(interval));
                                 }
 

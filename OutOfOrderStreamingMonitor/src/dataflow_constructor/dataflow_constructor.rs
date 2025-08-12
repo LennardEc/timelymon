@@ -256,9 +256,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 (sig, at, stream)
             }
             Next(e1, interval) =>{
-                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*e1.clone(), options, let_map);
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
                 (sig, at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at).
-                    next(&self.time_stream.broadcast(), &at, interval).1)
+                    next(&self.time_stream.broadcast(), &at, interval, options).1)
             }
             Prev(e1, interval) =>{
                 let (sig, at, stream) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);

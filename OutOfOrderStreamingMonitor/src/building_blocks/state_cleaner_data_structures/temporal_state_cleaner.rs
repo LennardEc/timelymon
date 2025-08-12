@@ -211,6 +211,23 @@ impl TemporalStateCleanerGeneral {
             } else { None }
         }
     }
+
+    pub fn highest_tp_to_clean_up_future(self: &mut Self, frontier: Vec<Option<&TDataTime>>, upper_bound: usize, obs_seq: &mut ObservationSequence) -> Option<(usize, Vec<Valuation>)> {
+        fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
+
+        if frontier.is_empty() { return None }
+        let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
+
+        return if _inner(self.notified_until, new_high) { None } else {
+            if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
+                self.notified_until = Some(safe_tp);
+                if let Some(to_reset) = verdict_general(self, new_high) {
+                    reset_general(self, to_reset.clone());
+                    Some((new_high, to_reset))
+                } else { None }
+            } else { None }
+        }
+    }
 }
 
 fn verdict_general(tsc: &mut TemporalStateCleanerGeneral, cut_off: usize) -> Option<Vec<Valuation>> {
@@ -223,7 +240,7 @@ fn verdict_general(tsc: &mut TemporalStateCleanerGeneral, cut_off: usize) -> Opt
         if range_verdict || seqs_verdict { to_remove.push(a_valuation.clone()) }
     }
 
-    if (to_remove.len() / tsc.state_aggregators.len()) as f64 > tsc.clean_up_threshold { Some(to_remove) } else { None }
+    if tsc.state_aggregators.len() > 0 && (to_remove.len() / tsc.state_aggregators.len()) as f64 > tsc.clean_up_threshold { Some(to_remove) } else { None }
 }
 
 fn reset_general(tsc: &mut TemporalStateCleanerGeneral, to_reset: Vec<Valuation>) {

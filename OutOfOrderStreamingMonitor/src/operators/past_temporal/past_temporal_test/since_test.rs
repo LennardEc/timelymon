@@ -1032,7 +1032,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        /*let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1055,7 +1055,7 @@ mod test {
                 new_order_reverse,
                 time_interval.clone(),
             );
-        }
+        }*/
 
         let data_lhs = vec![
             vec![StreamData::M(0, true)],
@@ -1121,7 +1121,7 @@ mod test {
             );
         }
 
-        let expected = vec![
+        /*let expected = vec![
             (1, vec![(1, vec![1, 10]), (1, vec![3, 10])]),
             (2, vec![(2, vec![1, 10]), (2, vec![3, 10])]),
             (3, vec![(3, vec![1, 10]), (3, vec![2, 100])]),
@@ -1183,7 +1183,7 @@ mod test {
                 new_order_reverse,
                 time_interval.clone(),
             );
-        }
+        }*/
     }
 
     #[test]

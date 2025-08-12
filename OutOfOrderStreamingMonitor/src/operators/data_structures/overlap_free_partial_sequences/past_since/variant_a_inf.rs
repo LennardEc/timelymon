@@ -102,7 +102,8 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequenceAInf, valuation: Valuation
 }
 
 fn insert_into_park(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<usize>> {
-    if sats.parked.is_empty() { sats.parked.push(sat);
+    if sats.parked.is_empty() {
+        sats.parked.push(sat);
     } else { sats.parked.insert(find_index_sat_a(&sats.parked, sat.current_tp).unwrap(), sat); }
     vec![]
 }
