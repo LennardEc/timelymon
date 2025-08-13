@@ -12,4 +12,6 @@ impl SequenceStats {
             (gap < cut_off, percentage)
         } else { (false, 0.0) }
     }
+
+    pub fn reset(&mut self) { self.has_gap = None; }
 }

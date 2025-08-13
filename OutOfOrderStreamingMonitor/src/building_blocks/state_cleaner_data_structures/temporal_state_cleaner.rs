@@ -150,6 +150,7 @@ impl TemporalStateCleanerGeneral {
     }
 
     pub fn get_mut(&mut self, valuation: &Valuation) -> &mut RangeStats {
+        if self.state_aggregators.get_mut(valuation).is_none() { println!("XXX {:?}", valuation) }
         &mut self.state_aggregators.get_mut(valuation).unwrap().0
     }
 
@@ -244,5 +245,10 @@ fn verdict_general(tsc: &mut TemporalStateCleanerGeneral, cut_off: usize) -> Opt
 }
 
 fn reset_general(tsc: &mut TemporalStateCleanerGeneral, to_reset: Vec<Valuation>) {
-    for key in to_reset.iter() { let _ = tsc.state_aggregators.remove(key); }
+    println!("Triggered reset");
+    for key in to_reset.iter() {
+        let (lhs, rhs) = tsc.state_aggregators.get_mut(key).unwrap();
+        lhs.reset();
+        rhs.reset();
+    }
 }

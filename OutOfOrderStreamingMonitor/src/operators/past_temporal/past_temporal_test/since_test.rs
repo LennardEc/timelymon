@@ -409,7 +409,7 @@ mod test {
             );
         }
 
-        /*let expected = vec![
+        let expected = vec![
             (0, vec![(10, vec![1, 10]), (10, vec![3, 10]), (10, vec![4, 10])]),
             (2, vec![(12, vec![2, 100])]),
             (3, vec![(13, vec![5, 5])]),
@@ -469,7 +469,7 @@ mod test {
                 new_order_reverse,
                 time_interval.clone(),
             );
-        }*/
+        }
     }
 
     #[test]
@@ -537,7 +537,7 @@ mod test {
             );
         }
 
-        /*let expected = vec![
+        let expected = vec![
             (0, vec![(10, vec![1, 10]), (10, vec![3, 10]), (10, vec![4, 10])]),
             (2, vec![(12, vec![2, 100])]),
             (3, vec![(13, vec![5, 5])]),
@@ -597,7 +597,7 @@ mod test {
                 new_order_reverse,
                 time_interval.clone(),
             );
-        }*/
+        }
     }
 
     #[test]
@@ -1703,7 +1703,7 @@ mod test {
         let time_interval = TimeInterval::new(TS::new(0), TS::new(3));
 
         for _x in 0..NUMBER_OF_ROUNDS {
-            println!("===========================");
+            //println!("===========================");
             test_temporal_reordered(
                 data_lhs.clone(),
                 data_rhs.clone(),
@@ -1714,8 +1714,6 @@ mod test {
                 new_order_shuffle,
                 time_interval.clone(),
             );
-
-            println!("===========================");
 
             test_temporal_reordered(
                 data_lhs.clone(),
