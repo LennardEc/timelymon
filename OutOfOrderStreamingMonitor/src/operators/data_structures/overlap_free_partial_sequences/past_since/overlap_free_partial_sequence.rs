@@ -111,7 +111,7 @@ impl SearchableSatsA for PastSatsA {
             if connect_tp || connect_seq { lower_op = Some(ind);break }
         }
 
-        if let Some(l_id) = lower_op { Some((l_id, self.parked.len())) } else { None }
+        if let Some(l_id) = lower_op { Some((l_id, self.beta_satisfactions.len())) } else { None }
     }
 
     fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
