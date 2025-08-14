@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::parser::formula_syntax_tree::{Formula, Constant, Arg, build_fact_args};
 use std::fs::File;
 use nom::branch::alt;
-use nom::bytes::complete::{tag, tag_no_case, take_until};
+use nom::bytes::complete::{tag, tag_no_case, take_until, take_while};
 use nom::character::complete::{alphanumeric0, char, digit1, multispace0};
 use nom::combinator::opt;
 use nom::multi::{many0, separated_list0};
@@ -129,9 +129,7 @@ pub fn parse_file_to_line_segments(path: PathBuf) -> Vec<Vec<String>> {
 }
 
 pub fn parser_extended_wrapper(line: &String) -> ParserReturn {
-    if let Ok((_, p)) = parser_extended(line) {
-        p
-    } else { ParserReturn::Error("".to_string()) }
+    if let Ok((_, p)) = parser_extended(line) { p } else { ParserReturn::Error("".to_string()) }
 }
 
 pub fn parse_csv_file_to_btree(path: PathBuf) -> BTreeMap<(usize, usize), Vec<String>> {
@@ -409,9 +407,7 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
     }
 }
 fn transform_number(opt: Option<&str>, num: &str) -> i64 {
-    if let Some(_) = opt {
-        num.parse::<i64>().unwrap() * -1
-    } else { num.parse::<i64>().unwrap() }
+    num.parse::<i64>().unwrap() * (if opt.is_some() { -1 } else { 1 })
 }
 
 fn arguments(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
@@ -440,18 +436,33 @@ fn arg(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
 
 fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    // todo rework: one parser that parses everyting between "=" until a " or ' or eol, no matter the number of " or ' in between
     alt((single_quotes, double_quotes, no_quotes))(remaining)
 }
 
+/*fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, initial_delimiter) = alt((tag(""), tag("'"), tag(r#"""#)))(remaining)?;
+    let (remaining, res) = take_while(|c| c != ',')(remaining)?;
+    if res.ends_with(initial_delimiter) {
+        let mut s = s.to_string();
+        let _ = s.pop();
+        Ok((remaining, Str(s)))
+    } else {
+        Ok((remaining, Str(format!("{}{}", initial_delimiter, s.to_string()))))
+    }
+}*/
+
+// well formed strings: enclosed by a pair of equal delimiters ("xyz" or "xy"z" or 'xyz' or 'x'yz') vs
+// non-well-formed strings, not enclosed by a matching pair of delemiters x"yf or 'x'y, x' etc.
+
 fn single_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     //println!("single qoutes");
+    // todo take_while => not "," or ""
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("'")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, s) = take_until("'")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = tag("'")(remaining)?;
+    let (remaining, s) = take_while(|c| c != ',')(remaining)?;//take_until("'")(remaining)?;
+    let (remaining, _) = alt((tag("'"), tag(","), tag("\n"), tag("")))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, Str(s.to_string())))
 }
@@ -469,14 +480,15 @@ fn double_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 }
 
 fn no_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
-    //println!("no qoutes");
     let (remaining, _) = multispace0(s)?;
-    let (remaining, s) = alphanumeric0(remaining)?;
+    let (remaining, s) = take_while(|c| c != ',')(remaining)?;
+    let (remaining, _) = alt((tag(","), tag("\n"), tag("")))(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, Str(s.to_string())))
 }
 
 fn unknown(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    println!("Triggered");
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("[unknown]")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -543,10 +555,10 @@ mod tests {
 
     #[test]
     fn test_parser_internal_quotes() {
-        let t = parser_extended("A, tp=7, ts=7, x=\"wicco'o'bot\"").unwrap();
+        let t = parser_extended(r#"A, tp=7, ts=7, x="wicco'o'bot""#).unwrap();
         assert_eq!(Data(7, 7, Fact("A".to_string(), vec![Cst(Str("wicco'o'bot".to_string()))])), t.1);
 
-        let t = parser_extended("A, tp=7, ts=7, x=\"wic'co'o'bo''t\"").unwrap();
+        let t = parser_extended(r#"A, tp=7, ts=7, x="wic'co'o'bo''t""#).unwrap();
         assert_eq!(Data(7, 7, Fact("A".to_string(), vec![Cst(Str("wic'co'o'bo''t".to_string()))])), t.1);
 
     }
@@ -621,7 +633,7 @@ mod tests {
 
     #[test]
     fn t() {
-        let input = "insert, tp = 942110, ts = 1283007599, u = triggers, db = db3, p = 9, d = 154107803";
+        let input = "insert, tp = 942110, ts = 1283007599, u = triggers, db = db3, p = [unknown], d = [unknown]";
         let (t, res) = parser_extended(input).unwrap();
         println!("t {:?}\nRes: {:?}", t, res);
     }

@@ -58,7 +58,9 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 results
             })
             .exchange(|ix| ix.0 as u64)
-            .map(|i| i.1)
+            .map(|i| i.1);
+
+        output
     }
 
     fn distribute_agg(&self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G> {

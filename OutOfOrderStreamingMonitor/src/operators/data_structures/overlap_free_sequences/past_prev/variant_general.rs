@@ -1,4 +1,5 @@
 use std::ops::Range;
+use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::PrevSatisfactionsGeneral;
 use crate::operators::data_structures::overlap_free_sequences::past_prev::shared_functionalities::find_neighbours_a_b;
@@ -11,9 +12,7 @@ use crate::timeunits::TimeInterval;
 pub fn prev_general_insert(betas: &mut PrevSatisfactionsGeneral, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![] }
     if let Some(init) = compute_satisfaction(tp, time_interval, obs_seq) {
-        if init {
-            insert_into_sats(betas, tp)
-        } else { insert_into_park(betas, tp) }
+        if init { insert_into_sats(betas, tp) } else { insert_into_park(betas, tp) }
     } else { vec![] }
 }
 
@@ -52,10 +51,8 @@ fn compute_satisfaction(tp: usize, interval: TimeInterval, obs_seq: &mut Observa
 }
 
 fn insert_into_park(betas: &mut PrevSatisfactionsGeneral, tp: usize) -> Vec<Range<usize>> {
-    if betas.parked.is_empty() { betas.parked.push(tp) } else {
-        betas.parked.push(tp);
-        betas.parked.sort()
-    }
+    betas.parked.push(tp);
+    betas.parked.sort();
     vec![]
 }
 
@@ -81,7 +78,6 @@ fn insert_into_sats(betas: &mut PrevSatisfactionsGeneral, tp: usize) -> Vec<Rang
     } else { false };
 
     if !pred_overlap && !succ_overlap {
-        // trivial insert no overlap
         let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
         betas.satisfactions.insert(index, PrevSatA::new((tp, highest)));
         vec![highest..highest+1]
@@ -107,11 +103,7 @@ fn insert_into_sats(betas: &mut PrevSatisfactionsGeneral, tp: usize) -> Vec<Rang
 
 
 pub fn prev_general_update(betas: &mut PrevSatisfactionsGeneral, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    let mut result = Vec::new();
-    for unparked_tp in unpark_sats(betas, time_interval, obs_seq, relevant_tp) {
-        result.append(&mut insert_into_sats(betas, unparked_tp))
-    }
-    result
+    unpark_sats(betas, time_interval, obs_seq, relevant_tp).into_iter().map(|unparked| insert_into_sats(betas, unparked)).flatten().collect()
 }
 
 fn unpark_sats(betas: &mut PrevSatisfactionsGeneral, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<usize> {
@@ -139,25 +131,27 @@ fn unpark_sats(betas: &mut PrevSatisfactionsGeneral, time_interval: TimeInterval
     results
 }
 
-pub fn clean_up(betas: &mut PrevSatisfactionsGeneral, frontier_tp: usize) -> CleanUp {
+pub fn clean_up(betas: &mut PrevSatisfactionsGeneral, frontier_tp: usize, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;
     loop {
         if let Some(prev) = betas.satisfactions.get(running_index) {
-            if prev.highest <= frontier_tp {
-                up_opt = Some(running_index);
-            } else { break }
+            if prev.tp < frontier_tp { up_opt = Some(running_index); } else { break }
         } else { break }
-
         if running_index < betas.satisfactions.len() { running_index += 1; } else { break }
     }
 
     if let Some(up) = up_opt {
         if up+1 == betas.satisfactions.len() {
+            state.register_remove();
             CleanUp::CleanUp
         } else {
             let _ = betas.satisfactions.drain(..=up);
+            state.register_modified();
             Keep
         }
-    } else { Keep }
+    } else {
+        state.register_nothing();
+        Keep
+    }
 }

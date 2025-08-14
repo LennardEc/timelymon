@@ -1,386 +1,211 @@
-#![allow(dead_code)]
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn compare(interval : &Intervals, time_point : usize) -> i8 {
     match interval {
-        Interval(a, b) => if time_point < *a as usize { -1 } else if time_point > *b as usize { 1 } else { 0 },
-        Literal(a) => if time_point < *a as usize { -1 } else if time_point > *a as usize { 1 } else { 0 },
+        Interval(a, b) => if time_point < *a { -1 } else if time_point > *b { 1 } else { 0 },
+        Literal(a) => if time_point < *a { -1 } else if time_point > *a { 1 } else { 0 },
     }
 }
 
 pub fn find_index_neg(tmp : &Vec<Intervals>, k: usize) -> Option<usize> {
-    if tmp.len() == 0 {
-        return None
-    }
+    if tmp.len() == 0 { return None }
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
-    // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
-        // If k is found
-        if mid < 0 {
-            return None;
-        }
-
+        if mid < 0 { return None; }
         let comp = compare(&tmp[mid as usize], k);
-
-        if comp == 0 {
-            return Some(mid as usize);
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
-        }
+        if comp == 0 { return Some(mid as usize); } else if comp == 1 { start = mid + 1; } else { end = mid - 1; }
     }
     return Some((end + 1) as usize);
 }
 
-pub trait ReducedSatisfactionDs {
-    fn empty() -> Self;
-    fn insert(self: &mut Self, time_point: usize) -> Option<Intervals>;
-    fn get_seq_suffix(self: &Self, time_point: usize) -> Option<Intervals>;
-    fn get_suffix(self: &mut Self, tp: usize) -> Option<Intervals>;
-    fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals>;
-    // cutoff at tp but do not connect
-    fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals>;
-    fn contains(self: &mut Self, tp: usize) -> bool;
-    fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize>;
-    fn clean_up(self: &mut Self, time_point: usize);
-}
 
 #[derive(Hash, Default, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
-pub struct PartialSequence {
-    pub(crate) satisfactions: Vec<Intervals>,
-}
-impl ReducedSatisfactionDs for PartialSequence {
-    fn empty() -> Self {
-        PartialSequence {
-            satisfactions: Vec::with_capacity(8),
-        }
-    }
+pub struct PartialSequence { pub(crate) satisfactions: Vec<Intervals> }
 
-    fn insert(&mut self, time_point: usize) -> Option<Intervals> {
-        // add directly if empty
+impl PartialSequence {
+    pub(crate) fn empty() -> Self { PartialSequence { satisfactions: Vec::with_capacity(8) } }
+
+    pub(crate) fn insert(&mut self, time_point: usize) -> Option<Intervals> {
         if self.satisfactions.is_empty() {
-            let tmp = Literal(time_point as u64);
+            let tmp = Literal(time_point);
             self.satisfactions.push(tmp);
             return Some(tmp);
         }
 
         let length = self.satisfactions.len() - 1;
-        let prev_max = &&self.satisfactions[length];
-        let max_elem = compare(prev_max, time_point);
-        // if new tp is bigger than prev max
-        // and new tp is prev_max+1 merge
-        // else append literal at the end
-        if max_elem == 1 {
-            let new_elem = match prev_max {
-                Literal(a) => {
-                    if *a == (time_point - 1) as u64 {
-                        Interval(*a, time_point as u64)
-                    } else {
-                        Literal(time_point as u64)
-                    }
-                }
-                Interval(a, b) => {
-                    if *b == (time_point - 1) as u64 {
-                        Interval(*a, time_point as u64)
-                    } else {
-                        Literal(time_point as u64)
-                    }
-                }
-            };
-            let tmp = match new_elem {
-                Literal(_) => {
-                    let tmp = Literal(time_point as u64);
-                    self.satisfactions.push(tmp);
-                    tmp
-                },
-                Interval(_, _) => {
-                    self.satisfactions[length] = new_elem;
-                    new_elem
-                },
-            };
-            return Some(tmp);
+        let prev_max = &self.satisfactions[length];
+        if compare(prev_max, time_point) == 1 {
+            let min_val = prev_max.minimum_of();
+            let max_val = prev_max.maximum_of();
+
+            return if max_val == (time_point - 1)  {
+                let val = Interval(min_val, time_point);
+                self.satisfactions[length] = val;
+                Some(val)
+            } else {
+                let val = Literal(time_point);
+                self.satisfactions.push(val);
+                Some(val)
+            }
         }
 
-        let prev_min = &&self.satisfactions[0];
-        let min_elem = compare(prev_min, time_point);
-        // if new tp is smaller than curr_min
-        // and new tp is prev_min-1 then merge
-        // else insert literal
-        if min_elem == -1 {
-            let new_elem = match prev_min {
-                Literal(a) => {
-                    if *a == (time_point + 1) as u64 {
-                        Interval(time_point as u64, *a)
-                    } else {
-                        Literal(time_point as u64)
-                    }
-                }
-                Interval(a, b) => {
-                    if *a == (time_point + 1) as u64 {
-                        Interval(time_point as u64, *b)
-                    } else {
-                        Literal(time_point as u64)
-                    }
-                }
-            };
-            let tmp = match new_elem {
-                Literal(_) => {
-                    let tmp = Literal(time_point as u64);
-                    self.satisfactions.insert(0, tmp);
-                    tmp
-                },
-                Interval(_, _) => {
-                    self.satisfactions[0] = new_elem;
-                    new_elem
-                },
-            };
-            return Some(tmp);
+        let prev_min = &self.satisfactions[0];
+        if compare(prev_min, time_point) == -1 {
+            let min_val = prev_min.minimum_of();
+            let max_val = prev_min.maximum_of();
+
+            return if min_val == (time_point + 1) {
+                let val = Interval(time_point, max_val);
+                self.satisfactions[0] = val;
+                Some(val)
+            } else {
+                let val = Literal(time_point);
+                self.satisfactions.insert(0, val);
+                Some(val)
+            }
         }
 
-        // function fails for a number smaller than the current minimum but the case should be handled above [hopefully :)]
-
-        // find the index where to enter new_i
-        // case 1 no connection to left right insert literal
-        // case 2 left connection merge new tp with new_i
-        // case 3 left and right connection merge into new_i+1 and remove new_i-1
-        // case 4 no connect add at new index
-
-        // all index should be in the interval (0, n)
-        //let index = find_index(self.satisfactions.clone(), time_point);
-        let index = match find_index_neg(&self.satisfactions, time_point) {
-            None => 0,
-            Some(a) => a,
-        };
-
-        // element already exists
-        if index == 0 {
-            return None;
-        }
+        let index = find_index_neg(&self.satisfactions, time_point).unwrap_or(0);
+        if index == 0 { return None; }
 
         let succ = match self.satisfactions[index] {
-            Literal(a) => a == time_point as u64,
-            Interval(a, b) => time_point as u64 <= b && time_point as u64 >= a
+            Literal(a) => a == time_point,
+            Interval(a, b) => time_point <= b && time_point >= a
         };
 
-        if succ {
-            return None;
-        }
+        if succ { return None; }
 
-        let left_connect = compare(&self.satisfactions[index - 1], time_point - 1) == 0;
+        let left_connect = compare(&self.satisfactions[index-1], time_point-1) == 0;
         let right_connect = compare(&self.satisfactions[index], time_point+1) == 0;
 
         if left_connect && right_connect {
-            let left_border = match &self.satisfactions[index - 1] {
-                Literal(a) => *a,
-                Interval(a, _) => *a,
-            };
-            let right_border = match &self.satisfactions[index] {
-                Literal(b) => *b,
-                Interval(_, b) => *b,
-            };
-            let tmp = Interval(left_border, right_border);
-            self.satisfactions[index] = tmp;
+            let left_border = self.satisfactions[index-1].minimum_of();
+            let right_border = self.satisfactions[index].maximum_of();
+            let val = Interval(left_border, right_border);
+            self.satisfactions[index] = val;
             self.satisfactions.remove(index - 1);
-            return Some(tmp);
+            return Some(val);
         } else if left_connect {
-            let new_elem = match &self.satisfactions[index - 1] {
-                Literal(a) => Interval(*a, time_point as u64),
-                Interval(a, _) => Interval(*a, time_point as u64),
-            };
+            let new_low = self.satisfactions[index - 1].minimum_of();
+            let new_elem = Interval(new_low, time_point);
             self.satisfactions[index - 1] = new_elem;
             return Some(new_elem);
         } else if right_connect {
-            let new_elem = match &self.satisfactions[index] {
-                Literal(a) => Interval(time_point as u64, *a),
-                Interval(_, b) => Interval(time_point as u64, *b),
-            };
+            let new_elem = Interval(time_point, self.satisfactions[index].maximum_of());
             self.satisfactions[index] = new_elem;
             return Some(new_elem)
         } else {
-            let tmp = Literal(time_point as u64);
-            self.satisfactions.insert(index, tmp);
-            return Some(tmp);
+            let val = Literal(time_point);
+            self.satisfactions.insert(index, val);
+            return Some(val);
         }
     }
 
     // cutoff at tp
-    fn get_seq_suffix(self: &Self, tp: usize) -> Option<Intervals> {
+    pub(crate) fn get_seq_suffix(self: &Self, tp: usize) -> Option<Intervals> {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
-            if index == self.satisfactions.len() {
-                None
-            } else {
-                let mut res = None;
+            if index == self.satisfactions.len() { None } else {
                 match self.satisfactions[index] {
                     Literal(a) => {
-                        if tp == a as usize {
-                            res = Some(Literal(a));
-                        }
-                        if tp+1 == a as usize {
-                            res = Some(Interval(tp as u64, a))
-                        }
+                        if tp == a {
+                            Some(Literal(a))
+                        } else if tp+1 == a {
+                            Some(Interval(tp, a))
+                        } else { None }
                     }
                     Interval(a, b) => {
-                        if tp >= a as usize && tp <= b as usize {
-                            res = Some(Interval(a, b))
-                        }
-                        if tp + 1 == a as usize {
-                            res = Some(Interval(tp as u64, b))
-                        }
+                        if tp >= a && tp <= b {
+                            Some(Interval(a, b))
+                        } else if tp + 1 == a {
+                            Some(Interval(tp, b))
+                        } else { None }
                     }
                 }
-                res
             }
         } else { None }
     }
 
     // cutoff at tp but do not connect
-    fn get_suffix(self: &mut Self, tp: usize) -> Option<Intervals> {
+    pub(crate) fn get_suffix(self: &mut Self, tp: usize) -> Option<Intervals> {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
-            if index == self.satisfactions.len() {
-                None
-            } else {
+            if index == self.satisfactions.len() { None } else {
                 Some(self.satisfactions[index])
             }
         } else { None }
     }
 
-    fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals> {
-        if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
-            if self.satisfactions.is_empty() {
-                //println!(" Prefix: Is empty");
-                None
-            } else {
-                let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
-                let has_pred = index > 0;
-
-                //println!(" Prefix: Index {index}");
-                match self.satisfactions[index] {
-                    Literal(a) => {
-                        //println!(" Prefix: Literal {a}   TP {:?}", tp);
-                        if tp == a as usize { return Some(Literal(a)) }
-
-                        if (a+1) as usize == tp {
-                            return Some(Interval(a, tp as u64))
-                        }
-
-                        if tp < a as usize && has_pred {
-                            match self.satisfactions[index-1] {
-                                Literal(a) => {
-                                    if a as usize == tp { return Some(Literal(a)) }
-                                    if (a+1) as usize == tp { return Some(Interval(a, tp as u64)) }
-                                }
-                                Interval(a, b) => {
-                                    if b as usize == tp || (b + 1) as usize == tp { return Some(Interval(a, tp as u64)) }
-                                }
-                            }
-                        }
-                    }
-                    Interval(a, b) => {
-                        //println!(" Prefix: Interval {a} {b}");
-                        if tp >= a as usize && (tp <= b as usize || (b + 1) as usize == tp) {
-                            //println!("   Prefix: case 1");
-                            //println!("       {:?}", if a == tp as u64 { Literal(a) } else { Interval(a, tp as u64) });
-                            return Some(if a == tp as u64 { Literal(a) } else { Interval(a, tp as u64) })
-                        }
-                        if tp < a as usize && has_pred {
-                            //println!("   Prefix: case 2");
-                            match self.satisfactions[index-1] {
-                                Literal(a) => {
-                                    if a as usize == tp { return Some(Literal(a)) }
-                                    if (a+1) as usize == tp { return Some(Interval(a, tp as u64)) }
-                                }
-                                Interval(a, b) => {
-                                    if b as usize == tp || (b + 1) as usize == tp { return Some(Interval(a, tp as u64)) }
-                                }
-                            }
-                        }
-                    }
+    pub(crate) fn get_seq_prefix(self: &Self, tp: usize) -> Option<Intervals> {
+        fn _inner(satisfaction: &Vec<Intervals>, index: usize, tp: usize) -> Option<Intervals> {
+            match satisfaction[index-1] {
+                Literal(a) => {
+                    if a == tp { Some(Literal(a)) } else if (a+1) == tp { Some(Interval(a, tp)) } else { None }
                 }
-                None
+                Interval(a, b) => {
+                    if b == tp || (b + 1) == tp { Some(Interval(a, tp)) } else { None }
+                }
+            }
+        }
+
+        if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
+            let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
+            let has_pred = index > 0;
+
+            match self.satisfactions[index] {
+                Literal(a) => {
+                    if tp == a { Some(Literal(a)) } else if (a+1) == tp {
+                        Some(Interval(a, tp))
+                    } else if tp < a && has_pred {
+                        _inner(&self.satisfactions, index, tp)
+                    } else { None }
+                }
+                Interval(a, b) => {
+                    if tp >= a && (tp <= b || (b + 1) == tp) {
+                        Some(if a == tp { Literal(a) } else { Interval(a, tp) })
+                    } else if tp < a && has_pred {
+                        _inner(&self.satisfactions, index, tp)
+                    } else { None }
+                }
             }
         } else { None }
     }
 
     // cutoff at tp but do not connect
-    fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals> {
+    pub(crate) fn get_prefix(self: &mut Self, tp: usize) -> Option<Intervals> {
         if let Some(ind) = find_index_neg(&self.satisfactions, tp) {
-            if self.satisfactions.is_empty() {
-                None
-            } else {
-                let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
-                let has_pred = index > 0;
-                match self.satisfactions[index] {
-                    Literal(a) => {
-                        if tp == a as usize || (a+1) as usize == tp {
-                            return Some(Literal(a))
-                        }
-
-                        if tp < a as usize && has_pred {
-                            return Some(self.satisfactions[index-1])
-                        }
-
-                        return None
-                    }
-                    Interval(a, b) => {
-                        if ((b+1) as usize == tp ) || tp >= a as usize && tp <= b as usize{
-                            return Some(Interval(a,b))
-                        }
-
-                        if tp < a as usize && has_pred {
-                            return Some(self.satisfactions[index-1])
-                        }
-
-                        return None
-                    }
+            let index = if ind == self.satisfactions.len() { ind-1 } else { ind };
+            let has_pred = index > 0;
+            match self.satisfactions[index] {
+                Literal(a) => {
+                    if tp == a || (a+1) == tp {
+                        Some(Literal(a))
+                    } else if tp < a && has_pred {
+                        Some(self.satisfactions[index-1])
+                    } else { None }
+                }
+                Interval(a, b) => {
+                    if ((b+1) == tp ) || tp >= a && tp <= b {
+                        Some(Interval(a,b))
+                    } else if tp < a && has_pred {
+                        Some(self.satisfactions[index-1])
+                    } else { None }
                 }
             }
         } else { None }
     }
 
-    fn contains(self: &mut Self, tp: usize) -> bool {
-        if let Some(index) = find_index_neg(&self.satisfactions, tp) {
-            if index == self.satisfactions.len() {
-                false
-            } else {
-                match self.satisfactions[index] {
-                    Literal(a) => {tp == a as usize }
-                    Interval(a, b) => {tp >= a as usize && tp <= b as usize}
-                }
-            }
-        } else { false }
+    pub(crate) fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize> {
+        let index_opt = find_index_neg(&self.satisfactions, inclusive_bound);
+        if index_opt.is_none() { return None }
+        let index = index_opt.unwrap();
+        if index == self.satisfactions.len() { return Some(inclusive_bound) }
+        let val = self.satisfactions[index].minimum_of();
+        if val == 0 { None } else { Some(val - 1)}
     }
 
-    fn has_gap(self: &mut Self, inclusive_bound: usize) -> Option<usize> {
-        if self.satisfactions.is_empty() { return None }
-        if let Some(index) = find_index_neg(&self.satisfactions, inclusive_bound) {
-            if index == self.satisfactions.len() {
-                return Some(inclusive_bound)
-            }
-
-            match self.satisfactions[index] {
-                Literal(x) => {
-                    if inclusive_bound == x as usize { None } else {
-                        if x == 0 { None } else { Some(x as usize - 1) }
-                    }
-                }
-                Interval(x, y) => {
-                    if inclusive_bound >= x as usize && inclusive_bound <= y as usize {
-                        if x == 0 { None } else { Some(x as usize - 1) }
-                    } else {
-                        if x == 0 { None } else { Some(x as usize - 1) }
-                    }
-                }
-            }
-        } else {
-            None
-        }
-    }
-
-    fn clean_up(self: &mut Self, tp: usize) {
+    pub(crate) fn clean_up(self: &mut Self, tp: usize) {
         if let Some(index) = find_index_neg(&self.satisfactions, tp) {
             // handle index
             if index == self.satisfactions.len() {
@@ -390,30 +215,24 @@ impl ReducedSatisfactionDs for PartialSequence {
 
             let (update_index, new_elem) = match self.satisfactions[index] {
                 Literal(a) => {
-                    if tp < a as usize {
-                        (true, Literal(a))
-                    } else {
-                        (false, Literal(0))
-                    }
+                    if tp < a { (true, Literal(a)) } else { (false, Literal(0)) }
                 }
                 Interval(a, b) => {
-                    if b as usize == tp || tp > b as usize {
+                    if tp >= b {
                         (false, Literal(0))
-                    } else if tp+1 == b as usize {
+                    } else if tp+1 == b {
                         (true, Literal(b))
-                    } else if tp < a as usize {
+                    } else if tp < a {
                         (true, Interval(a, b))
                     } else {
-                        (true, Interval((tp + 1) as u64, b))
+                        (true, Interval(tp + 1, b))
                     }
                 }
             };
 
             let _ = self.satisfactions.drain(..=index);
 
-            if update_index {
-                self.satisfactions.insert(0, new_elem);
-            }
+            if update_index { self.satisfactions.insert(0, new_elem); }
         }
     }
 }
@@ -422,7 +241,7 @@ impl ReducedSatisfactionDs for PartialSequence {
 #[cfg(test)]
 mod test {
     use itertools::Itertools;
-    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
+    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
     use crate::types::Intervals::{Interval, Literal};
 
     #[test]
@@ -522,30 +341,8 @@ mod test {
     }
 
     #[test]
-    fn contains_test() {
-        let data = vec![Interval(1, 7), Literal(9), Interval(15, 56), Literal(58), Interval(60, 78)];
-        let mut ds = PartialSequence::empty();
-        ds.satisfactions = data.clone();
-
-        assert!(ds.contains(1));
-        assert!(ds.contains(5));
-        assert!(!ds.contains(8));
-        assert!(ds.contains(9));
-
-        assert!(ds.contains(30));
-        assert!(!ds.contains(57));
-        assert!(ds.contains(58));
-
-        assert!(ds.contains(65));
-        assert!(ds.contains(78));
-
-        assert!(!ds.contains(100));
-    }
-
-    #[test]
     fn insert_property_in_order_gap_6() {
         let correct = vec![Interval(0,2), Interval(4,6)];
-
         let items = [0,1,2,4,5,6];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -562,7 +359,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap2_6() {
         let correct = vec![Literal(0), Literal(2), Interval(4,6), Literal(10)];
-
         let items = [0,2,4,5,6,10];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -579,7 +375,6 @@ mod test {
     #[test]
     fn insert_property_in_order_8() {
         let correct = vec![Interval(0,7)];
-
         let items = [0,1,2,3,4,5,6,7];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -596,7 +391,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap_8() {
         let correct = vec![Interval(0,2), Interval(4,6), Interval(8,9)];
-
         let items = [0,1,2,4,5,6,8,9];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -613,7 +407,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap2_8() {
         let correct = vec![Literal(0), Literal(2), Interval(4,6), Interval(10, 12)];
-
         let items = [0,2,4,5,6,10, 11, 12];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -630,7 +423,6 @@ mod test {
     #[test]
     fn insert_property_in_order_10() {
         let correct = vec![Interval(0,9)];
-
         let items = [0,1,2,3,4,5,6,7,8,9];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -647,7 +439,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap_10() {
         let correct = vec![Interval(0,2), Interval(4,6), Interval(8,9), Interval(100, 101)];
-
         let items = [0,1,2,4,5,6,8,9,100,101];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();
@@ -664,7 +455,6 @@ mod test {
     #[test]
     fn insert_property_in_order_gap2_10() {
         let correct = vec![Literal(0), Literal(2), Interval(4,6), Interval(10, 12), Literal(14), Literal(16)];
-
         let items = [0,2,4,5,6,10,11,12,14,16];
         for perm in items.iter().permutations(items.len()) {
             let mut ds = PartialSequence::empty();

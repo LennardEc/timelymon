@@ -32,10 +32,10 @@ pub struct ProgArgs {
     /// Policy string. Example: "((ONCE [0, 7] A(x,y)) AND B(y,z)) AND (NOT EVENTUALLY [0, 7] C(z, x))"
     policy: String,
 
-    /// Data set file. Example: data/50K50TS.csv. If not set Timelymon will expect a data stream from stdin
+    /// Data set file. Example: data/50K50TS.csv. If not set TimelyMon will expect a data stream from stdin
     file: Option<PathBuf>,
 
-    ///Number of workers
+    ///Number of parallel worker
     #[structopt(short = "w", long, default_value = "1")]
     workers: usize,
 
@@ -47,17 +47,33 @@ pub struct ProgArgs {
     #[structopt(short = "o", long)]
     output_file: Option<String>,
 
-    /// write to file (0), print to stdin (1) or disregard input (2)
+    /// write to file (0), print to stdin (1), batched print to stdin (2) or disregard input (3)
     #[structopt(short, long, default_value = "0")]
     mode_out_put: usize,
 
-    /// Step size of workers
+    /// Number of events that cause a computation step
     #[structopt(short = "S", long, default_value = "1000")]
     step: usize,
 
     /// Batched output: number of outputs grouped together when -o 2 is set
     #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
+
+    /// initial clean up threshold Future
+    #[structopt(long, default_value = "0.1")]
+    future_temporal_clean_up: f64,
+
+    /// initial clean up threshold Past
+    #[structopt(long, default_value = "0.1")]
+    past_temporal_clean_up: f64,
+
+    /// initial clean up threshold Relational
+    #[structopt(long, default_value = "0.1")]
+    relational_clean_up: f64,
+
+    /// dynamic update of the clean-up threshold
+    #[structopt(long = "clean-up-step", default_value = "0.025")]
+    clean_up_step: f64
 }
 
 fn main() {
@@ -73,6 +89,11 @@ fn main() {
     options.set_output_file(args.output_file);
     options.set_step(args.step);
     options.set_output_batch(args.batch_output);
+
+    options.set_future_temporal_clean_up(args.future_temporal_clean_up);
+    options.set_past_temporal_clean_up(args.past_temporal_clean_up);
+    options.set_relational_clean_up(args.relational_clean_up);
+    options.set_clean_up_step(args.clean_up_step);
 
     let out_put_mode = match args.mode_out_put {
         0 | 1 | 2 => args.mode_out_put,
@@ -302,7 +323,6 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                         max_tp = max(max_tp, tp);
                         threshold = threshold + val.len();
                         input.session(cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
-                        //worker.step();
                     }
                 }
 
@@ -329,7 +349,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
 
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
-            if let Event::Messages(_time, data) = event {
+            if let Event::Messages(_, data) = event {
                 for dat in data {
                     for (val, tps) in dat {
                         for tp in flatten_transmission_ranges(tps) {

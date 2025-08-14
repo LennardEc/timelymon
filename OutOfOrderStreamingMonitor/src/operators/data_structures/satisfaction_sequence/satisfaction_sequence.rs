@@ -1,6 +1,6 @@
 use std::cmp::{max,min};
 use std::ops::Range;
-use crate::building_blocks::relational_state_cleaner::RelationalStateCleaner;
+use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{insert_inner, ranges_to_transmission_range};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
@@ -156,9 +156,9 @@ pub fn find_join_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> JoinPlaci
 }
 
 pub struct SatisfactionSequenceData {
-    satisfactions: Vec<SatsIntervals>,
-    min: usize,
-    max: usize
+    pub(crate) satisfactions: Vec<SatsIntervals>,
+    pub(crate) min: usize,
+    pub(crate) max: usize
 }
 
 pub fn init_satisfaction_sequence() -> Box<dyn SatisfactionSequence> {
@@ -174,7 +174,7 @@ pub trait SatisfactionSequence {
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp;
 
-    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 impl SatisfactionSequence for SatisfactionSequenceData {
@@ -235,7 +235,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
                                 break
                             } else {
                                 if inclusive_cut_off+1 <= elem.get_up() {
-                                    //state.register_modified();
+                                    state.register_modified();
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
                                     self.min = self.satisfactions[0].get_low();
                                     state.insert_range(self.min, self.max, self.satisfactions.len());
@@ -253,21 +253,22 @@ impl SatisfactionSequence for SatisfactionSequenceData {
 
         if let Some(up) = opt_up {
             if up+1 == self.satisfactions.len() {
-                //state.register_removed();
+                state.register_removed();
                 CleanUp::CleanUp
             } else {
                 let _ = self.satisfactions.drain(0..=up);
                 self.min = self.satisfactions[0].get_low();
-                //state.register_modified();
+                state.register_modified();
                 state.insert_range(self.min, self.max, self.satisfactions.len());
                 Keep
             }
         } else {
+            state.register_nothing();
             Keep
         }
     }
 
-    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
 }
 
 

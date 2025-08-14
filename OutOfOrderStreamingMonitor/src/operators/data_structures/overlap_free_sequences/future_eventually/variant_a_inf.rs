@@ -53,14 +53,14 @@ fn eventually_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: 
     betas.max_tp = max_tp(betas.max_tp, tp);
 
     // if tp smaller
-    if betas.satisfactions_sat_a.is_empty() {
-        betas.satisfactions_sat_a.push(FutureSatA::new((tp, lowest, highest, init)));
+    if betas.satisfactions.is_empty() {
+        betas.satisfactions.push(FutureSatA::new((tp, lowest, highest, init)));
         return vec![lowest..highest + 1]
     }
 
 
     let mut result = Vec::new();
-    let beta = betas.satisfactions_sat_a.get_mut(0).unwrap();
+    let beta = betas.satisfactions.get_mut(0).unwrap();
     if tp > beta.highest_tp {
         result.push(beta.highest+1..highest+1);
 
@@ -112,7 +112,7 @@ fn process_time_once_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: Time
         }
     }
 
-    if let Some(beta) = betas.satisfactions_sat_a.get_mut(0) {
+    if let Some(beta) = betas.satisfactions.get_mut(0) {
         if let Some(new_highest) = process_time_eventually_a_inf_in(beta.highest_tp, obs_seq, time_interval) {
             if new_highest > beta.highest {
                 res.push(beta.highest+1..new_highest+1);

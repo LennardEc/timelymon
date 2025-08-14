@@ -1,16 +1,11 @@
-use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence, ReducedSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn find_neighbours_sat_0(v: &Vec<FutureSat0>, tp: usize) -> (Option<usize>, Option<usize>) {
     if v.len() == 1 {
-        // only one element decide if its the pred or succ of tp
-        if v[0].lowest_out > tp {
-            (None, Some(0))
-        } else {
-            (Some(0), None)
-        }
+        if v[0].lowest_out > tp { (None, Some(0)) } else { (Some(0), None) }
     } else {
         let index = find_index_sat_0(v, tp);
         if index.is_none() {
@@ -54,54 +49,14 @@ pub fn find_index_sat_0(tmp : &Vec<FutureSat0>, k: usize) -> Option<usize> {
 }
 
 fn compare_sat_0(tup : &FutureSat0, time_point : usize) -> i8 {
-    let tup_tp = tup.tp;
-    let lowest_tp = tup.lowest_out;
-    if time_point > tup_tp {
-        1
-    } else if time_point < lowest_tp {
-        -1
-    } else {
-        0
-    }
+    if time_point > tup.tp { 1 } else if time_point < tup.lowest_out { -1 } else { 0 }
 }
 
 
-// assumptions
-//  v is not empty
-//  the sat with tp will be unparked and hence have prev_tp==current_tp
 pub fn find_neighbours_sat_a(v: &Vec<FutureSatA>, tp: usize) -> (Option<usize>, Option<usize>){
     if v.len() == 1 {
-        //println!(" Find case 1  with {tp}");
-        //println!("    Sat {:?}", v[0]);
-        /*let pred = tp > v[0].prev_tp;// || (tp > v[0].prev_tp && tp < v[0].current_tp);
-        //let succ = tp > v[0].current_tp;
-
-        if pred {
-            (Some(0), None)
-        } else {
-            (None, Some(0))
-        }*/
-
-        //since the sat at
-        // only one element decide if its the pred or succ of tp
-        //println!("    Sat {:?}", v[0]);
-        if v[0].lowest_out > tp {
-            //println!("   1");
-            (None, Some(0))
-            /*if v[0].current_tp < tp {
-                println!("   1.1");
-                (Some(0), None)
-            } else {
-                println!("   1.2");
-                (None, Some(0))
-            }*/
-        } else {
-            //println!("   2");
-            (Some(0), None)
-        }
-
+        if v[0].lowest_out > tp { (None, Some(0)) } else { (Some(0), None) }
     } else {
-        //println!(" Find case 2 with {tp}");
         let index = find_index_sat_a(v, tp);
         if index.is_none() {
             (Some(v.len()-1), None)
@@ -120,27 +75,15 @@ pub fn find_neighbours_sat_a(v: &Vec<FutureSatA>, tp: usize) -> (Option<usize>, 
 
 pub fn insert_beta_relevant_sequence(beta_alpha: &PartialSequence, tp: usize) -> Intervals {
     match beta_alpha.get_seq_prefix(tp) {
-        None => Literal(tp as u64),
+        None => Literal(tp),
         Some(intervals) => match intervals {
             Literal(a) => {
-                //println!("    insert: Literal {a}");
-                if a == tp as u64 {
-                    Literal(tp as u64)
-                } else {
-                    if a+1 == tp as u64 {
-                        Interval(a, tp as u64)
-                    } else {
-                        Literal(tp as u64)
-                    }
+                if a == tp { Literal(tp) } else {
+                    if a+1 == tp { Interval(a, tp) } else { Literal(tp) }
                 }
             }
             Interval(a, b) => {
-                //println!("    insert: Interval {:?}", (a,b));
-                if tp == b as usize || (b+1) as usize == tp {
-                    Interval(a, tp as u64)
-                } else {
-                    Literal(tp as u64)
-                }
+                if tp == b || (b+1) == tp { Interval(a, tp) } else { Literal(tp) }
             }
         }
     }
@@ -153,9 +96,7 @@ pub fn find_index_sat_a(tmp : &Vec<FutureSatA>, k: usize) -> Option<usize> {
     while start <= end {
         let mid = (start + end) / 2;
         // If k is found
-        if mid < 0 {
-            return None;
-        }
+        if mid < 0 { return None; }
 
         let comp = compare_sat_a(&tmp[mid as usize], k);
 
@@ -171,16 +112,7 @@ pub fn find_index_sat_a(tmp : &Vec<FutureSatA>, k: usize) -> Option<usize> {
 }
 
 fn compare_sat_a(tup : &FutureSatA, time_point : usize) -> i8 {
-    let tup_tp = tup.current_tp;
-    let prev_tp = tup.prev_tp;
-
-    if time_point > tup_tp {
-        1
-    } else if time_point < prev_tp {
-        -1
-    } else {
-        0
-    }
+    if time_point > tup.current_tp { 1 } else if time_point < tup.prev_tp { -1 } else { 0 }
 }
 
 

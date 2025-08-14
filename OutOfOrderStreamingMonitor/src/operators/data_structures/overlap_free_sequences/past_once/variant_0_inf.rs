@@ -26,8 +26,8 @@ fn process_time_once_0_inf(betas: &mut BetaSatisfaction0Inf, range: Range<usize>
     if flag {
         betas.max_tp = max_tp;
         let max = betas.max_tp.unwrap();
-        if max > betas.satisfactions_sat_0.highest { res.push(betas.satisfactions_sat_0.highest + 1..(max + 1)); }
-        betas.satisfactions_sat_0.highest = max;
+        if max > betas.satisfactions.highest { res.push(betas.satisfactions.highest + 1..(max + 1)); }
+        betas.satisfactions.highest = max;
     }
     res
 }
@@ -36,17 +36,17 @@ fn once_insert_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize, lowest: usize,
     if betas.timepoints.contains(&tp) { return vec![] }
 
     betas.timepoints.insert(tp);
-    if !betas.satisfactions_sat_0.init {
-        betas.satisfactions_sat_0 = PastSat0::new((tp, lowest, highest, true));
+    if !betas.satisfactions.init {
+        betas.satisfactions = PastSat0::new((tp, lowest, highest, true));
         return vec![lowest..highest + 1]
     }
 
     let mut result = Vec::new();
-    if betas.satisfactions_sat_0.lowest > lowest { result.push(lowest..betas.satisfactions_sat_0.lowest); }
-    if betas.satisfactions_sat_0.highest < highest { result.push(betas.satisfactions_sat_0.highest+1..highest+1); }
+    if betas.satisfactions.lowest > lowest { result.push(lowest..betas.satisfactions.lowest); }
+    if betas.satisfactions.highest < highest { result.push(betas.satisfactions.highest+1..highest+1); }
 
-    betas.satisfactions_sat_0.tp = min(betas.satisfactions_sat_0.tp, tp);
-    betas.satisfactions_sat_0.lowest = min(betas.satisfactions_sat_0.lowest, lowest);
-    betas.satisfactions_sat_0.highest = max(betas.satisfactions_sat_0.highest, highest);
+    betas.satisfactions.tp = min(betas.satisfactions.tp, tp);
+    betas.satisfactions.lowest = min(betas.satisfactions.lowest, lowest);
+    betas.satisfactions.highest = max(betas.satisfactions.highest, highest);
     result
 }

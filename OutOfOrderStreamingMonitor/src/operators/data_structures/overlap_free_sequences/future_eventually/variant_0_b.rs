@@ -43,27 +43,27 @@ fn process_data_eventually_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut
 
 fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
     betas.timepoints.insert(tp);
-    if betas.satisfactions_sat_0.is_empty() {
+    if betas.satisfactions.is_empty() {
         // case 1 trivial insert
-        betas.satisfactions_sat_0.push(FutureSat0::new((tp, lowest, highest)));
+        betas.satisfactions.push(FutureSat0::new((tp, lowest, highest)));
         return vec![lowest..highest+1]
     }
 
     // in case the new satisfaction was merged with the successor notify pred
-    let (opt_pred, opt_succ) = find_neighbours(&betas.satisfactions_sat_0, tp);
+    let (opt_pred, opt_succ) = find_neighbours(&betas.satisfactions, tp);
     let (pred_overlap, pred_overreached) = if opt_pred.is_some() {
-        let pred = betas.satisfactions_sat_0.get(opt_pred.unwrap()).unwrap();
+        let pred = betas.satisfactions.get(opt_pred.unwrap()).unwrap();
         (pred.highest >= lowest || pred.highest+1 == lowest, lowest < pred.lowest)
     } else { (false, false) };
 
     let succ_overlap = if opt_succ.is_some() {
-        let lowest = betas.satisfactions_sat_0.get(opt_succ.unwrap()).unwrap().lowest;
+        let lowest = betas.satisfactions.get(opt_succ.unwrap()).unwrap().lowest;
         highest >= lowest || highest+1 >= lowest
     } else { false };
 
     if !pred_overlap && !succ_overlap {
         let index = if opt_succ.is_some() { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
-        betas.satisfactions_sat_0.insert(index, FutureSat0::new((tp, lowest, highest)));
+        betas.satisfactions.insert(index, FutureSat0::new((tp, lowest, highest)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
         if pred_overreached {
@@ -79,7 +79,7 @@ fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize
 }
 
 fn eventually_handle_pred_succ(betas: &mut BetaSatisfaction0, lowest: usize, pred_index: usize, succ_index: usize) -> Vec<Range<usize>> {
-    let mut new_elem = betas.satisfactions_sat_0.remove(succ_index);
+    let mut new_elem = betas.satisfactions.remove(succ_index);
     let mut res = Vec::new();
 
     let (remove_stack, offset, _) = remove_loop(betas, pred_index+1, lowest);
@@ -97,13 +97,13 @@ fn eventually_handle_pred_succ(betas: &mut BetaSatisfaction0, lowest: usize, pre
     let off_set = if offset > 0 { offset-1 } else { offset };
     if pred_index >= off_set {
         let new_ind = pred_index-off_set;
-        if new_ind >= betas.satisfactions_sat_0.len() {
-            betas.satisfactions_sat_0.push(new_elem);
+        if new_ind >= betas.satisfactions.len() {
+            betas.satisfactions.push(new_elem);
         } else {
-            betas.satisfactions_sat_0.insert(new_ind, new_elem);
+            betas.satisfactions.insert(new_ind, new_elem);
         }
     } else {
-        betas.satisfactions_sat_0.insert(0, new_elem);
+        betas.satisfactions.insert(0, new_elem);
     }
     res
 }
@@ -114,7 +114,7 @@ fn eventually_insert_0_b_handle_multi_pred(betas: &mut BetaSatisfaction0, tp: us
     let (remove_stack, tmp_offset, _) = remove_loop(betas, index, lowest);
     offset += tmp_offset;
 
-    let pred = betas.satisfactions_sat_0.get_mut(index-offset).unwrap();
+    let pred = betas.satisfactions.get_mut(index-offset).unwrap();
 
     for prev_next in remove_stack.iter() {
         range.push(prev_next.highest+1..pred.lowest);
@@ -138,7 +138,7 @@ fn eventually_insert_0_b_handle_multi_pred(betas: &mut BetaSatisfaction0, tp: us
 
 fn eventually_insert_0_b_handle_single_pred(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let mut range = Vec::new();
-    let pred = betas.satisfactions_sat_0.get_mut(index).unwrap();
+    let pred = betas.satisfactions.get_mut(index).unwrap();
     pred.tp = min(tp, pred.tp);
     range.push(pred.highest+1..highest+1);
     if lowest < pred.lowest {
@@ -151,7 +151,7 @@ fn eventually_insert_0_b_handle_single_pred(betas: &mut BetaSatisfaction0, tp: u
 
 fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let succ = betas.satisfactions_sat_0.get_mut(index).unwrap();
+    let succ = betas.satisfactions.get_mut(index).unwrap();
     if lowest < succ.lowest {
         ranges.push(lowest..succ.lowest);
         succ.lowest = lowest;
@@ -163,7 +163,7 @@ fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, l
 
 
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_0, betas.min_tp, betas.max_tp) {
+    match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp) {
         (Some(lower_ind), Some(upper_ind)) => {
             process_time_eventually_0_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
         } _ => { vec![] }
@@ -173,7 +173,7 @@ pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInte
 fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
     for index in range {
-        if let Some(new_lower) = handle_eventually_time_0_b(betas.satisfactions_sat_0[index].tp, obs_seq, time_interval) {
+        if let Some(new_lower) = handle_eventually_time_0_b(betas.satisfactions[index].tp, obs_seq, time_interval) {
             pending_updates_raw.push((index, new_lower));
         }
     }
@@ -201,7 +201,7 @@ fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval: Tim
         if remove_stack.is_empty() { update_counter += 1 }
 
         let new_ind = if beta_index < off_set { 0usize } else { beta_index-off_set };
-        let new_beta = betas.satisfactions_sat_0.get_mut(new_ind).unwrap();
+        let new_beta = betas.satisfactions.get_mut(new_ind).unwrap();
 
         for next_pred in remove_stack {
             results.push(next_pred.highest+1..new_beta.lowest);
@@ -229,11 +229,11 @@ fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSa
             let final_ind = if indices.start < off_set_decompressed as usize {0} else {indices.start - off_set_decompressed as usize};
             let mut remove_stack = Vec::new();
             for _ in indices.start..indices.end {
-                remove_stack.push(betas.satisfactions_sat_0.remove(final_ind));
+                remove_stack.push(betas.satisfactions.remove(final_ind));
                 off_set_decompressed += 1;
             }
 
-            if let Some(succ) = betas.satisfactions_sat_0.get_mut(final_ind) {
+            if let Some(succ) = betas.satisfactions.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
                 succ.tp = first.tp;
                 let lowest = first.lowest;
@@ -291,18 +291,18 @@ fn remove_loop(betas: &mut BetaSatisfaction0, pred_index: usize, lowest: usize) 
     if pred_index == 0 {return (vec![], 0, 1)}
     let mut index = pred_index - 1;
     loop {
-        if let Some(pred_next) = betas.satisfactions_sat_0.get(index) {
+        if let Some(pred_next) = betas.satisfactions.get(index) {
             let overlap = lowest <= pred_next.highest || pred_next.highest + 1 == lowest;
             let lower = lowest < pred_next.lowest;
             if !overlap {
                 break
             } else if overlap && !lower {
-                remove_stack.push(betas.satisfactions_sat_0.remove(index));
+                remove_stack.push(betas.satisfactions.remove(index));
                 update_counter += 1;
                 offset += 1;
                 break
             } else {
-                remove_stack.push(betas.satisfactions_sat_0.remove(index));
+                remove_stack.push(betas.satisfactions.remove(index));
                 update_counter += 1;
                 offset += 1;
                 if index > 0 { index -= 1 } else { break }

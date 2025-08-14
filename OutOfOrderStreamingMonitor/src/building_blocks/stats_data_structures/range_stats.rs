@@ -3,21 +3,49 @@ pub struct RangeStats {
     sum_min: f64, sum_max: f64,
     sum_min_sq: f64, sum_max_sq: f64,
     removed: usize, modified: usize, nothing: usize,
-    minimal_percentage_of_outdated: f64,
+    minimal_percentage_of_outdated: f64, update_step: f64
 }
 
 impl RangeStats {
-    pub fn init(minimal_percentage_of_outdated: f64) -> Self {
+    pub fn init(minimal_percentage_of_outdated: f64, update_step: f64) -> Self {
         Self {
-            n: 0, global_min: f64::INFINITY, global_max: f64::NEG_INFINITY,
-            sum_min: 0.0, sum_max: 0.0,
-            sum_min_sq: 0.0, sum_max_sq: 0.0,
-            removed: 0, modified: 0, nothing: 0,
-            minimal_percentage_of_outdated
+            n: 0,
+            global_min: f64::INFINITY,
+            global_max: f64::NEG_INFINITY,
+            sum_min: 0.0,
+            sum_max: 0.0,
+            sum_min_sq: 0.0,
+            sum_max_sq: 0.0,
+            removed: 0,
+            modified: 0,
+            nothing: 0,
+            minimal_percentage_of_outdated,
+            update_step
         }
     }
 
+    pub fn reset(&mut self) {
+        self.n = 0;
+        self.global_min = f64::INFINITY;
+        self.global_max = f64::NEG_INFINITY;
+        self.sum_min = 0.0;
+        self.sum_max = 0.0;
+        self.sum_min_sq = 0.0;
+        self.sum_max_sq = 0.0;
+        self.removed = 0;
+        self.modified = 0;
+        self.nothing = 0;
+    }
+
+    pub fn get_update_step(&mut self) -> f64 { self.update_step }
+
     pub fn get_minimal_percentage(&mut self) -> f64 { self.minimal_percentage_of_outdated }
+    pub fn increment_minimal_percentage(&mut self) {
+        self.minimal_percentage_of_outdated += self.update_step;
+    }
+    pub fn decrement_minimal_percentage(&mut self) {
+        if self.minimal_percentage_of_outdated > self.update_step { self.minimal_percentage_of_outdated -= self.update_step; }
+    }
 
     pub fn add_range(&mut self, min: f64, max: f64, n: usize) {
         self.n += n;
@@ -65,6 +93,11 @@ impl RangeStats {
 
     pub fn register_remove(self: &mut Self) { self.removed += 1; }
     pub fn register_modified(self: &mut Self) { self.modified += 1; }
-    pub fn register_nothing(self: &mut Self) { self.nothing += 1;}
+    pub fn register_nothing(self: &mut Self) { self.nothing += 1; }
+
+    pub fn removed(self: &mut Self) -> usize { self.removed }
+    pub fn modified(self: &mut Self) -> usize { self.modified }
+    pub fn nothing(self: &mut Self) -> usize { self.nothing }
+
     pub fn stats(self: &mut Self) -> (usize, usize, usize) { (self.modified, self.removed, self.nothing) }
 }

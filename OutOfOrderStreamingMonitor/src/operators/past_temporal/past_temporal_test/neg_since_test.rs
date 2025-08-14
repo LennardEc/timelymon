@@ -20,8 +20,7 @@ mod test {
     fn test_neg_since_property() {
         //alphas
         let data_lhs = vec![
-            vec![StreamData::M(0, true)
-            ],
+            vec![StreamData::M(0, true)],
             vec![StreamData::D(1, vec![1]),
                  StreamData::D(1, vec![3])
             ],
@@ -437,7 +436,7 @@ mod test {
                     let output =
                         lhs_stream.distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs).
                             neg_since(rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
-                                      time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval).1
+                                      time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
                             .sink_costume(time_stream.broadcast(), default_options());
 
                     let probe = output.probe();

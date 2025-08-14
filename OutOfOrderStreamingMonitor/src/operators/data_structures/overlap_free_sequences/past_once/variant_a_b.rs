@@ -44,31 +44,31 @@ fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, high
     if betas.timepoints.contains(&tp) { return vec![] }
 
     betas.timepoints.insert(tp);
-    if betas.satisfactions_sat_a.is_empty() {
+    if betas.satisfactions.is_empty() {
         // case 1 trivial insert
-        betas.satisfactions_sat_a.push(PastSatA::new((tp, lowest, highest, init)));
+        betas.satisfactions.push(PastSatA::new((tp, lowest, highest, init)));
         return if init { vec![lowest..highest+1] } else { vec![] }
     }
 
     // in case the new satisfaction was merged with the successor notify pred
-    let (opt_pred, opt_succ) = find_neighbours_a_b(&betas.satisfactions_sat_a, tp);
+    let (opt_pred, opt_succ) = find_neighbours_a_b(&betas.satisfactions, tp);
 
     let has_pred = opt_pred.is_some();
     let pred_overlap = if has_pred {
-        let beta = betas.satisfactions_sat_a.get(opt_pred.unwrap()).unwrap();
+        let beta = betas.satisfactions.get(opt_pred.unwrap()).unwrap();
         beta.highest >= lowest || beta.highest+1 == lowest
     } else { false };
 
     let has_succ = opt_succ.is_some();
     let succ_overlap = if has_succ {
-        let beta = betas.satisfactions_sat_a.get(opt_succ.unwrap()).unwrap();
+        let beta = betas.satisfactions.get(opt_succ.unwrap()).unwrap();
         highest >= beta.lowest || highest+1 >= beta.lowest
     } else { false };
 
     return if !pred_overlap && !succ_overlap {
         // trivial insert no overlap
         let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
-        betas.satisfactions_sat_a.insert(index, PastSatA::new((tp, lowest, highest, init)));
+        betas.satisfactions.insert(index, PastSatA::new((tp, lowest, highest, init)));
         if init { vec![lowest..highest+1] } else { vec![] }
     } else if pred_overlap && !succ_overlap {
         once_insert_a_b_handle_single_pred(betas, tp, highest, opt_pred.unwrap())
@@ -80,8 +80,8 @@ fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, high
 }
 
 fn once_handle_pred_succ(betas: &mut BetaSatisfactionA, highest: usize, pred_index: usize, succ_index: usize) -> Vec<Range<usize>> {
-    let succ = betas.satisfactions_sat_a.get(succ_index).unwrap().clone();
-    let mut new_elem = betas.satisfactions_sat_a.remove(pred_index);
+    let succ = betas.satisfactions.get(succ_index).unwrap().clone();
+    let mut new_elem = betas.satisfactions.remove(pred_index);
 
     let mut res = Vec::new();
     res.push(new_elem.highest+1..succ.lowest);
@@ -104,14 +104,14 @@ fn once_handle_pred_succ(betas: &mut BetaSatisfactionA, highest: usize, pred_ind
 
     new_elem.highest_tp = curr_succ.highest_tp;
 
-    if !betas.satisfactions_sat_a.is_empty() {
-        if pred_index == betas.satisfactions_sat_a.len() {
-            betas.satisfactions_sat_a.push(new_elem);
+    if !betas.satisfactions.is_empty() {
+        if pred_index == betas.satisfactions.len() {
+            betas.satisfactions.push(new_elem);
         } else {
-            betas.satisfactions_sat_a.insert(pred_index, new_elem);
+            betas.satisfactions.insert(pred_index, new_elem);
         }
     } else {
-        betas.satisfactions_sat_a.insert(0, new_elem);
+        betas.satisfactions.insert(0, new_elem);
     }
 
     res
@@ -136,18 +136,18 @@ fn remove_loop(betas: &mut BetaSatisfactionA, index: usize, highest: usize) -> (
     let mut update_counter = 0usize;
     let mut off_set = 0usize;
     loop {
-        if let Some(next_succ) = betas.satisfactions_sat_a.get(index) {
+        if let Some(next_succ) = betas.satisfactions.get(index) {
             let overlap = highest >= next_succ.lowest || highest+1 == next_succ.lowest;
             let higher = highest > next_succ.highest;
             if !overlap {
                 break
             } else if overlap && !higher {
-                remove_stack.push(betas.satisfactions_sat_a.remove(index));
+                remove_stack.push(betas.satisfactions.remove(index));
                 update_counter += 1;
                 off_set += 1;
                 break
             } else {
-                remove_stack.push(betas.satisfactions_sat_a.remove(index));
+                remove_stack.push(betas.satisfactions.remove(index));
                 update_counter += 1;
                 off_set += 1;
             }
@@ -160,7 +160,7 @@ fn remove_loop(betas: &mut BetaSatisfactionA, index: usize, highest: usize) -> (
 }
 
 fn once_insert_a_b_handle_single_pred(betas: &mut BetaSatisfactionA, tp: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
-    let pred = betas.satisfactions_sat_a.get_mut(index).unwrap();
+    let pred = betas.satisfactions.get_mut(index).unwrap();
     pred.highest_tp = max(tp, pred.highest_tp);
     let range = pred.highest+1..highest+1;
     pred.highest = max(pred.highest, highest);
@@ -169,7 +169,7 @@ fn once_insert_a_b_handle_single_pred(betas: &mut BetaSatisfactionA, tp: usize, 
 
 fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
-    let mut succ = betas.satisfactions_sat_a.get(index).unwrap().clone();
+    let mut succ = betas.satisfactions.get(index).unwrap().clone();
 
     if lowest < succ.lowest {
         ranges.push(lowest..succ.lowest);
@@ -189,7 +189,7 @@ fn once_insert_a_b_handle_succ(betas: &mut BetaSatisfactionA, tp: usize, lowest:
 
     succ.lowest_tp = min(succ.lowest_tp, tp);
 
-    betas.satisfactions_sat_a[index] = succ;
+    betas.satisfactions[index] = succ;
     ranges
 }
 
@@ -217,7 +217,7 @@ fn process_unpark_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInt
 }
 
 pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions_sat_a, betas.min_tp, betas.max_tp);
+    let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp);
     let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp_parked, betas.max_tp_parked);
 
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() { return vec![] }
@@ -255,9 +255,9 @@ pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInte
 fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
     for index in range {
-        let sat = betas.satisfactions_sat_a[index].clone();
+        let sat = betas.satisfactions[index].clone();
         if sat.lowest_tp == sat.highest_tp {
-            if let Some(new_upper) = handle_once_time_a_b(betas.satisfactions_sat_a[index].highest_tp, obs_seq, time_interval) {
+            if let Some(new_upper) = handle_once_time_a_b(betas.satisfactions[index].highest_tp, obs_seq, time_interval) {
                 pending_updates_raw.push((index, new_upper));
             }
         } else {
@@ -291,7 +291,7 @@ fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInter
         off_set += new_off_set as isize;
         update_counter += new_update_counter;
 
-        let new_beta = betas.satisfactions_sat_a.get_mut(adjusted_beta_index).unwrap();
+        let new_beta = betas.satisfactions.get_mut(adjusted_beta_index).unwrap();
 
         if new_lowest < new_beta.lowest {
             results.push(new_lowest..new_beta.lowest);
@@ -361,11 +361,11 @@ fn compressed_updates(pending_updates_raw: Vec<(usize, Range<usize>)>, betas: &m
             let final_ind = if indicies.start < off_set_decompressed as usize {0} else {indicies.start - off_set_decompressed as usize};
             let mut remove_stack = Vec::new();
             for _ in indicies.start..indicies.end {
-                remove_stack.push(betas.satisfactions_sat_a.remove(final_ind));
+                remove_stack.push(betas.satisfactions.remove(final_ind));
                 off_set_decompressed += 1;
             }
 
-            if let Some(succ) = betas.satisfactions_sat_a.get_mut(final_ind) {
+            if let Some(succ) = betas.satisfactions.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
                 for sat in remove_stack.iter().skip(1) {
                     //merge following updates into temporary collector first

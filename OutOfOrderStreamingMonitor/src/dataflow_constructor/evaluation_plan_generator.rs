@@ -5,6 +5,7 @@ use crate::parser::formula_syntax_tree::*;
 use crate::timeunits::*;
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
+use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_types::MergedTemporalOperator;
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd, Hash)]
@@ -25,7 +26,8 @@ pub enum Expr {
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
     MultiTemporal(Vec<(MergedTemporalOperator, TimeInterval)>, Box<Expr>),
-    TemporalConnective((MergedTemporalOperator, TimeInterval), (MergedTemporalOperator, TimeInterval), Box<Expr>, Box<Expr>),
+    TemporalConnective(OperatorTyp, OperatorTyp, Box<Expr>, Box<Expr>),
+
 
     Aggregation(String, AggFunc, String, Vec<String>, Box<Expr>),
     OnceAgg(String, AggFunc, String, Vec<String>, Box<Expr>, TimeInterval),
@@ -488,18 +490,21 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     (EMPTY, _) | (_, EMPTY) => EMPTY,
                     (FULL, FULL) => FULL,
                     (FULL, expr) | (expr, FULL) => expr,
-                    /*(Expr::Once(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
-                        TemporalConnective((MergedTemporalOperator::Once, lhs_t),
-                                           (MergedTemporalOperator::Once, rhs_t), lhs, rhs),
+
+                    (Expr::Once(lhs, lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnective(OperatorTyp::PastOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
                     (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
-                        TemporalConnective((MergedTemporalOperator::Eventually, lhs_t),
-                                           (MergedTemporalOperator::Once, rhs_t), lhs, rhs),
+                        TemporalConnective(OperatorTyp::FutureOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
                     (Expr::Once(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
-                        TemporalConnective((MergedTemporalOperator::Once, lhs_t),
-                                           (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),
+                        TemporalConnective(OperatorTyp::PastOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
                     (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
-                        TemporalConnective((MergedTemporalOperator::Eventually, lhs_t),
-                                           (MergedTemporalOperator::Eventually, rhs_t), lhs, rhs),*/
+                        TemporalConnective(OperatorTyp::FutureOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+
+                    (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnective(OperatorTyp::BaseOp, OperatorTyp::PastOp(rhs_t), Box::new(lhs), rhs),
+                    (lhs, Expr::Eventually(rhs, rhs_t)) => TemporalConnective(OperatorTyp::BaseOp, OperatorTyp::FutureOp(rhs_t), Box::new(lhs), rhs),
+                    (Expr::Once(lhs, lhs_t), rhs) => TemporalConnective(OperatorTyp::PastOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+                    (Expr::Eventually(lhs, lhs_t), rhs) => TemporalConnective(OperatorTyp::FutureOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+
                     (lhs, rhs) => {
                         if lhs == rhs { return lhs; }
                         Join(Box::new(lhs), Box::new(rhs))

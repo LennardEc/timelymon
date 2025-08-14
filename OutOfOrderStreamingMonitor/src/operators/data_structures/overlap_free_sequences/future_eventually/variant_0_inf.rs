@@ -14,16 +14,16 @@ pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize) -> Vec<
     betas.max_tp = max_tp(betas.max_tp,highest);
 
     if !betas.init {
-        betas.satisfactions_sat_0 = FutureSat0::new((tp, lowest, highest));
+        betas.satisfactions = FutureSat0::new((tp, lowest, highest));
         betas.init = true;
         return vec![lowest..highest+1]
     }
 
-    if highest <= betas.satisfactions_sat_0.highest { return vec![] }
+    if highest <= betas.satisfactions.highest { return vec![] }
 
     let mut result = Vec::new();
-    result.push(betas.satisfactions_sat_0.highest+1..highest+1);
-    betas.satisfactions_sat_0.tp = tp;
-    betas.satisfactions_sat_0.highest = highest;
+    result.push(betas.satisfactions.highest+1..highest+1);
+    betas.satisfactions.tp = tp;
+    betas.satisfactions.highest = highest;
     result
 }
