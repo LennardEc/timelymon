@@ -124,10 +124,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let old_vals = pseq.get_alpha_information();
-                                flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
-                                    pseq.insert_alpha(tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
-                                        ranges_to_result(tup, vals, &mut results);
-                                    });
+                                pseq.insert_alpha(sats, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                                    ranges_to_result(tup, vals, &mut results);
                                 });
                                 state_cleaner.update_alpha(tuple, old_vals, pseq.get_alpha_information(), pseq.get_pseq_information(new_alpha_frontier));
                             }
@@ -256,12 +254,9 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let old_vals = pseq.get_alpha_information();
-                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    pseq.insert_alpha(*tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
-                                        ranges_to_result(tup, vals, &mut results);
-                                    });
+                                pseq.insert_alpha(sats, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                                    ranges_to_result(tup, vals, &mut results);
                                 });
-
                                 state_cleaner.update_alpha(tuple, old_vals, pseq.get_alpha_information(), pseq.get_pseq_information(new_alpha_frontier));
                             }
                         }
@@ -408,17 +403,14 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                         alphas.insert(tuple.clone(), init_overlap_free_partial_future(interval));
                                     }
 
-                                    let pseq = alphas.get_mut(&tuple).unwrap();
-                                    flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
-                                        pseq.insert_alpha(tp, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
-                                            if !vals.is_empty() {
-                                                let val_key = reorder_agg_attributes(&tup, &group_by_indices);
-                                                let cst = tup[term_index].clone();
-                                                aggreg.entry(val_key)
-                                                    .or_insert(GroupAggregationSeqs::init(agg_f))
-                                                    .insert(cst, vals);
-                                            }
-                                        });
+                                    alphas.get_mut(&tuple).unwrap().insert_alpha(sats, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                                        if !vals.is_empty() {
+                                            let val_key = reorder_agg_attributes(&tup, &group_by_indices);
+                                            let cst = tup[term_index].clone();
+                                            aggreg.entry(val_key)
+                                                .or_insert(GroupAggregationSeqs::init(agg_f))
+                                                .insert(cst, vals);
+                                        }
                                     });
                                 }
                             };
