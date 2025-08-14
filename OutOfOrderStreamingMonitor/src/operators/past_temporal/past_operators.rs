@@ -152,6 +152,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set)));
                         for transmission_data in data.drain(..) {
                             for (tuple, sats) in transmission_data {
+                                println!("Beta in {:?} => {:?}", tuple, sats);
                                 let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                                 if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_alpha(key_assignments.clone());

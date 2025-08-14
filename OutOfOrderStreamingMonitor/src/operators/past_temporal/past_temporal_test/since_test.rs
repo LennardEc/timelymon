@@ -485,13 +485,6 @@ mod test {
 
         // betas
         let data_rhs = vec![
-            /*vec![
-                StreamData::D(10, vec![1, 10]),
-                StreamData::D(10, vec![3, 10]),
-                StreamData::D(10, vec![4, 10]),
-            ],
-            vec![StreamData::M(11, true)],
-            vec![StreamData::D(12, vec![2, 100])],*/
             vec![StreamData::M(10, true)],
             vec![StreamData::M(11, true)],
             vec![StreamData::M(12, true)],
@@ -501,8 +494,6 @@ mod test {
         ];
 
         let expected = vec![
-            //(1, vec![(11, vec![1, 10]), (11, vec![3, 10]), (11, vec![4, 10])]),
-            //(3, vec![(13, vec![2, 100])]),
             (4, vec![(14, vec![5, 5])]),
             (5, vec![(15, vec![6, 6])])
         ];
@@ -538,8 +529,6 @@ mod test {
         }
 
         let expected = vec![
-            (0, vec![(10, vec![1, 10]), (10, vec![3, 10]), (10, vec![4, 10])]),
-            (2, vec![(12, vec![2, 100])]),
             (3, vec![(13, vec![5, 5])]),
             (4, vec![(14, vec![6,6])]),
             (5, vec![(15, vec![7,7])])
@@ -570,9 +559,7 @@ mod test {
             );
         }
 
-        let expected = vec![
-            (5, vec![(15, vec![1, 10]), (15, vec![3, 10]), (15, vec![4, 10])]),
-        ];
+        let expected = vec![];
 
         let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {

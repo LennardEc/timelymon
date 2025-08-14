@@ -245,7 +245,6 @@ fn verdict_general(tsc: &mut TemporalStateCleanerGeneral, cut_off: usize) -> Opt
 }
 
 fn reset_general(tsc: &mut TemporalStateCleanerGeneral, to_reset: Vec<Valuation>) {
-    println!("Triggered reset");
     for key in to_reset.iter() {
         let (lhs, rhs) = tsc.state_aggregators.get_mut(key).unwrap();
         lhs.reset();
