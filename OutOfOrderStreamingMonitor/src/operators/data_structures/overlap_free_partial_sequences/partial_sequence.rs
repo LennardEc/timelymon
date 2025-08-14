@@ -1,4 +1,4 @@
-use crate::types::Intervals;
+use crate::types::{Intervals, TransmissionRange};
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn compare(interval : &Intervals, time_point : usize) -> i8 {
@@ -102,6 +102,20 @@ impl PartialSequence {
             self.satisfactions.insert(index, val);
             return Some(val);
         }
+    }
+
+    pub(crate) fn range_insert(&mut self, range: TransmissionRange) -> Option<Intervals> {
+        if range.is_single() { return self.insert(range.start()); }
+
+
+
+        // append to the right (max)
+
+        // append to the left (min)
+
+        // append middle (ooo)
+
+        todo!()
     }
 
     // cutoff at tp

@@ -71,7 +71,7 @@ impl TransmissionRange {
         };
     }
 
-    pub fn is_single(self) -> bool {
+    pub fn is_single(&self) -> bool {
         if let Single(_) = self { true } else { false }
     }
 

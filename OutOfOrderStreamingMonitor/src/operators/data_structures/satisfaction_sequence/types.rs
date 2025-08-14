@@ -1,4 +1,3 @@
-use std::ops::Range;
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals::{Interval, Literal};
 use crate::types::TransmissionRange;
 use crate::types::TransmissionRange::{Multiple, Single};
@@ -32,10 +31,6 @@ impl SatsIntervals {
 
     pub(crate) fn get_up(self: Self) -> usize {
         match self { Literal(b) | Interval(_, b) => {b} }
-    }
-
-    pub(crate) fn intervals_to_ranges(self: Self) -> Range<usize> {
-        self.get_low()..self.get_up()+1
     }
 
     pub(crate) fn intervals_to_transmission_ranges(self: Self) -> TransmissionRange {

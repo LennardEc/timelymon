@@ -1,15 +1,14 @@
 use std::cmp::{max,min};
-use std::ops::Range;
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
-use crate::operators::data_structures::satisfaction_sequence::shared_functions::{insert_inner, ranges_to_transmission_range};
+use crate::operators::data_structures::satisfaction_sequence::shared_functions::{insert_inner};
 use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::{transmission_range_to_interval, TransmissionRange};
 
 
-pub fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
+pub fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<TransmissionRange> {
     let mut results = Vec::new();
     results.push(overlap(new, olds[index]));
 
@@ -20,11 +19,10 @@ pub fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize
             if let Some(pred) = olds.get(running_index) {
                 if pred.get_up() < lowest { break } else {
                     if pred.get_low() >= lowest {
-                        // last relevant element
                         results.push(overlap(new, pred.clone()));
                         break
                     } else {
-                        results.push(pred.intervals_to_ranges());
+                        results.push(pred.intervals_to_transmission_ranges());
                     }
                 }
             } else { break }
@@ -36,7 +34,7 @@ pub fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize
     results
 }
 
-fn collect_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
+fn collect_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<TransmissionRange> {
     let highest = new.get_up();
     let mut running_index = index+1;
     let mut results = Vec::new();
@@ -47,7 +45,7 @@ fn collect_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize
                     results.push(overlap(new, succ.clone()));
                     break
                 } else {
-                    results.push(succ.intervals_to_ranges());
+                    results.push(succ.intervals_to_transmission_ranges());
                 }
             }
         } else { break }
@@ -56,14 +54,14 @@ fn collect_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize
     results
 }
 
-pub fn join_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
+pub fn join_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<TransmissionRange> {
     let mut results = vec![overlap(new, olds[index])];
     let mut res = collect_right(new, olds, index);
     results.append(&mut res);
     results
 }
 
-pub fn join_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
+pub fn join_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<TransmissionRange> {
     let mut results = join_left(new, olds, index);
     let mut res = collect_right(new, olds, index);
     results.append(&mut res);
@@ -79,7 +77,6 @@ pub enum JoinAdjOrdering {
 
 // the overlapping condition in join excludes bordering
 pub fn compare_join_adj(existing_interval : &SatsIntervals, new_interval : SatsIntervals) -> JoinAdjOrdering {
-    //println!("   ==> new {:?}     old {:?}", new_interval, existing_interval);
     match existing_interval {
         Literal(ex) => {
             match new_interval {
@@ -126,10 +123,8 @@ pub enum OverlapType {
 fn find_join_index_inner(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> AdjResultJoin {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
-    // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
-        // If k is found
         match compare_join_adj(&tmp[mid as usize], k) {
             JoinAdjOrdering::Less => {end = mid - 1; }
             JoinAdjOrdering::Identical => {return AdjResultJoin::Identical; }
@@ -192,7 +187,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
             match find_join_index(&self.satisfactions, interval) {
                 JoinPlacing::Identical => { results.push(range.clone()); }
                 JoinPlacing::Overlap(overlap_type) => {
-                    let tmp_res = match overlap_type {
+                    let mut res = match overlap_type {
                         OverlapType::Inside(ind) => {
                             vec![overlap(interval, self.satisfactions[ind])]
                         }
@@ -206,8 +201,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
                             join_right(interval, &mut self.satisfactions, ind)
                         }
                     };
-                    let mut res = ranges_to_transmission_range(tmp_res);
-                    if !res.is_empty() { results.append(&mut res) }
+                    results.append(&mut res)
                 }
                 JoinPlacing::Ignore => {}
             }
@@ -272,13 +266,13 @@ impl SatisfactionSequence for SatisfactionSequenceData {
 }
 
 
-pub fn overlap(join: SatsIntervals, existing: SatsIntervals) -> Range<usize> {
+pub fn overlap(join: SatsIntervals, existing: SatsIntervals) -> TransmissionRange {
     match join {
-        Literal(a) => { a..a+1 }
+        Literal(a) => { TransmissionRange::Single(a) }
         Interval(low, up) => {
             match existing {
-                Literal(a) => { a..a+1 }
-                Interval(a, b) => { max(low,a)..min(up,b)+1 }
+                Literal(a) => { TransmissionRange::Single(a) }
+                Interval(a, b) => { TransmissionRange::Multiple(max(low,a), min(up,b)) }
             }
         }
     }
