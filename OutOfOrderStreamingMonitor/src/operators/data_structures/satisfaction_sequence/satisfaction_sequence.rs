@@ -1,24 +1,23 @@
 use std::cmp::{max,min};
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
-use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{insert_inner};
-use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
-use crate::types::{transmission_range_to_interval, TransmissionRange};
+use crate::types::{Intervals, transmission_range_to_interval, TransmissionRange};
+use crate::types::Intervals::{Interval, Literal};
 
 
-pub fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<TransmissionRange> {
+pub fn join_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<TransmissionRange> {
     let mut results = Vec::new();
     results.push(overlap(new, olds[index]));
 
     if index != 0 {
-        let lowest = new.get_low();
+        let lowest = new.minimum_of();
         let mut running_index = index-1;
         loop {
             if let Some(pred) = olds.get(running_index) {
-                if pred.get_up() < lowest { break } else {
-                    if pred.get_low() >= lowest {
+                if pred.maximum_of() < lowest { break } else {
+                    if pred.minimum_of() >= lowest {
                         results.push(overlap(new, pred.clone()));
                         break
                     } else {
@@ -34,14 +33,14 @@ pub fn join_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize
     results
 }
 
-fn collect_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<TransmissionRange> {
-    let highest = new.get_up();
+fn collect_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<TransmissionRange> {
+    let highest = new.maximum_of();
     let mut running_index = index+1;
     let mut results = Vec::new();
     loop {
         if let Some(succ) = olds.get(running_index) {
-            if highest < succ.get_low() { break } else {
-                if succ.get_up() >= highest {
+            if highest < succ.minimum_of() { break } else {
+                if succ.maximum_of() >= highest {
                     results.push(overlap(new, succ.clone()));
                     break
                 } else {
@@ -54,14 +53,14 @@ fn collect_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize
     results
 }
 
-pub fn join_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<TransmissionRange> {
+pub fn join_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<TransmissionRange> {
     let mut results = vec![overlap(new, olds[index])];
     let mut res = collect_right(new, olds, index);
     results.append(&mut res);
     results
 }
 
-pub fn join_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<TransmissionRange> {
+pub fn join_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<TransmissionRange> {
     let mut results = join_left(new, olds, index);
     let mut res = collect_right(new, olds, index);
     results.append(&mut res);
@@ -76,7 +75,7 @@ pub enum JoinAdjOrdering {
 }
 
 // the overlapping condition in join excludes bordering
-pub fn compare_join_adj(existing_interval : &SatsIntervals, new_interval : SatsIntervals) -> JoinAdjOrdering {
+pub fn compare_join_adj(existing_interval : &Intervals, new_interval : Intervals) -> JoinAdjOrdering {
     match existing_interval {
         Literal(ex) => {
             match new_interval {
@@ -120,7 +119,7 @@ pub enum OverlapType {
     Inside(usize), LeftOverlapping(usize), RightOverlapping(usize), FullOverlapping(usize)
 }
 
-fn find_join_index_inner(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> AdjResultJoin {
+fn find_join_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultJoin {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     while start <= end {
@@ -142,7 +141,7 @@ fn find_join_index_inner(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> AdjResu
 pub enum JoinPlacing { Ignore, Identical, Overlap(OverlapType), }
 
 // option is not expressive enough since overlapping should not be incremented by 0, but remain the same
-pub fn find_join_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> JoinPlacing {
+pub fn find_join_index(tmp : &Vec<Intervals>, k: Intervals) -> JoinPlacing {
     match find_join_index_inner(tmp, k) {
         AdjResultJoin::OverlapResult(overlap_type) => JoinPlacing::Overlap(overlap_type),
         AdjResultJoin::Identical => JoinPlacing::Identical,
@@ -151,7 +150,7 @@ pub fn find_join_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> JoinPlaci
 }
 
 pub struct SatisfactionSequenceData {
-    pub(crate) satisfactions: Vec<SatsIntervals>,
+    pub(crate) satisfactions: Vec<Intervals>,
     pub(crate) min: usize,
     pub(crate) max: usize
 }
@@ -219,19 +218,19 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         let mut index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
-                if inclusive_cut_off < elem.get_low() { break } else {
-                    if elem.get_up() < inclusive_cut_off {
+                if inclusive_cut_off < elem.minimum_of() { break } else {
+                    if elem.maximum_of() < inclusive_cut_off {
                         opt_up = Some(index);
                     } else {
-                        if elem.get_low() > inclusive_cut_off { break } else {
+                        if elem.minimum_of() > inclusive_cut_off { break } else {
                             if elem.is_literal() {
                                 opt_up = Some(index);
                                 break
                             } else {
-                                if inclusive_cut_off+1 <= elem.get_up() {
+                                if inclusive_cut_off+1 <= elem.maximum_of() {
                                     state.register_modified();
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
-                                    self.min = self.satisfactions[0].get_low();
+                                    self.min = self.satisfactions[0].minimum_of();
                                     state.insert_range(self.min, self.max, self.satisfactions.len());
                                 } else {
                                     opt_up = Some(index);
@@ -251,7 +250,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
                 CleanUp::CleanUp
             } else {
                 let _ = self.satisfactions.drain(0..=up);
-                self.min = self.satisfactions[0].get_low();
+                self.min = self.satisfactions[0].minimum_of();
                 state.register_modified();
                 state.insert_range(self.min, self.max, self.satisfactions.len());
                 Keep
@@ -266,7 +265,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
 }
 
 
-pub fn overlap(join: SatsIntervals, existing: SatsIntervals) -> TransmissionRange {
+pub fn overlap(join: Intervals, existing: Intervals) -> TransmissionRange {
     match join {
         Literal(a) => { TransmissionRange::Single(a) }
         Interval(low, up) => {
@@ -285,9 +284,9 @@ pub fn overlap(join: SatsIntervals, existing: SatsIntervals) -> TransmissionRang
 mod test {
     use std::ops::Range;
     use itertools::Itertools;
-    use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::SatsIntervals::{Interval, Literal};
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{SatisfactionSequenceData, SatisfactionSequence};
     use crate::operators::data_structures::satisfaction_sequence::shared_functions::range_to_transmission_range;
+    use crate::types::Intervals::{Interval, Literal};
     use crate::types::TransmissionRange;
 
     fn range_to_tr(x: Vec<Range<usize>>) -> Vec<TransmissionRange> {
