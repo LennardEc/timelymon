@@ -347,7 +347,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                    //println!("================ Final call");
                     for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                         let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
                         if tmp_res.is_empty() { continue }
