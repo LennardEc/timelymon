@@ -535,7 +535,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             let vals = sats.update(&mut obs_seq, (if tp > 0 { tp-1 } else { 0 })..tp+1);
                             let (new_min, new_max, new_n) = sats.min_max_len();
                             state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                            if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
+                            ranges_to_result(tup.clone(), vals, &mut results);
                         });
                     }
 
@@ -567,7 +567,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 let (new_min, new_max, new_n) = beta_sats.min_max_len();
                                 state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
-                                if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
+                                ranges_to_result(tuple, vals, &mut results);
                             }
                         }
                     }
@@ -640,7 +640,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
                                 let (new_min, new_max, new_n) = beta_sats.min_max_len();
                                 state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                                if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results);}
+                                ranges_to_result(tup.clone(), vals, &mut results);
                             });
                         }
                     }
@@ -718,8 +718,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         if interval.get_raw_start() != 0 { obs_seq.insert(tp, ts); }
 
                         betas.iter_mut().for_each(|(tup, beta)| {
-                            let vals = beta.update(&mut obs_seq, 0..0);
-                            if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut results); }
+                            ranges_to_result(tup.clone(), beta.update(&mut obs_seq, 0..0), &mut results);
                         });
                     }
                 });
@@ -738,7 +737,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                     beta_sats.insert_beta(tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
-                                if !vals.is_empty() { ranges_to_result(tuple, vals, &mut results);}
+                                ranges_to_result(tuple, vals, &mut results);
                             }
                         }
                     }
@@ -965,7 +964,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                                 let old_vals = pseq.get_beta_information(tuple.clone());
                                 flatten_transmission_ranges(sats).into_iter().for_each(|tp| {
                                     let (tup,vals) = pseq.insert_beta(tuple.clone(), tp, &mut obs_seq);
-                                    if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
+                                    ranges_to_result(tup, vals, &mut results);
                                 });
                                 state_cleaner.update_beta(key_assignments.clone(), old_vals, pseq.get_beta_information(tuple.clone()));
                             }
@@ -983,7 +982,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     let min_relevant_tp = betas.min_tp().unwrap_or(0);
                     if !(min_relevant_tp..max_relevant_tp+1).is_empty() && max_relevant_tp > 0 {
                         for (tup, vals) in betas.compute_sats(max_relevant_tp, &mut obs_seq) {
-                            if !vals.is_empty() { ranges_to_result(tup, vals, &mut results);}
+                            ranges_to_result(tup, vals, &mut results);
                         }
                     }
                 }
