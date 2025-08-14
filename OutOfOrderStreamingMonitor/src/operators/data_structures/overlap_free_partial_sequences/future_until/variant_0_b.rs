@@ -218,7 +218,7 @@ fn handle_pred_succ(betas: &mut FutureSats0, sat: FutureSat0, pred_index: usize,
 
 pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::with_capacity(2);
-    for range in tps {
+    for range in tps.clone() {
         if let Some(new_interval) = beta_alpha.satisfactions.range_insert(range) {
             for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
                 if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {

@@ -44,7 +44,8 @@ pub struct ProgArgs {
 
 fn eventually(interval: String, interval1: String) -> String {
     //format!("EVENTUALLY {} (EVENTUALLY {} (EVENTUALLY {} (B(b,c))))", &interval, &interval1, interval1)
-    format!("(EXISTS b. (EVENTUALLY {} B(a,b))) UNTIL {} B(a,b)", &interval, interval1)
+    //format!("(EXISTS b. (EVENTUALLY {} B(a,b))) UNTIL {} B(a,b)", &interval, interval1)
+    format!("(EXISTS b. (EVENTUALLY {} B(a,b))) SINCE {} B(a,b)", &interval, interval1)
     //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
     //format!("PREVIOUS {} (PREVIOUS {} B(a,b))", &interval, &interval1)
@@ -61,6 +62,10 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
     //format!("(NOT (EXISTS a. A(b,a))) UNTIL {} ((NOT (EXISTS a. A(b,a))) UNTIL {} B(a,b))", interval, interval1)
     //format!("((EXISTS a. A(b,a))) SINCE {} (((EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+}
+
+fn xxx(interval: String, interval1: String) -> String {
+    format!("(EXISTS b. (EVENTUALLY {} B(a,b))) SINCE {} B(a,b)", &interval, interval1)
 }
 
 fn linear(interval: String, interval1: String) -> String {
@@ -108,7 +113,7 @@ fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) 
     } else {
         match name {
             "Linear" => linear(interval, interval1),
-            "Star" => star(interval, interval1),
+            "Star" => xxx(interval, interval1),
             "Negated_Triangle" => eventually(interval, interval1),//neg_triangle(interval, interval1),
             "Lol" => eventually(interval, interval1),
             "Triangle" => triangle(interval, interval1),
@@ -150,8 +155,8 @@ fn main() {
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![100];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
-    let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
-    let intervals = vec![("[1,14]", "[0,30]")];//, ("[0,11]", "[3,18]"), ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];
+    let formulas = vec!["Negated_Triangle", "Star"];//, "Triangle", "Linear"];
+    let intervals = vec![("[1,14]", "[0,30]"), ("[0,11]", "[3,18]"), ("[16,18)", "[0,99)"), ("[6,99)", "[0,*)"), ("[33,99)", "[33,*)")];
         vec![("[0,999)", "[0,999)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
@@ -215,11 +220,11 @@ fn main() {
             let formula = get_formula(formula_name, interval.0.to_string(), interval.1.to_string(), is_since);
             println!("{}", formula);
             let functions = vec![
-                //("".to_string(), InOrder),
-                //("reverse_".to_string(), Reverse),
+                ("".to_string(), InOrder),
+                ("reverse_".to_string(), Reverse),
                 ("reorder_epoch_".to_string(), OooEpoch),
-                //("reorder_tuple_".to_string(), OooTuple),
-                //("delay_input".to_string(), Delay)
+                ("reorder_tuple_".to_string(), OooTuple),
+                ("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {

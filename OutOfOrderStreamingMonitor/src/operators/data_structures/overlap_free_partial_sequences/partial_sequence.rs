@@ -298,7 +298,7 @@ fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> (usize
         }
     } else {
         let old = olds.get(index).unwrap();
-        let range = to_intervals(new.minimum_of(), old.minimum_of());
+        let range = to_intervals(new.minimum_of(), old.maximum_of());
         olds[index] = old.set_low(new.minimum_of());
         (index, range)
     }

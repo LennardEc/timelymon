@@ -58,7 +58,7 @@ pub fn compare_insert_adj(existing_interval : &Intervals, new_interval : Interva
 
 fn find_insert_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultInsert {
     let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
+    let mut end = tmp.len() as i64 - 1;
     // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
