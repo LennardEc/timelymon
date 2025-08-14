@@ -4,12 +4,11 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA, BetaSatisfactionAInf, OverlapFreeSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{ranges_to_transmission_range};
-use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::temporal_inner_join;
 use crate::operators::merged_operators::types::{StateCleaner, TemporalSatisfactionSequence};
 use crate::timeunits::TimeInterval;
-use crate::types::{flatten_transmission_ranges, get_first_and_last, TransmissionRange};
+use crate::types::{flatten_transmission_ranges, get_first_and_last, Intervals, TransmissionRange};
 
 pub fn init_once_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalSatisfactionSequence> {
     let is_infinite = interval.is_infinite();
@@ -74,9 +73,9 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(input: &Vec<PastSat0>) -> Vec<SatsIntervals> {
+        fn inner_cast(input: &Vec<PastSat0>) -> Vec<Intervals> {
             input.into_iter().map(|x|
-                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
+                if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }
             ).collect()
         }
 
@@ -108,8 +107,8 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(x: PastSat0) -> Vec<SatsIntervals> {
-            vec![if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }]
+        fn inner_cast(x: PastSat0) -> Vec<Intervals> {
+            vec![if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }]
         }
 
         let mut casted_data = inner_cast(self.satisfactions.clone());
@@ -143,9 +142,9 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(input: &Vec<PastSatA>) -> Vec<SatsIntervals> {
+        fn inner_cast(input: &Vec<PastSatA>) -> Vec<Intervals> {
             input.into_iter().map(|x|
-                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
+                if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }
             ).collect()
         }
 
@@ -181,9 +180,9 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(input: &Vec<PastSat0>) -> Vec<SatsIntervals> {
+        fn inner_cast(input: &Vec<PastSat0>) -> Vec<Intervals> {
             input.into_iter().map(|x|
-                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
+                if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }
             ).collect()
         }
 

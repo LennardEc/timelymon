@@ -1,4 +1,6 @@
-use crate::types::Intervals;
+use crate::operators::data_structures::satisfaction_sequence::shared_functions::{find_insert_index, relation, remove_loop};
+use crate::operators::data_structures::satisfaction_sequence::types::{InsertPlacing, IntervalRelationsship};
+use crate::types::{Intervals, TransmissionRange};
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn compare(interval : &Intervals, time_point : usize) -> i8 {
@@ -102,6 +104,45 @@ impl PartialSequence {
             self.satisfactions.insert(index, val);
             return Some(val);
         }
+    }
+
+    pub(crate) fn range_insert(&mut self, range: TransmissionRange) -> Option<Intervals> {
+        if range.is_single() { return self.insert(range.start()); }
+
+        let new = match range {
+            TransmissionRange::Single(a) => Literal(a),
+            TransmissionRange::Multiple(a, b) => Interval(a,b)
+        };
+
+        return match find_insert_index(&self.satisfactions, new) {
+            InsertPlacing::LowerBorder => {
+                self.satisfactions.insert(0, new);
+                Some(new)
+            }
+            InsertPlacing::UpperBorder => {
+                self.satisfactions.push(new);
+                Some(new)
+            }
+            InsertPlacing::Inside(adj_index) => {
+                match relation(new,self.satisfactions[adj_index]) {
+                    IntervalRelationsship::FullExtension => {
+                        Some(merge_full(new, &mut self.satisfactions, adj_index))
+                    }
+                    IntervalRelationsship::LeftExtension => {
+                        Some(merge_left(new, &mut self.satisfactions, adj_index).1)
+                    }
+                    IntervalRelationsship::RightExtension => {
+                        Some(merge_right(new, &mut self.satisfactions, adj_index))
+                    }
+                    IntervalRelationsship::Less => {
+                        self.satisfactions.insert(adj_index, new);
+                        Some(to_intervals(range.start(), range.end()+1))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None
+        };
     }
 
     // cutoff at tp
@@ -236,6 +277,45 @@ impl PartialSequence {
         }
     }
 }
+
+fn to_intervals(a: usize, b: usize) -> Intervals {
+    if a == b { Literal(a) } else { Interval(a,b) }
+}
+
+fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> (usize, Intervals) {
+    if index > 0 {
+        let pred = olds[index-1];
+        if pred.maximum_of()+1 == new.minimum_of() || pred.maximum_of() >= new.minimum_of() {
+            let succ = olds.remove(index);
+            let range = to_intervals(new.minimum_of(), succ.maximum_of());
+            olds[index-1] = succ.set_low(pred.minimum_of());
+            (index-1, range)
+        } else {
+            let old = olds.get(index).unwrap();
+            let range = to_intervals(new.minimum_of(), old.maximum_of());
+            olds[index] = old.set_low(new.minimum_of());
+            (index, range)
+        }
+    } else {
+        let old = olds.get(index).unwrap();
+        let range = to_intervals(new.minimum_of(), old.maximum_of());
+        olds[index] = old.set_low(new.minimum_of());
+        (index, range)
+    }
+}
+
+fn merge_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Intervals {
+    let _ = remove_loop(new.maximum_of(), olds, index);
+    if let Some(tmp) = olds.get(index) { olds[index] = tmp.set_up(new.maximum_of()) }
+    to_intervals( olds[index].minimum_of(), new.maximum_of())
+}
+
+fn merge_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Intervals {
+    to_intervals(merge_left(new, olds, index).1.minimum_of(), merge_right(new, olds, index).maximum_of())
+}
+
+
+
 
 
 #[cfg(test)]

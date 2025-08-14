@@ -1,16 +1,16 @@
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::insert_inner;
-use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo, SatsIntervals};
+use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{AllElapsed, ElapsedUpTo};
-use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals::{Interval, Literal};
 use crate::operators::data_structures::types::CleanUp;
-use crate::types::{TransmissionRange};
+use crate::types::{Intervals, TransmissionRange};
+use crate::types::Intervals::{Interval, Literal};
 use crate::types::TransmissionRange::{Multiple, Single};
 
 #[derive(Debug)]
 pub struct AntiSatisfactionSequenceAlphaData {
-    satisfactions: Vec<SatsIntervals>,
-    stash: Vec<SatsIntervals>,
+    satisfactions: Vec<Intervals>,
+    stash: Vec<Intervals>,
     min: usize,
     max: usize,
     processed_until: usize
@@ -73,16 +73,16 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         let mut index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
-                if inclusive_cut_off < elem.get_low() { break } else {
-                    if elem.get_up() < inclusive_cut_off {
+                if inclusive_cut_off < elem.minimum_of() { break } else {
+                    if elem.maximum_of() < inclusive_cut_off {
                         opt_up = Some(index);
                     } else {
-                        if elem.get_low() > inclusive_cut_off { break } else {
+                        if elem.minimum_of() > inclusive_cut_off { break } else {
                             if elem.is_literal() {
                                 opt_up = Some(index);
                                 break
                             } else {
-                                if inclusive_cut_off+1 <= elem.get_up() {
+                                if inclusive_cut_off+1 <= elem.maximum_of() {
                                     state.register_modified();
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
                                 } else {
@@ -103,7 +103,7 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
                 CleanUp::CleanUp
             } else {
                 let _ = self.satisfactions.drain(0..=up);
-                self.min = self.satisfactions[0].get_low();
+                self.min = self.satisfactions[0].minimum_of();
                 state.insert_range(self.min, self.max, self.satisfactions.len());
                 state.register_modified();
                 CleanUp::Keep
@@ -131,7 +131,7 @@ pub fn init_anti_satisfaction_sequence_alpha() -> Box<dyn AntiSatisfactionSequen
 
 #[derive(Debug)]
 pub struct AntiSatisfactionSequenceBetaData {
-    satisfactions: Vec<SatsIntervals>,
+    satisfactions: Vec<Intervals>,
     min: usize,
     max: usize
 }
@@ -163,16 +163,16 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
         let mut index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
-                if inclusive_cut_off < elem.get_low() { break } else {
-                    if elem.get_up() < inclusive_cut_off {
+                if inclusive_cut_off < elem.minimum_of() { break } else {
+                    if elem.maximum_of() < inclusive_cut_off {
                         opt_up = Some(index);
                     } else {
-                        if elem.get_low() > inclusive_cut_off { break } else {
+                        if elem.minimum_of() > inclusive_cut_off { break } else {
                             if elem.is_literal() {
                                 opt_up = Some(index);
                                 break
                             } else {
-                                if inclusive_cut_off+1 <= elem.get_up() {
+                                if inclusive_cut_off+1 <= elem.maximum_of() {
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off+1);
                                 } else {
                                     opt_up = Some(index);
@@ -191,7 +191,7 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
                 CleanUp::CleanUp
             } else {
                 let _ = self.satisfactions.drain(0..=up);
-                self.min = self.satisfactions[0].get_low();
+                self.min = self.satisfactions[0].minimum_of();
                 state.insert_range(self.min, self.max, self.satisfactions.len());
                 CleanUp::Keep
             }
@@ -219,20 +219,20 @@ fn insert_into_alpha_stashed(stash: &mut AntiSatisfactionSequenceAlphaData, rang
     let _ = insert_inner(&mut stash.stash, &mut 0, &mut 0, ranges);
 }
 
-fn split_stash_at(sats: &mut Vec<SatsIntervals>, inclusive_cut_off: usize) -> Vec<SatsIntervals> {
+fn split_stash_at(sats: &mut Vec<Intervals>, inclusive_cut_off: usize) -> Vec<Intervals> {
     let mut below = Vec::new();
     loop {
         if let Some(sats_interval) = sats.get(0usize) {
-            if inclusive_cut_off < sats_interval.get_low() { break } else if sats_interval.get_up() < inclusive_cut_off {
+            if inclusive_cut_off < sats_interval.minimum_of() { break } else if sats_interval.maximum_of() < inclusive_cut_off {
                 below.push(sats.remove(0));
             } else {
                 // inside
                 if sats_interval.is_literal() {
                     below.push(sats.remove(0));
-                } else if inclusive_cut_off == sats_interval.get_up() {
+                } else if inclusive_cut_off == sats_interval.maximum_of() {
                     below.push(sats.remove(0));
                 } else {
-                    let prev_low = sats_interval.get_low();
+                    let prev_low = sats_interval.minimum_of();
                     if prev_low == inclusive_cut_off {
                         below.push(Literal(inclusive_cut_off))
                     } else {

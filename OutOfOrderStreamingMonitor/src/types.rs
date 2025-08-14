@@ -11,7 +11,6 @@ use crate::types::Intervals::{Interval, Literal};
 use serde::{Serialize, Deserialize};
 use crate::Expr;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals;
 use crate::types::TransmissionRange::{Multiple, Single};
 
 
@@ -71,7 +70,7 @@ impl TransmissionRange {
         };
     }
 
-    pub fn is_single(self) -> bool {
+    pub fn is_single(&self) -> bool {
         if let Single(_) = self { true } else { false }
     }
 
@@ -88,10 +87,10 @@ pub fn range_to_transmission_range(input: Range<usize>) -> Option<TransmissionRa
     }
 }
 
-pub fn transmission_range_to_interval(v: &TransmissionRange) -> SatsIntervals {
+pub fn transmission_range_to_interval(v: &TransmissionRange) -> Intervals {
     match v {
-        Single(a) => SatsIntervals::Literal(*a),
-        Multiple(a, b) => SatsIntervals::Interval(*a,*b)
+        Single(a) => Literal(*a),
+        Multiple(a, b) => Interval(*a,*b)
     }
 }
 
@@ -502,6 +501,25 @@ impl Intervals {
     pub fn minimum_of(self) -> usize { match self { Literal(a) | Interval(a, _) => a } }
     pub fn maximum_of(self) -> usize { match self { Literal(b) | Interval(_, b) => b } }
     pub fn flatten(self) -> (usize, usize) { match self {Literal(a) => (a, a), Interval(a, b) => (a, b)}}
+    pub(crate) fn intervals_to_transmission_ranges(self: Self) -> TransmissionRange {
+        if self.is_literal() { Single(self.minimum_of()) } else { Multiple(self.minimum_of(), self.maximum_of()) }
+    }
+
+    pub(crate) fn set_low(self: Self, a: usize) -> Intervals {
+        match self {
+            Literal(b) | Interval(_, b) => { if a == b { Literal(b) } else { Interval(a,b) } }
+        }
+    }
+
+    pub(crate) fn set_up(self: Self, b: usize) -> Intervals {
+        match self {
+            Literal(a) | Interval(a, _) => { if a == b { Literal(b) } else { Interval(a,b) } }
+        }
+    }
+
+    pub(crate) fn is_literal(self: Self) -> bool {
+        if let Literal(_) = self { true } else { false }
+    }
 }
 
 impl Display for Intervals {
