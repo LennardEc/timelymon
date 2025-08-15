@@ -321,7 +321,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                         if join_res.is_empty() { continue }
                         if let Some(capas) = cap.as_mut() {
-                            let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
+                            let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
                             output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
                         }
                     }
@@ -351,9 +351,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                             anti_sats_beta.anti_join(tmp_res)
                         } else { tmp_res };
 
-                        if tmp_res.is_empty() { continue }
+                        if join_res.is_empty() { continue }
                         if let Some(capas) = cap.as_mut() {
-                            let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
+                            let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
                             output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
                         }
                     }

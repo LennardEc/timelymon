@@ -30,16 +30,6 @@ pub trait MergedAntiJoinOperator<G: Scope<Timestamp = TDataTime>> {
         rhs_operator: OperatorTyp,
         options: OperatorOptions
     ) -> (Vec<String>, MonitorStream<G>);
-
-    fn merged_anti_join_operator_eq_attrs(
-        self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
-        attrs: &Vec<String>,
-        lhs_operator: OperatorTyp,
-        rhs_operator: OperatorTyp,
-        options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>);
 }
 
 impl<G: Scope<Timestamp = TDataTime>> MergedAntiJoinOperator<G> for MonitorStream<G> {
@@ -108,8 +98,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedAntiJoinOperator<G> for MonitorStrea
                     lhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
                     for transmission_vector in data.drain(..) {
-                        for (tuple, sats) in transmission_vector {
-                            let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+                        for (key, sats) in transmission_vector {
                             if !lhs_state.contains_key(&key) {
                                 lhs_state.insert(key.clone(),lhs_constructor(lhs_interval));
                             }
@@ -197,10 +186,6 @@ impl<G: Scope<Timestamp = TDataTime>> MergedAntiJoinOperator<G> for MonitorStrea
         });
 
         (lhs_attrs.clone(), output_stream)
-    }
-
-    fn merged_anti_join_operator_eq_attrs(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, attrs: &Vec<String>, lhs_operator: OperatorTyp, rhs_operator: OperatorTyp, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
-        todo!()
     }
 }
 
