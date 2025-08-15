@@ -392,9 +392,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
-                            let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                            let (old_min, old_max, old_n) = alpha.min_max_len();
                             let tmp_res = alpha.insert_alpha(sats, tmp_beta_frontier);
-                            let (new_min, new_max, new_n) = alpha.get_min_max_len();
+                            let (new_min, new_max, new_n) = alpha.min_max_len();
                             lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                             if tmp_res.is_empty() { continue }
 
@@ -416,9 +416,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let (_, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
-                            let (old_min, old_max, old_n) = beta.get_min_max_len();
+                            let (old_min, old_max, old_n) = beta.min_max_len();
                             let _ = beta.insert_beta(sats);
-                            let (new_min, new_max, new_n) = beta.get_min_max_len();
+                            let (new_min, new_max, new_n) = beta.min_max_len();
                             rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                         }
                     }
@@ -650,15 +650,15 @@ fn insert_into_beta_stash(key: Vec<Constant>, input_ranges: Vec<TransmissionRang
     match stash.entry(key) {
         Entry::Occupied(mut entry) => {
             let inner = entry.get_mut();
-            let (old_min, old_max, old_n) = inner.get_min_max_len();
+            let (old_min, old_max, old_n) = inner.min_max_len();
             let _ = inner.insert_beta(input_ranges);
-            let (new_min, new_max, new_n) = inner.get_min_max_len();
+            let (new_min, new_max, new_n) = inner.min_max_len();
             stats.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
         }
         Entry::Vacant(entry) => {
             let mut val = init_anti_satisfaction_sequence_beta();
             let _ = val.insert_beta(input_ranges);
-            let (new_min, new_old, n) = val.get_min_max_len();
+            let (new_min, new_old, n) = val.min_max_len();
             stats.insert_range(new_min, new_old, n);
             entry.insert(val);
         }
@@ -669,16 +669,16 @@ fn insert_into_alpha_stash(key: Vec<Constant>, input_ranges: Vec<TransmissionRan
     match stash.entry(key) {
         Entry::Occupied(mut entry) => {
             let inner = entry.get_mut();
-            let (old_min, old_max, old_n) = inner.get_min_max_len();
+            let (old_min, old_max, old_n) = inner.min_max_len();
             let res = inner.insert_alpha(input_ranges, beta_frontier);
-            let (new_min, new_max, new_n) = inner.get_min_max_len();
+            let (new_min, new_max, new_n) = inner.min_max_len();
             stats.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
             res
         }
         Entry::Vacant(entry) => {
             let mut val = init_anti_satisfaction_sequence_alpha();
             let res = val.insert_alpha(input_ranges, beta_frontier);
-            let (new_min, new_old, n) = val.get_min_max_len();
+            let (new_min, new_old, n) = val.min_max_len();
             stats.insert_range(new_min, new_old, n);
             entry.insert(val);
             res

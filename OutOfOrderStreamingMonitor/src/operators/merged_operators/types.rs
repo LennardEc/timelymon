@@ -2,6 +2,7 @@ use std::ops::Range;
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
 use crate::types::{TDataTime, TransmissionRange};
@@ -56,4 +57,23 @@ impl StateCleaner {
                 }
         }
     }
+}
+
+
+pub trait TemporalAntiJoinAlpha {
+    fn update_time_lhs(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
+    fn insert_into_lhs(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
+    fn setting_max_tp(self: &mut Self, max_tp: usize);
+    fn unpark_stashed_lhs(self: &mut Self, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
+    fn clean_up_to_lhs(self: &mut Self, inclusive_cut_off: usize, state: &mut StateCleaner) -> CleanUp;
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
+}
+
+pub trait TemporalAntiJoinBeta {
+    fn update_time_rhs(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<TransmissionRange>;
+    fn insert_beta_rhs(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange>;
+    fn setting_max_tp(self: &mut Self, max_tp: usize);
+    fn anti_join_wrapper(self: &mut Self, alphas: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
+    fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, state: &mut StateCleaner) -> CleanUp;
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
 }

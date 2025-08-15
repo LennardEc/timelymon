@@ -82,7 +82,6 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     let ts = data.pop().unwrap();
                     obs_seq.insert(tp, ts);
 
-                    // time update lhs
                     if let Some(relevant_range) = lhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp) {
                         lhs_state.iter_mut().for_each(|(key, alphas)| {
                             alphas.iter_mut().for_each(|(non_key, alpha)| {
@@ -100,7 +99,6 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                         });
                     }
 
-                    // time update rhs
                     if let Some(relevant_range) = rhs_relevant_range(ts, rhs_interval, &mut obs_seq, tp) {
                         rhs_state.iter_mut().for_each(|(key, alphas)| {
                             alphas.iter_mut().for_each(|(non_key, alpha)| {
@@ -266,7 +264,6 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
 
                     }
 
-                    // time update rhs
                     if let Some(relevant_range) = rhs_relevant_range(ts, rhs_interval, &mut obs_seq, tp) {
                         rhs_state.iter_mut().for_each(|(key, alpha)| {
                             let (old_min, old_max, old_n) = alpha.get_min_max_len();

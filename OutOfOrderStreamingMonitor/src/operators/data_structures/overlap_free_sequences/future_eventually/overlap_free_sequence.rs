@@ -14,7 +14,7 @@ use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal};
 
 pub trait OverlapFreeSequencesFuture {
-    fn insert_beta(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
+    fn insert_beta(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>>;
     fn update(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>>;
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut TemporalStateCleanerSpecial) -> CleanUp;
     fn set_max_tp(self: &mut Self, max_tp: usize);
