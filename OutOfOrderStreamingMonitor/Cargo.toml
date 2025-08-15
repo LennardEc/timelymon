@@ -1,7 +1,6 @@
 [package]
 name = "timelymon"
 version = "1.0.0"
-authors = ["Dmitriy Traytel <traytel@di.ku.dk>", "Lennard Reese <lere@di.ku.dk>", "Rafael Castro <rasi@di.ku.dk>"]
 edition = "2021"
 rust-version = "1.84.1"
 

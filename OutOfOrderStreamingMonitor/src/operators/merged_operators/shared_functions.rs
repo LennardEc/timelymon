@@ -45,20 +45,6 @@ pub fn constructor_temporal(operator: MergedTemporalOperator) -> SequenceConstru
 }
 
 
-/*pub fn constructor_connective_old(operator: MergedTemporalOperator) -> SequenceConstructorConnective {
-    match operator {
-        MergedTemporalOperator::Eventually => init_eventually_merged_connectives,
-        _ => init_once_merged_connectives,
-    }
-}
-
-
-
-pub fn init_connective(operator: MergedTemporalOperator, interval: TimeInterval) -> (HashMap<Valuation, HashMap<Valuation, Box<dyn TemporalSatisfactionSequence>>>, TimeInterval, SequenceConstructorConnective, RelevantRangeFunction) {
-    (HashMap::new(), interval, constructor_connective_old(operator.clone()), init_relevant_range_function(operator, interval))
-}*/
-
-
 pub fn operator_typ_to_state_cleaner(operator_typ: OperatorTyp, options: OperatorOptions) -> StateCleaner {
     match operator_typ {
         OperatorTyp::FutureOp(_) => {
