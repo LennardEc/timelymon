@@ -217,8 +217,6 @@ pub fn init_anti_satisfaction_sequence_beta() -> Box<dyn AntiSatisfactionSequenc
 
 
 
-
-
 fn insert_into_alpha_satisfaction(sats: &mut AntiSatisfactionSequenceAlphaData, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
     insert_inner(&mut sats.satisfactions, &mut sats.min, &mut sats.max, ranges)
 }

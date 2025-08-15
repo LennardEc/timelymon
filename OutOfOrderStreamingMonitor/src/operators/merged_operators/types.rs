@@ -65,7 +65,7 @@ pub trait TemporalAntiJoinAlpha {
     fn insert_into_lhs(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
     fn setting_max_tp(self: &mut Self, max_tp: usize);
     fn unpark_stashed_lhs(self: &mut Self, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
-    fn clean_up_to_lhs(self: &mut Self, inclusive_cut_off: usize, state: &mut StateCleaner) -> CleanUp;
+    fn clean_up_to_lhs(self: &mut Self, inclusive_cut_off: usize, obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp;
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
@@ -74,6 +74,6 @@ pub trait TemporalAntiJoinBeta {
     fn insert_beta_rhs(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange>;
     fn setting_max_tp(self: &mut Self, max_tp: usize);
     fn anti_join_wrapper(self: &mut Self, alphas: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
-    fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, state: &mut StateCleaner) -> CleanUp;
+    fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp;
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
 }

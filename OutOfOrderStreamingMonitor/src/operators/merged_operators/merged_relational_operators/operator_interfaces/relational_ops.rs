@@ -47,7 +47,7 @@ impl TemporalAntiJoinAlpha for AntiSatisfactionSequenceAlphaData {
         self.unpark_stashed_alphas(beta_frontier)
     }
 
-    fn clean_up_to_lhs(self: &mut Self, inclusive_cut_off: usize, state: &mut StateCleaner) -> CleanUp {
+    fn clean_up_to_lhs(self: &mut Self, inclusive_cut_off: usize, _obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp {
         self.clean_up_to(inclusive_cut_off, state.get_mut_relational())
     }
 
@@ -69,7 +69,7 @@ impl TemporalAntiJoinBeta for AntiSatisfactionSequenceBetaData {
 
     fn anti_join_wrapper(self: &mut Self, alphas: Vec<TransmissionRange>) -> Vec<TransmissionRange> { self.anti_join(alphas) }
 
-    fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, state: &mut StateCleaner) -> CleanUp { self.clean_up_to(inclusive_cut_off, state.get_mut_relational()) }
+    fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, _obs_seq: &mut ObservationSequence,  state: &mut StateCleaner) -> CleanUp { self.clean_up_to(inclusive_cut_off, state.get_mut_relational()) }
 
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { self.min_max_len() }
 }
