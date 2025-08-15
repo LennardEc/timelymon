@@ -315,19 +315,14 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         if tmp_res.is_empty() { continue }
 
                         let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
-                        if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
-                            let join_res = anti_sats_beta.anti_join(tmp_res);
-                            if !join_res.is_empty() {
-                                if let Some(capas) = cap.as_mut() {
-                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
-                                }
-                            }
-                        } else {
-                            if let Some(capas) = cap.as_mut() {
-                                let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
-                                output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), tmp_res)])
-                            }
+                        let join_res = if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                            anti_sats_beta.anti_join(tmp_res)
+                        } else { tmp_res };
+
+                        if join_res.is_empty() { continue }
+                        if let Some(capas) = cap.as_mut() {
+                            let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
+                            output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
                         }
                     }
                 }
@@ -352,19 +347,14 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         if tmp_res.is_empty() { continue }
 
                         let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
-                        if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
-                            let join_res = anti_sats_beta.anti_join(tmp_res);
-                            if !join_res.is_empty() {
-                                if let Some(capas) = cap.as_mut() {
-                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
-                                }
-                            }
-                        } else {
-                            if let Some(capas) = cap.as_mut() {
-                                let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
-                                output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), tmp_res)])
-                            }
+                        let join_res = if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                            anti_sats_beta.anti_join(tmp_res)
+                        } else { tmp_res };
+
+                        if tmp_res.is_empty() { continue }
+                        if let Some(capas) = cap.as_mut() {
+                            let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
+                            output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
                         }
                     }
                     cap = None;
@@ -709,7 +699,7 @@ fn join_with_stash_equal_key(key: Vec<Constant>, input_ranges: Vec<TransmissionR
     if !result.is_empty() { vec![(key, result)] } else { vec![] }
 }
 
-fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo {
+pub fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo {
     match frontier {
         None => { AllElapsed }
         Some(TimePoint(0)) => NoneElapsed,
@@ -718,7 +708,7 @@ fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo {
     }
 }
 
-fn new_frontier(prev_frontier: &mut BetaFrontierInfo, curr_frontier: Option<&TDataTime>) -> bool {
+pub fn new_frontier(prev_frontier: &mut BetaFrontierInfo, curr_frontier: Option<&TDataTime>) -> bool {
     match prev_frontier {
         AllElapsed => { false }
         NoneElapsed => {

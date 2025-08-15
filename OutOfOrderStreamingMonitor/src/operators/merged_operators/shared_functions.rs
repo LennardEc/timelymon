@@ -8,12 +8,12 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::overla
 use crate::operators::data_structures::overlap_free_sequences::truncation_functions::TruncationFunction;
 
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b_special, eventually_relevant_range_a_b_special};
-use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::future_ops::init_eventually_merged_connectives;
-use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::past_ops::init_once_merged_connectives;
-use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::relational_ops::init_base_merged_connectives;
+use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::future_ops::{init_eventually_merged_connectives, init_future_anti_join_alpha, init_future_anti_join_beta};
+use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::past_ops::{init_once_merged_connectives, init_past_anti_join_alpha, init_past_anti_join_beta};
+use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::relational_ops::{init_anti_alpha_base_merged_connectives, init_anti_beta_base_merged_connectives, init_base_merged_connectives};
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
-use crate::operators::merged_operators::shared_types::{MergedTemporalOperator, RelevantRangeFunction, SequenceConstructor, SequenceConstructorConnective};
-use crate::operators::merged_operators::types::{CleanUpMode, StateCleaner, TemporalSatisfactionSequence};
+use crate::operators::merged_operators::shared_types::{AlphaSequenceConstructor, BetaSequenceConstructor, MergedTemporalOperator, RelevantRangeFunction, SequenceConstructor, SequenceConstructorConnective};
+use crate::operators::merged_operators::types::{CleanUpMode, StateCleaner, TemporalAntiJoinAlpha, TemporalAntiJoinBeta, TemporalSatisfactionSequence};
 use crate::operators::past_temporal::past_shared_functionalities::{once_relevant_range_0_a_inf_special, once_relevant_range_0_b_special, once_relevant_range_a_b_special};
 use crate::timeunits::TimeInterval;
 use crate::TS;
@@ -101,4 +101,31 @@ pub fn unfold_operator_typ_nested(operator: OperatorTyp) -> (MergedConnectiveNes
 
 pub fn unfold_operator_typ(operator: OperatorTyp) -> (MergedConnectiveStash, TimeInterval, SequenceConstructorConnective, RelevantRangeFunction) {
     (HashMap::new(), get_interval_connective(operator.clone()), constructor_connective(operator.clone()), init_relevant_range_connective(operator))
+}
+
+pub type MergedConnectiveAlpha = HashMap<Valuation, Box<dyn TemporalAntiJoinAlpha>>;
+pub type MergedConnectiveBeta = HashMap<Valuation, Box<dyn TemporalAntiJoinBeta>>;
+
+fn anti_join_alpha_constructor(operator: OperatorTyp) -> AlphaSequenceConstructor {
+    match operator {
+        OperatorTyp::FutureOp(_) => init_future_anti_join_alpha,
+        OperatorTyp::PastOp(_) => init_past_anti_join_alpha,
+        OperatorTyp::BaseOp => init_anti_alpha_base_merged_connectives
+    }
+}
+
+fn anti_join_beta_constructor(operator: OperatorTyp) -> BetaSequenceConstructor {
+    match operator {
+        OperatorTyp::FutureOp(_) => init_future_anti_join_beta,
+        OperatorTyp::PastOp(_) => init_past_anti_join_beta,
+        OperatorTyp::BaseOp => init_anti_beta_base_merged_connectives
+    }
+}
+
+pub fn unfold_anti_join_alpha(operator: OperatorTyp) -> (MergedConnectiveAlpha, TimeInterval, AlphaSequenceConstructor, RelevantRangeFunction) {
+    (HashMap::new(), get_interval_connective(operator.clone()), anti_join_alpha_constructor(operator.clone()), init_relevant_range_connective(operator))
+}
+
+pub fn unfold_anti_join_beta(operator: OperatorTyp) -> (MergedConnectiveBeta, TimeInterval, BetaSequenceConstructor, RelevantRangeFunction) {
+    (HashMap::new(), get_interval_connective(operator.clone()), anti_join_beta_constructor(operator.clone()), init_relevant_range_connective(operator))
 }

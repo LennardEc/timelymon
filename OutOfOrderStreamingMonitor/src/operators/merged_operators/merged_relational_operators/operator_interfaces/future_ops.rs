@@ -270,7 +270,7 @@ impl TemporalAntiJoinBeta for FutureAntiJoinBeta {
         self.anti_join_beta_logic.anti_join(alphas)
     }
 
-    fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp {
+    fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, _obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp {
         let c0 = self.temporal_logic.clean_up(inclusive_cut_off, state.get_mut_temporal());
         let c1 = self.anti_join_beta_logic.clean_up_to(inclusive_cut_off, state.get_mut_relational());
         combined_verdict(c0, c1)

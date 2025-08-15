@@ -212,7 +212,7 @@ pub struct PastAntiJoinAlpha {
     anti_join_alpha_logic: Box<dyn AntiSatisfactionSequenceAlpha>
 }
 
-pub fn init_future_anti_join_alpha(interval: TimeInterval) -> Box<dyn TemporalAntiJoinAlpha> {
+pub fn init_past_anti_join_alpha(interval: TimeInterval) -> Box<dyn TemporalAntiJoinAlpha> {
     Box::new(PastAntiJoinAlpha {
         temporal_logic: init_overlap_free_past_once(interval),
         anti_join_alpha_logic: init_anti_satisfaction_sequence_alpha(),
@@ -252,7 +252,7 @@ pub struct PastAntiJoinBeta {
     anti_join_beta_logic: Box<dyn AntiSatisfactionSequenceBeta>
 }
 
-pub fn init_future_anti_join_beta(interval: TimeInterval) -> Box<dyn TemporalAntiJoinBeta> {
+pub fn init_past_anti_join_beta(interval: TimeInterval) -> Box<dyn TemporalAntiJoinBeta> {
     Box::new(PastAntiJoinBeta {
         temporal_logic: init_overlap_free_past_once(interval),
         anti_join_beta_logic: init_anti_satisfaction_sequence_beta(),
