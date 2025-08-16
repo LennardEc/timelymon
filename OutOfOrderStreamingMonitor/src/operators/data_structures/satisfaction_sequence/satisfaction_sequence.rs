@@ -179,7 +179,11 @@ pub trait SatisfactionSequence {
 
 impl SatisfactionSequence for SatisfactionSequenceData {
     fn insert(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        insert_inner(&mut self.satisfactions, &mut self.min, &mut self.max, ranges)
+        if ranges.is_empty() { return vec![] }
+        //println!("\nBefore: \n   State {:?}\n   Insert {:?}", self.satisfactions, ranges);
+        let x = insert_inner(&mut self.satisfactions, &mut self.min, &mut self.max, ranges);
+        //println!("After: \n   State {:?}", self.satisfactions);
+        x
     }
 
     fn join(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
@@ -608,5 +612,16 @@ mod test {
             assert_eq!(result, correct_output);
             c += 1;
         }
+    }
+
+    #[test]
+    fn debugging() {
+        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+        x.satisfactions = vec![Interval(64,99)];
+
+        let val = x.insert(vec![TransmissionRange::Multiple(53,66)]);
+
+        println!("Val {:?}", val);
+        println!("Std {:?}", x.satisfactions);
     }
 }

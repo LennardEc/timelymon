@@ -60,7 +60,31 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("TRUE UNTIL {} B(a,b)", interval)
     //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
     //format!("(NOT (EXISTS a. A(b,a))) UNTIL {} ((NOT (EXISTS a. A(b,a))) UNTIL {} B(a,b))", interval, interval1)
-    format!("((EXISTS a. A(b,a))) SINCE {} (((EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    //format!("((ONCE {} B(a,b)) AND (NOT (EVENTUALLY {} B(a,b))))", interval, interval1)
+    //format!("((ONCE {} B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval, interval1) fails for normal
+    //format!("((B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval1)
+    format!("((ONCE {} B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval, interval1)
+}
+
+fn xxx(interval: String, interval1: String) -> String {
+    //format!("EVENTUALLY {} (EVENTUALLY {} (EVENTUALLY {} (B(b,c))))", &interval, &interval1, interval1)
+    //format!("(EVENTUALLY {} B(a,b))", &interval)
+    //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
+    //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
+    //format!("PREVIOUS {} (PREVIOUS {} B(a,b))", &interval, &interval1)
+    //format!("(A(x,y) AND B(y,z))")
+    //format!("A(x, y, z) AND NOT C(z, x)")
+    //format!("(ONCE {} A(4,y)) AND (ONCE {} B(y,1))", &interval, &interval1)
+    //format!("NEXT {} (NEXT {} B(a,b))", &interval, interval1)
+    //format!("TRUE SINCE {} (TRUE SINCE {} B(a,b))", &interval, interval1)
+    //format!("(EXISTS b. A(a,b) UNTIL {} B(a,b))", &interval)
+    //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
+    //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
+    //format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
+    //format!("TRUE UNTIL {} B(a,b)", interval)
+    //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    //format!("(NOT (EXISTS a. A(b,a))) UNTIL {} ((NOT (EXISTS a. A(b,a))) UNTIL {} B(a,b))", interval, interval1)
+    format!("((ONCE {} B(a,b)) OR ( B(a,b)))", interval)
 }
 
 fn linear(interval: String, interval1: String) -> String {
@@ -108,9 +132,8 @@ fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) 
     } else {
         match name {
             "Linear" => linear(interval, interval1),
-            "Star" => star(interval, interval1),
+            "Star" => xxx(interval, interval1),
             "Negated_Triangle" => eventually(interval, interval1),//neg_triangle(interval, interval1),
-            "Lol" => eventually(interval, interval1),
             "Triangle" => triangle(interval, interval1),
             _ => linear(interval, interval1)
         }
@@ -150,7 +173,7 @@ fn main() {
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![100];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
-    let formulas = vec!["Negated_Triangle"];//, "Star", "Triangle", "Linear"];
+    let formulas = vec!["Negated_Triangle"];//, "Star"];//, "Triangle", "Linear"];
     let intervals = vec![("[1,14]", "[0,30]"), ("[0,11]", "[3,18]"), ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];
         vec![("[0,999)", "[0,999)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];

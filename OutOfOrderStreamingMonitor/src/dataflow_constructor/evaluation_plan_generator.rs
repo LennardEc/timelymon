@@ -497,6 +497,34 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     lhs => Expr::Eventually(Box::new(lhs), interval)
                 }
             }
+            UnionJoin(lhs, rhs) => {
+                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
+                    (FULL, _) | (_, FULL) => FULL,
+                    (EMPTY, EMPTY) => EMPTY,
+                    (expr, EMPTY) | (EMPTY, expr) => expr,
+
+                    (Expr::Once(lhs, lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnectiveUnion(OperatorTyp::PastOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnectiveUnion(OperatorTyp::FutureOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                    (Expr::Once(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnectiveUnion(OperatorTyp::PastOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnectiveUnion(OperatorTyp::FutureOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+
+                    (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnectiveUnion(OperatorTyp::BaseOp, OperatorTyp::PastOp(rhs_t), Box::new(lhs), rhs),
+                    (lhs, Expr::Eventually(rhs, rhs_t)) => TemporalConnectiveUnion(OperatorTyp::BaseOp, OperatorTyp::FutureOp(rhs_t), Box::new(lhs), rhs),
+                    (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveUnion(OperatorTyp::PastOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+                    (Expr::Eventually(lhs, lhs_t), rhs) => TemporalConnectiveUnion(OperatorTyp::FutureOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+
+
+                    (lhs, rhs) => {
+                        if lhs == rhs { lhs } else {
+                            UnionJoin(Box::new(lhs), Box::new(rhs))
+                        }
+                    }
+                }
+            }
             Join(lhs, rhs) => {
                 match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                     (EMPTY, _) | (_, EMPTY) => EMPTY,
@@ -531,18 +559,6 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     (EMPTY, _) => EMPTY,
                     (_, FULL) => EMPTY,
                     (lhs, rhs) => Antijoin(Box::new(lhs), Box::new(rhs))
-                }
-            }
-            UnionJoin(lhs, rhs) => {
-                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
-                    (FULL, _) | (_, FULL) => FULL,
-                    (EMPTY, EMPTY) => EMPTY,
-                    (expr, EMPTY) | (EMPTY, expr) => expr,
-                    (lhs, rhs) => {
-                        if lhs == rhs { lhs } else {
-                            UnionJoin(Box::new(lhs), Box::new(rhs))
-                        }
-                    }
                 }
             }
             Expr::Since(lhs, rhs, interval) => {
