@@ -15,7 +15,6 @@ use crate::operators::merged_operators::shared_functions::{operator_typ_to_state
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::relational::relational_operators::{common_bound_variables, reorder_attributes};
 use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
-use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use crate::types::TDataTime::{TimePoint, Top};
 

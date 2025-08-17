@@ -1,4 +1,4 @@
-use std::cmp::max;
+use std::cmp::{max, min};
 use std::collections::HashMap;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::Scope;
@@ -153,16 +153,15 @@ impl<G: Scope<Timestamp = TDataTime>> MergedAntiJoinOperator<G> for MonitorStrea
                     }
                 }
 
-                if let Some(tp) = rhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()], rhs_interval, &mut obs_seq) {
-                    rhs_state.retain(|_, seq| {
-                        CleanUp::Keep == seq.clean_up_to_rhs(tp, &mut obs_seq, &mut rhs_state_cleaner)
-                    })
-                }
-
-                if let Some(tp) = lhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()], lhs_interval, &mut obs_seq) {
-                    lhs_state.retain(|_, seq| {
-                        CleanUp::Keep == seq.clean_up_to_lhs(tp, &mut obs_seq, &mut lhs_state_cleaner)
-                    });
+                let lhs_opt = lhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()], lhs_interval, &mut obs_seq);
+                let rhs_opt = rhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()], rhs_interval, &mut obs_seq);
+                match (lhs_opt, rhs_opt) {
+                    (Some(lhs_tp), Some(rhs_tp)) => {
+                        let tp = min(lhs_tp, rhs_tp);
+                        lhs_state.retain(|_, inner| CleanUp::Keep == inner.clean_up_to_lhs(tp, &mut obs_seq, &mut lhs_state_cleaner));
+                        rhs_state.retain(|_, inner| CleanUp::Keep == inner.clean_up_to_rhs(tp, &mut obs_seq, &mut rhs_state_cleaner));
+                    }
+                    _ => {}
                 }
 
                 if let Some(tp) = notificator.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {

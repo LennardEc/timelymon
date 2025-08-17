@@ -517,7 +517,6 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveUnion(OperatorTyp::PastOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
                     (Expr::Eventually(lhs, lhs_t), rhs) => TemporalConnectiveUnion(OperatorTyp::FutureOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
 
-
                     (lhs, rhs) => {
                         if lhs == rhs { lhs } else {
                             UnionJoin(Box::new(lhs), Box::new(rhs))
@@ -558,6 +557,21 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     (lhs, EMPTY) => lhs,
                     (EMPTY, _) => EMPTY,
                     (_, FULL) => EMPTY,
+
+                    (Expr::Once(lhs, lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnectiveAntiJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnectiveAntiJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                    (Expr::Once(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnectiveAntiJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnectiveAntiJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+
+                    (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnectiveAntiJoin(OperatorTyp::BaseOp, OperatorTyp::PastOp(rhs_t), Box::new(lhs), rhs),
+                    (lhs, Expr::Eventually(rhs, rhs_t)) => TemporalConnectiveAntiJoin(OperatorTyp::BaseOp, OperatorTyp::FutureOp(rhs_t), Box::new(lhs), rhs),
+                    (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveAntiJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+                    (Expr::Eventually(lhs, lhs_t), rhs) => TemporalConnectiveAntiJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+
                     (lhs, rhs) => Antijoin(Box::new(lhs), Box::new(rhs))
                 }
             }

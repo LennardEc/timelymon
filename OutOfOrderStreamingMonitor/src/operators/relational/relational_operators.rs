@@ -254,6 +254,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
     }
 
     fn anti_join(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+        println!("Anti join");
         let lhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
         let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> = HashMap::new();
@@ -327,14 +328,17 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     }
                 }
 
-                if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
-                    alpha_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner));
-                    lhs_state_cleaner.dynamic_adapting();
-                }
-
-                if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
-                    beta_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner));
-                    rhs_state_cleaner.dynamic_adapting();
+                let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]);
+                let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]);
+                match (lhs_opt, rhs_opt) {
+                    (Some(lhs_tp), Some(rhs_tp)) => {
+                        let tp = min(lhs_tp, rhs_tp);
+                        alpha_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner));
+                        beta_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner));
+                        lhs_state_cleaner.dynamic_adapting();
+                        rhs_state_cleaner.dynamic_adapting();
+                    }
+                    _ => {}
                 }
 
                 notifier.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
@@ -443,18 +447,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         });
                         lhs_state_cleaner.dynamic_adapting();
                         rhs_state_cleaner.dynamic_adapting();
-                    }
-                    (None, Some(rhs_tp)) => {
-                        stash.iter_mut().for_each(|(_, (_, beta))| {
-                            let _ = beta.clean_up_to(rhs_tp, &mut rhs_state_cleaner);
-                        });
-                        rhs_state_cleaner.dynamic_adapting();
-                    }
-                    (Some(lhs_tp), None) => {
-                        stash.iter_mut().for_each(|(_, (alpha, _))| {
-                            let _ = alpha.clean_up_to(lhs_tp, &mut rhs_state_cleaner);
-                        });
-                        lhs_state_cleaner.dynamic_adapting();
                     }
                     _ => {}
                 }

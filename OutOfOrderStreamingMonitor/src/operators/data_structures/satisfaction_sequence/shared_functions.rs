@@ -96,6 +96,7 @@ fn find_insert_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> InsertPlaci
 
 pub fn insert_inner(satisfactions: &mut Vec<SatsIntervals>, min: &mut usize, max: &mut usize, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
     if ranges.is_empty() { return vec![] }
+    //println!("Before\n Sats {:?}\n Insert {:?}", satisfactions, ranges);
     let mut new_elems = Vec::new();
     let range_iter = if satisfactions.is_empty() {
         if let Some(new_min) = ranges.first() { *min = new_min.start(); }
@@ -147,6 +148,8 @@ pub fn insert_inner(satisfactions: &mut Vec<SatsIntervals>, min: &mut usize, max
             Ignore => { }
         }
     }
+
+    //println!("After {:?}", satisfactions);
     return new_elems
 }
 

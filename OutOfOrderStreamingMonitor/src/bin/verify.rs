@@ -63,7 +63,7 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("((ONCE {} B(a,b)) AND (NOT (EVENTUALLY {} B(a,b))))", interval, interval1)
     //format!("((ONCE {} B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval, interval1) fails for normal
     //format!("((B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval1)
-    format!("((ONCE {} B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval, interval1)
+    format!("((ONCE {} B(a,b)) AND (NOT (EXISTS b. (EVENTUALLY {} B(a,b)))))", interval, interval1)
 }
 
 fn xxx(interval: String, interval1: String) -> String {
