@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
+use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::merged_operators::types::{StateCleaner, TemporalAntiJoinAlpha, TemporalAntiJoinBeta, TemporalSatisfactionSequence};
 use crate::timeunits::TimeInterval;
@@ -230,7 +231,7 @@ impl TemporalAntiJoinAlpha for FutureAntiJoinAlpha {
 
     fn clean_up_to_lhs(self: &mut Self, inclusive_cut_off: usize, _obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp {
         let c0 = self.temporal_logic.clean_up(inclusive_cut_off, state.get_mut_temporal());
-        let c1 = self.anti_join_alpha_logic.clean_up_to(inclusive_cut_off, state.get_mut_relational());
+        let c1 = self.anti_join_alpha_logic.clean_up_to(inclusive_cut_off, &mut RelationalStateCleaner::init(0.0, 0.0));
         combined_verdict(c0, c1)
     }
 
@@ -272,7 +273,7 @@ impl TemporalAntiJoinBeta for FutureAntiJoinBeta {
 
     fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, _obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp {
         let c0 = self.temporal_logic.clean_up(inclusive_cut_off, state.get_mut_temporal());
-        let c1 = self.anti_join_beta_logic.clean_up_to(inclusive_cut_off, state.get_mut_relational());
+        let c1 = self.anti_join_beta_logic.clean_up_to(inclusive_cut_off, &mut RelationalStateCleaner::init(0.0, 0.0));
         combined_verdict(c0, c1)
     }
 

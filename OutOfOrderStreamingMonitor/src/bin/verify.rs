@@ -66,27 +66,6 @@ fn eventually(interval: String, interval1: String) -> String {
     format!("((ONCE {} B(a,b)) AND (NOT (EXISTS b. (EVENTUALLY {} B(a,b)))))", interval, interval1)
 }
 
-fn xxx(interval: String, interval1: String) -> String {
-    //format!("EVENTUALLY {} (EVENTUALLY {} (EVENTUALLY {} (B(b,c))))", &interval, &interval1, interval1)
-    //format!("(EVENTUALLY {} B(a,b))", &interval)
-    //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
-    //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
-    //format!("PREVIOUS {} (PREVIOUS {} B(a,b))", &interval, &interval1)
-    //format!("(A(x,y) AND B(y,z))")
-    //format!("A(x, y, z) AND NOT C(z, x)")
-    //format!("(ONCE {} A(4,y)) AND (ONCE {} B(y,1))", &interval, &interval1)
-    //format!("NEXT {} (NEXT {} B(a,b))", &interval, interval1)
-    //format!("TRUE SINCE {} (TRUE SINCE {} B(a,b))", &interval, interval1)
-    //format!("(EXISTS b. A(a,b) UNTIL {} B(a,b))", &interval)
-    //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
-    //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
-    //format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
-    //format!("TRUE UNTIL {} B(a,b)", interval)
-    //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
-    //format!("(NOT (EXISTS a. A(b,a))) UNTIL {} ((NOT (EXISTS a. A(b,a))) UNTIL {} B(a,b))", interval, interval1)
-    format!("((ONCE {} B(a,b)) OR ( B(a,b)))", interval)
-}
-
 fn linear(interval: String, interval1: String) -> String {
     format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
 }
@@ -132,7 +111,7 @@ fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) 
     } else {
         match name {
             "Linear" => linear(interval, interval1),
-            "Star" => xxx(interval, interval1),
+            "Star" => star(interval, interval1),
             "Negated_Triangle" => eventually(interval, interval1),//neg_triangle(interval, interval1),
             "Triangle" => triangle(interval, interval1),
             _ => linear(interval, interval1)

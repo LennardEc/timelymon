@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
+use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA, BetaSatisfactionAInf, init_overlap_free_past_once, OverlapFreeSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
@@ -240,7 +241,7 @@ impl TemporalAntiJoinAlpha for PastAntiJoinAlpha {
 
     fn clean_up_to_lhs(self: &mut Self, inclusive_cut_off: usize, obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp {
         let c0 = self.temporal_logic.clean_up(inclusive_cut_off, obs_seq, state.get_mut_temporal());
-        let c1 = self.anti_join_alpha_logic.clean_up_to(inclusive_cut_off, state.get_mut_relational());
+        let c1 = self.anti_join_alpha_logic.clean_up_to(inclusive_cut_off, &mut RelationalStateCleaner::init(0.0, 0.0));
         combined_verdict(c0, c1)
     }
 
@@ -282,7 +283,7 @@ impl TemporalAntiJoinBeta for PastAntiJoinBeta {
 
     fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp {
         let c0 = self.temporal_logic.clean_up(inclusive_cut_off, obs_seq, state.get_mut_temporal());
-        let c1 = self.anti_join_beta_logic.clean_up_to(inclusive_cut_off, state.get_mut_relational());
+        let c1 = self.anti_join_beta_logic.clean_up_to(inclusive_cut_off, &mut RelationalStateCleaner::init(0.0, 0.0));
         combined_verdict(c0, c1)
     }
 
