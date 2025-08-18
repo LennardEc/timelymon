@@ -75,7 +75,7 @@ pub enum JoinAdjOrdering {
 }
 
 // the overlapping condition in join excludes bordering
-pub fn compare_join_adj(existing_interval : &SatsIntervals, new_interval : SatsIntervals) -> JoinAdjOrdering {
+pub fn compare_join_adj(existing_interval : &Intervals, new_interval : Intervals) -> JoinAdjOrdering {
     match existing_interval {
         Literal(ex) => {
             match new_interval {
@@ -140,7 +140,7 @@ fn find_join_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultJoin {
 #[derive(Debug)]
 pub enum JoinPlacing { Ignore, Identical, Overlap(OverlapType), }
 
-pub fn find_join_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> JoinPlacing {
+pub fn find_join_index(tmp : &Vec<Intervals>, k: Intervals) -> JoinPlacing {
     match find_join_index_inner(tmp, k) {
         AdjResultJoin::OverlapResult(overlap_type) => JoinPlacing::Overlap(overlap_type),
         AdjResultJoin::Identical => JoinPlacing::Identical,

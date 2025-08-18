@@ -9,7 +9,7 @@ use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA, BetaSatisfactionAInf, init_overlap_free_future_eventually, OverlapFreeSequencesFuture};
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{AntiSatisfactionSequenceAlpha, AntiSatisfactionSequenceBeta, init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{ranges_to_transmission_range};
-use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo, SatsIntervals};
+use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::temporal_inner_join;
 use crate::types::{flatten_transmission_ranges, get_first_and_last, Intervals, TransmissionRange};

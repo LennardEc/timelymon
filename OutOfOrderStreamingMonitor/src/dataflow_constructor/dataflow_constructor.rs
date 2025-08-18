@@ -471,7 +471,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 (new_sig, new_attrs, new_stream)
             }
             TemporalConnectiveUnion(lhs_op, rhs_op, lhs, rhs) => {
-                println!("Merge Union");
                 let (sig, at, lhs_stream) = self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
                 let (sig1, at1, rhs_stream) = self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
 
@@ -487,7 +486,6 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
                 (new_sig, new_attrs, new_stream)
             }
             TemporalConnectiveAntiJoin(lhs_op, rhs_op, lhs, rhs) => {
-                println!("Merge Anti Join");
                 let (sig, at, lhs_stream) = self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
                 let (sig1, at1, rhs_stream) = self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
 

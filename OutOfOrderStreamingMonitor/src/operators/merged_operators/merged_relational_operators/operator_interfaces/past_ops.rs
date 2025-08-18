@@ -6,7 +6,7 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::overla
 use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{AntiSatisfactionSequenceAlpha, AntiSatisfactionSequenceBeta, init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{ranges_to_transmission_range};
-use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo, SatsIntervals};
+use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::temporal_inner_join;
 use crate::operators::merged_operators::types::{StateCleaner, TemporalAntiJoinAlpha, TemporalAntiJoinBeta, TemporalSatisfactionSequence};
