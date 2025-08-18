@@ -75,7 +75,7 @@ pub enum JoinAdjOrdering {
 }
 
 // the overlapping condition in join excludes bordering
-pub fn compare_join_adj(existing_interval : &Intervals, new_interval : Intervals) -> JoinAdjOrdering {
+pub fn compare_join_adj(existing_interval : &SatsIntervals, new_interval : SatsIntervals) -> JoinAdjOrdering {
     match existing_interval {
         Literal(ex) => {
             match new_interval {
@@ -140,8 +140,7 @@ fn find_join_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultJoin {
 #[derive(Debug)]
 pub enum JoinPlacing { Ignore, Identical, Overlap(OverlapType), }
 
-// option is not expressive enough since overlapping should not be incremented by 0, but remain the same
-pub fn find_join_index(tmp : &Vec<Intervals>, k: Intervals) -> JoinPlacing {
+pub fn find_join_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> JoinPlacing {
     match find_join_index_inner(tmp, k) {
         AdjResultJoin::OverlapResult(overlap_type) => JoinPlacing::Overlap(overlap_type),
         AdjResultJoin::Identical => JoinPlacing::Identical,
@@ -173,6 +172,7 @@ pub trait SatisfactionSequence {
 
 impl SatisfactionSequence for SatisfactionSequenceData {
     fn insert(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+        if ranges.is_empty() { return vec![] }
         insert_inner(&mut self.satisfactions, &mut self.min, &mut self.max, ranges)
     }
 
@@ -601,5 +601,16 @@ mod test {
             assert_eq!(result, correct_output);
             c += 1;
         }
+    }
+
+    #[test]
+    fn debugging() {
+        let mut x = SatisfactionSequenceData { satisfactions: vec![], min: usize::MAX, max: usize::MIN};
+        x.satisfactions = vec![Interval(64,99)];
+
+        let val = x.insert(vec![TransmissionRange::Multiple(53,66)]);
+
+        println!("Val {:?}", val);
+        println!("Std {:?}", x.satisfactions);
     }
 }

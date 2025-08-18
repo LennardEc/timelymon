@@ -63,7 +63,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                         if let Some(relevant_range) = relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp) {
                             top_level_state.iter_mut().for_each(|(tup, beta_sats)| {
                                 let vals = beta_sats.wrapper_update(&mut obs_seq, relevant_range.clone());
-                                if !vals.is_empty() { ranges_to_result(tup.clone(), vals, &mut top_level_results);}
+                                ranges_to_result(tup.clone(), vals, &mut top_level_results);
                             });
                         }
                     }
@@ -83,8 +83,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                                     beta_sats.wrapper_insert(*tp, &mut obs_seq)
                                 }).collect::<Vec<Range<usize>>>();
 
-                                // add vals to
-                                if !vals.is_empty() { ranges_to_result(tuple.clone(), vals, &mut top_level_results);}
+                                ranges_to_result(tuple.clone(), vals, &mut top_level_results);
                             }
                         }
                     }

@@ -16,11 +16,15 @@ pub struct AntiSatisfactionSequenceAlphaData {
     processed_until: usize
 }
 
+pub fn init_anti_sats_alpha() -> AntiSatisfactionSequenceAlphaData {
+    AntiSatisfactionSequenceAlphaData { satisfactions: vec![], stash: vec![], min: 0, max: 0, processed_until: 0 }
+}
+
 pub trait AntiSatisfactionSequenceAlpha {
     fn insert_alpha(self: &mut Self, ranges: Vec<TransmissionRange>, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
     fn unpark_stashed_alphas(self: &mut Self, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange>;
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp;
-    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
@@ -114,7 +118,7 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         }
     }
 
-    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
 }
 
 
@@ -136,12 +140,16 @@ pub struct AntiSatisfactionSequenceBetaData {
     max: usize
 }
 
+pub fn init_anti_sats_beta() -> AntiSatisfactionSequenceBetaData {
+    AntiSatisfactionSequenceBetaData { satisfactions: vec![], min: 0, max: 0 }
+}
+
 
 pub trait AntiSatisfactionSequenceBeta {
     fn insert_beta(self: &mut Self, ranges: Vec<TransmissionRange>);
     fn anti_join(self: &mut Self, alphas: Vec<TransmissionRange>) -> Vec<TransmissionRange>;
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp;
-    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize);
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
 impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
@@ -200,14 +208,12 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
         }
     }
 
-    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min, self.max, self.satisfactions.len()) }
 }
 
 pub fn init_anti_satisfaction_sequence_beta() -> Box<dyn AntiSatisfactionSequenceBeta> {
     Box::new(AntiSatisfactionSequenceBetaData { satisfactions: vec![], min: 0, max: 0, })
 }
-
-
 
 
 

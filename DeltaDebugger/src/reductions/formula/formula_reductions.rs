@@ -51,7 +51,7 @@ pub fn expr_to_formula_string(expr: Expr) -> String {
             Expr::ExtendVal(x, y, lhs) => format!("({} AND ({}={}))", _inner(*lhs), x, y),
             Expr::Filter(x, y, lhs, bin_op) => format!("({} AND ({} {} {}))", _inner(*lhs), x, bin_op, y),
             Expr::NegFilter(x, y, lhs) => format!("({} AND ({} != {}))", _inner(*lhs), x, y),
-            Expr::TemporalConnective(_, _, lhs, rhs) => format!("({} AND {})", _inner(*lhs), _inner(*rhs)),
+            Expr::TemporalConnectiveJoin(_, _, lhs, rhs) => format!("({} AND {})", _inner(*lhs), _inner(*rhs)),
             Expr::MultiTemporal(_, _) | Expr::Error(_) => panic!("Expr not expected {:?}", expr),
             Expr::Aggregation(result_var, func, term, group_by, f) => format!("({} <- {} {}; {} ({}))", result_var, _agg_to_string(func), term, group_by.join(","), _inner(*f)),
             //Expr::OnceAgg(_, _, _, _, _, _) | Expr::EventuallyAgg(_, _, _, _, _, _) => ,
@@ -86,7 +86,7 @@ pub fn get_all_valid_formulas(expr: Expr, path: String) -> Vec<String> {
                 res.append(&mut _collect_all_formulas(*lhs));
                 res
             }
-            Expr::TemporalConnective(_, _, lhs, rhs) | Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
+            Expr::TemporalConnectiveJoin(_, _, lhs, rhs) | Expr::Join(lhs, rhs) | Expr::UnionJoin(lhs, rhs)
             | Expr::Antijoin(lhs, rhs) => {
                 res.append(&mut _collect_all_formulas(*lhs));
                 res.append(&mut _collect_all_formulas(*rhs));
@@ -182,7 +182,7 @@ pub fn modify_intervals(expr: Expr, t: TimeInterval) -> Expr {
             Expr::Filter(x,y,lhs,a) => Expr::Filter(x,y,Box::new(inner_modify_interval(*lhs, t)),a),
             Expr::NegFilter(x,y,lhs) => Expr::NegFilter(x,y,Box::new(inner_modify_interval(*lhs, t))),
 
-            Expr::MultiTemporal(_, _) | Expr::TemporalConnective(_, _, _, _) | Expr::Error(_) | _ => panic!("")
+            Expr::MultiTemporal(_, _) | Expr::TemporalConnectiveJoin(_, _, _, _) | Expr::Error(_) | _ => panic!("")
         }
     }
     inner_modify_interval(expr, t)
@@ -197,7 +197,7 @@ pub fn count_operators(expr: Expr) -> usize {
             Expr::Not(lhs) => _inner(*lhs),
 
             Expr::UnionJoin(lhs, rhs)
-            | Expr::TemporalConnective(_, _, lhs, rhs)
+            | Expr::TemporalConnectiveJoin(_, _, lhs, rhs)
             | Expr::Since(lhs, rhs, _)
             | Expr::Until(lhs, rhs, _)
             | Expr::NegSince(lhs, rhs, _)

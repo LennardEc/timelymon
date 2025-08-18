@@ -254,6 +254,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
     }
 
     fn anti_join(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+        println!("Anti join");
         let lhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
         let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> = HashMap::new();
@@ -315,31 +316,29 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         if tmp_res.is_empty() { continue }
 
                         let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
-                        if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
-                            let join_res = anti_sats_beta.anti_join(tmp_res);
-                            if !join_res.is_empty() {
-                                if let Some(capas) = cap.as_mut() {
-                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
-                                }
-                            }
-                        } else {
-                            if let Some(capas) = cap.as_mut() {
-                                let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
-                                output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), tmp_res)])
-                            }
+                        let join_res = if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                            anti_sats_beta.anti_join(tmp_res)
+                        } else { tmp_res };
+
+                        if join_res.is_empty() { continue }
+                        if let Some(capas) = cap.as_mut() {
+                            let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                            output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
                         }
                     }
                 }
 
-                if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
-                    alpha_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner));
-                    lhs_state_cleaner.dynamic_adapting();
-                }
-
-                if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]) {
-                    beta_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner));
-                    rhs_state_cleaner.dynamic_adapting();
+                let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]);
+                let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()]);
+                match (lhs_opt, rhs_opt) {
+                    (Some(lhs_tp), Some(rhs_tp)) => {
+                        let tp = min(lhs_tp, rhs_tp);
+                        alpha_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner));
+                        beta_stash.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner));
+                        lhs_state_cleaner.dynamic_adapting();
+                        rhs_state_cleaner.dynamic_adapting();
+                    }
+                    _ => {}
                 }
 
                 notifier.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
@@ -347,25 +346,19 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 });
 
                 if [lhs_input.frontier(), rhs_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
-                    //println!("================ Final call");
                     for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                         let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
                         if tmp_res.is_empty() { continue }
 
                         let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
-                        if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
-                            let join_res = anti_sats_beta.anti_join(tmp_res);
-                            if !join_res.is_empty() {
-                                if let Some(capas) = cap.as_mut() {
-                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
-                                }
-                            }
-                        } else {
-                            if let Some(capas) = cap.as_mut() {
-                                let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
-                                output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), tmp_res)])
-                            }
+                        let join_res = if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                            anti_sats_beta.anti_join(tmp_res)
+                        } else { tmp_res };
+
+                        if join_res.is_empty() { continue }
+                        if let Some(capas) = cap.as_mut() {
+                            let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                            output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
                         }
                     }
                     cap = None;
@@ -393,9 +386,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
-                            let (old_min, old_max, old_n) = alpha.get_min_max_len();
+                            let (old_min, old_max, old_n) = alpha.min_max_len();
                             let tmp_res = alpha.insert_alpha(sats, tmp_beta_frontier);
-                            let (new_min, new_max, new_n) = alpha.get_min_max_len();
+                            let (new_min, new_max, new_n) = alpha.min_max_len();
                             lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                             if tmp_res.is_empty() { continue }
 
@@ -417,9 +410,9 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     for transmission_type in data.drain(..) {
                         for (tuple, sats) in transmission_type {
                             let (_, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
-                            let (old_min, old_max, old_n) = beta.get_min_max_len();
+                            let (old_min, old_max, old_n) = beta.min_max_len();
                             let _ = beta.insert_beta(sats);
-                            let (new_min, new_max, new_n) = beta.get_min_max_len();
+                            let (new_min, new_max, new_n) = beta.min_max_len();
                             rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                         }
                     }
@@ -454,18 +447,6 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         });
                         lhs_state_cleaner.dynamic_adapting();
                         rhs_state_cleaner.dynamic_adapting();
-                    }
-                    (None, Some(rhs_tp)) => {
-                        stash.iter_mut().for_each(|(_, (_, beta))| {
-                            let _ = beta.clean_up_to(rhs_tp, &mut rhs_state_cleaner);
-                        });
-                        rhs_state_cleaner.dynamic_adapting();
-                    }
-                    (Some(lhs_tp), None) => {
-                        stash.iter_mut().for_each(|(_, (alpha, _))| {
-                            let _ = alpha.clean_up_to(lhs_tp, &mut rhs_state_cleaner);
-                        });
-                        lhs_state_cleaner.dynamic_adapting();
                     }
                     _ => {}
                 }
@@ -651,15 +632,15 @@ fn insert_into_beta_stash(key: Vec<Constant>, input_ranges: Vec<TransmissionRang
     match stash.entry(key) {
         Entry::Occupied(mut entry) => {
             let inner = entry.get_mut();
-            let (old_min, old_max, old_n) = inner.get_min_max_len();
+            let (old_min, old_max, old_n) = inner.min_max_len();
             let _ = inner.insert_beta(input_ranges);
-            let (new_min, new_max, new_n) = inner.get_min_max_len();
+            let (new_min, new_max, new_n) = inner.min_max_len();
             stats.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
         }
         Entry::Vacant(entry) => {
             let mut val = init_anti_satisfaction_sequence_beta();
             let _ = val.insert_beta(input_ranges);
-            let (new_min, new_old, n) = val.get_min_max_len();
+            let (new_min, new_old, n) = val.min_max_len();
             stats.insert_range(new_min, new_old, n);
             entry.insert(val);
         }
@@ -670,16 +651,16 @@ fn insert_into_alpha_stash(key: Vec<Constant>, input_ranges: Vec<TransmissionRan
     match stash.entry(key) {
         Entry::Occupied(mut entry) => {
             let inner = entry.get_mut();
-            let (old_min, old_max, old_n) = inner.get_min_max_len();
+            let (old_min, old_max, old_n) = inner.min_max_len();
             let res = inner.insert_alpha(input_ranges, beta_frontier);
-            let (new_min, new_max, new_n) = inner.get_min_max_len();
+            let (new_min, new_max, new_n) = inner.min_max_len();
             stats.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
             res
         }
         Entry::Vacant(entry) => {
             let mut val = init_anti_satisfaction_sequence_alpha();
             let res = val.insert_alpha(input_ranges, beta_frontier);
-            let (new_min, new_old, n) = val.get_min_max_len();
+            let (new_min, new_old, n) = val.min_max_len();
             stats.insert_range(new_min, new_old, n);
             entry.insert(val);
             res
@@ -710,7 +691,7 @@ fn join_with_stash_equal_key(key: Vec<Constant>, input_ranges: Vec<TransmissionR
     if !result.is_empty() { vec![(key, result)] } else { vec![] }
 }
 
-fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo {
+pub fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo {
     match frontier {
         None => { AllElapsed }
         Some(TimePoint(0)) => NoneElapsed,
@@ -719,7 +700,7 @@ fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo {
     }
 }
 
-fn new_frontier(prev_frontier: &mut BetaFrontierInfo, curr_frontier: Option<&TDataTime>) -> bool {
+pub fn new_frontier(prev_frontier: &mut BetaFrontierInfo, curr_frontier: Option<&TDataTime>) -> bool {
     match prev_frontier {
         AllElapsed => { false }
         NoneElapsed => {

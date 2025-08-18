@@ -1,13 +1,16 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
+use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::merged_operators::types::{StateCleaner, TemporalSatisfactionSequence};
+use crate::operators::merged_operators::types::{StateCleaner, TemporalAntiJoinAlpha, TemporalAntiJoinBeta, TemporalSatisfactionSequence};
 use crate::timeunits::TimeInterval;
 
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA};
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA, BetaSatisfactionAInf, OverlapFreeSequencesFuture};
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA, BetaSatisfactionAInf, init_overlap_free_future_eventually, OverlapFreeSequencesFuture};
+use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{AntiSatisfactionSequenceAlpha, AntiSatisfactionSequenceBeta, init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{ranges_to_transmission_range};
-use crate::operators::data_structures::types::CleanUp;
+use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo, SatsIntervals};
+use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::temporal_inner_join;
 use crate::types::{flatten_transmission_ranges, get_first_and_last, Intervals, TransmissionRange};
 
@@ -195,3 +198,84 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { self.min_max_len() }
 }
 
+pub struct FutureAntiJoinAlpha {
+    temporal_logic: Box<dyn OverlapFreeSequencesFuture>,
+    anti_join_alpha_logic: Box<dyn AntiSatisfactionSequenceAlpha>
+}
+
+pub fn init_future_anti_join_alpha(interval: TimeInterval) -> Box<dyn TemporalAntiJoinAlpha> {
+    Box::new(FutureAntiJoinAlpha {
+        temporal_logic: init_overlap_free_future_eventually(interval),
+        anti_join_alpha_logic: init_anti_satisfaction_sequence_alpha(),
+    })
+}
+
+impl TemporalAntiJoinAlpha for FutureAntiJoinAlpha {
+    fn update_time_lhs(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange> {
+        self.anti_join_alpha_logic.insert_alpha(ranges_to_transmission_range(self.temporal_logic.update(obs_seq, relevant_tp)), beta_frontier)
+    }
+
+    fn insert_into_lhs(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange> {
+        let vals = flatten_transmission_ranges(ranges).into_iter().flat_map(|tp| {
+            ranges_to_transmission_range(self.temporal_logic.insert_beta(tp, obs_seq))
+        }).collect::<Vec<TransmissionRange>>();
+
+        self.anti_join_alpha_logic.insert_alpha(vals, beta_frontier)
+    }
+
+    fn setting_max_tp(self: &mut Self, max_tp: usize) { self.temporal_logic.set_max_tp(max_tp); }
+
+    fn unpark_stashed_lhs(self: &mut Self, beta_frontier: BetaFrontierInfo) -> Vec<TransmissionRange> {
+        self.anti_join_alpha_logic.unpark_stashed_alphas(beta_frontier)
+    }
+
+    fn clean_up_to_lhs(self: &mut Self, inclusive_cut_off: usize, _obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp {
+        let c0 = self.temporal_logic.clean_up(inclusive_cut_off, state.get_mut_temporal());
+        let c1 = self.anti_join_alpha_logic.clean_up_to(inclusive_cut_off, &mut RelationalStateCleaner::init(0.0, 0.0));
+        combined_verdict(c0, c1)
+    }
+
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { self.temporal_logic.min_max_len() }
+}
+
+pub struct FutureAntiJoinBeta {
+    temporal_logic: Box<dyn OverlapFreeSequencesFuture>,
+    anti_join_beta_logic: Box<dyn AntiSatisfactionSequenceBeta>
+}
+
+pub fn init_future_anti_join_beta(interval: TimeInterval) -> Box<dyn TemporalAntiJoinBeta> {
+    Box::new(FutureAntiJoinBeta {
+        temporal_logic: init_overlap_free_future_eventually(interval),
+        anti_join_beta_logic: init_anti_satisfaction_sequence_beta(),
+    })
+}
+
+impl TemporalAntiJoinBeta for FutureAntiJoinBeta {
+    fn update_time_rhs(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<TransmissionRange> {
+        let _ = self.anti_join_beta_logic.insert_beta(ranges_to_transmission_range(self.temporal_logic.update(obs_seq, relevant_tp)));
+        vec![]
+    }
+
+    fn insert_beta_rhs(self: &mut Self, ranges: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange> {
+        let vals = flatten_transmission_ranges(ranges).into_iter().flat_map(|tp| {
+            ranges_to_transmission_range(self.temporal_logic.insert_beta(tp, obs_seq))
+        }).collect::<Vec<TransmissionRange>>();
+
+        let _ = self.anti_join_beta_logic.insert_beta(vals);
+        vec![]
+    }
+
+    fn setting_max_tp(self: &mut Self, max_tp: usize) { self.temporal_logic.set_max_tp(max_tp); }
+
+    fn anti_join_wrapper(self: &mut Self, alphas: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+        self.anti_join_beta_logic.anti_join(alphas)
+    }
+
+    fn clean_up_to_rhs(self: &mut Self, inclusive_cut_off: usize, _obs_seq: &mut ObservationSequence, state: &mut StateCleaner) -> CleanUp {
+        let c0 = self.temporal_logic.clean_up(inclusive_cut_off, state.get_mut_temporal());
+        let c1 = self.anti_join_beta_logic.clean_up_to(inclusive_cut_off, &mut RelationalStateCleaner::init(0.0, 0.0));
+        combined_verdict(c0, c1)
+    }
+
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) { self.temporal_logic.min_max_len() }
+}

@@ -26,7 +26,9 @@ pub enum Expr {
     Once(Box<Expr>, TimeInterval),
     Eventually(Box<Expr>, TimeInterval),
     MultiTemporal(Vec<(MergedTemporalOperator, TimeInterval)>, Box<Expr>),
-    TemporalConnective(OperatorTyp, OperatorTyp, Box<Expr>, Box<Expr>),
+    TemporalConnectiveJoin(OperatorTyp, OperatorTyp, Box<Expr>, Box<Expr>),
+    TemporalConnectiveUnion(OperatorTyp, OperatorTyp, Box<Expr>, Box<Expr>),
+    TemporalConnectiveAntiJoin(OperatorTyp, OperatorTyp, Box<Expr>, Box<Expr>),
 
 
     Aggregation(String, AggFunc, String, Vec<String>, Box<Expr>),
@@ -130,10 +132,20 @@ fn multi_temporal_inner(expr: Expr, min_depth: usize, max_depth: usize) -> Expr 
                         Box::new(multi_temporal_inner(*rhs, min_depth, max_depth)), i)
         }
 
-        TemporalConnective(x,y, lhs, rhs) =>
-            TemporalConnective(x,y,
-                               Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),
-                               Box::new(multi_temporal_inner(*rhs, min_depth, max_depth))),
+        TemporalConnectiveJoin(x, y, lhs, rhs) =>
+            TemporalConnectiveJoin(x, y,
+                                   Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),
+                                   Box::new(multi_temporal_inner(*rhs, min_depth, max_depth))),
+
+        TemporalConnectiveUnion(x, y, lhs, rhs) =>
+            TemporalConnectiveUnion(x, y,
+                                   Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),
+                                   Box::new(multi_temporal_inner(*rhs, min_depth, max_depth))),
+
+        TemporalConnectiveAntiJoin(x, y, lhs, rhs) =>
+            TemporalConnectiveAntiJoin(x, y,
+                                   Box::new(multi_temporal_inner(*lhs, min_depth, max_depth)),
+                                   Box::new(multi_temporal_inner(*rhs, min_depth, max_depth))),
 
         Expr::Next(beta, _) | Expr::Prev(beta, _) |
         Expr::Eventually(beta, _) | Expr::Once(beta, _) => {
@@ -438,15 +450,16 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
             FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_,_,_)
             | Expr::Aggregation(_,_,_,_,_)
             | SinceAgg(_,_,_,_,_,_,_) | UntilAgg(_,_,_,_,_,_,_) | Filter(_, _, _, _) | NegFilter(_, _, _)
+            | Expr::LetPast(_, _, _, _)
             | OnceAgg(_,_,_,_,_,_) | EventuallyAgg(_,_,_,_,_,_) | Expr::Equals(_,_,_) => plan,
 
-            Expr::LetPast(pred, args, lhs, rhs) => {
+            /*Expr::LetPast(pred, args, lhs, rhs) => {
                 if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
                     Expr::LetPast(pred.clone(), args.clone(),
                                   Box::new(optimize_cases(*lhs)),
                                   Box::new(optimize_cases(*rhs)))
                 }
-            }
+            }*/
             Expr::LetSimple(pred, args, lhs, rhs)  => {
                 if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
                     Expr::LetSimple(pred.clone(), args.clone(),
@@ -485,6 +498,33 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     lhs => Expr::Eventually(Box::new(lhs), interval)
                 }
             }
+            UnionJoin(lhs, rhs) => {
+                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
+                    (FULL, _) | (_, FULL) => FULL,
+                    (EMPTY, EMPTY) => EMPTY,
+                    (expr, EMPTY) | (EMPTY, expr) => expr,
+
+                    (Expr::Once(lhs, lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnectiveUnion(OperatorTyp::PastOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnectiveUnion(OperatorTyp::FutureOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                    (Expr::Once(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnectiveUnion(OperatorTyp::PastOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnectiveUnion(OperatorTyp::FutureOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+
+                    (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnectiveUnion(OperatorTyp::BaseOp, OperatorTyp::PastOp(rhs_t), Box::new(lhs), rhs),
+                    (lhs, Expr::Eventually(rhs, rhs_t)) => TemporalConnectiveUnion(OperatorTyp::BaseOp, OperatorTyp::FutureOp(rhs_t), Box::new(lhs), rhs),
+                    (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveUnion(OperatorTyp::PastOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+                    (Expr::Eventually(lhs, lhs_t), rhs) => TemporalConnectiveUnion(OperatorTyp::FutureOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+
+                    (lhs, rhs) => {
+                        if lhs == rhs { lhs } else {
+                            UnionJoin(Box::new(lhs), Box::new(rhs))
+                        }
+                    }
+                }
+            }
             Join(lhs, rhs) => {
                 match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                     (EMPTY, _) | (_, EMPTY) => EMPTY,
@@ -492,18 +532,18 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     (FULL, expr) | (expr, FULL) => expr,
 
                     (Expr::Once(lhs, lhs_t), Expr::Once(rhs,rhs_t)) =>
-                        TemporalConnective(OperatorTyp::PastOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                        TemporalConnectiveJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
                     (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
-                        TemporalConnective(OperatorTyp::FutureOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                        TemporalConnectiveJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
                     (Expr::Once(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
-                        TemporalConnective(OperatorTyp::PastOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+                        TemporalConnectiveJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
                     (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
-                        TemporalConnective(OperatorTyp::FutureOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+                        TemporalConnectiveJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
 
-                    (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnective(OperatorTyp::BaseOp, OperatorTyp::PastOp(rhs_t), Box::new(lhs), rhs),
-                    (lhs, Expr::Eventually(rhs, rhs_t)) => TemporalConnective(OperatorTyp::BaseOp, OperatorTyp::FutureOp(rhs_t), Box::new(lhs), rhs),
-                    (Expr::Once(lhs, lhs_t), rhs) => TemporalConnective(OperatorTyp::PastOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
-                    (Expr::Eventually(lhs, lhs_t), rhs) => TemporalConnective(OperatorTyp::FutureOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+                    (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnectiveJoin(OperatorTyp::BaseOp, OperatorTyp::PastOp(rhs_t), Box::new(lhs), rhs),
+                    (lhs, Expr::Eventually(rhs, rhs_t)) => TemporalConnectiveJoin(OperatorTyp::BaseOp, OperatorTyp::FutureOp(rhs_t), Box::new(lhs), rhs),
+                    (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+                    (Expr::Eventually(lhs, lhs_t), rhs) => TemporalConnectiveJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
 
                     (lhs, rhs) => {
                         if lhs == rhs { return lhs; }
@@ -518,19 +558,22 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     (lhs, EMPTY) => lhs,
                     (EMPTY, _) => EMPTY,
                     (_, FULL) => EMPTY,
+
+                    (Expr::Once(lhs, lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnectiveAntiJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
+                        TemporalConnectiveAntiJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
+                    (Expr::Once(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnectiveAntiJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+                    (Expr::Eventually(lhs,lhs_t), Expr::Eventually(rhs,rhs_t)) =>
+                        TemporalConnectiveAntiJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::FutureOp(rhs_t), lhs, rhs),
+
+                    (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnectiveAntiJoin(OperatorTyp::BaseOp, OperatorTyp::PastOp(rhs_t), Box::new(lhs), rhs),
+                    (lhs, Expr::Eventually(rhs, rhs_t)) => TemporalConnectiveAntiJoin(OperatorTyp::BaseOp, OperatorTyp::FutureOp(rhs_t), Box::new(lhs), rhs),
+                    (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveAntiJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+                    (Expr::Eventually(lhs, lhs_t), rhs) => TemporalConnectiveAntiJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
+
                     (lhs, rhs) => Antijoin(Box::new(lhs), Box::new(rhs))
-                }
-            }
-            UnionJoin(lhs, rhs) => {
-                match (optimize_cases(*lhs), optimize_cases(*rhs)) {
-                    (FULL, _) | (_, FULL) => FULL,
-                    (EMPTY, EMPTY) => EMPTY,
-                    (expr, EMPTY) | (EMPTY, expr) => expr,
-                    (lhs, rhs) => {
-                        if lhs == rhs { lhs } else {
-                            UnionJoin(Box::new(lhs), Box::new(rhs))
-                        }
-                    }
                 }
             }
             Expr::Since(lhs, rhs, interval) => {
@@ -597,7 +640,8 @@ fn contains_fact(fact_name: String, args: Vec<Arg>, expr: Expr) -> bool {
             }
 
             MultiTemporal(_, lhs) => contains_fact_inner(fact.clone(), *lhs),
-            TemporalConnective(_,_, lhs, rhs) => contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs),
+            TemporalConnectiveUnion(_, _, lhs, rhs) | TemporalConnectiveAntiJoin(_, _, lhs, rhs) |
+            TemporalConnectiveJoin(_, _, lhs, rhs) => contains_fact_inner(fact.clone(), *lhs) || contains_fact_inner(fact.clone(), *rhs),
 
             Project(_, rhs) | ExtendVar(_, _, rhs) |
             ExtendVal(_, _, rhs) | Filter(_, _, rhs, _) |

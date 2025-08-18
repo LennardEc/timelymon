@@ -59,13 +59,12 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
     //format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
     //format!("TRUE UNTIL {} B(a,b)", interval)
-    //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
     //format!("(NOT (EXISTS a. A(b,a))) UNTIL {} ((NOT (EXISTS a. A(b,a))) UNTIL {} B(a,b))", interval, interval1)
-    //format!("((EXISTS a. A(b,a))) SINCE {} (((EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
-}
-
-fn xxx(interval: String, interval1: String) -> String {
-    format!("(EXISTS b. (EVENTUALLY {} B(a,b))) SINCE {} B(a,b)", &interval, interval1)
+    //format!("((ONCE {} B(a,b)) AND (NOT (EVENTUALLY {} B(a,b))))", interval, interval1)
+    //format!("((ONCE {} B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval, interval1) fails for normal
+    //format!("((B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval1)
+    //format!("((ONCE {} B(a,b)) AND (NOT (EXISTS b. (EVENTUALLY {} B(a,b)))))", interval, interval1)
 }
 
 fn linear(interval: String, interval1: String) -> String {
@@ -115,7 +114,6 @@ fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) 
             "Linear" => linear(interval, interval1),
             "Star" => xxx(interval, interval1),
             "Negated_Triangle" => eventually(interval, interval1),//neg_triangle(interval, interval1),
-            "Lol" => eventually(interval, interval1),
             "Triangle" => triangle(interval, interval1),
             _ => linear(interval, interval1)
         }
@@ -155,8 +153,8 @@ fn main() {
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![100];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
-    let formulas = vec!["Negated_Triangle", "Star"];//, "Triangle", "Linear"];
-    let intervals = vec![("[1,14]", "[0,30]"), ("[0,11]", "[3,18]"), ("[16,18)", "[0,99)"), ("[6,99)", "[0,*)"), ("[33,99)", "[33,*)")];
+    let formulas = vec!["Negated_Triangle"];//, "Star"];//, "Triangle", "Linear"];
+    let intervals = vec![("[1,14]", "[0,30]"), ("[0,11]", "[3,18]"), ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];
         vec![("[0,999)", "[0,999)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];
@@ -231,7 +229,7 @@ fn main() {
                     for num in data_specs.clone() {
                         if name == "delay_input" {
                             for md in vec![2, 5] {
-                                for sd in vec![5,25] { //vec![5, 15, 25] {
+                                for sd in vec![5, 25] { //vec![5, 15, 25] {
                                     let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
                                     println!("{}    run {:?}/{num_runs}", path_data, i + 1);
                                     let path_result = format!("./data/{}/result_{}K{}{}", formula_name, num, interval.0, interval.1);

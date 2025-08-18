@@ -90,6 +90,7 @@ pub fn find_insert_index(tmp : &Vec<Intervals>, k: Intervals) -> InsertPlacing {
 
 pub fn insert_inner(satisfactions: &mut Vec<Intervals>, min: &mut usize, max: &mut usize, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
     if ranges.is_empty() { return vec![] }
+    //println!("Before\n Sats {:?}\n Insert {:?}", satisfactions, ranges);
     let mut new_elems = Vec::new();
     let range_iter = if satisfactions.is_empty() {
         if let Some(new_min) = ranges.first() { *min = new_min.start(); }
@@ -141,6 +142,8 @@ pub fn insert_inner(satisfactions: &mut Vec<Intervals>, min: &mut usize, max: &m
             Ignore => { }
         }
     }
+
+    //println!("After {:?}", satisfactions);
     return new_elems
 }
 
@@ -166,9 +169,9 @@ pub fn relation(new: Intervals, old: Intervals) -> IntervalRelationsship {
                 Interval(x, y) => {
                     if x < a && a < y {
                         IntervalRelationsship::FullExtension
-                    } else if y+1 == a || (a > x && a <= y) {
+                    } else if y+1 == a || y == a || (a > x && a <= y) {
                         IntervalRelationsship::LeftExtension
-                    } else if a+1 == x || (x >= a && a < y) {
+                    } else if a+1 == x || a == x || (x >= a && a < y) {
                         IntervalRelationsship::RightExtension
                     } else if y < a {
                         IntervalRelationsship::Less
@@ -198,9 +201,9 @@ pub fn relation(new: Intervals, old: Intervals) -> IntervalRelationsship {
                 Interval(x, y) => {
                     if x < a && y > b {
                         IntervalRelationsship::FullExtension
-                    } else if y == a || y+1 == a || (x < a && y >= b) {
+                    } else if y == a || y+1 == a || (x < a && y >= a) {
                         IntervalRelationsship::LeftExtension
-                    } else if b == x || b+1 == x || (x >= a && b < y) {
+                    } else if x == b || b+1 == x || (y > b && x < b) {
                         IntervalRelationsship::RightExtension
                     } else if x > b {
                         IntervalRelationsship::Greater
