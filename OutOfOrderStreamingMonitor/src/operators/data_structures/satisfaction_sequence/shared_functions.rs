@@ -2,13 +2,12 @@ use std::cmp::{max};
 use std::ops::Range;
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::AdjResultInsert::{NormalResult, OverlapResult};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::InsertPlacing::{Ignore, Inside, LowerBorder};
-use crate::operators::data_structures::satisfaction_sequence::types::{AdjOrdering, AdjResultInsert, IntervalRelationsship, SatsIntervals};
+use crate::operators::data_structures::satisfaction_sequence::types::{AdjOrdering, AdjResultInsert, InsertPlacing, IntervalRelationsship};
 use crate::operators::data_structures::satisfaction_sequence::types::AdjResultInsert::NoResult;
-use crate::operators::data_structures::satisfaction_sequence::types::SatsIntervals::{Interval, Literal};
-use crate::types::{transmission_range_to_interval, TransmissionRange};
+use crate::types::{Intervals, transmission_range_to_interval, TransmissionRange};
+use crate::types::Intervals::{Interval, Literal};
 
-pub fn compare_insert_adj(existing_interval : &SatsIntervals, new_interval : SatsIntervals) -> AdjOrdering {
-    //println!("   ==> new {:?}     old {:?}", new_interval, existing_interval);
+pub fn compare_insert_adj(existing_interval : &Intervals, new_interval : Intervals) -> AdjOrdering {
     match existing_interval {
         Literal(ex) => {
             match new_interval {
@@ -57,9 +56,9 @@ pub fn compare_insert_adj(existing_interval : &SatsIntervals, new_interval : Sat
     }
 }
 
-fn find_insert_index_inner(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> AdjResultInsert {
+fn find_insert_index_inner(tmp : &Vec<Intervals>, k: Intervals) -> AdjResultInsert {
     let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
+    let mut end = tmp.len() as i64 - 1;
     // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
@@ -74,13 +73,8 @@ fn find_insert_index_inner(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> AdjRe
     return NormalResult(end);
 }
 
-#[derive(Debug)]
-enum InsertPlacing {
-    Ignore, LowerBorder, Inside(usize), UpperBorder
-}
-
 // option is not expressive enough since overlapping should not be incremented by 0, but remain the same
-fn find_insert_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> InsertPlacing {
+pub fn find_insert_index(tmp : &Vec<Intervals>, k: Intervals) -> InsertPlacing {
     match find_insert_index_inner(tmp, k) {
         NormalResult(index) => {
             if index == -1 {
@@ -94,7 +88,7 @@ fn find_insert_index(tmp : &Vec<SatsIntervals>, k: SatsIntervals) -> InsertPlaci
     }
 }
 
-pub fn insert_inner(satisfactions: &mut Vec<SatsIntervals>, min: &mut usize, max: &mut usize, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+pub fn insert_inner(satisfactions: &mut Vec<Intervals>, min: &mut usize, max: &mut usize, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
     if ranges.is_empty() { return vec![] }
     //println!("Before\n Sats {:?}\n Insert {:?}", satisfactions, ranges);
     let mut new_elems = Vec::new();
@@ -155,7 +149,7 @@ pub fn insert_inner(satisfactions: &mut Vec<SatsIntervals>, min: &mut usize, max
 
 
 
-fn relation(new: SatsIntervals, old: SatsIntervals) -> IntervalRelationsship {
+pub fn relation(new: Intervals, old: Intervals) -> IntervalRelationsship {
     match old {
         Literal(a) => {
             return match new {
@@ -238,37 +232,36 @@ pub fn range_to_transmission_range(x: &Range<usize>) -> Option<TransmissionRange
 
 
 
-fn merge_left(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> (usize, Range<usize>) {
-    // if exists merge pred but will modify index ...
+fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> (usize, Range<usize>) {
     if index > 0 {
         let pred = olds[index-1];
-        if pred.get_up()+1 == new.get_low() || pred.get_up() >= new.get_low() {
+        if pred.maximum_of()+1 == new.minimum_of() || pred.maximum_of() >= new.minimum_of() {
             let succ = olds.remove(index);
-            let range = new.get_low()..succ.get_low();
-            olds[index-1] = succ.set_low(pred.get_low());
+            let range = new.minimum_of()..succ.minimum_of();
+            olds[index-1] = succ.set_low(pred.minimum_of());
             (index-1, range)
         } else {
             let old = olds.get(index).unwrap();
-            let range = new.get_low()..old.get_low();
-            olds[index] = old.set_low(new.get_low());
+            let range = new.minimum_of()..old.minimum_of();
+            olds[index] = old.set_low(new.minimum_of());
             (index, range)
         }
     } else {
         let old = olds.get(index).unwrap();
-        let range = new.get_low()..old.get_low();
-        olds[index] = old.set_low(new.get_low());
+        let range = new.minimum_of()..old.minimum_of();
+        olds[index] = old.set_low(new.minimum_of());
         (index, range)
     }
 }
 
-fn remove_loop(new_highest: usize, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<SatsIntervals> {
+pub fn remove_loop(new_highest: usize, olds: &mut Vec<Intervals>, index: usize) -> Vec<Intervals> {
     let mut running_index = index+1;
     let mut remove_index = Vec::new();
     while running_index < olds.len() {
         if let Some(tmp_intervals) = olds.get(running_index) {
-            let bordering = new_highest+1 == tmp_intervals.get_low();
-            let left_overlap = new_highest >= tmp_intervals.get_low();
-            let right_overlap = tmp_intervals.get_up() <= new_highest;
+            let bordering = new_highest+1 == tmp_intervals.minimum_of();
+            let left_overlap = new_highest >= tmp_intervals.minimum_of();
+            let right_overlap = tmp_intervals.maximum_of() <= new_highest;
             if bordering || left_overlap || right_overlap { remove_index.push(running_index) } else { break }
         } else { break }
         running_index += 1;
@@ -284,14 +277,12 @@ fn remove_loop(new_highest: usize, olds: &mut Vec<SatsIntervals>, index: usize) 
     remove_stack
 }
 
-fn merge_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
-    //println!("MERGE Right\n  => new {:?}\n  => olds {:?}\n  => index {:?}", new, olds, index);
+fn merge_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
     let mut result_ranges = Vec::new();
-    let new_highest = new.get_up();
-    let mut old_highest = olds[index].get_up();
+    let new_highest = new.maximum_of();
+    let mut old_highest = olds[index].maximum_of();
 
     let remove_stack = remove_loop(new_highest, olds, index);
-    //println!("new high {:?}\nold high {:?}\nRemove stack {:?}", new_highest, old_highest, remove_stack);
     if !remove_stack.is_empty() {
         for remove in remove_stack {
             match remove {
@@ -316,7 +307,7 @@ fn merge_right(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) 
     result_ranges
 }
 
-fn merge_full(new: SatsIntervals, olds: &mut Vec<SatsIntervals>, index: usize) -> Vec<Range<usize>> {
+fn merge_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
     let mut result_ranges = Vec::new();
     let (index, res) = merge_left(new, olds, index);
     result_ranges.push(res);

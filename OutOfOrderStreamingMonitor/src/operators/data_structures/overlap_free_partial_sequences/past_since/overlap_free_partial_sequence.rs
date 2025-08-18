@@ -11,10 +11,10 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::{P
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
-use crate::types::{Intervals, Valuation};
+use crate::types::{Intervals, TransmissionRange, Valuation};
 
 pub trait OverlapFreePartialSequencesPast {
-    fn insert_alpha(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp;
@@ -200,8 +200,8 @@ pub struct BetaAlphaSequence0Inf {
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
-    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::insert_alpha_variant(self, tp, obs_seq)
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_0_b::insert_alpha_variant(self, tps, obs_seq)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
@@ -232,8 +232,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
-    fn insert_alpha(self: &mut Self, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_inf::insert_alpha_variant(self, tp)
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_0_inf::insert_alpha_variant(self, tps)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
@@ -282,8 +282,8 @@ pub struct BetaAlphaSequenceAInf {
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
-    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::insert_alpha_variant(self, tp, obs_seq)
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_b::insert_alpha_variant(self, tps, obs_seq)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
@@ -314,8 +314,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
-    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::insert_alpha_variant(self, tp, obs_seq)
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_inf::insert_alpha_variant(self, tps, obs_seq)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {

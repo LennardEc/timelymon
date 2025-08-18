@@ -12,7 +12,7 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
-use crate::types::{Intervals, Valuation};
+use crate::types::{Intervals, TransmissionRange, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceAInf, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
@@ -281,19 +281,18 @@ fn insert_handle_pred_succ(betas: &mut PastSatsA, highest: usize, pred_index: us
 
 
 
-pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceAInf, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-    if let Some(new_interval) = beta_alpha.satisfactions.insert(tp) {
-        let mut result = Vec::with_capacity(4);
-        for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-            if !sats.beta_satisfactions.is_empty() || !sats.parked.is_empty() {
-                let res = insert_alpha_sats_update(sats, new_interval, beta_alpha.interval, obs_seq);
-                if !res.is_empty() {
-                    result.push((valuation.clone(), res));
+pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceAInf, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    let mut result = Vec::with_capacity(2);
+    for range in tps {
+        if let Some(new_interval) = beta_alpha.satisfactions.range_insert(range) {
+            for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
+                if !sats.beta_satisfactions.is_empty() || !sats.parked.is_empty() {
+                    result.push((valuation.clone(), insert_alpha_sats_update(sats, new_interval, beta_alpha.interval, obs_seq)));
                 }
             }
         }
-        result
-    } else { vec![] }
+    }
+    result
 }
 
 fn insert_alpha_sats_update(sats: &mut PastSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {

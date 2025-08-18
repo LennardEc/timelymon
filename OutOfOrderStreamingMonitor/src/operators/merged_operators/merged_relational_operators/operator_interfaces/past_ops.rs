@@ -11,7 +11,7 @@ use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::temporal_inner_join;
 use crate::operators::merged_operators::types::{StateCleaner, TemporalAntiJoinAlpha, TemporalAntiJoinBeta, TemporalSatisfactionSequence};
 use crate::timeunits::TimeInterval;
-use crate::types::{flatten_transmission_ranges, get_first_and_last, TransmissionRange};
+use crate::types::{flatten_transmission_ranges, get_first_and_last, Intervals, TransmissionRange};
 
 pub fn init_once_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalSatisfactionSequence> {
     let is_infinite = interval.is_infinite();
@@ -76,9 +76,9 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(input: &Vec<PastSat0>) -> Vec<SatsIntervals> {
+        fn inner_cast(input: &Vec<PastSat0>) -> Vec<Intervals> {
             input.into_iter().map(|x|
-                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
+                if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }
             ).collect()
         }
 
@@ -110,8 +110,8 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(x: PastSat0) -> Vec<SatsIntervals> {
-            vec![if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }]
+        fn inner_cast(x: PastSat0) -> Vec<Intervals> {
+            vec![if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }]
         }
 
         let mut casted_data = inner_cast(self.satisfactions.clone());
@@ -145,9 +145,9 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(input: &Vec<PastSatA>) -> Vec<SatsIntervals> {
+        fn inner_cast(input: &Vec<PastSatA>) -> Vec<Intervals> {
             input.into_iter().map(|x|
-                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
+                if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }
             ).collect()
         }
 
@@ -183,9 +183,9 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(input: &Vec<PastSat0>) -> Vec<SatsIntervals> {
+        fn inner_cast(input: &Vec<PastSat0>) -> Vec<Intervals> {
             input.into_iter().map(|x|
-                if x.lowest != x.highest { SatsIntervals::Interval(x.lowest, x.highest) } else { SatsIntervals::Literal(x.lowest) }
+                if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }
             ).collect()
         }
 

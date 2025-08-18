@@ -10,7 +10,7 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::Intervals::{Interval, Literal};
-use crate::types::{Intervals, Valuation};
+use crate::types::{Intervals, TransmissionRange, Valuation};
 
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
     // deduplicate here
@@ -193,19 +193,18 @@ fn handle_pred_succ(betas: &mut FutureSats0, sat: FutureSat0, pred_index: usize,
 
 
 
-pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-    if let Some(new_interval) = beta_alpha.satisfactions.insert(tp) {
-        let mut result = Vec::with_capacity(4);
-        for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
-            if sats.satisfactions.len() > 0 {
+pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tps: Vec<TransmissionRange>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    let mut result = Vec::with_capacity(2);
+    for range in tps {
+        if let Some(new_interval) = beta_alpha.satisfactions.range_insert(range) {
+            for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
                 if let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) {
-                    let res = insert_alpha_sats_update(sats, lower, upper, new_interval);
-                    if !res.is_empty() { result.push((valuation.clone(), res)); }
+                    result.push((valuation.clone(), insert_alpha_sats_update(sats, lower, upper, new_interval)));
                 }
             }
         }
-        result
-    } else { vec![] }
+    }
+    result
 }
 
 fn insert_alpha_sats_update(sats: &mut FutureSats0, lower_ind: usize, upper_ind: usize, new_interval: Intervals) -> Vec<Range<usize>> {

@@ -44,7 +44,8 @@ pub struct ProgArgs {
 
 fn eventually(interval: String, interval1: String) -> String {
     //format!("EVENTUALLY {} (EVENTUALLY {} (EVENTUALLY {} (B(b,c))))", &interval, &interval1, interval1)
-    //format!("(EVENTUALLY {} B(a,b))", &interval)
+    //format!("(EXISTS b. (EVENTUALLY {} B(a,b))) UNTIL {} B(a,b)", &interval, interval1)
+    format!("(EXISTS b. (EVENTUALLY {} B(a,b))) SINCE {} B(a,b)", &interval, interval1)
     //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
     //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
     //format!("PREVIOUS {} (PREVIOUS {} B(a,b))", &interval, &interval1)
@@ -111,7 +112,7 @@ fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) 
     } else {
         match name {
             "Linear" => linear(interval, interval1),
-            "Star" => star(interval, interval1),
+            "Star" => xxx(interval, interval1),
             "Negated_Triangle" => eventually(interval, interval1),//neg_triangle(interval, interval1),
             "Triangle" => triangle(interval, interval1),
             _ => linear(interval, interval1)
