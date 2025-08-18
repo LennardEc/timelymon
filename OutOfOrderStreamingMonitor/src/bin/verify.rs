@@ -58,12 +58,12 @@ fn eventually(interval: String, interval1: String) -> String {
     //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
     //format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
     //format!("TRUE UNTIL {} B(a,b)", interval)
-    //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
     //format!("(NOT (EXISTS a. A(b,a))) UNTIL {} ((NOT (EXISTS a. A(b,a))) UNTIL {} B(a,b))", interval, interval1)
     //format!("((ONCE {} B(a,b)) AND (NOT (EVENTUALLY {} B(a,b))))", interval, interval1)
     //format!("((ONCE {} B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval, interval1) fails for normal
     //format!("((B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval1)
-    format!("((ONCE {} B(a,b)) AND (NOT (EXISTS b. (EVENTUALLY {} B(a,b)))))", interval, interval1)
+    //format!("((ONCE {} B(a,b)) AND (NOT (EXISTS b. (EVENTUALLY {} B(a,b)))))", interval, interval1)
 }
 
 fn linear(interval: String, interval1: String) -> String {
@@ -228,7 +228,7 @@ fn main() {
                     for num in data_specs.clone() {
                         if name == "delay_input" {
                             for md in vec![2, 5] {
-                                for sd in vec![5,25] { //vec![5, 15, 25] {
+                                for sd in vec![5, 25] { //vec![5, 15, 25] {
                                     let path_data = format!("./data/{}/{}K{}md{}sd_out_of_order.csv", formula_name, num, md, sd);
                                     println!("{}    run {:?}/{num_runs}", path_data, i + 1);
                                     let path_result = format!("./data/{}/result_{}K{}{}", formula_name, num, interval.0, interval.1);

@@ -1,4 +1,4 @@
-use std::cmp::{max, min};
+use std::cmp::max;
 use std::collections::HashMap;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::Scope;
@@ -157,9 +157,10 @@ impl<G: Scope<Timestamp = TDataTime>> MergedAntiJoinOperator<G> for MonitorStrea
                 let rhs_opt = rhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option()], rhs_interval, &mut obs_seq);
                 match (lhs_opt, rhs_opt) {
                     (Some(lhs_tp), Some(rhs_tp)) => {
-                        let tp = min(lhs_tp, rhs_tp);
-                        lhs_state.retain(|_, inner| CleanUp::Keep == inner.clean_up_to_lhs(tp, &mut obs_seq, &mut lhs_state_cleaner));
-                        rhs_state.retain(|_, inner| CleanUp::Keep == inner.clean_up_to_rhs(tp, &mut obs_seq, &mut rhs_state_cleaner));
+                        if lhs_tp >= rhs_tp {
+                            lhs_state.retain(|_, inner| CleanUp::Keep == inner.clean_up_to_lhs(rhs_tp, &mut obs_seq, &mut lhs_state_cleaner));
+                            rhs_state.retain(|_, inner| CleanUp::Keep == inner.clean_up_to_rhs(rhs_tp, &mut obs_seq, &mut rhs_state_cleaner));
+                        }
                     }
                     _ => {}
                 }
