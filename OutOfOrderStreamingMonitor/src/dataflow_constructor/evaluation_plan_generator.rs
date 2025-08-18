@@ -450,15 +450,16 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
             FULL | EMPTY | Expr::Fact(_,_) | VarEquals(_, _, _) | ExtendVar(_, _, _) | ExtendVal(_,_,_)
             | Expr::Aggregation(_,_,_,_,_)
             | SinceAgg(_,_,_,_,_,_,_) | UntilAgg(_,_,_,_,_,_,_) | Filter(_, _, _, _) | NegFilter(_, _, _)
+            | Expr::LetPast(_, _, _, _)
             | OnceAgg(_,_,_,_,_,_) | EventuallyAgg(_,_,_,_,_,_) | Expr::Equals(_,_,_) => plan,
 
-            Expr::LetPast(pred, args, lhs, rhs) => {
+            /*Expr::LetPast(pred, args, lhs, rhs) => {
                 if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
                     Expr::LetPast(pred.clone(), args.clone(),
                                   Box::new(optimize_cases(*lhs)),
                                   Box::new(optimize_cases(*rhs)))
                 }
-            }
+            }*/
             Expr::LetSimple(pred, args, lhs, rhs)  => {
                 if !contains_fact(pred.clone(), args.clone(), *rhs.clone()) { optimize_cases(*rhs) } else {
                     Expr::LetSimple(pred.clone(), args.clone(),

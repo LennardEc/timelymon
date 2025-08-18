@@ -56,6 +56,7 @@ struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
 
 pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
     let plan = generate_evaluation_plan(&policy);
+    //println!("Plan {:?}", plan);
     let optimized_plan = optimize_evaluation_plan(plan.clone());
     //println!("Opt Plan {:?}", optimized_plan);
 
