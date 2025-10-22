@@ -37,31 +37,36 @@ fn main() {
     //let x = ChaCha20Rng::from_seed([1; 32]);
 
     println!("Benchmark:");
-    let policys = [("Triangle_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(y,z)) AND C(z,x))".to_string()),
-                                  //("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string())];//,
-                                  ("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string()),
-                                  //("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string())
-        ("Linear", "((EVENTUALLY[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string())
+    let policys = [
+        ("Linear", "((ONCE[0,7] A(a,b)) AND B(b,c)) AND (NOT (EVENTUALLY[0,7] C(c,a))".to_string())
+        //("Triangle_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(y,z)) AND C(z,x))".to_string()),
+        //("Star_past", "B(x,y) SINCE [0, 45] ((ONCE[0,45] A(x,z)) AND C(x,y))".to_string()),
+        //("Star_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(x,z)) AND C(x,y))".to_string()),
+        //("Linear", "((EVENTUALLY[0,7] A(a,b)) AND B(b,c)) AND (EVENTUALLY [0,7] C(c,d))".to_string()),
+        //("Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,50] C(c,a))".to_string())
+
+
         //("Linear", "EVENTUALLY [3,45) (EVENTUALLY [0,*) B(b,c))".to_string())
         //("Linear", "ONCE [1,*) ONCE [1,*) B(b,c)".to_string())
         //("Negated_Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (NOT EVENTUALLY[0,50] C(c,a))".to_string())
-        //("Triangle", "((ONCE[0,50] A(a,b)) AND B(b,c)) AND (EVENTUALLY[0,50] C(c,a))".to_string())
+        //("Triangle_future", "B(x,y) UNTIL [0, 45] ((EVENTUALLY[0,45] A(y,z)) AND C(z,x))".to_string()),
     ];
 
     let functions : Vec<(String, InputMode)> = vec![
         ("Timely_in_order".to_string(), InOrder),
-        ("Timely_reverse".to_string(), Reverse),
-        ("Timely_out_order".to_string(), OooEpoch),
-        ("Timely_out_order_tuple".to_string(), OooTuple),
-        ("Timely_delay".to_string(), Delay)
-        ];
+        //("Timely_reverse".to_string(), Reverse),
+        //("Timely_out_order".to_string(), OooEpoch),
+        //("Timely_out_order_tuple".to_string(), OooTuple),
+       // ("Timely_delay".to_string(), Delay)
+    ];
 
-    let data_specs = vec![250];//, 100, 150, 200, 250];//, 300, 350, 400, 450, 500];
+    let data_specs = vec![50, 250, 500]; vec![50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
     let num_workers = vec![1,6];
     let num_runs = 1;
 
     let mut res = Vec::new();
     for (policy_name, policy) in policys.clone() {
+        println!("Policy name {:?}", policy_name);
         for (name, func) in functions.clone() {
             for data in data_specs.clone() {
                 let path_data = if func == Delay {
@@ -97,7 +102,7 @@ fn main() {
 
 
 
-        for data in data_specs.clone() {
+        /*for data in data_specs.clone() {
             // monpoly
             let mut time_per_run = Vec::new();
             for _ in 0..num_runs {
@@ -118,7 +123,7 @@ fn main() {
 
 
             // verimon
-            /*let mut time_per_run = Vec::new();
+            let mut time_per_run = Vec::new();
             for _ in 0..num_runs {
                 let full_time = Instant::now();
                 measure_function_monpoly(
@@ -133,8 +138,8 @@ fn main() {
                 tmp_time += t;
             }
             tmp_time /= num_runs;
-            res.push((policy_name.to_string(),data, "VeriMon".to_string(), 1, tmp_time as usize));*/
-        }
+            res.push((policy_name.to_string(),data, "VeriMon".to_string(), 1, tmp_time as usize));
+        }*/
     }
 
     let file = File::create("Benchmark_results.txt");
@@ -149,7 +154,11 @@ fn main() {
 }
 
 fn measure_function(policy: String, path_data: String, workers: usize, mode: InputMode) {
+    print!("File to bTree");
+    let start = Instant::now();
     let result = parse_csv_file_to_btree(PathBuf::from(path_data.clone()));
+    let end = start.elapsed().as_micros();
+    println!(" {:?}", end);
 
     let mut times = Vec::new();
     let mut datas = Vec::new();
@@ -159,6 +168,8 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
         datas.push(tuples.clone());
     });
 
+    print!("Data prep");
+    let start = Instant::now();
     match mode {
         Delay => {
             for (tp, ts, d) in parse_delay_csv_file_to_vec(path_data).1 {
@@ -211,6 +222,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
         }
         _ => {}
     }
+
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
     let mut input_data = Vec::new();
@@ -221,7 +233,10 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
         }
         input_data.push(tmp);
     }
+    println!("  {:?}", start.elapsed().as_micros());
 
+    print!("Work");
+    let start = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
@@ -236,9 +251,9 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
             (input, input_cap, time_input, time_cap, probe)
         });
 
-        let mut c = 0;
-        let mut unique_tp = HashSet::new();
         if worker.index() == 0 {
+            let mut c = 0;
+            let mut unique_tp = HashSet::new();
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
 
@@ -269,13 +284,12 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
                     worker.step();
                 }
             }
-            //time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-            //input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
             worker.step();
         }
     }).unwrap();
+    println!("  {:?}", start.elapsed().as_micros());
 
-    let mut c = 0;
+    /*let mut c = 0;
     //let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
     for event in recv {
         if let Event::Messages(_time, data) = event {
@@ -291,7 +305,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
     //let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
 
 
-    println!("---- tuples {:?}", c);
+    println!("---- tuples {:?}", c);*/
 
     println!("-------------------- finsihed -------------------");
 }

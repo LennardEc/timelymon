@@ -91,6 +91,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
 
 
             move |time_input, lhs_input,  rhs_input, output| {
+                // todo consider ts as frontier i.e giving earlier cut off
                 time_input.for_each(|time, data| {
                     state_cleaner.register_time(time.time().clone());
                     if let TimePoint(tp) = time.time().clone() {

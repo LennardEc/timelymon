@@ -11,9 +11,7 @@ pub struct FormulaGeneratorSetup {
     pub(crate) max_arity: usize,
     pub(crate) non_zero: bool,
 
-    //number_operators: usize,
     pub(crate) aggregation: bool,
-    //fv_variables: usize,
 
     pub(crate) prob_and:  Option<f64>,
     pub(crate) prob_or:   Option<f64>,

@@ -53,6 +53,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
         rhs_operator: OperatorTyp,
         options: OperatorOptions
     ) -> (Vec<String>, MonitorStream<G>) {
+        println!("In merged");
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
@@ -209,7 +210,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
 
                 if let Some(tp) = notificator.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
                     if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
-                        if let Some(capability) = cap.as_mut() { capability.downgrade(&TimePoint(tp+1)); }
+                        if let Some(capability) = cap.as_mut() { capability.downgrade(&TimePoint(tp)); }
                     }
                 }
 

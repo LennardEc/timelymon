@@ -334,11 +334,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
 
             worker.step();
 
-            if output_mode == 0 {
-                for tp_ts in tp_to_ts {
-                    let _ = tp_send.send(tp_ts);
-                }
-            }
+            if output_mode == 0 { for tp_ts in tp_to_ts { let _ = tp_send.send(tp_ts); } }
         }
     });
 

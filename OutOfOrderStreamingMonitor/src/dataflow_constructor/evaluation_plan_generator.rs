@@ -531,7 +531,7 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     (FULL, FULL) => FULL,
                     (FULL, expr) | (expr, FULL) => expr,
 
-                    (Expr::Once(lhs, lhs_t), Expr::Once(rhs,rhs_t)) =>
+                    /*(Expr::Once(lhs, lhs_t), Expr::Once(rhs,rhs_t)) =>
                         TemporalConnectiveJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
                     (Expr::Eventually(lhs,lhs_t), Expr::Once(rhs,rhs_t)) =>
                         TemporalConnectiveJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::PastOp(rhs_t), lhs, rhs),
@@ -544,7 +544,7 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
                     (lhs, Expr::Eventually(rhs, rhs_t)) => TemporalConnectiveJoin(OperatorTyp::BaseOp, OperatorTyp::FutureOp(rhs_t), Box::new(lhs), rhs),
                     (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveJoin(OperatorTyp::PastOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
                     (Expr::Eventually(lhs, lhs_t), rhs) => TemporalConnectiveJoin(OperatorTyp::FutureOp(lhs_t), OperatorTyp::BaseOp, lhs, Box::new(rhs)),
-
+*/
                     (lhs, rhs) => {
                         if lhs == rhs { return lhs; }
                         Join(Box::new(lhs), Box::new(rhs))

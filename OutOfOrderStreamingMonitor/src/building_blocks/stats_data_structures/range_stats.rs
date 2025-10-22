@@ -9,7 +9,7 @@ pub struct RangeStats {
 impl RangeStats {
     pub fn init(minimal_percentage_of_outdated: f64, update_step: f64) -> Self {
         Self {
-            n: 0,
+            n: 0, // sum of length
             global_min: f64::INFINITY,
             global_max: f64::NEG_INFINITY,
             sum_min: 0.0,
