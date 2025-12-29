@@ -55,7 +55,7 @@ impl RunResult {
     }
 }
 
-
+#[allow(unused)]
 #[derive(PartialEq, Debug)]
 pub enum TaintedResult {
     TimeOutFree(f64),

@@ -103,7 +103,7 @@ mod test {
             for (round, _ts) in times.clone() {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|(_, data)| {
-                        let event: Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
+                        let event: Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
                         input.send(vec![(event, vec![TransmissionRange::Single(round)])]);
                     });
                 }

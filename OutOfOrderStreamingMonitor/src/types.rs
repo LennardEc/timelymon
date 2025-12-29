@@ -382,6 +382,7 @@ pub struct OperatorOptions {
     output_batch: usize,
     signature_file: Option<String>,
     is_in_let_past: bool,
+    check: bool,
     min_max_depth: (usize, usize),
     future_temporal_clean_up: f64,
     past_temporal_clean_up: f64,
@@ -401,6 +402,7 @@ impl OperatorOptions {
             output_batch: 1000,
             signature_file: None,
             is_in_let_past: false,
+            check: false,
             min_max_depth: (1, 5),
             future_temporal_clean_up: 0.1,
             past_temporal_clean_up: 0.1,
@@ -419,6 +421,7 @@ impl OperatorOptions {
             output_batch: self.output_batch,
             signature_file: self.signature_file.clone(),
             is_in_let_past: self.is_in_let_past.clone(),
+            check: self.check.clone(),
             min_max_depth: self.min_max_depth.clone(),
             future_temporal_clean_up: self.future_temporal_clean_up.clone(),
             past_temporal_clean_up: self.past_temporal_clean_up.clone(),
@@ -441,6 +444,7 @@ impl OperatorOptions {
     pub fn get_step(&self) -> usize {
         self.step
     }
+    pub fn get_check(&self) -> bool { self.check }
     pub fn get_output_mode(&self) -> usize {
         self.output_mode
     }
@@ -467,6 +471,7 @@ impl OperatorOptions {
     pub fn set_step(&mut self, step: usize) {
         self.step = step;
     }
+    pub fn set_check(&mut self, check: bool) { self.check = check }
     pub fn set_output_mode(&mut self, output_mode: usize) {
         self.output_mode = output_mode;
     }

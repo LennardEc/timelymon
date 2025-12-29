@@ -1014,7 +1014,7 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
                                     lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
@@ -1032,7 +1032,7 @@ mod test {
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
                                     rhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
@@ -1140,7 +1140,7 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
                                     lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
@@ -1158,7 +1158,7 @@ mod test {
                         data_rhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
+                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
                                     rhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}

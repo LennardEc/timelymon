@@ -58,7 +58,6 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
     let plan = generate_evaluation_plan(&policy);
     //println!("Plan {:?}", plan);
     let optimized_plan = optimize_evaluation_plan(plan.clone());
-    //println!("Opt Plan {:?}", optimized_plan);
 
     // verify formula
     // fn check_plan(plan) -> bool
@@ -152,7 +151,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let out = match plan.clone() {
             FULL => self.create_true_stream(),
             EMPTY => self.create_false_stream(),
-            VarEquals(var, arg, _bin_op) => self.create_value_stream( var.clone(), arg),
+            VarEquals(var, arg, _bin_op) => self.create_value_stream(var.clone(), arg),
             Equals(var, arg, _bin_op) => self.create_value_stream(var.clone(), *arg),
             LetPast(pred, pred_args, alpha, beta) => {
                 let mut scope = self.data_stream.scope();

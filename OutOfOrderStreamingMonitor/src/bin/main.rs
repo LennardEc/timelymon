@@ -13,18 +13,20 @@ use std::io::{BufWriter, Read, Write};
 use std::{println};
 use std::cmp::max;
 
-use ooomonitor::{create_dataflow, Formula, parse_formula};
+use ooomonitor::{create_dataflow, Formula, parse_formula, generate_evaluation_plan};
 use std::path::PathBuf;
 
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Event;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
+use ooomonitor::dataflow_constructor::evaluation_plan_generator::{optimize_evaluation_plan, variable_ordering};
 use ooomonitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
 use ooomonitor::types::TDataTime::{TimePoint};
 use ooomonitor::operators::support::support_operators::format_record_ref;
 
 use ooomonitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
+use ooomonitor::parser::formula_syntax_tree::free_variables_original_order;
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Timelymon", about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers.")]
@@ -38,6 +40,10 @@ pub struct ProgArgs {
     ///Number of parallel worker
     #[structopt(short = "w", long, default_value = "1")]
     workers: usize,
+
+    /// check the formula and return
+    #[structopt(short, long)]
+    check: bool,
 
     ///Signature file
     #[structopt(short = "sig", long)]
@@ -83,6 +89,19 @@ fn main() {
     let policy = args.policy;
     let some_path_data = args.file;
     let sig_file = args.sig_file;
+
+    if args.check {
+        let expr = generate_evaluation_plan(&parse_formula(&policy));
+        let vars = variable_ordering(expr);
+        if vars.is_empty() {
+            println!("Order of free variables: ()")
+        } else {
+            let s = vars.join(", ");
+            println!("Order of free variables: ({})", s);
+        }
+
+        return;
+    }
 
     options.set_signature_file(sig_file);
     options.set_workers(args.workers);

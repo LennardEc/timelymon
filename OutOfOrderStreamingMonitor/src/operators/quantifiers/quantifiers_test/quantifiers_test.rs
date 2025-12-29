@@ -93,7 +93,7 @@ mod test {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|tuple| {
                         let (ts, tup) = tuple.clone();
-                        let event : Vec<Constant> = tup.iter().cloned().map(|arg| (Int(arg as i64))).collect();
+                        let event : Vec<Constant> = tup.iter().cloned().map(|arg| Int(arg as i64)).collect();
                         input.send(vec![(event, vec![Single(ts)])]);
                     });
                 }

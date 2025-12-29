@@ -20,9 +20,8 @@ use std::time::Instant;
 use rand::prelude::SliceRandom;
 use rand_chacha::ChaCha20Rng;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-use timely::dataflow::operators::capture::Event;
 
-use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime};
+use ooomonitor::types::{default_options, TDataTime};
 use ooomonitor::types::TDataTime::TimePoint;
 use ooomonitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec,};
 use ooomonitor::parser::formula_parser::parse_formula_fact;

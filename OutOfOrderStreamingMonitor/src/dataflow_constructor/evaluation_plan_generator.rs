@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt;
 
 use crate::parser::formula_syntax_tree::Formula::*;
@@ -5,8 +6,10 @@ use crate::parser::formula_syntax_tree::*;
 use crate::timeunits::*;
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
+use crate::operators::aggregation::aggregation::get_group_by_indices;
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_types::MergedTemporalOperator;
+use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd, Hash)]
 pub enum Expr {
@@ -855,6 +858,95 @@ pub fn build_assignment(f: Formula) -> Expr {
         }
         _ => {Error("build assignment missing case".to_string())}
     }
+}
+
+pub fn variable_ordering(expr: Expr) -> Vec<String> {
+    fn _clean_arg_vec(vv: Vec<Arg>) -> Vec<String> {
+        let mut res = vec![];
+        for v in vv { if let Arg::Var(var) = v { res.push(var) } }
+        res
+    }
+
+    fn _inner(expr: Expr) -> Vec<String> {
+        match expr {
+            FULL | EMPTY => vec![],
+            Expr::Fact(_, vars) => _clean_arg_vec(vars),
+            Expr::Not(e) => _inner(*e),
+            Join(lhs, rhs) => {
+                let mut lhs_attrs = _inner(*lhs);
+                let rhs_attrs = _inner(*rhs);
+
+                let set1: HashSet<_> = lhs_attrs.iter().cloned().collect();
+                let set2: HashSet<_> = rhs_attrs.iter().cloned().collect();
+
+                if set1.is_disjoint(&set2) {
+                    lhs_attrs.append(&mut rhs_attrs.clone());
+                    return lhs_attrs
+                }
+
+                if lhs_attrs == rhs_attrs { return lhs_attrs }
+
+                merge_variables_string(lhs_attrs.clone(), rhs_attrs.clone())
+            }
+            UnionJoin(lhs, _) | Antijoin(lhs, _) => _inner(*lhs),
+
+            Expr::Since(_, rhs, _) | Expr::Until(_, rhs, _) |
+            Expr::NegSince(_, rhs, _) | Expr::NegUntil(_, rhs, _) => _inner(*rhs),
+
+            Expr::Once(lhs, _) | Expr::Eventually(lhs, _) |
+            Expr::Next(lhs, _) | Expr::Prev(lhs, _) => _inner(*lhs),
+
+            Expr::Equals(var, _, _) | Expr::VarEquals(var, _, _) => {
+                vec![var]
+            }
+
+            SinceAgg(result_var, _, _, group_by, _, lhs, _) |
+            UntilAgg(result_var, _, _, group_by, _, lhs, _) |
+            Expr::EventuallyAgg(result_var, _, _, group_by, lhs, _) |
+            Expr::OnceAgg(result_var, _, _, group_by, lhs, _) => {
+                let attrs = _inner(*lhs);
+                let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
+                new_attrs.insert(0, result_var);
+                new_attrs
+            }
+
+            Expr::Aggregation(res_var, _, _, group_by, lhs) => {
+                if group_by.is_empty() {
+                    return vec![res_var]
+                }
+
+                let attrs = _inner(*lhs);
+
+                let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                let mut new_attrs = split_keys(attrs, &group_by_indices).0;
+                new_attrs.insert(0, res_var);
+                new_attrs
+            }
+
+            Expr::LetSimple(_, _, _, lhs) | Expr::LetPast(_, _, _, lhs) => {
+                _inner(*lhs)
+            }
+
+            Project(rem, lhs) => {
+                get_wanted_indices(&_inner(*lhs), &rem).1
+            }
+
+            ExtendVar(_, var, lhs) | ExtendVal(var, _, lhs) => {
+                let mut attrs = _inner(*lhs);
+                attrs.push(var);
+                attrs
+            }
+
+            Filter(_, _, lhs, _) => _inner(*lhs),
+            NegFilter(_, _, lhs) => _inner(*lhs),
+
+            _ => {
+                vec![]
+            }
+        }
+    }
+    _inner(expr)
 }
 
 #[cfg(test)]

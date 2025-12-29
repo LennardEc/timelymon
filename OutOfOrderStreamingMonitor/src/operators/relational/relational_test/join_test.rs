@@ -380,14 +380,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
                             lhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Int(arg as i64))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
                             rhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
@@ -502,14 +502,14 @@ mod test {
                 if worker.index() == 0 {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Str(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| Str(arg)).collect();
                             lhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
-                            let event : Vec<Constant> = data.iter().cloned().map(|arg| (Str(arg))).collect();
+                            let event : Vec<Constant> = data.iter().cloned().map(|arg| Str(arg)).collect();
                             rhs_input.send(vec![(event, vec![Single(*t)])]);
                         });
                     }
