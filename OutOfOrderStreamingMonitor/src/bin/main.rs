@@ -90,19 +90,6 @@ fn main() {
     let some_path_data = args.file;
     let sig_file = args.sig_file;
 
-    if args.check {
-        let expr = generate_evaluation_plan(&parse_formula(&policy));
-        let vars = variable_ordering(expr);
-        if vars.is_empty() {
-            println!("Order of free variables: ()")
-        } else {
-            let s = vars.join(", ");
-            println!("Order of free variables: ({})", s);
-        }
-
-        return;
-    }
-
     options.set_signature_file(sig_file);
     options.set_workers(args.workers);
     options.set_output_file(args.output_file);
@@ -128,6 +115,19 @@ fn main() {
         let _ = f.read_to_string(&mut res);
         res
     } else { policy };
+
+    if args.check {
+        let expr = generate_evaluation_plan(&parse_formula(&new_policy.clone()));
+        let vars = variable_ordering(expr);
+        if vars.is_empty() {
+            println!("Order of free variables: ()")
+        } else {
+            let s = vars.join(", ");
+            println!("Order of free variables: ({})", s);
+        }
+
+        return;
+    }
 
     // todo check if formula is monitorable
 
