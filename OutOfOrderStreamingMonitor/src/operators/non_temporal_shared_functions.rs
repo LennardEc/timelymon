@@ -30,21 +30,24 @@ pub fn split_keys_ref<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T
     keys
 }
 
-pub fn get_wanted_indices(all: &Vec<String>, unwanted: &Vec<String>, ) -> (Vec<usize>, Vec<String>) {
-    let mut indices = if all.len() > unwanted.len() {
-        Vec::with_capacity(all.len()-unwanted.len())
+pub fn get_wanted_indices<A: AsRef<[String]>, B: AsRef<[String]>>(all: A, unwanted: B) -> (Vec<usize>, Vec<String>) {
+    let all_slice = all.as_ref();
+    let unwanted_slice = unwanted.as_ref();
+
+    let mut indices = if all_slice.len() > unwanted_slice.len() {
+        Vec::with_capacity(all_slice.len()-unwanted_slice.len())
     } else {
         Vec::new()
     };
 
-    all.iter().enumerate().for_each(|(i, x)| {
-        if !unwanted.contains(x) {
+    all_slice.iter().enumerate().for_each(|(i, x)| {
+        if !unwanted_slice.contains(x) {
             indices.push(i);
         }
     });
 
-    let mut attrs = all.clone();
-    attrs.retain(|x| !unwanted.contains(&x));
+    let mut attrs: Vec<String> = all_slice.iter().cloned().collect();
+    attrs.retain(|x| !unwanted_slice.contains(x));
 
     (indices, attrs)
 }

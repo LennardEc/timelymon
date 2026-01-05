@@ -11,6 +11,9 @@ use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0}
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
+#[inline]
+fn overlaps_or_adjacent(high: usize, low: usize) -> bool { high >= low || high.wrapping_add(1) == low }
+
 pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if betas.timepoints.contains(&tp) { return vec![]; }
     let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
@@ -20,7 +23,7 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
 }
 
 fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
-    return match obs_seq.associated_interval_tp(tp) {
+    match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
             match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end(), Past) {
                 Literal(b) | Interval(_, b)  => { tp..b } _ => { tp..tp }
@@ -82,7 +85,8 @@ fn remove_loop(betas: &mut BetaSatisfaction0, index: usize, highest: usize) -> (
     let i = index;
     loop {
         if let Some(next_succ) = betas.satisfactions.get(i) {
-            let overlap = highest >= next_succ.lowest || highest+1 == next_succ.lowest;
+            // reuse helper for the overlap-or-adjacent check
+            let overlap = overlaps_or_adjacent(highest, next_succ.lowest);
             let higher = highest > next_succ.highest;
             if !overlap {
                 break
@@ -120,7 +124,8 @@ fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, high
     let has_pred = opt_pred.is_some();
     let pred_overlap = if has_pred {
         let highest = betas.satisfactions.get(opt_pred.unwrap()).unwrap().highest;
-        highest >= lowest || highest+1 == lowest
+        // use helper for consistent semantics
+        overlaps_or_adjacent(highest, lowest)
     } else { false };
 
     let has_succ = opt_succ.is_some();
@@ -150,10 +155,8 @@ fn once_handle_pred_succ(betas: &mut BetaSatisfaction0, highest: usize, pred_ind
     let mut res = Vec::new();
     res.push(new_elem.highest+1..succ.lowest);
 
-    // succ_index is shifted one left !remember
-    let remove_succ_index = pred_index;
     // collapses successors
-    let (remove_stack, _, _) = remove_loop(betas, remove_succ_index, highest);
+    let (remove_stack, _, _) = remove_loop(betas, pred_index, highest);
     let mut curr_succ = remove_stack[0].clone();
     for next_succ in remove_stack.iter().skip(1) {
         res.push(curr_succ.highest+1..next_succ.lowest);

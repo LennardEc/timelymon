@@ -20,13 +20,12 @@ use structopt::StructOpt;
 use timely::dataflow::operators::capture::Event;
 use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::{Probe, UnorderedInput};
-use ooomonitor::dataflow_constructor::evaluation_plan_generator::{optimize_evaluation_plan, variable_ordering};
+use ooomonitor::dataflow_constructor::evaluation_plan_generator::variable_ordering;
 use ooomonitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
 use ooomonitor::types::TDataTime::{TimePoint};
 use ooomonitor::operators::support::support_operators::format_record_ref;
 
 use ooomonitor::parser::csv_parser::{parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment};
-use ooomonitor::parser::formula_syntax_tree::free_variables_original_order;
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Timelymon", about = "Timelymon is a First-Order Monitoring tool which transparently supports parallel workers.")]
