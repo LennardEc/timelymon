@@ -262,7 +262,7 @@ mod test {
             for round in 0usize..max_length {
                 if worker.index() == 0 {
                     if round < times.len() {
-                        time_input.session(cap_time.delayed(&TimePoint(times[round].0))).give(times[round].1);
+                        time_input.activate().session(&cap_time.delayed(&TimePoint(times[round].0))).give(times[round].1);
                     }
 
                     if round < data_lhs.len() {
@@ -277,7 +277,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
@@ -295,7 +295,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    rhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    rhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
@@ -2307,7 +2307,7 @@ mod test {
                     if round < times.len() {
                         let org_tp = times[round].0;
                         let org_ts = times[round].1;
-                        time_input.session(cap_time.delayed(&TimePoint(org_tp))).give(org_ts);
+                        time_input.activate().session(&cap_time.delayed(&TimePoint(org_tp))).give(org_ts);
                     }
 
                     if round < data_lhs.len() {
@@ -2322,7 +2322,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
@@ -2340,7 +2340,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    rhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    rhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };

@@ -2,7 +2,6 @@ use std::cmp::{Ordering};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::{Debug};
 use std::ops::Range;
-use timely::Container;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};

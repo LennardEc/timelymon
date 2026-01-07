@@ -99,9 +99,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let output = self.time_stream
             .unary(Pipeline, "True Stream", move |_cap, _info| {
                 move |input, output| {
-                    while let Some((time, _)) = input.next() {
+                    input.for_each_time(|time, _| {
                         output.session(&time).give(vec![]);
-                    }
+                    })
                 }
             });
         self.stream_map.insert(FULL, (vec![], vec![], output.clone()));
@@ -118,11 +118,11 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let output = self.time_stream
             .unary(Pipeline, "Fixed Value Stream", move |_cap, _info| {
                 move |input, output| {
-                    while let Some((time, _)) = input.next() {
+                    input.for_each_time(|time, _| {
                         if let TimePoint(tp) = time.time() {
                             output.session(&time).give(vec![(vec![val.clone()], vec![Single(*tp)])]);
                         }
-                    }
+                    })
                 }
             });
 
@@ -137,9 +137,9 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         let output = self.time_stream
             .unary(Pipeline, "False Stream", move |_cap, _info| {
                 move |input, output| {
-                    while let Some((time, _)) = input.next() {
+                    input.for_each_time(|time, _| {
                         if let Top = time.time() { output.session(&time).give(vec![]); }
-                    }
+                    })
                 }
             });
         self.stream_map.insert(EMPTY, (vec![], vec![], output.clone()));

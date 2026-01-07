@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use timely::Container;
 use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Exchange, Operator};
@@ -126,10 +125,11 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
             1 => {
                 let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
-                binary_sink(self, &time_stream, Pipeline, Pipeline, "Stdout",move |_| move |time_input, data_input| {
-                        time_input.for_each(|t, data| {
+                binary_sink(self, &time_stream, Pipeline, Pipeline, "Stdout",move |_| move |(time_input, _time_frontier), (data_input, _data_frontier)| {
+                        time_input.for_each_time(|t, data| {
                             if let TimePoint(tp) = t.time() {
-                                for rec in data.drain(..) { tp_to_ts.entry(*tp).or_insert(rec); }
+                                
+                                for rec in data.flat_map(|d| d.drain(..)) { tp_to_ts.entry(*tp).or_insert(rec); }
 
                                 let mut tmp_res = Vec::with_capacity(4);
                                 stash.retain(|(tp, arg)| {
@@ -143,10 +143,10 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                             }
                         });
 
-                        data_input.for_each(|time, data| {
+                        data_input.for_each_time(|time, data| {
                             if let TimePoint(_tp) = time.time() {
                                 let mut tmp_res = Vec::with_capacity(4);
-                                for transmission_type in data.drain(..) {
+                                for transmission_type in data.flat_map(|d| d.drain(..)) {
                                     for (val, sats) in transmission_type {
                                         let value = format_record(val.clone());
                                         for tp in flatten_transmission_ranges(sats) {
@@ -170,10 +170,10 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 let mut counter = 0usize;
                 let batch_size = options.get_output_batch();
                 let mut res = Vec::with_capacity(batch_size);
-                binary_sink(self, &time_stream, Pipeline, Pipeline, "Batched Stdout",move |_| move |time_input, data_input| {
-                    time_input.for_each(|t, data| {
+                binary_sink(self, &time_stream, Pipeline, Pipeline, "Batched Stdout",move |_| move |(time_input, _time_frontier), (data_input, _data_frontier)| {
+                    time_input.for_each_time(|t, data| {
                         if let TimePoint(tp) = t.time() {
-                            for rec in data.drain(..) { tp_to_ts.entry(*tp).or_insert(rec); }
+                            for rec in data.flat_map(|d| d.drain(..)) { tp_to_ts.entry(*tp).or_insert(rec); }
 
                             stash.retain(|(tp, arg)| {
                                 if let Some(ts) = tp_to_ts.get(tp) {

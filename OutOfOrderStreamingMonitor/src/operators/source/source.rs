@@ -73,16 +73,15 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
 
         // create blue print to output handle
         let outputs = unary_frontier_n_out(self,exchange,"Source Base Stream", i, move |_cap, _info| {
-            let mut notifier = FrontierNotificator::default();
+            let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut dedup: Vec<HashMap<usize, HashSet<Formula>>> = Vec::from_iter(iter::repeat_with(HashMap::new).take(i));
 
-            move |input, mut outputs| {
-                input.for_each(|time, data| {
+            move |(input, input_frontier), mut outputs| {
+                input.for_each_time(|time, data| {
                     notifier.notify_at(time.delayed(&time));
                     let tp_opt = if let TimePoint(x) = time.time() { Some(x) } else { None };
-                    if data.len() == 0 { return; }
 
-                    for d in data.iter() {
+                    for d in data.flat_map(|d| d.drain(..)) {
                         if let Formula::Fact(name, vec) = d.clone() {
                             if let Some(inner_map) = new_blue_prints.get(&name) {
                                 if let Some((simple, complex)) = inner_map.get(&vec.len()) {
@@ -93,7 +92,7 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
 
                                             let stash = &mut dedup[*output_id];
                                             if stash.contains_key(&tp) {
-                                                if !stash.entry(*tp).or_default().contains(d) {
+                                                if !stash.entry(*tp).or_default().contains(&d) {
                                                     stash.entry(*tp).or_default().insert(d.clone());
                                                     outputs[*output_id].session(&time).give(vec![(tmp, vec![Single(*tp)])]);
                                                 }
@@ -127,7 +126,7 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                             if let Some(tp) = tp_opt {
                                                 let stash = &mut dedup[*output_id];
                                                 if stash.contains_key(&tp) {
-                                                    if !stash.entry(*tp).or_default().contains(d) {
+                                                    if !stash.entry(*tp).or_default().contains(&d) {
                                                         stash.entry(*tp).or_default().insert(d.clone());
                                                         outputs[*output_id].session(&time).give(vec![(new_vars, vec![Single(*tp)])]);
                                                     }
@@ -146,7 +145,7 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                     }
                 });
 
-                notifier.for_each(&[input.frontier()], |time, _| {
+                notifier.for_each(&[&input_frontier], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         for inners in dedup.iter_mut() { inners.remove(&tp); }
                     }

@@ -222,7 +222,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
         _ => {}
     }
 
-    let (send, recv) = std::sync::mpsc::channel();
+    let (send, _recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
     let mut input_data = Vec::new();
     for ds in datas {
@@ -259,10 +259,10 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
                 if Delay == mode || OooTuple == mode {
                     if !unique_tp.contains(&next_epoch) {
                         unique_tp.insert(next_epoch);
-                        time_input.session(time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
+                        time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
                     }
                 } else {
-                    time_input.session(time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
+                    time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
                 }
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
@@ -270,7 +270,7 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
                 for d in data { send_data.push(d); }
 
                 c += send_data.len();
-                input.session(cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());
+                input.activate().session(&cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());
                 if InOrder == mode {
                     time_cap = time_cap.delayed(&TimePoint(next_epoch));
                     cap = cap.delayed(&TimePoint(next_epoch));

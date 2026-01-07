@@ -3,7 +3,7 @@ use nom::branch::alt;
 use nom::bytes::complete::{tag, take_until, take_while};
 use nom::character::complete::multispace0;
 use nom::combinator::opt;
-use nom::IResult;
+use nom::{IResult, Parser};
 use crate::parser::signature_parser::SigType::{FLOAT, INT, STRING};
 
 
@@ -32,7 +32,7 @@ fn pred_sig(s: &str) -> IResult<&str, PredSig, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = opt(tag("("))(remaining)?;
+    let (remaining, _) = opt(tag("(")).parse(remaining)?;
 
     let args = remaining.split(",").filter(|x| !x.is_empty()).map(|raw_type| {
         let (remaining, _) = multispace0(raw_type)?;
@@ -51,7 +51,7 @@ fn fv_type(s: &str) -> IResult<&str, SigType, nom::error::Error<&str>> {
         let (remaining, _) = tag(":")(remaining)?;
         remaining
     } else { remaining };
-    let (remaining, typ) = alt((tag("int"), tag("string"), tag("float")))(remaining)?;
+    let (remaining, typ) = alt((tag("int"), tag("string"), tag("float"))).parse(remaining)?;
     let sig_type = match typ { "int" => INT, "string" => STRING, _ => FLOAT };
     Ok((remaining, sig_type))
 }
