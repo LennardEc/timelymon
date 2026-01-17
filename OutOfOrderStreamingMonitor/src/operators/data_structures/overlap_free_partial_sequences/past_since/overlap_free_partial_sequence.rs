@@ -1,5 +1,5 @@
 use std::cmp::{Ordering};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fmt::{Debug};
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
@@ -37,7 +37,6 @@ pub trait SearchableSatsA {
 
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct PastSats0 {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) beta_satisfactions: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
@@ -45,7 +44,6 @@ pub struct PastSats0 {
 
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct PastSatsA {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) beta_satisfactions: Vec<PastSatA>,
     pub(crate) parked: Vec<PastSatA>,
     pub(crate) min_tp: Option<usize>,

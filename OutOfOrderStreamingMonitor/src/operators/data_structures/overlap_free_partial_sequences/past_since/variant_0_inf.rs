@@ -1,5 +1,4 @@
 use std::cmp::{max};
-use std::collections::BTreeSet;
 use std::ops::Range;
 use itertools::Itertools;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
@@ -13,11 +12,6 @@ use crate::types::{Intervals, TransmissionRange, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
-    if let Some(sats) = beta_alpha.subscribers.get(&valuation) {
-        if sats.timepoints.contains(&tp) { return (valuation, vec![]) }
-    }
-
-    // find relevant partial sequence and compute satisfactions
     let sat = match insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp) {
         Interval(seq_low, seq_up) => {
             init_sat_0(tp, seq_low, seq_low, seq_up, seq_up)
@@ -33,15 +27,12 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Va
 
 fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, sat: PastSat0) -> (Valuation, Vec<Range<usize>>) {
     if let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) {
-        sats.timepoints.insert(sat.tp);
         sats.min_tp = min_tp(sats.min_tp, sat.tp);
         sats.max_tp = max_tp(sats.max_tp, sat.tp);
         (valuation, insert_into_satisfactions(sats, sat))
     } else {
         let res = sat.lowest_out..sat.highest_out+1;
-        let tps = BTreeSet::from([sat.tp]);
         let new_sats = PastSats0 {
-            timepoints: tps,
             min_tp: Some(sat.tp),
             max_tp: Some(sat.tp),
             beta_satisfactions: vec![sat]
@@ -314,7 +305,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0Inf, frontier_tp: usize, stat
 
     let verdict = if let Some(_) = beta_alpha.satisfactions.has_gap(frontier_tp) {
         beta_alpha.subscribers.retain(|_, subs| {
-            subs.timepoints.retain(|tp| tp > &frontier_tp);
             let sub_length = subs.beta_satisfactions.len();
             let mut running_index = 0usize;
             let mut up_opt: Option<usize> = None;
