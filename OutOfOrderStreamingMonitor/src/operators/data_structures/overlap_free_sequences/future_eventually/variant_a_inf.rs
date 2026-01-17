@@ -9,7 +9,7 @@ use crate::operators::data_structures::shared_functionalities::{max_tp};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    if tp == 0 || betas.timepoints.contains(&tp) { return vec![]; }
+    if tp == 0 { return vec![]; }
     let (start, end, init) = process_data_eventually_a_inf(tp, time_interval, obs_seq);
     eventually_insert_a_inf(betas, tp, start, end, init)
 }
@@ -45,8 +45,6 @@ fn process_data_eventually_a_inf(tp: usize, interval: TimeInterval, obs_seq: &mu
 }
 
 fn eventually_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
-    betas.timepoints.insert(tp);
-
     if !init { return park_a_b(betas, tp, lowest, highest, init) }
 
     betas.min_tp = Some(lowest);

@@ -10,7 +10,6 @@ use crate::operators::past_temporal::past_shared_functionalities::mem_since;
 use crate::timeunits::TimeInterval;
 
 pub fn prev_general_insert(betas: &mut PrevSatisfactionsGeneral, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    if betas.timepoints.contains(&tp) { return vec![] }
     if let Some(init) = compute_satisfaction(tp, time_interval, obs_seq) {
         if init { insert_into_sats(betas, tp) } else { insert_into_park(betas, tp) }
     } else { vec![] }
@@ -57,8 +56,6 @@ fn insert_into_park(betas: &mut PrevSatisfactionsGeneral, tp: usize) -> Vec<Rang
 }
 
 fn insert_into_sats(betas: &mut PrevSatisfactionsGeneral, tp: usize) -> Vec<Range<usize>> {
-    betas.timepoints.insert(tp);
-
     let highest= tp+1;
     if betas.satisfactions.is_empty() {
         betas.satisfactions.push(PrevSatA::new((tp,highest)));

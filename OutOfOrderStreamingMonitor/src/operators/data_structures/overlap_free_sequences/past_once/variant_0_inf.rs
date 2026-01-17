@@ -1,15 +1,11 @@
-use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0Inf};
-use crate::operators::data_structures::overlap_free_sequences::types::PastSat0;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, new_max_tp};
+use crate::operators::data_structures::shared_functionalities::{max_tp, new_max_tp};
 
 pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize) -> Vec<Range<usize>> {
-    if betas.timepoints.contains(&tp) { return vec![] }
     let tmp_sats = process_data_once_0_inf(tp, betas.max_tp);
-    betas.min_tp = min_tp(betas.min_tp, tmp_sats.start);
     betas.max_tp = max_tp(betas.max_tp, tmp_sats.end);
-    once_insert_0_inf(betas, tp, tmp_sats.start, tmp_sats.end)
+    once_insert_0_inf(betas, tmp_sats.start, tmp_sats.end)
 }
 
 fn process_data_once_0_inf(tp: usize, highest: Option<usize>) -> Range<usize> {
@@ -22,31 +18,33 @@ pub fn update_variant_0_inf(betas: &mut BetaSatisfaction0Inf, relevant_tp: Range
 
 fn process_time_once_0_inf(betas: &mut BetaSatisfaction0Inf, range: Range<usize>) -> Vec<Range<usize>> {
     let (flag, max_tp) = new_max_tp(betas.max_tp, range.end);
-    let mut res = Vec::new();
+    let mut res = Vec::with_capacity(1);
     if flag {
         betas.max_tp = max_tp;
         let max = betas.max_tp.unwrap();
-        if max > betas.satisfactions.highest { res.push(betas.satisfactions.highest + 1..(max + 1)); }
-        betas.satisfactions.highest = max;
+        if max > betas.highest { res.push(betas.highest + 1..(max + 1)); }
+        betas.highest = max;
     }
     res
 }
 
-fn once_insert_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
-    if betas.timepoints.contains(&tp) { return vec![] }
-
-    betas.timepoints.insert(tp);
-    if !betas.satisfactions.init {
-        betas.satisfactions = PastSat0::new((tp, lowest, highest, true));
+fn once_insert_0_inf(betas: &mut BetaSatisfaction0Inf, lowest: usize, highest: usize) -> Vec<Range<usize>> {
+    if !betas.initialized {
+        betas.initialized = true;
+        betas.highest = highest;
+        betas.lowest = lowest;
         return vec![lowest..highest + 1]
     }
 
     let mut result = Vec::new();
-    if betas.satisfactions.lowest > lowest { result.push(lowest..betas.satisfactions.lowest); }
-    if betas.satisfactions.highest < highest { result.push(betas.satisfactions.highest+1..highest+1); }
+    if betas.lowest > lowest {
+        result.push(lowest..betas.lowest);
+        betas.lowest = lowest;
+    }
+    if betas.highest < highest {
+        result.push(betas.highest+1..highest+1);
+        betas.highest = highest;
+    }
 
-    betas.satisfactions.tp = min(betas.satisfactions.tp, tp);
-    betas.satisfactions.lowest = min(betas.satisfactions.lowest, lowest);
-    betas.satisfactions.highest = max(betas.satisfactions.highest, highest);
     result
 }

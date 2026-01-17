@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
@@ -25,7 +24,6 @@ pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<
     if interval.get_raw_start() != 0 {
         if interval.is_infinite() {
             Box::new(BetaSatisfactionAInf {
-                timepoints: BTreeSet::new(),
                 satisfactions: Vec::new(),
                 parked: Vec::new(),
                 min_tp: None,
@@ -34,7 +32,6 @@ pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<
             })
         } else {
             Box::new(BetaSatisfactionA {
-                timepoints: BTreeSet::new(),
                 satisfactions: Vec::new(),
                 parked: Vec::new(),
                 min_tp: None,
@@ -47,15 +44,14 @@ pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<
     } else {
         if interval.is_infinite() {
             Box::new(BetaSatisfaction0Inf {
-                timepoints: BTreeSet::new(),
-                satisfactions: FutureSat0 { tp: 0, lowest: 0, highest: 0, },
+                lowest: 0, 
+                highest: 0,
                 init: false,
                 min_tp: None,
                 max_tp: None
             })
         } else {
             Box::new(BetaSatisfaction0 {
-                timepoints: BTreeSet::new(),
                 satisfactions: Vec::new(),
                 min_tp: None,
                 max_tp: None,
@@ -69,7 +65,6 @@ pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn Ov
     if interval.get_raw_start() != 0 {
         if interval.is_infinite() {
             Box::new(BetaSatisfactionAInf {
-                timepoints: BTreeSet::new(),
                 satisfactions: Vec::new(),
                 parked: Vec::new(),
                 min_tp: None,
@@ -78,7 +73,6 @@ pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn Ov
             })
         } else {
             Box::new(BetaSatisfactionA {
-                timepoints: BTreeSet::new(),
                 satisfactions: Vec::new(),
                 parked: Vec::new(),
                 min_tp: None,
@@ -91,15 +85,14 @@ pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn Ov
     } else {
         if interval.is_infinite() {
             Box::new(BetaSatisfaction0Inf {
-                timepoints: BTreeSet::new(),
-                satisfactions: FutureSat0 { tp: 0, lowest: 0, highest: 0, },
+                lowest: 0, 
+                highest: 0,
                 init: false,
                 min_tp: None,
                 max_tp: None
             })
         } else {
             Box::new(BetaSatisfaction0 {
-                timepoints: BTreeSet::new(),
                 satisfactions: Vec::new(),
                 min_tp: None,
                 max_tp: None,
@@ -111,7 +104,6 @@ pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn Ov
 
 pub fn init_overlap_free_future_next_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
     Box::new(NextSatisfactionsGeneral {
-        timepoints: Default::default(),
         satisfactions: vec![],
         parked: vec![],
         interval,
@@ -120,7 +112,6 @@ pub fn init_overlap_free_future_next_multi(interval: TimeInterval) -> Box<dyn Mu
 
 pub fn init_overlap_free_future_next(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesFuture> {
     Box::new(NextSatisfactionsGeneral {
-        timepoints: Default::default(),
         satisfactions: vec![],
         parked: vec![],
         interval,
@@ -128,7 +119,6 @@ pub fn init_overlap_free_future_next(interval: TimeInterval) -> Box<dyn OverlapF
 }
 
 pub struct NextSatisfactionsGeneral {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions: Vec<NextSat>,
     pub(crate) parked: Vec<usize>,
     pub(crate) interval: TimeInterval
@@ -156,7 +146,6 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.remove(&frontier_tp);
         clean_up(self, frontier_tp)
     }
 
@@ -168,7 +157,6 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0 {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions: Vec<FutureSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
@@ -177,9 +165,9 @@ pub struct BetaSatisfaction0 {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0Inf {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) init: bool,
-    pub(crate) satisfactions: FutureSat0,
+    pub(crate) lowest: usize,
+    pub(crate) highest: usize,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>
 }
@@ -187,7 +175,6 @@ pub struct BetaSatisfaction0Inf {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfactionA {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions: Vec<FutureSatA>,
     pub(crate) parked: Vec<FutureSatA>,
     pub(crate) min_tp: Option<usize>,
@@ -199,7 +186,6 @@ pub struct BetaSatisfactionA {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfactionAInf {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions: Vec<FutureSatA>,
     pub(crate) parked: Vec<FutureSatA>,
     pub(crate) min_tp: Option<usize>,
@@ -245,7 +231,6 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.retain(|tp| *tp > frontier_tp);
         clean_up_0_b(self, frontier_tp, state)
     }
 
@@ -263,10 +248,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0Inf {
 
     fn update(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {vec![]}
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.retain(|tp| *tp > frontier_tp);
-        CleanUp::Keep
-    }
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _state: &mut TemporalStateCleanerSpecial) -> CleanUp { CleanUp::Keep }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
@@ -313,10 +295,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         update_variant_a_b(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.retain(|tp| *tp > frontier_tp);
-        clean_up_a_b(self, frontier_tp, state)
-    }
+    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut TemporalStateCleanerSpecial) -> CleanUp { clean_up_a_b(self, frontier_tp, state) }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
@@ -334,10 +313,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
         update_variant_a_inf(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.retain(|tp| *tp > frontier_tp);
-        CleanUp::Keep
-    }
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _state: &mut TemporalStateCleanerSpecial) -> CleanUp { CleanUp::Keep }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);

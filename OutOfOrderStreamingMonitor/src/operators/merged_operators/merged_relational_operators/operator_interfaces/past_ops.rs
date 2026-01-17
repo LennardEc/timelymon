@@ -1,9 +1,8 @@
-use std::collections::BTreeSet;
 use std::ops::Range;
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA, BetaSatisfactionAInf, init_overlap_free_past_once, OverlapFreeSequencesPast};
-use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA, PastSatAInf};
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{AntiSatisfactionSequenceAlpha, AntiSatisfactionSequenceBeta, init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta};
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::{ranges_to_transmission_range};
 use crate::operators::data_structures::satisfaction_sequence::types::{BetaFrontierInfo};
@@ -19,7 +18,6 @@ pub fn init_once_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalS
 
     if !based_0 && ! is_infinite {
         Box::new(BetaSatisfactionA {
-            timepoints: BTreeSet::new(),
             satisfactions: Vec::new(),
             parked: Vec::new(),
             min_tp: None,
@@ -32,20 +30,15 @@ pub fn init_once_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalS
         if is_infinite {
             if based_0 {
                 Box::new(BetaSatisfaction0Inf {
-                    timepoints: BTreeSet::new(),
-                    satisfactions: PastSat0 {
-                        tp: 0,
-                        lowest: 0,
-                        highest: 0,
-                        init: false,
-                    },
-                    min_tp: None,
+                    lowest: 0,
+                    highest: 0,
+                    initialized: false,
                     max_tp: None
                 })
             } else {
                 Box::new(BetaSatisfactionAInf {
-                    timepoints: BTreeSet::new(),
-                    satisfactions: Vec::new(),
+                    satisfactions: PastSatAInf::new((0,0,0,false)),
+                    initialized: false,
                     min_tp: None,
                     max_tp: None,
                     interval
@@ -53,7 +46,6 @@ pub fn init_once_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalS
             }
         } else {
             Box::new(BetaSatisfaction0 {
-                timepoints: BTreeSet::new(),
                 satisfactions: Vec::new(),
                 min_tp: None,
                 max_tp: None,
@@ -110,12 +102,8 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(x: PastSat0) -> Vec<Intervals> {
-            vec![if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }]
-        }
-
-        let mut casted_data = inner_cast(self.satisfactions.clone());
-        let tp_min = self.min_tp.unwrap();
+        let mut casted_data = vec![if self.lowest != self.highest { Intervals::Interval(self.lowest, self.highest) } else { Intervals::Literal(self.lowest) }];
+        let tp_min = self.lowest;
         let tp_max = self.max_tp.unwrap();
 
         temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
@@ -183,13 +171,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        fn inner_cast(input: &Vec<PastSat0>) -> Vec<Intervals> {
-            input.into_iter().map(|x|
-                if x.lowest != x.highest { Intervals::Interval(x.lowest, x.highest) } else { Intervals::Literal(x.lowest) }
-            ).collect()
-        }
-
-        let mut casted_data = inner_cast(&self.satisfactions);
+        let mut casted_data = vec![if self.satisfactions.lowest != self.satisfactions.highest { Intervals::Interval(self.satisfactions.lowest, self.satisfactions.highest) } else { Intervals::Literal(self.satisfactions.lowest) }];
         let tp_min = self.min_tp.unwrap_or(0usize);
         let tp_max = self.max_tp.unwrap_or(0usize);
 

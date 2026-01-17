@@ -8,7 +8,7 @@ use crate::operators::future_temporal::future_shared_functionalities::mem_until;
 use crate::timeunits::TimeInterval;
 
 pub fn next_general_insert(betas: &mut NextSatisfactionsGeneral, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    if betas.timepoints.contains(&tp) || tp == 0 { return vec![] }
+    if tp == 0 { return vec![] }
     if let Some(init) = compute_satisfaction(tp, time_interval, obs_seq) {
         if init { insert_into_sats(betas, tp) } else { insert_into_park(betas, tp) }
     } else { vec![] }
@@ -58,8 +58,6 @@ fn insert_into_park(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Rang
 }
 
 fn insert_into_sats(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Range<usize>> {
-    betas.timepoints.insert(tp);
-
     let lowest= tp-1;
     if betas.satisfactions.is_empty() {
         betas.satisfactions.push(NextSat::new((tp,lowest)));
