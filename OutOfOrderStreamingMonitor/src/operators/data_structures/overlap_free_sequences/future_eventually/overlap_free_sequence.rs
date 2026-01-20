@@ -6,7 +6,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_a_b::{insert_variant_a_b, update_variant_a_b};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_a_inf::{insert_variant_a_inf, update_variant_a_inf};
 use crate::operators::data_structures::overlap_free_sequences::future_next::variant_general::{clean_up, next_general_insert, next_general_update};
-use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA, NextSat};
+use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA, FutureSatAInf, NextSat};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
@@ -24,8 +24,8 @@ pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<
     if interval.get_raw_start() != 0 {
         if interval.is_infinite() {
             Box::new(BetaSatisfactionAInf {
-                satisfactions: Vec::new(),
-                parked: Vec::new(),
+                satisfactions: FutureSatAInf::new((0,0,false)),
+                initialized: false,
                 min_tp: None,
                 max_tp: None,
                 interval,
@@ -65,8 +65,8 @@ pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn Ov
     if interval.get_raw_start() != 0 {
         if interval.is_infinite() {
             Box::new(BetaSatisfactionAInf {
-                satisfactions: Vec::new(),
-                parked: Vec::new(),
+                satisfactions: FutureSatAInf::new((0,0,false)),
+                initialized: false,
                 min_tp: None,
                 max_tp: None,
                 interval,
@@ -186,8 +186,8 @@ pub struct BetaSatisfactionA {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfactionAInf {
-    pub(crate) satisfactions: Vec<FutureSatA>,
-    pub(crate) parked: Vec<FutureSatA>,
+    pub(crate) satisfactions: FutureSatAInf,
+    pub(crate) initialized: bool,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
     pub(crate) interval: TimeInterval

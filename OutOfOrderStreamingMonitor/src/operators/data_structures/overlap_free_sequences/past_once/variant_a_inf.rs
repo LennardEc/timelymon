@@ -17,13 +17,13 @@ fn once_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize,
         betas.satisfactions = PastSatAInf::new((tp, lowest, highest, init));
         betas.initialized = true;
         if init {
-            betas.min_tp = min_tp(betas.min_tp, lowest);
+            betas.min_tp = min_tp(betas.min_tp, tp);
             betas.max_tp = max_tp(betas.max_tp, highest);
         }
         return if init { vec![lowest..highest + 1] } else { vec![] }
     }
 
-    betas.min_tp = min_tp(betas.min_tp, lowest);
+    betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, highest);
 
     let mut result = Vec::new();
