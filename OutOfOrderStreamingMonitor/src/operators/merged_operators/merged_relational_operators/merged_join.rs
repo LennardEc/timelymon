@@ -72,15 +72,15 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
             let mut lhs_state_cleaner = operator_typ_to_state_cleaner(lhs_operator, options.clone());
             let mut rhs_state_cleaner = operator_typ_to_state_cleaner(rhs_operator, options);
 
-            move |time_input, lhs_input,  rhs_input, output| {
-                time_input.for_each(|time, data| {
+            move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                time_input.for_each_time(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
                     rhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
 
                     let tp = time.time().unwrap();
                     highest_tp = max(highest_tp, tp);
-                    let ts = data.pop().unwrap();
+                    let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                     obs_seq.insert(tp, ts);
 
                     if let Some(relevant_range) = lhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp) {
@@ -118,10 +118,10 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 });
 
-                lhs_input.for_each(|time, data| {
+                lhs_input.for_each_time(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.drain(..) {
+                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
                         for (tuple, sats) in transmission_vector {
                             let (key, non_key) = split_keys(tuple, &lhs_key_indices);
                             if !lhs_state.contains_key(&key) {
@@ -150,7 +150,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 });
 
-                if let Some(tp) = rhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()], rhs_interval, &mut obs_seq) {
+                if let Some(tp) = rhs_state_cleaner.highest_tp(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option(), time_frontier.frontier().as_option()], rhs_interval, &mut obs_seq) {
                     rhs_state.retain(|_, inner| {
                         inner.retain(|_, seq| {
                             CleanUp::Keep == seq.cleaning_up(tp, &mut obs_seq, &mut rhs_state_cleaner)
@@ -159,10 +159,10 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     })
                 }
 
-                rhs_input.for_each(|time, data| {
+                rhs_input.for_each_time(|time, data| {
                     rhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.drain(..) {
+                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
                         for (tuple, sats) in transmission_vector {
                             let (key, non_key) = split_keys(tuple, &rhs_key_indices);
                             if !rhs_state.contains_key(&key) {
@@ -191,7 +191,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 });
 
-                if let Some(tp) = lhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()], lhs_interval, &mut obs_seq) {
+                if let Some(tp) = lhs_state_cleaner.highest_tp(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option(), time_frontier.frontier().as_option()], lhs_interval, &mut obs_seq) {
                     lhs_state.retain(|_, inner| {
                         inner.retain(|_, seq| {
                             CleanUp::Keep == seq.cleaning_up(tp, &mut obs_seq, &mut lhs_state_cleaner)
@@ -208,13 +208,13 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 }
 
-                if let Some(tp) = notificator.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                if let Some(tp) = notificator.highest_tp(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option(), time_frontier.frontier().as_option()]) {
                     if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                         if let Some(capability) = cap.as_mut() { capability.downgrade(&TimePoint(tp)); }
                     }
                 }
 
-                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                if [&lhs_frontier, &rhs_frontier, &time_frontier].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }
@@ -241,15 +241,15 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
             let mut lhs_state_cleaner = operator_typ_to_state_cleaner(lhs_operator, options.clone());
             let mut rhs_state_cleaner = operator_typ_to_state_cleaner(rhs_operator, options);
 
-            move |time_input, lhs_input,  rhs_input, output| {
-                time_input.for_each(|time, data| {
+            move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                time_input.for_each_time(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
                     rhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
 
                     let tp = time.time().unwrap();
                     highest_tp = max(highest_tp, tp);
-                    let ts = data.pop().unwrap();
+                    let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                     obs_seq.insert(tp, ts);
 
                     if let Some(relevant_range) = lhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp) {
@@ -278,10 +278,10 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 });
 
-                lhs_input.for_each(|time, data| {
+                lhs_input.for_each_time(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.drain(..) {
+                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
                         for (key, sats) in transmission_vector {
                             if !lhs_state.contains_key(&key) {
                                 lhs_state.insert(key.clone(),lhs_constructor(lhs_interval));
@@ -300,16 +300,16 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 });
 
-                if let Some(tp) = rhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()], rhs_interval, &mut obs_seq) {
+                if let Some(tp) = rhs_state_cleaner.highest_tp(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option(), time_frontier.frontier().as_option()], rhs_interval, &mut obs_seq) {
                     rhs_state.retain(|_, seq| {
                         CleanUp::Keep == seq.cleaning_up(tp, &mut obs_seq, &mut rhs_state_cleaner)
                     });
                 }
 
-                rhs_input.for_each(|time, data| {
+                rhs_input.for_each_time(|time, data| {
                     rhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.drain(..) {
+                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
                         for (key, sats) in transmission_vector {
                             if !rhs_state.contains_key(&key) {
                                 rhs_state.insert(key.clone(),rhs_constructor(rhs_interval));
@@ -328,7 +328,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 });
 
-                if let Some(tp) = lhs_state_cleaner.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()], lhs_interval, &mut obs_seq) {
+                if let Some(tp) = lhs_state_cleaner.highest_tp(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option(), time_frontier.frontier().as_option()], lhs_interval, &mut obs_seq) {
                     lhs_state.retain(|_, seq| {
                         CleanUp::Keep == seq.cleaning_up(tp, &mut obs_seq, &mut lhs_state_cleaner)
                     });
@@ -342,13 +342,13 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                     }
                 }
 
-                if let Some(tp) = notificator.highest_tp(vec![lhs_input.frontier().frontier().as_option(), rhs_input.frontier().frontier().as_option(), time_input.frontier().frontier().as_option()]) {
+                if let Some(tp) = notificator.highest_tp(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option(), time_frontier.frontier().as_option()]) {
                     if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                         if let Some(capability) = cap.as_mut() { capability.downgrade(&TimePoint(tp+1)); }
                     }
                 }
 
-                if [lhs_input.frontier(), rhs_input.frontier(), time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                if [&lhs_frontier, &rhs_frontier, &time_frontier].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     cap = None;
                 }
             }

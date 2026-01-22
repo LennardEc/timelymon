@@ -203,40 +203,40 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                             if current_is_set {
                                 if tp == current {
                                     if options.get_step() == 1 {
-                                        input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                        input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
                                         worker.step();
                                     } else {
-                                        input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                        input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
                                         threshold += 1;
                                     }
                                 } else {
                                     if send {
-                                        time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
+                                        time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts);
                                         send = false;
                                     }
 
                                     if options.get_step() == 1 {
-                                        input.session(cap.delayed(&TimePoint(tp))).give(val.clone());
+                                        input.activate().session(&cap.delayed(&TimePoint(tp))).give(val.clone());
                                     }
 
                                     current = tp;
                                     worker.step();
                                     threshold += 1;
-                                    input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                    input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
                                 }
                             } else {
                                 if send {
-                                    time_input.session(time_cap.delayed(&TimePoint(current))).give(ts);
+                                    time_input.activate().session(&time_cap.delayed(&TimePoint(current))).give(ts);
                                     send = false;
                                 }
                                 current = tp;
                                 current_is_set = true;
 
                                 if options.get_step() == 1 {
-                                    input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                    input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
                                     worker.step();
                                 } else {
-                                    input.session(cap.delayed(&TimePoint(tp))).give(val);
+                                    input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
                                     threshold += 1;
                                 }
                             }
@@ -335,12 +335,12 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                     }
                     Segment::Seg(tp, ts, val) => {
                         if !tp_to_ts.contains_key(&tp) {
-                            time_input.session(time_cap.delayed(&TimePoint(tp))).give(ts);
+                            time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts);
                             tp_to_ts.entry(tp).or_insert(ts);
                         }
                         max_tp = max(max_tp, tp);
                         threshold = threshold + val.len();
-                        input.session(cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
+                        input.activate().session(&cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
                     }
                 }
 

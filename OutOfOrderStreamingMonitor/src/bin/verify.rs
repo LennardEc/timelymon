@@ -298,7 +298,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
                 }
             }
 
-            let mut rng = rand::thread_rng();
+            let mut rng = rand::rng();
             let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
             indices.shuffle(&mut rng);
 
@@ -317,7 +317,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             }
         }
         OooEpoch => {
-            let mut rng = rand::thread_rng();
+            let mut rng = rand::rng();
             let mut indices : Vec<usize> = (0..times.len()).collect();
             indices.shuffle(&mut rng);
 
@@ -373,10 +373,10 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
                 if Delay == mode || OooTuple == mode {
                     if !unique_tp.contains(&next_epoch) {
                         unique_tp.insert(next_epoch);
-                        time_input.session(time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
+                        time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
                     }
                 } else {
-                    time_input.session(time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
+                    time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
                 }
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
@@ -384,7 +384,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
                 for d in data { send_data.push(parse_formula_fact(&d)); }
 
                 c += send_data.len();
-                input.session(cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());
+                input.activate().session(&cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());
                 if InOrder == mode {
                     time_cap = time_cap.delayed(&TimePoint(next_epoch));
                     cap = cap.delayed(&TimePoint(next_epoch));

@@ -12,7 +12,6 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    if betas.timepoints.contains(&tp) { return vec![]; }
     let (start, end, init) = process_data_once_a_b(tp, time_interval, obs_seq);
     once_insert_a_b(betas, tp, start, end, init)
 }
@@ -40,10 +39,7 @@ fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, high
 
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, highest);
-
-    if betas.timepoints.contains(&tp) { return vec![] }
-
-    betas.timepoints.insert(tp);
+    
     if betas.satisfactions.is_empty() {
         // case 1 trivial insert
         betas.satisfactions.push(PastSatA::new((tp, lowest, highest, init)));

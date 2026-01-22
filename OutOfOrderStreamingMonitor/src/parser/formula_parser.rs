@@ -2,7 +2,7 @@
 #![allow(unused_doc_comments)]
 
 use nom::branch::alt;
-use nom::IResult;
+use nom::{IResult, Parser};
 use nom::bytes::complete::{tag, tag_no_case, take, take_until, take_while};
 use nom::character::complete::{alpha1, alphanumeric1, char, digit1, multispace0};
 use nom::combinator::{opt, peek};
@@ -44,7 +44,7 @@ pub fn parse_formula(s: &str) -> Formula {
 
 fn formula(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((iff, bracketted_formula))(remaining)
+    alt((iff, bracketted_formula)).parse(remaining)
 }
 
 // iff = implication {'<->' implication}
@@ -52,7 +52,7 @@ fn iff(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = implication(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs) = opt(or_iff)(remaining)?;
+    let (remaining, rhs) = opt(or_iff).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
     let x = match rhs {
@@ -77,7 +77,7 @@ fn implication(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = conj(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs) = opt(or_implication)(remaining)?;
+    let (remaining, rhs) = opt(or_implication).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
     let x = match rhs {
@@ -103,7 +103,7 @@ fn conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = disj(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs) = opt(or_conj)(remaining)?;
+    let (remaining, rhs) = opt(or_conj).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
     let x = match rhs {
@@ -128,7 +128,7 @@ fn disj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = temp_or_since(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs) = opt(or_disj)(remaining)?;
+    let (remaining, rhs) = opt(or_disj).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
     let x = match rhs {
@@ -152,7 +152,7 @@ fn temp_or_since(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = temp_or_until(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs) = opt(or_since)(remaining)?;
+    let (remaining, rhs) = opt(or_since).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
     let x = match lhs.clone() {
@@ -189,7 +189,7 @@ fn temp_or_until(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = formula_l1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs) = opt(or_until)(remaining)?;
+    let (remaining, rhs) = opt(or_until).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
     let x = match lhs.clone() {
@@ -224,7 +224,7 @@ fn or_until(s: &str) -> IResult<&str, (Formula, TimeInterval), nom::error::Error
 // formula_l1 = not | formula_l2
 fn formula_l1(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((not, formula_l2))(remaining)
+    alt((not, formula_l2)).parse(remaining)
 }
 
 // formula_l2 = temporal | once | historically | always | prev | bracketted_formula |
@@ -233,7 +233,7 @@ fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     alt((true_f, false_f, base_value, once,
             eventually, bracketted_formula, prev, next, forall, exists, let_past, let_simple,
-            empty_fact, fact, equals, always, historically, aggregation))(remaining)
+            empty_fact, fact, equals, always, historically, aggregation)).parse(remaining)
 }
 
 fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
@@ -242,7 +242,7 @@ fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("<-")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, agg_f) = alt((tag_no_case("sum"), tag_no_case("avg"), tag_no_case("cnt"), tag_no_case("max"), tag_no_case("min"), tag_no_case("med")))(remaining)?;
+    let (remaining, agg_f) = alt((tag_no_case("sum"), tag_no_case("avg"), tag_no_case("cnt"), tag_no_case("max"), tag_no_case("min"), tag_no_case("med"))).parse(remaining)?;
     let agg_f = match agg_f.to_lowercase().as_str() {
         "sum" => AggFunc::Sum,
         "avg" => AggFunc::Avg,
@@ -254,14 +254,14 @@ fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     };
     let (remaining, _) = multispace0(remaining)?;
     // Will fail if the first letter is a digit
-    peek(alpha1)(remaining)?;
+    peek(alpha1).parse(remaining)?;
     let (remaining, term_var) = alphanumeric1(remaining)?;
 
-    let (remaining, group_clause) = opt(tag(";"))(remaining)?;
+    let (remaining, group_clause) = opt(tag(";")).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, group_by) = match group_clause {
         // Is it correct that grouping variable can start with a digit?
-        Some(_) => separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1)(remaining)?,
+        Some(_) => separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1).parse(remaining)?,
         None => (remaining, vec![]),
     };
     let (remaining, f) = formula(remaining)?;
@@ -277,7 +277,7 @@ fn let_simple(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = tag("LET")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
-    let (remaining, args) = alt((empty_args, delimited(tag("("), separated_list1(tag(","), arg), tag(")"))))(remaining)?;
+    let (remaining, args) = alt((empty_args, delimited(tag("("), separated_list1(tag(","), arg), tag(")")))).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -294,7 +294,7 @@ fn let_past(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = tag("LETPAST")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
-    let (remaining, args) = alt((empty_args, delimited(tag("("), separated_list1(tag(","), arg), tag(")"))))(remaining)?;
+    let (remaining, args) = alt((empty_args, delimited(tag("("), separated_list1(tag(","), arg), tag(")")))).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -308,11 +308,11 @@ fn let_past(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 
 fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, lhs_val) = alt((string, number, variable))(remaining)?;
+    let (remaining, lhs_val) = alt((string, number, variable)).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, bin_op) = alt((tag("="), tag("<="), tag(">="), tag("<"), tag(">")))(remaining)?;
+    let (remaining, bin_op) = alt((tag("="), tag("<="), tag(">="), tag("<"), tag(">"))).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs_val) = alt((string, number, variable))(remaining)?;
+    let (remaining, rhs_val) = alt((string, number, variable)).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
     let lhs_val_is_data = match lhs_val { Arg::Cst(_) => true, Arg::Var(_) => false };
@@ -429,7 +429,7 @@ fn always(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 
 fn historically(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = alt((tag("PAST_ALWAYS"), tag("HISTORICALLY")))(remaining)?;
+    let (remaining, _) = alt((tag("PAST_ALWAYS"), tag("HISTORICALLY"))).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, time_frame) = interval(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -472,7 +472,7 @@ pub fn parse_formula_fact(s: &str) -> Formula {
 
 fn fact_entry(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((fact, empty_fact))(remaining)
+    alt((fact, empty_fact)).parse(remaining)
 }
 
 // Parses a FACT of the form:
@@ -480,7 +480,7 @@ fn fact_entry(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 fn fact(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
-    let (remaining, args) = delimited(tag("("), separated_list1(tag(","), arg), tag(")"))(remaining)?;
+    let (remaining, args) = delimited(tag("("), separated_list1(tag(","), arg), tag(")")).parse(remaining)?;
 
     Ok((remaining, build_fact_args(name, args)))
 }
@@ -551,7 +551,7 @@ fn exists(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("EXISTS")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, vars) = separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1)(remaining)?;
+    let (remaining, vars) = separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(".")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -570,7 +570,7 @@ fn forall(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("FORALL")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, vars) = separated_list0(tag(","), alphanumeric1)(remaining)?;
+    let (remaining, vars) = separated_list0(tag(","), alphanumeric1).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(".")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -583,7 +583,7 @@ fn forall(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 /// Bracketed formulas take precedence over all other operators.
 fn bracketted_formula(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, res) = delimited(tag("("), formula, tag(")"))(remaining)?;
+    let (remaining, res) = delimited(tag("("), formula, tag(")")).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
     Ok((remaining, res))
@@ -595,7 +595,7 @@ fn bracketted_formula(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>
 ///  - varibales, e.g. x
 fn arg(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(input)?;
-    let (remaining, res) = alt((string, number, variable))(remaining)?;
+    let (remaining, res) = alt((string, number, variable)).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, res))
 }
@@ -604,7 +604,7 @@ fn arg(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
 ///   - 'hey' or "hey"
 fn string(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(input)?;
-    alt((single_quote_string, double_quote_string))(remaining)
+    alt((single_quote_string, double_quote_string)).parse(remaining)
 }
 
 fn single_quote_string(input: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
@@ -647,7 +647,7 @@ fn variable(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
 
 fn interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((inf_interval, fin_interval))(remaining)
+    alt((inf_interval, fin_interval)).parse(remaining)
 }
 
 fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
