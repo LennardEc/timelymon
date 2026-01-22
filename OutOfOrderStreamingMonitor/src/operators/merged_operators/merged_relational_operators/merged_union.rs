@@ -172,7 +172,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedUnionOperator<G> for MonitorStream<G
 
                 if let Some(tp) = notificator.highest_tp(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option(), time_frontier.frontier().as_option()]) {
                     if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
-                        if let Some(capability) = cap.as_mut() { capability.downgrade(&TimePoint(tp+1)); }
+                        if let Some(capability) = cap.as_mut() { capability.downgrade(&TimePoint(tp)); }
                     }
                 }
 
