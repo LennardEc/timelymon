@@ -744,6 +744,7 @@ fn perform_time_updates(sats: &mut FutureSatsA, pending_updates: Vec<(usize, Ran
         let adjusted_beta_index_raw = beta_index as isize - off_set as isize;
         let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
 
+        // todo() weird call
         let lowest_seq = sats.satisfactions.get_mut(adjusted_beta_index).unwrap().clone().lowest_seq;
         let (remove_stack, new_off_set, new_update_counter) = remove_loop_time(sats, adjusted_beta_index, new_lowest, lowest_seq);
         off_set += new_off_set;
