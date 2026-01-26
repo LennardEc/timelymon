@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::hash::Hash;
 use std::ops::Range;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
@@ -9,7 +8,7 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::varian
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_inf::{insert_variant_a_inf, update_variant_a_inf};
 use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general;
 use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general::{prev_general_insert, prev_general_update};
-use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA, PrevSatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA, PastSatAInf, PrevSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -30,7 +29,7 @@ pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn Mult
     let based_0 = interval.get_raw_start() == 0;
     if !based_0 && ! is_infinite {
         Box::new(BetaSatisfactionA {
-            timepoints: BTreeSet::new(), satisfactions: Vec::new(),
+            satisfactions: Vec::new(),
             parked: Vec::new(), min_tp: None, max_tp: None,
             min_tp_parked: None,
             max_tp_parked: None,
@@ -40,19 +39,21 @@ pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn Mult
         if is_infinite {
             if based_0 {
                 Box::new(BetaSatisfaction0Inf {
-                    timepoints: BTreeSet::new(),
-                    satisfactions: PastSat0 { tp: 0, lowest: 0, highest: 0, init: false, },
-                    min_tp: None, max_tp: None
+                    lowest: 0,
+                    highest: 0,
+                    initialized: false,
+                    max_tp: None
                 })
             } else {
                 Box::new(BetaSatisfactionAInf {
-                    timepoints: BTreeSet::new(), satisfactions: Vec::new(),
+                    satisfactions: PastSatAInf::new((0,0,0,false)),
+                    initialized: false,
                     min_tp: None, max_tp: None, interval
                 })
             }
         } else {
             Box::new(BetaSatisfaction0 {
-                timepoints: BTreeSet::new(), satisfactions: Vec::new(),
+                satisfactions: Vec::new(),
                 min_tp: None, max_tp: None, interval,
             })
         }
@@ -65,7 +66,6 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
 
     if !based_0 && ! is_infinite {
         Box::new(BetaSatisfactionA {
-            timepoints: BTreeSet::new(),
             satisfactions: Vec::new(),
             parked: Vec::new(),
             min_tp: None,
@@ -78,20 +78,15 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
         if is_infinite {
             if based_0 {
                 Box::new(BetaSatisfaction0Inf {
-                    timepoints: BTreeSet::new(),
-                    satisfactions: PastSat0 {
-                        tp: 0,
-                        lowest: 0,
-                        highest: 0,
-                        init: false,
-                    },
-                    min_tp: None,
-                    max_tp: None
+                    lowest: 0,
+                    highest: 0,
+                    initialized: false,
+                    max_tp: None,
                 })
             } else {
                 Box::new(BetaSatisfactionAInf {
-                    timepoints: BTreeSet::new(),
-                    satisfactions: Vec::new(),
+                    satisfactions: PastSatAInf::new((0,0,0,false)),
+                    initialized: false,
                     min_tp: None,
                     max_tp: None,
                     interval
@@ -99,7 +94,6 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
             }
         } else {
             Box::new(BetaSatisfaction0 {
-                timepoints: BTreeSet::new(),
                 satisfactions: Vec::new(),
                 min_tp: None,
                 max_tp: None,
@@ -111,7 +105,6 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
 
 pub fn init_overlap_free_past_prev_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
     Box::new(PrevSatisfactionsGeneral {
-        timepoints: Default::default(),
         satisfactions: vec![],
         parked: vec![],
         interval: interval
@@ -120,7 +113,6 @@ pub fn init_overlap_free_past_prev_multi(interval: TimeInterval) -> Box<dyn Mult
 
 pub fn init_overlap_free_past_prev(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesPast> {
     Box::new(PrevSatisfactionsGeneral {
-        timepoints: Default::default(),
         satisfactions: vec![],
         parked: vec![],
         interval
@@ -128,7 +120,6 @@ pub fn init_overlap_free_past_prev(interval: TimeInterval) -> Box<dyn OverlapFre
 }
 
 pub struct PrevSatisfactionsGeneral {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions: Vec<PrevSatA>,
     pub(crate) parked: Vec<usize>,
     pub(crate) interval: TimeInterval
@@ -156,7 +147,6 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.retain(|tp| tp > &frontier_tp);
         variant_general::clean_up(self, frontier_tp, state)
     }
 
@@ -170,7 +160,6 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0 {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
@@ -179,16 +168,16 @@ pub struct BetaSatisfaction0 {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfaction0Inf {
-    pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions: PastSat0,
-    pub(crate) min_tp: Option<usize>,
+    pub(crate) lowest: usize,
+    pub(crate) highest: usize,
+    pub(crate) initialized: bool,
     pub(crate) max_tp: Option<usize>
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfactionAInf {
-    pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions: Vec<PastSat0>,
+    pub(crate) satisfactions: PastSatAInf,
+    pub(crate) initialized: bool,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
     pub(crate) interval: TimeInterval
@@ -196,7 +185,6 @@ pub struct BetaSatisfactionAInf {
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
 pub struct BetaSatisfactionA {
-    pub(crate) timepoints: BTreeSet<usize>,
     pub(crate) satisfactions: Vec<PastSatA>,
     pub(crate) parked: Vec<PastSatA>,
     pub(crate) min_tp: Option<usize>,
@@ -245,7 +233,6 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.retain(|tp| tp > &frontier_tp);
         clean_up_0_b(self, frontier_tp, self.interval, obs_seq, state)
     }
 
@@ -267,18 +254,15 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
         update_variant_0_inf(self, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.retain(|tp| tp > &frontier_tp);
-        Keep
-    }
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleanerSpecial) -> CleanUp { Keep }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> { Some(self.satisfactions.tp) }
+    fn min_tp(self: &mut Self) -> Option<usize> { if self.initialized { Some(self.lowest) } else { None } }
 
-    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), 1) }
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { if self.initialized { (self.lowest, self.highest, 1) } else { (0, 0, 1) } }
 }
 
 
@@ -321,7 +305,6 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.retain(|tp| tp > &frontier_tp);
         clean_up_a_b(self, frontier_tp, self.interval, obs_seq, state)
     }
 
@@ -343,17 +326,15 @@ impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
         update_variant_a_inf(self, self.interval, obs_seq, relevant_tp)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleanerSpecial) -> CleanUp {
-        self.timepoints.retain(|tp| tp > &frontier_tp); Keep
-    }
+    fn clean_up(self: &mut Self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence, _state: &mut TemporalStateCleanerSpecial) -> CleanUp { Keep }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> { if let Some(beta) = self.satisfactions.get(0) { Some(beta.lowest) } else { None } }
+    fn min_tp(self: &mut Self) -> Option<usize> { if self.initialized { Some(self.satisfactions.tp) } else { None }}
 
-    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), self.satisfactions.len())}
+    fn min_max_len(self: &mut Self) -> (usize, usize, usize) { (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), 1)}
 }
 
 

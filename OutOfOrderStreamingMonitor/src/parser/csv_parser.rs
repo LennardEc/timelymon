@@ -1,4 +1,4 @@
-use nom::{IResult};
+use nom::{IResult, Parser};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -252,7 +252,7 @@ pub fn parse_nested_result(s: &str) -> IResult<&str, (usize, usize, Vec<Vec<Vec<
     let (remaining, _) = tag("):")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("(")(remaining)?;
-    let (remaining, vecs) = separated_list0(tag(","), tuples)(remaining)?;
+    let (remaining, vecs) = separated_list0(tag(","), tuples).parse(remaining)?;
     let (remaining, _) = tag(")")(remaining)?;
     Ok((remaining, (tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), vecs)))
 }
@@ -306,7 +306,7 @@ pub fn ntuple_cst(s: &str) -> IResult<&str, Vec<Constant>, nom::error::Error<&st
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("(")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, args) = separated_list0(tag(","), arg_cst)(remaining)?;
+    let (remaining, args) = separated_list0(tag(","), arg_cst).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(")")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -317,7 +317,7 @@ pub fn ntuple(s: &str) -> IResult<&str, Vec<Arg>, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("(")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, args) = separated_list0(tag(","), arg)(remaining)?;
+    let (remaining, args) = separated_list0(tag(","), arg).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(")")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -343,7 +343,7 @@ impl ParserReturn {
 
 fn parser_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((parse_command_extended, parse_watermark_extended, error_extended))(remaining)
+    alt((parse_command_extended, parse_watermark_extended, error_extended)).parse(remaining)
 }
 
 
@@ -353,21 +353,21 @@ fn error_extended(input: &str) -> IResult<&str, ParserReturn, nom::error::Error<
 
 fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = opt(take_until("W"))(remaining)?;
-    let (remaining, _) = opt(take_until("w"))(remaining)?;
+    let (remaining, _) = opt(take_until("W")).parse(remaining)?;
+    let (remaining, _) = opt(take_until("w")).parse(remaining)?;
     let (remaining, _) = tag_no_case("watermark")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, sign) = opt(tag("-"))(remaining)?;
+    let (remaining, sign) = opt(tag("-")).parse(remaining)?;
     let (remaining, watermark) = digit1(remaining)?;
-    let (remaining, _) = opt(tag("<"))(remaining)?;
+    let (remaining, _) = opt(tag("<")).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, (Watermark(transform_number(sign, watermark)))))
 }
 
 fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = opt(digit1)(remaining)?;
-    let (remaining, _) = opt(tag("'"))(remaining)?;
+    let (remaining, _) = opt(digit1).parse(remaining)?;
+    let (remaining, _) = opt(tag("'")).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, command) = take_until(",")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -392,12 +392,12 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
     let (remaining, ts) = digit1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
-    let (remaining, has_args) = opt(char(','))(remaining)?;
+    let (remaining, has_args) = opt(char(',')).parse(remaining)?;
 
     if has_args.is_some() {
         //options
         let (remaining, _) = multispace0(remaining)?;
-        let (remaining, args) = many0(arguments)(remaining)?;
+        let (remaining, args) = many0(arguments).parse(remaining)?;
         let (remaining, _) = multispace0(remaining)?;
         let x = ParserReturn::Data(tp.parse::<usize>().unwrap(), ts.parse::<usize>().unwrap(), build_fact_args(command, args));
         Ok((remaining, x))
@@ -412,31 +412,31 @@ fn transform_number(opt: Option<&str>, num: &str) -> i64 {
 
 fn arguments(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = opt(char(','))(remaining)?;
+    let (remaining, _) = opt(char(',')).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = alphanumeric0(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, args) = alt((number, string, unknown))(remaining)?;
+    let (remaining, args) = alt((number, string, unknown)).parse(remaining)?;
     Ok((remaining, Arg::Cst(args)))
 }
 
 fn arg_cst(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, cst) = alt((number, string, unknown))(remaining)?;
+    let (remaining, cst) = alt((number, string, unknown)).parse(remaining)?;
     Ok((remaining, cst))
 }
 
 fn arg(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, cst) = alt((number, string, unknown))(remaining)?;
+    let (remaining, cst) = alt((number, string, unknown)).parse(remaining)?;
     Ok((remaining, Arg::Cst(cst)))
 }
 
 fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((single_quotes, double_quotes, no_quotes))(remaining)
+    alt((single_quotes, double_quotes, no_quotes)).parse(remaining)
 }
 
 /*fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
@@ -462,7 +462,7 @@ fn single_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = tag("'")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, s) = take_while(|c| c != ',')(remaining)?;//take_until("'")(remaining)?;
-    let (remaining, _) = alt((tag("'"), tag(","), tag("\n"), tag("")))(remaining)?;
+    let (remaining, _) = alt((tag("'"), tag(","), tag("\n"), tag(""))).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, Str(s.to_string())))
 }
@@ -482,7 +482,7 @@ fn double_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 fn no_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, s) = take_while(|c| c != ',')(remaining)?;
-    let (remaining, _) = alt((tag(","), tag("\n"), tag("")))(remaining)?;
+    let (remaining, _) = alt((tag(","), tag("\n"), tag(""))).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, Str(s.to_string())))
 }
@@ -497,7 +497,7 @@ fn unknown(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 
 fn number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((constant_number, pure_number))(remaining)
+    alt((constant_number, pure_number)).parse(remaining)
 }
 
 fn constant_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {

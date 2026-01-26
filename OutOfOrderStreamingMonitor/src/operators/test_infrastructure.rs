@@ -22,7 +22,7 @@ pub fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
 #[allow(unused)]
 pub fn new_order_shuffle(x: Vec<usize>) -> Vec<usize> {
     let mut t = x.clone();
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     t.shuffle(&mut rng);
     t
 }

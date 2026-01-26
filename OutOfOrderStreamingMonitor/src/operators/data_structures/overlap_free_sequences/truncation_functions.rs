@@ -6,6 +6,9 @@ use crate::timeunits::TimeInterval;
 use crate::types::{get_first_and_last, TransmissionRange};
 use crate::types::TransmissionRange::{Multiple, Single};
 
+// todo() extract a range from the lowest to highest time-point from the observation sequence
+// then the decision can be made before-hand and no work is duplicated
+
 pub type TruncationFunction = fn(Vec<TransmissionRange>, TimeInterval, &mut ObservationSequence) -> Vec<usize>;
 
 pub fn once_inf(vec: Vec<TransmissionRange>, _interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> Vec<usize> { vec![vec.first().unwrap().start(), vec.last().unwrap().end()] }

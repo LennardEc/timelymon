@@ -15,11 +15,10 @@ use crate::timeunits::TimeInterval;
 fn overlaps_or_adjacent(high: usize, low: usize) -> bool { high >= low || high.wrapping_add(1) == low }
 
 pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    if betas.timepoints.contains(&tp) { return vec![]; }
     let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
     betas.min_tp = min_tp(betas.min_tp, tmp_sats.start);
     betas.max_tp = max_tp(betas.max_tp, tmp_sats.end);
-    once_insert_0_b(betas, tp, tmp_sats.start, tmp_sats.end, true)
+    once_insert_0_b(betas, tp, tmp_sats.start, tmp_sats.end)
 }
 
 fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
@@ -108,13 +107,10 @@ fn remove_loop(betas: &mut BetaSatisfaction0, index: usize, highest: usize) -> (
     (remove_stack, off_set, update_counter)
 }
 
-fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
-    if betas.timepoints.contains(&tp) { return vec![] }
-
-    betas.timepoints.insert(tp);
+fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
     if betas.satisfactions.is_empty() {
         // case 1 trivial insert
-        betas.satisfactions.push(PastSat0::new((tp, lowest, highest, init)));
+        betas.satisfactions.push(PastSat0::new((tp, lowest, highest)));
         return vec![lowest..highest+1]
     }
 
@@ -137,7 +133,7 @@ fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, high
     if !pred_overlap && !succ_overlap {
         // trivial insert no overlap
         let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
-        betas.satisfactions.insert(index, PastSat0::new((tp, lowest, highest, init)));
+        betas.satisfactions.insert(index, PastSat0::new((tp, lowest, highest)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
         once_insert_0_b_handle_single_pred(betas, tp, highest, opt_pred.unwrap())

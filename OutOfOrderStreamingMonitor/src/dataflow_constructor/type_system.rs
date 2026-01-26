@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::iter::zip;
-use timely::Container;
 use crate::{Expr};
 use crate::Expr::Fact;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};

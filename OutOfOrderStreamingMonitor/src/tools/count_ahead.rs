@@ -9,7 +9,7 @@ use std::process::Command;
 use itertools::{Itertools};
 use nom::bytes::complete::{tag};
 use nom::character::complete::digit1;
-use nom::IResult;
+use nom::{IResult, Parser};
 use nom::multi::many0;
 use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
 use timely::dataflow::operators::capture::{Event};
@@ -158,15 +158,15 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
                             cap = cap.delayed(&TimePoint(t));
                         }
                         Seg(tp, ts, val) => {
-                            time_input.session(time_cap.delayed(&TimePoint(*tp))).give(*ts);
+                            time_input.activate().session(&time_cap.delayed(&TimePoint(*tp))).give(*ts);
                             threshold = threshold + val.len();
-                            input.session(cap.delayed(&TimePoint(*tp))).give_iterator(val.clone().into_iter());
+                            input.activate().session(&cap.delayed(&TimePoint(*tp))).give_iterator(val.clone().into_iter());
                         }
                     }
                 }
 
-                time_input.session(cap.delayed(&TDataTime::Top)).give(0);
-                input.session(cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
+                time_input.activate().session(&cap.delayed(&TDataTime::Top)).give(0);
+                input.activate().session(&cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
                 worker.step();
             }
         }).unwrap();
@@ -246,7 +246,7 @@ fn parse_result_line(input: &str) -> IResult<&str, (usize, usize), nom::error::E
     let (remaining, _) = tag("t time point ")(input)?;
     let (remaining, tp) = digit1(remaining)?;
     let (remaining, _) = tag(":")(remaining)?;
-    let (remaining, v) = many0(parse_nested_result)(remaining)?;
+    let (remaining, v) = many0(parse_nested_result).parse(remaining)?;
     for (_,_, vc) in v {
         for vcc in vc.clone() {
             if !vcc.is_empty() { agg += 1; }

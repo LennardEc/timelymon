@@ -422,7 +422,7 @@ mod test {
             for round in 0usize..max_length {
                 if worker.index() == 0 {
                     if round < times.len() {
-                        time_input.session(cap_time.delayed(&TimePoint(times[round].0))).give(times[round].1);
+                        time_input.activate().session(&cap_time.delayed(&TimePoint(times[round].0))).give(times[round].1);
                     }
 
                     if round < data_lhs.len() {
@@ -437,7 +437,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
@@ -455,7 +455,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    rhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    rhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
@@ -466,10 +466,10 @@ mod test {
             }
 
             let tmp_cap = cap_lhs.delayed(&Top);
-            lhs_input.session(tmp_cap).give(vec![]);
+            lhs_input.activate().session(&tmp_cap).give(vec![]);
 
             let tmp_cap1 = cap_rhs.delayed(&Top);
-            rhs_input.session(tmp_cap1).give(vec![]);
+            rhs_input.activate().session(&tmp_cap1).give(vec![]);
             worker.step();
         }).unwrap();
 

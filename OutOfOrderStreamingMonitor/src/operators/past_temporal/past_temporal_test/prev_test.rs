@@ -398,7 +398,7 @@ mod test {
                     let new_index = new_order[round];
                     let org_tp = times[new_index].0;
 
-                    time_input.session(time_cap.delayed(&TimePoint(new_index))).give(times[new_index].1);
+                    time_input.activate().session(&time_cap.delayed(&TimePoint(new_index))).give(times[new_index].1);
 
                     let tmp_cap = cap_lhs.delayed(&TimePoint(org_tp));
                     if let Some(x) = data_lhs.get(new_index) {
@@ -406,7 +406,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
@@ -497,13 +497,13 @@ mod test {
                         // let get new index and original time point
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
-                        time_input.session(cap_time.delayed(&TimePoint(new_index))).give(times[new_index].1);
+                        time_input.activate().session(&cap_time.delayed(&TimePoint(new_index))).give(times[new_index].1);
                         let prod = org_tp.clone();
                         let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             if let StreamData::D(_ts, data) = data {
                                 let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                             };
                         });
                     }
@@ -588,7 +588,7 @@ mod test {
                         let new_index = new_order[round];
                         let org_tp = times[new_index].0;
 
-                        time_input.session(cap_time.delayed(&TimePoint(new_index))).give(times[new_index].1);
+                        time_input.activate().session(&cap_time.delayed(&TimePoint(new_index))).give(times[new_index].1);
 
                         let tmp_cap = cap_lhs.delayed(&TimePoint(org_tp));
 
@@ -596,7 +596,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };

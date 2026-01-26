@@ -52,11 +52,11 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
             let mut c = 0usize;
             let mut c1 = 0usize;
 
-            move |time_input, data_input, output| {
-                time_input.for_each(|time, data| {
+            move |(time_input, time_frontier), (data_input, _data_frontier), output| {
+                time_input.for_each_time(|time, data| {
                     if let TimePoint(tp) = time.time().clone() {
                         highest_tp = max(highest_tp, tp);
-                        let ts = data.pop().unwrap();
+                        let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         ts_stack.push((ts, tp));
                         obs_seq.insert(tp, ts);
 
@@ -69,9 +69,9 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                     }
                 });
 
-                data_input.for_each(|time, data| {
+                data_input.for_each_time(|time, data| {
                     if let TimePoint(_tp) = time.time().clone() {
-                        for transmission_data in data.drain(..) {
+                        for transmission_data in data.flat_map(|d| d.drain(..)) {
                             for (tuple, sats) in transmission_data {
                                 if !top_level_state.contains_key(&tuple) {
                                     top_level_state.insert(tuple.clone(), seq_constructor(interval));
@@ -102,7 +102,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                     }
                 }
 
-                if [time_input.frontier()].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
+                if [&time_frontier].iter().all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow()) {
                     println!("Pipeline calls {:?}", c);
                     println!("Empty calls {:?}", c1);
                     cap = None;

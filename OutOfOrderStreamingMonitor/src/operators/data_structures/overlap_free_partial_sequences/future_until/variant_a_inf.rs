@@ -1,5 +1,4 @@
 use std::cmp::{max, min};
-use std::collections::{BTreeSet};
 use std::ops::Range;
 use itertools::Itertools;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
@@ -19,7 +18,6 @@ use crate::types::Intervals::{Interval, Literal};
 
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceAInf, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
     if tp == 0 { return (valuation, vec![]) };
-    if let Some(sats) = beta_alpha.subscribers.get(&valuation) { if sats.timepoints.contains(&tp) { return (valuation, vec![]) } }
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     if let Some(sat) = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp) {
         insert_into_sats(beta_alpha, valuation.clone(), sat)
@@ -76,26 +74,22 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
 
 fn insert_into_sats(beta_alpha: &mut BetaAlphaSequenceAInf, valuation: Valuation, sat: FutureSatA) -> (Valuation, Vec<Range<usize>>) {
     if let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) {
-        // insert or park into existing sats
-        sats.timepoints.insert(sat.current_tp);
         sats.min_tp = min_tp(sats.min_tp, sat.current_tp);
         sats.max_tp = max_tp(sats.max_tp, sat.current_tp);
         let res = if sat.init { insert_into_satisfactions(sats, sat) } else { insert_into_park(sats, sat) };
         (valuation, res)
     } else {
-        //create new sats and either park or insert new sat
-        let tps = BTreeSet::from([sat.current_tp]);
         if sat.init {
             let res = sat.lowest_out..sat.highest_out + 1;
             let new_sats = FutureSatsA {
-                timepoints: tps, parked: vec![], min_tp: Some(sat.current_tp),
+                parked: vec![], min_tp: Some(sat.current_tp),
                 max_tp: Some(sat.current_tp), satisfactions: vec![sat],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
             (valuation, vec![res])
         } else {
             let new_sats = FutureSatsA {
-                timepoints: tps, satisfactions: vec![],
+                satisfactions: vec![],
                 min_tp: Some(sat.current_tp), max_tp: Some(sat.current_tp), parked: vec![sat],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
@@ -787,8 +781,6 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequenceAInf, frontier_tp: usize, stat
 
     if let Some(gap_tp) = beta_alpha.satisfactions.has_gap(frontier_tp) {
         beta_alpha.subscribers.retain(|_, subs| {
-            subs.timepoints.retain(|tp| *tp > frontier_tp);
-
             let mut running_index = 0usize;
             let mut up_opt: Option<usize> = None;
             loop {

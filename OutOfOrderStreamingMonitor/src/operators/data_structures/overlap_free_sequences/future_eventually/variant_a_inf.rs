@@ -1,122 +1,96 @@
-use std::cmp::{max, min};
+use std::cmp::{max};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionAInf};
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::find_index_sat_a;
-use crate::operators::data_structures::overlap_free_sequences::types::FutureSatA;
+use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatAInf};
 use crate::operators::data_structures::shared_functionalities::{max_tp};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    if tp == 0 || betas.timepoints.contains(&tp) { return vec![]; }
-    let (start, end, init) = process_data_eventually_a_inf(tp, time_interval, obs_seq);
-    eventually_insert_a_inf(betas, tp, start, end, init)
+    if tp == 0 { return vec![]; }
+    let (end, init) = process_data_eventually_a_inf(tp, time_interval, obs_seq);
+    eventually_insert_a_inf(betas, tp, end, init)
 }
 
-fn park_a_b(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
-    if betas.parked.is_empty() {
-        betas.parked.push(FutureSatA::new((tp, lowest, highest, init)));
-    } else {
-        // find index and insert sorted
-        let index = find_index_sat_a(&betas.parked, tp).unwrap();
-        betas.parked.insert(index, FutureSatA::new((tp, lowest, highest, init)));
-    }
-    vec![]
-}
-
-fn process_data_eventually_a_inf(tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, usize, bool) {
+fn process_data_eventually_a_inf(tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, bool) {
     let res = match obs_seq.associated_interval_tp(tp) {
         Literal(beta_ts) => {
-            if beta_ts < interval.get_raw_start() { return (0, 0, false) }
+            if beta_ts < interval.get_raw_start() { return (0, false) }
             match obs_seq.associated_upper_bound_ts( beta_ts - interval.get_raw_start()) {
                 Literal(up) | Interval(_, up) => { Some(0..up) } _ => { None }
             }
         }
         Interval(low_ts, _up_ts) => {
-            if low_ts < interval.get_raw_start() { return (0, 0, false) }
+            if low_ts < interval.get_raw_start() { return (0, false) }
             match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
                 Literal(up) | Interval(_, up) => { Some(0..up) } _ => {None}
             }
         } _ => {None}
     };
 
-    if let Some(range) = res { (range.start, range.end, true) } else { (0, 0, false) }
+    if let Some(range) = res { (range.end, true) } else { (0, false) }
 }
 
-fn eventually_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
-    betas.timepoints.insert(tp);
+fn eventually_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+    if !betas.initialized {
+        betas.satisfactions = FutureSatAInf::new((tp, highest, init));
+        betas.initialized = true;
+        if init {
+            betas.min_tp = Some(0usize);
+            betas.max_tp = max_tp(betas.max_tp, tp);
+        }
+        return if init { vec![0..highest+1] } else { vec![] }
+    }
 
-    if !init { return park_a_b(betas, tp, lowest, highest, init) }
-
-    betas.min_tp = Some(lowest);
     betas.max_tp = max_tp(betas.max_tp, tp);
 
-    // if tp smaller
-    if betas.satisfactions.is_empty() {
-        betas.satisfactions.push(FutureSatA::new((tp, lowest, highest, init)));
-        return vec![lowest..highest + 1]
-    }
-
-
     let mut result = Vec::new();
-    let beta = betas.satisfactions.get_mut(0).unwrap();
-    if tp > beta.highest_tp {
-        result.push(beta.highest+1..highest+1);
+    if betas.satisfactions.init && init {
+        if tp > betas.satisfactions.tp {
+            if highest > betas.satisfactions.highest {
+                result.push(betas.satisfactions.highest+1..highest+1);
+                betas.satisfactions.highest = highest;
+                betas.satisfactions.tp = tp;
+            }
+        }
 
-        beta.highest_tp = max(beta.highest_tp, tp);
-        beta.lowest_tp  = min(beta.lowest_tp, tp);
-        beta.highest    = max(beta.highest, highest);
         return result
     }
 
-    // implies tp < beta.highest_tp
-    if highest > beta.highest {
-        result.push(beta.highest+1..highest+1);
-        beta.highest = highest;
+    if betas.satisfactions.init && !init {
+        betas.satisfactions.tp = max(betas.satisfactions.tp, tp);
         return result
     }
 
+    if !betas.satisfactions.init && init {
+        result.push(0..highest+1);
+        betas.satisfactions.tp = max(betas.satisfactions.tp, tp);
+        betas.satisfactions.highest = highest;
+        betas.satisfactions.init = true;
+        return result
+    }
+
+    if !betas.satisfactions.init && !init {
+        betas.satisfactions.tp = max(betas.satisfactions.tp, tp);
+        return result
+    }
     result
 }
 
 
 pub fn update_variant_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, _relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    process_time_once_a_inf(betas, time_interval, obs_seq)
-}
-
-fn process_unpark_eventually_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<(usize, usize)> {
-    let mut pending_updates = Vec::new();
-    let mut to_remove = Vec::new();
-    for index in 0..betas.parked.len() {
-        if let Some(new_upper) = process_time_eventually_a_inf_in(betas.parked[index].highest_tp, obs_seq, time_interval) {
-            pending_updates.push((betas.parked[index].highest_tp, new_upper));
-            to_remove.push(index);
-        }
-    }
-    let mut offset = 0;
-    for index in to_remove {
-        betas.parked.remove(index-offset);
-        offset += 1;
-    }
-
-    pending_updates
-}
-
-fn process_time_once_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut res = Vec::new();
-    // unpark
-    if !betas.parked.is_empty() && obs_seq.observations.len() > 1 {
-        for (tp, new_higher) in process_unpark_eventually_a_inf(betas, time_interval, obs_seq) {
-            res.append(&mut eventually_insert_a_inf(betas, tp, 0, new_higher, true));
-        }
-    }
-
-    if let Some(beta) = betas.satisfactions.get_mut(0) {
-        if let Some(new_highest) = process_time_eventually_a_inf_in(beta.highest_tp, obs_seq, time_interval) {
-            if new_highest > beta.highest {
-                res.push(beta.highest+1..new_highest+1);
-                beta.highest = new_highest;
+    if !betas.initialized { return res }
+    if let Some(new_highest) = process_time_eventually_a_inf_in(betas.satisfactions.tp, obs_seq, time_interval) {
+        if !betas.satisfactions.init {
+            res.push(0..new_highest+1);
+            betas.satisfactions.init = true;
+            betas.satisfactions.highest = new_highest;
+        } else {
+            if new_highest > betas.satisfactions.highest {
+                res.push(betas.satisfactions.highest+1..new_highest+1);
+                betas.satisfactions.highest = new_highest;
             }
         }
     }

@@ -1577,9 +1577,9 @@ mod tests {
                 let next_epoch = times[round].0;
 
                 if worker.index() == 0 {
-                    time_input.session(cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
+                    time_input.activate().session(&cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                    input.session(cap.delayed(&TimePoint(next_epoch))).give_iterator(data.into_iter());
+                    input.activate().session(&cap.delayed(&TimePoint(next_epoch))).give_iterator(data.into_iter());
                 }
                 worker.step();
             }

@@ -57,6 +57,56 @@ impl Ord for FutureSatA {
 
 
 #[derive(Hash, Eq, Clone, Debug)]
+pub struct FutureSatAInf {
+    pub(crate) tp: usize,
+    pub(crate) highest: usize,
+    pub(crate) init: bool
+}
+
+impl FutureSatAInf {
+    pub fn new(tup: (usize, usize, bool)) -> FutureSatAInf {
+        FutureSatAInf {
+            tp: tup.0,
+            highest: tup.1,
+            init: tup.2,
+        }
+    }
+}
+
+impl PartialEq<Self> for FutureSatAInf {
+    fn eq(&self, other: &Self) -> bool { &self.tp == &other.tp }
+}
+
+impl PartialOrd<Self> for FutureSatAInf {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Some(Ordering::Greater)
+        } else if self_tp < other_tp {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+}
+
+impl Ord for FutureSatAInf {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Ordering::Greater
+        } else if self_tp < other_tp {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+
+#[derive(Hash, Eq, Clone, Debug)]
 pub struct FutureSat0 {
     pub(crate) tp: usize,
     pub(crate) lowest: usize,
@@ -159,17 +209,15 @@ impl Ord for PrevSatA {
 pub struct PastSat0 {
     pub(crate) tp: usize,
     pub(crate) lowest: usize,
-    pub(crate) highest: usize,
-    pub(crate) init: bool // should be removed
+    pub(crate) highest: usize
 }
 
 impl PastSat0 {
-    pub fn new(tup: (usize, usize, usize, bool)) -> PastSat0 {
+    pub fn new(tup: (usize, usize, usize)) -> PastSat0 {
         PastSat0 {
             tp: tup.0,
             lowest: tup.1,
-            highest: tup.2,
-            init: tup.3,
+            highest: tup.2
         }
     }
 }
@@ -195,6 +243,61 @@ impl PartialOrd<Self> for PastSat0 {
 }
 
 impl Ord for PastSat0 {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Ordering::Greater
+        } else if self_tp < other_tp {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+
+
+#[derive(Hash, Eq, Clone, Debug)]
+pub struct PastSatAInf {
+    pub(crate) tp: usize,
+    pub(crate) lowest: usize,
+    pub(crate) highest: usize,
+    pub(crate) init: bool
+}
+
+impl PastSatAInf {
+    pub fn new(tup: (usize, usize, usize, bool)) -> PastSatAInf {
+        PastSatAInf {
+            tp: tup.0,
+            lowest: tup.1,
+            highest: tup.2,
+            init: tup.3,
+        }
+    }
+}
+
+impl PartialEq<Self> for PastSatAInf {
+    fn eq(&self, other: &Self) -> bool {
+        &self.tp == &other.tp
+    }
+}
+
+impl PartialOrd<Self> for PastSatAInf {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Some(Ordering::Greater)
+        } else if self_tp < other_tp {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+}
+
+impl Ord for PastSatAInf {
     fn cmp(&self, other: &Self) -> Ordering {
         let self_tp = &self.tp;
         let other_tp = &other.tp;

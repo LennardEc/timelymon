@@ -1325,14 +1325,14 @@ mod test {
                         let new_index = new_order_lhs[round];
                         let org_tp = times[new_index].0;
 
-                        time_input.session(cap_time.delayed(&TimePoint(new_index))).give(times[new_index].1);
+                        time_input.activate().session(&cap_time.delayed(&TimePoint(new_index))).give(times[new_index].1);
 
                         let tmp_cap = cap_lhs.delayed(&TimePoint(org_tp));
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
@@ -1436,7 +1436,7 @@ mod test {
                         let org_ts = times[new_index].1;
 
                         let prod = org_tp.clone();
-                        time_input.session(cap_time.delayed(&TimePoint(org_tp))).give(org_ts);
+                        time_input.activate().session(&cap_time.delayed(&TimePoint(org_tp))).give(org_ts);
                         let tmp_cap = cap_lhs.delayed(&TimePoint(prod));
 
 
@@ -1444,7 +1444,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    lhs_input.session(tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };

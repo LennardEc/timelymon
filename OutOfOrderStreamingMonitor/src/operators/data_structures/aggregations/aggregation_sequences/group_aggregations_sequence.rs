@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::fmt::{Debug, Formatter};
 use std::ops::Range;
-use timely::Container;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::AggrInterval::{Interval, Point};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::AggrIntervalReturn::{RInterval, RPoint};
