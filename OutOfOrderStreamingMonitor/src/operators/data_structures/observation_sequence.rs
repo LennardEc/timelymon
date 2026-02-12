@@ -280,6 +280,7 @@ pub trait TimeSeq {
     fn init() -> Self;
     fn insert(self: &mut Self, time_point : usize, time_stamp: usize);
     fn associated_interval_tp(&mut self, time_point : usize) -> InfinityIntervalsReturn;
+    fn new_associated_interval_tp(&mut self, time_point: usize) -> Option<(usize, usize)>;
     fn associated_interval_ts_exact(&mut self, lower_ts : usize, upper_ts : usize, direction: TimeMode) -> InfinityIntervalsReturn;
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
     fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn;
@@ -421,6 +422,14 @@ impl TimeSeq for ObservationSequence {
             Literal(_, b) => InfinityIntervalsReturn::Literal(b),
             Interval(_, _, a, b) => InfinityIntervalsReturn::Interval(a,b),
             InfInterval(_, _) => Empty
+        }
+    }
+
+    fn new_associated_interval_tp(&mut self, time_point: usize) -> Option<(usize, usize)> {
+        match self.observations[binary_search_tp(&self.observations, time_point)] {
+            Literal(_, b) => Some((b,b)),
+            Interval(_, _, a, b) => Some((a,b)),
+            InfInterval(_, _) => None
         }
     }
 

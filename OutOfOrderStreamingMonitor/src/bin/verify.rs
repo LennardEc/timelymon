@@ -67,7 +67,8 @@ fn eventually(interval: String, interval1: String) -> String {
 }
 
 fn linear(interval: String, interval1: String) -> String {
-    format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
+    //format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
+    format!("ONCE {} (ONCE {} (B(a,b) OR C(a,b)))", &interval, &interval1)
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {
@@ -152,8 +153,8 @@ fn main() {
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![100];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
-    let formulas = vec!["Negated_Triangle"];//, "Star"];//, "Triangle", "Linear"];
-    let intervals = vec![("[1,14]", "[0,30]"), ("[0,11]", "[3,18]"), ("[16,18)", "[0,99)"), ("[6,99)", "[0,11]"), ("[33,99)", "[33,50)")];
+    let formulas = vec!["Linear"];//, "Star"];//, "Triangle", "Linear"];
+    let intervals = vec![("[0,0]", "[0,30]"), ("[0,11]", "[0,18]"), ("[0,18)", "[0,99)")];
         vec![("[0,999)", "[0,999)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];

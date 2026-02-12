@@ -8,11 +8,7 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    let (start, end, init) = process_data_once_a_inf(tp, betas.max_tp, time_interval, obs_seq);
-    once_insert_a_inf(betas, tp, start, end, init)
-}
-
-fn once_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
+    let (lowest, highest, init) = process_data_once_a_inf(tp, betas.max_tp, time_interval, obs_seq);
     if !betas.initialized {
         betas.satisfactions = PastSatAInf::new((tp, lowest, highest, init));
         betas.initialized = true;
@@ -48,7 +44,6 @@ fn once_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize,
     }
 
     if !betas.satisfactions.init && init {
-        // overwrite old beta
         betas.satisfactions.tp = min(betas.satisfactions.tp, tp);
         result.push(lowest..highest+1);
         betas.satisfactions.lowest = lowest;
@@ -65,32 +60,19 @@ fn once_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, lowest: usize,
 }
 
 fn process_data_once_a_inf(tp: usize, highest: Option<usize>, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, usize, bool) {
-    let res = match obs_seq.associated_interval_tp(tp) {
-        Literal(beta_ts) => {
-            match obs_seq.associated_lower_bound_ts(beta_ts + interval.get_raw_start()) {
-                Literal(a) | Interval(a, _) => {
-                    if let Some(highest_tp) = highest { Some(a..highest_tp) } else { None }
-                } _ => { None }
-            }
+    let res = if let Some((_, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
+        match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
+            Literal(low) | Interval(low, _) => {
+                if let Some(highest_tp) = highest { Some(low..highest_tp) } else { None }
+            } _ => {None}
         }
-        Interval(_low_ts, up_ts) => {
-            match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
-                Literal(low) | Interval(low, _) => {
-                    if let Some(highest_tp) = highest { Some(low..highest_tp) } else { None }
-                } _ => {None}
-            }
-        }
-        _ => {None}
-    };
+    } else { None };
+    
     if let Some(range) = res { (range.start, range.end, true) } else { (0, 0, false) }
 }
 
 pub fn update_variant_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
     betas.set_max_tp(relevant_tp.end);
-    process_time_once_a_inf(betas, time_interval, obs_seq)
-}
-
-fn process_time_once_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let mut res = Vec::new();
     if !betas.initialized { return res }
 
