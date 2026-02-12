@@ -22,31 +22,22 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
 }
 
 fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
-    match obs_seq.associated_interval_tp(tp) {
-        Literal(beta_ts) => {
-            match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end(), Past) {
-                Literal(b) | Interval(_, b)  => { tp..b } _ => { tp..tp }
-            }
+    if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
+        if let Literal(b) | Interval(_, b) = obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
+            return tp..b
         }
-        Interval(low_ts, up_ts) => {
-            match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
-                Literal(b) | Interval(_, b) => { tp..b } _ => { tp..tp }
-            }
-        } _ => { tp..tp }
     }
+    tp..tp
 }
 
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp) {
-        (Some(lower_ind), Some(upper_ind)) => {
-            process_time_once_0_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
-        }
-        (_,_) => vec![]
-    }
+    if let (Some(lower_ind), Some(upper_ind)) = range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp) {
+        process_time_once_0_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
+    } else { vec![] }
 }
 
 fn once_insert_0_b_handle_single_pred(betas: &mut BetaSatisfaction0, tp: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
-    let pred = betas.satisfactions.get_mut(index).unwrap();
+    let pred = &mut betas.satisfactions[index];
     pred.tp = max(pred.tp, tp);
     let range = pred.highest+1..highest+1;
     pred.highest = max(pred.highest, highest);
@@ -78,61 +69,32 @@ fn once_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, lowest: usize, hig
 }
 
 fn remove_loop(betas: &mut BetaSatisfaction0, index: usize, highest: usize) -> (Vec<PastSat0>, usize, usize) {
-    let mut remove_stack = Vec::new();
-    let mut update_counter = 0usize;
-    let mut off_set = 0usize;
-    let i = index;
-    loop {
-        if let Some(next_succ) = betas.satisfactions.get(i) {
-            // reuse helper for the overlap-or-adjacent check
-            let overlap = overlaps_or_adjacent(highest, next_succ.lowest);
-            let higher = highest > next_succ.highest;
-            if !overlap {
-                break
-            } else if overlap && !higher {
-                remove_stack.push(betas.satisfactions.remove(i));
-                update_counter += 1;
-                off_set += 1;
-                break
-            } else {
-                remove_stack.push(betas.satisfactions.remove(i));
-                update_counter += 1;
-                off_set += 1;
-            }
-        } else {
-            break
-        }
+    let mut end_index = index;
+    for succ in betas.satisfactions.iter().skip(index) {
+        if overlaps_or_adjacent(highest, succ.lowest) {
+            end_index += 1;
+            if highest <= succ.highest { break; }
+        } else { break; }
     }
 
-    (remove_stack, off_set, update_counter)
+    let count = end_index - index;
+    if count == 0 { return (Vec::new(), 0, 0); }
+    let remove_stack: Vec<PastSat0> = betas.satisfactions.drain(index..end_index).collect();
+    (remove_stack, count, count)
 }
 
 fn once_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
-    if betas.satisfactions.is_empty() {
-        // case 1 trivial insert
-        betas.satisfactions.push(PastSat0::new((tp, lowest, highest)));
-        return vec![lowest..highest+1]
-    }
-
-    // in case the new satisfaction was merged with the successor notify pred
     let (opt_pred, opt_succ) = find_neighbours(&betas.satisfactions, tp);
+    let pred_overlap = opt_pred.map_or(false, |pred_idx| {
+        overlaps_or_adjacent(betas.satisfactions[pred_idx].highest, lowest)
+    });
 
-    let has_pred = opt_pred.is_some();
-    let pred_overlap = if has_pred {
-        let highest = betas.satisfactions.get(opt_pred.unwrap()).unwrap().highest;
-        // use helper for consistent semantics
-        overlaps_or_adjacent(highest, lowest)
-    } else { false };
-
-    let has_succ = opt_succ.is_some();
-    let succ_overlap = if has_succ {
-        let lowest = betas.satisfactions.get(opt_succ.unwrap()).unwrap().lowest;
-        highest >= lowest || highest+1 >= lowest
-    } else { false };
+    let succ_overlap = opt_succ.map_or(false, |succ_idx| {
+        overlaps_or_adjacent(highest, betas.satisfactions[succ_idx].lowest)
+    });
 
     if !pred_overlap && !succ_overlap {
-        // trivial insert no overlap
-        let index = if has_succ { opt_succ.unwrap() } else { opt_pred.unwrap()+1 };
+        let index = if betas.satisfactions.is_empty() { 0 } else { opt_succ.unwrap_or_else(|| opt_pred.unwrap() + 1) };
         betas.satisfactions.insert(index, PastSat0::new((tp, lowest, highest)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
@@ -169,15 +131,8 @@ fn once_handle_pred_succ(betas: &mut BetaSatisfaction0, highest: usize, pred_ind
 
     new_elem.tp = curr_succ.tp;
 
-    if !betas.satisfactions.is_empty() {
-        if pred_index == betas.satisfactions.len() {
-            betas.satisfactions.push(new_elem);
-        } else {
-            betas.satisfactions.insert(pred_index, new_elem);
-        }
-    } else {
-        betas.satisfactions.insert(0, new_elem);
-    }
+    let insert_idx = pred_index.min(betas.satisfactions.len());
+    betas.satisfactions.insert(insert_idx, new_elem);
     res
 }
 
@@ -200,20 +155,18 @@ fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInter
     let mut update_counter = 0;
 
     // pending updates are consecutive
-    let mut off_set = 0isize;
+    let mut off_set = 0usize;
     let mut results = Vec::new();
 
     while number_of_updates >= update_counter {
         let (beta_index, new_highest) = pending_updates[update_counter];
-        let adjusted_beta_index_raw = beta_index as isize - off_set;
-        let adjusted_beta_index = if adjusted_beta_index_raw < 0 { 0usize } else { adjusted_beta_index_raw as usize };
+        let adjusted_beta_index = beta_index.saturating_sub(off_set);
 
         let (remove_stack, new_off_set, new_update_counter) = remove_loop(betas, adjusted_beta_index+1, new_highest);
-        off_set += new_off_set as isize;
+        off_set += new_off_set;
         update_counter += new_update_counter;
 
-        let new_beta = betas.satisfactions.get_mut(adjusted_beta_index).unwrap();
-
+        let new_beta = &mut betas.satisfactions[adjusted_beta_index];
         if remove_stack.is_empty() { update_counter += 1 }
 
         for next_succ in remove_stack {
@@ -233,18 +186,16 @@ fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInter
 }
 
 fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSatisfaction0) -> (Vec<(usize, usize)>, Vec<Range<usize>>) {
-    let mut off_set_decompressed = 0isize;
+    let mut off_set_decompressed = 0usize;
     let pending_updates_decompress = collect_compressed_intervals_0b(pending_updates_raw);
     let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());
     let mut decompression_results = Vec::new();
     for ind in 0..pending_updates_decompress.len() {
         if let Compressed(indicies, new_highest) = pending_updates_decompress[ind].clone() {
-            let final_ind = if indicies.start < off_set_decompressed as usize {0} else {indicies.start - off_set_decompressed as usize};
-            let mut remove_stack = Vec::new();
-            for _ in indicies.start..indicies.end {
-                remove_stack.push(betas.satisfactions.remove(final_ind));
-                off_set_decompressed += 1;
-            }
+            let final_ind = indicies.start.saturating_sub(off_set_decompressed);
+            let count = indicies.end - indicies.start;
+            let remove_stack: Vec<_> = betas.satisfactions.drain(final_ind..final_ind + count).collect();
+            off_set_decompressed += count;
 
             if let Some(succ) = betas.satisfactions.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
@@ -263,10 +214,7 @@ fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSa
             pending_updates.push((final_ind, new_highest));
         } else {
             if let Uncompressed(index, new_highest) = pending_updates_decompress[ind].clone() {
-                let new_index = if off_set_decompressed == 0 { index } else {
-                    if index < off_set_decompressed as usize { 0 } else { index - off_set_decompressed as usize }
-                };
-                pending_updates.push((new_index, new_highest));
+                pending_updates.push((index.saturating_sub(off_set_decompressed), new_highest));
             }
         }
     }
@@ -275,19 +223,10 @@ fn compress_updates(pending_updates_raw: Vec<(usize, usize)>, betas: &mut BetaSa
 }
 
 fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
-    match obs_seq.associated_interval_tp(beta_tp) {
-        Literal(beta_ts) => {
-            match obs_seq.associated_interval_ts_exact(beta_ts + interval.get_raw_start(), beta_ts + interval.get_raw_end(), Past) {
-                Literal(b) | Interval(_, b) => { Some(b) }
-                _ => None
-            }
+    if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(beta_tp) {
+        if let Literal(b) | Interval(_, b) = obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
+            return Some(b)
         }
-        Interval(low_ts, up_ts) => {
-            match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
-                Literal(b) | Interval(_, b) => { Some(b) }
-                _ => None
-            }
-        }
-        _ => None
     }
+    None
 }

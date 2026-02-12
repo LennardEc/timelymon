@@ -82,7 +82,9 @@ pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<PastSatA>, min_opt: Opt
 
 
 pub fn find_neighbours(v: &Vec<PastSat0>, tp: usize) -> (Option<usize>, Option<usize>){
-    if v.len() == 1 {
+    if v.is_empty() {
+        (None, None)
+    } else if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].lowest > tp {
             (None, Some(0))
@@ -137,7 +139,9 @@ fn compare_sat0(tup : &PastSat0, time_point : usize) -> i8 {
 
 
 pub fn find_neighbours_a_b(v: &Vec<PastSatA>, tp: usize) -> (Option<usize>, Option<usize>){
-    if v.len() == 1 {
+    if v.is_empty() {
+        (None, None)
+    } else if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].highest_tp > tp {
             (None, Some(0))
