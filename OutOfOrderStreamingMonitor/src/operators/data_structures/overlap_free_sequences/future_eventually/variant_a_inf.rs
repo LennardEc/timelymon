@@ -26,21 +26,23 @@ fn eventually_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, highest:
     if !betas.initialized {
         betas.satisfactions = FutureSatAInf::new((tp, highest, init));
         betas.initialized = true;
-        if init {
+        return if init {
             betas.min_tp = Some(0usize);
             betas.max_tp = max_tp(betas.max_tp, tp);
-        }
-        return if init { vec![0..highest+1] } else { vec![] }
+            vec![0..highest + 1]
+        } else { vec![] }
     }
 
     betas.max_tp = max_tp(betas.max_tp, tp);
 
     let mut result = Vec::new();
     if betas.satisfactions.init && init {
-        if tp > betas.satisfactions.tp && highest > betas.satisfactions.highest {
-            result.push(betas.satisfactions.highest+1..highest+1);
-            betas.satisfactions.highest = highest;
+        if tp > betas.satisfactions.tp {
             betas.satisfactions.tp = tp;
+            if highest > betas.satisfactions.highest {
+                result.push(betas.satisfactions.highest+1..highest+1);
+                betas.satisfactions.highest = highest;
+            }
         }
         return result
     }

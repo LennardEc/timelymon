@@ -1144,34 +1144,35 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
 
                     let output =
-                            if time_interval.is_infinite() {
-                                lhs_stream
-                                    .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                                    .eventually_infinite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
-                                    .sink_costume(time_stream.broadcast(), default_options())
-                            } else {
-                                lhs_stream
-                                    .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                                    .eventually_finite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
-                                    .sink_costume(time_stream.broadcast(), default_options())
-                            };
+                        if time_interval.is_infinite() {
+                            lhs_stream
+                                .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
+                                .eventually_infinite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                .sink_costume(time_stream.broadcast(), default_options())
+                        } else {
+                            lhs_stream
+                                .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
+                                .eventually_finite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                .sink_costume(time_stream.broadcast(), default_options())
+                        };
 
                     let probe = output.probe();
                     output.capture_into(send);
                     (lhs_input, time_input, probe)
                 });
 
-            // New order
-            let mut lhs_inds = Vec::new();
-            for i in 0..data_lhs.len() {
-                lhs_inds.push(i);
-            }
-            let new_order_lhs = new_order(lhs_inds.clone());
+            if worker.index() == 0 {
+                // New order
+                let mut lhs_inds = Vec::new();
+                for i in 0..data_lhs.len() {
+                    lhs_inds.push(i);
+                }
 
-            // give a list of pairs tp -> ts
-            let max_length = data_lhs.len();
-            for round in 0usize..max_length {
-                if worker.index() == 0 {
+                let new_order_lhs = new_order(lhs_inds.clone());
+
+                // give a list of pairs tp -> ts
+                let max_length = data_lhs.len();
+                for round in 0usize..max_length {
                     if round < data_lhs.len() {
                         // let get new index and original time point
                         let new_index = new_order_lhs[round];
@@ -1185,19 +1186,19 @@ mod test {
                         data_lhs.get(new_index).unwrap().iter().for_each(|data| {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
-                                    let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
+                                    let event: Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
                                     lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
                                 }
                                 _ => {}
                             };
                         });
                     }
-                }
                 worker.step();
             }
-        }).unwrap();
+        }
+    }).unwrap();
 
-        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+    let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
                 for dat in data {
