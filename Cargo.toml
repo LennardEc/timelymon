@@ -1,8 +1,7 @@
 [workspace]
 members = [
     "DeltaDebugger",
-    "OutOfOrderStreamingMonitor",
-    "RandomizedTestingFramework"
+    "OutOfOrderStreamingMonitor"
 ]
 resolver = "2"  # Better dependency resolution
 
