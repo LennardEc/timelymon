@@ -68,7 +68,7 @@ fn eventually(interval: String, interval1: String) -> String {
 
 fn linear(interval: String, interval1: String) -> String {
     //format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
-    format!("ONCE {} (ONCE {} (B(a,b) OR C(a,b)))", &interval, &interval1)
+    format!("EVENTUALLY {} (EVENTUALLY {} (B(a,b) OR C(a,b)))", &interval, &interval1)
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {

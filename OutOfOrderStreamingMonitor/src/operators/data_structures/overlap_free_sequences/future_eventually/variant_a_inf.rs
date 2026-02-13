@@ -14,22 +14,12 @@ pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_in
 }
 
 fn process_data_eventually_a_inf(tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, bool) {
-    let res = match obs_seq.associated_interval_tp(tp) {
-        Literal(beta_ts) => {
-            if beta_ts < interval.get_raw_start() { return (0, false) }
-            match obs_seq.associated_upper_bound_ts( beta_ts - interval.get_raw_start()) {
-                Literal(up) | Interval(_, up) => { Some(0..up) } _ => { None }
-            }
+    if let Some((low_ts, _)) = obs_seq.new_associated_interval_tp(tp) {
+        if low_ts < interval.get_raw_start() { return (0, false) }
+        match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
+            Literal(up) | Interval(_, up) => { (up, true) } _ => { (0, false) }
         }
-        Interval(low_ts, _up_ts) => {
-            if low_ts < interval.get_raw_start() { return (0, false) }
-            match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
-                Literal(up) | Interval(_, up) => { Some(0..up) } _ => {None}
-            }
-        } _ => {None}
-    };
-
-    if let Some(range) = res { (range.end, true) } else { (0, false) }
+    } else { (0, false) }
 }
 
 fn eventually_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, highest: usize, init: bool) -> Vec<Range<usize>> {
@@ -47,14 +37,11 @@ fn eventually_insert_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, highest:
 
     let mut result = Vec::new();
     if betas.satisfactions.init && init {
-        if tp > betas.satisfactions.tp {
-            if highest > betas.satisfactions.highest {
-                result.push(betas.satisfactions.highest+1..highest+1);
-                betas.satisfactions.highest = highest;
-                betas.satisfactions.tp = tp;
-            }
+        if tp > betas.satisfactions.tp && highest > betas.satisfactions.highest {
+            result.push(betas.satisfactions.highest+1..highest+1);
+            betas.satisfactions.highest = highest;
+            betas.satisfactions.tp = tp;
         }
-
         return result
     }
 
@@ -98,18 +85,10 @@ pub fn update_variant_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: Tim
 }
 
 fn process_time_eventually_a_inf_in(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
-    match obs_seq.associated_interval_tp(beta_tp) {
-        Literal(beta_ts) => {
-            if beta_ts < interval.get_raw_start() { return None }
-            match obs_seq.associated_upper_bound_ts(beta_ts - interval.get_raw_start()) {
-                Literal(b) | Interval(_, b) => { Some(b) } _ => None
-            }
+    if let Some((low_ts,_)) = obs_seq.new_associated_interval_tp(beta_tp) {
+        if low_ts < interval.get_raw_start() { return None }
+        match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
+            Literal(b) | Interval(_, b) => { Some(b) } _ => None
         }
-        Interval(low_ts, _up_ts) => {
-            if low_ts < interval.get_raw_start() { return None }
-            match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
-                Literal(b) | Interval(_, b) => { Some(b) } _ => None
-            }
-        } _ => None
-    }
+    } else { None }
 }

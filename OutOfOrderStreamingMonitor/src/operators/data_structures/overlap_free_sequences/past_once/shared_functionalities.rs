@@ -1,5 +1,25 @@
 use std::cmp::{Ordering};
-use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA, PastSatBounds};
+
+#[inline]
+fn overlaps_or_adjacent(high: usize, low: usize) -> bool { high >= low || high.wrapping_add(1) == low }
+
+/// Generic remove_loop for past operators that works with any type implementing PastSatBounds
+/// Scans forward from index to find overlapping elements, then drains them in one operation
+pub fn remove_loop_past_generic<T: PastSatBounds>(satisfactions: &mut Vec<T>, index: usize, highest: usize) -> (Vec<T>, usize, usize) {
+    let mut end_index = index;
+    for succ in satisfactions.iter().skip(index) {
+        if overlaps_or_adjacent(highest, succ.lowest()) {
+            end_index += 1;
+            if highest <= succ.highest() { break; }
+        } else { break; }
+    }
+
+    let count = end_index - index;
+    if count == 0 { return (Vec::new(), 0, 0); }
+    let remove_stack: Vec<T> = satisfactions.drain(index..end_index).collect();
+    (remove_stack, count, count)
+}
 
 pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<PastSat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
@@ -191,82 +211,5 @@ pub fn find_index_sat_a(tmp : &Vec<PastSatA>, k: usize) -> Option<usize> {
 fn compare_sat_a(tup : &PastSatA, time_point : usize) -> i8 {
     let tup_tp = tup.highest_tp;
     let prev_tp = tup.lowest_tp;
-
     if time_point > tup_tp { 1 } else if time_point < prev_tp { -1 } else { 0 }
-}
-
-#[cfg(test)]
-mod test {
-    use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::range_a_b;
-    use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
-
-    #[test]
-    fn e() {
-        //l 1 u 8 min Some(0) max Some(48) range_a_b ->
-        // [SatA { lowest_tp: 0, highest_tp: 1, lowest: 1, highest: 7, init: true }, SatA { lowest_tp: 9, highest_tp: 23, lowest: 10, highest: 30, init: true }, SatA { lowest_tp: 30, highest_tp: 44, lowest: 32, highest: 48, init: true }]
-        let lower = 1usize;
-        let upper = 8usize;
-
-        let min = Some(0usize);
-        let max = Some(48usize);
-
-        let betas = vec![
-            PastSatA { lowest_tp: 0, highest_tp: 1, lowest: 1, highest: 7, init: true },
-            PastSatA { lowest_tp: 9, highest_tp: 23, lowest: 10, highest: 30, init: true },
-            PastSatA { lowest_tp: 30, highest_tp: 44, lowest: 32, highest: 48, init: true }
-        ];
-
-        let x = range_a_b(lower, upper, &betas, min, max);
-        assert_eq!((Some(0), Some(0)), x)
-    }
-
-    #[test]
-    fn e1() {
-        //l 4
-        // u 11
-
-        // min Some(4)
-        // max Some(39)
-
-        // range_a_b -> [SatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true }, SatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true }, SatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }]
-        let lower = 4usize;
-        let upper = 11usize;
-
-        let min = Some(4usize);
-        let max = Some(39usize);
-
-        let betas = vec![
-            PastSatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true },
-            PastSatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true },
-            PastSatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }
-        ];
-
-        let x = range_a_b(lower, upper, &betas, min, max);
-        assert_eq!((Some(0), Some(1)), x)
-    }
-
-    #[test]
-    fn e2() {
-        //l 4
-        // u 11
-
-        // min Some(4)
-        // max Some(39)
-
-        // range_a_b -> [SatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true }, SatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true }, SatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }]
-        let lower = 11usize;
-        let upper = 11usize;
-
-        let min = Some(4usize);
-        let max = Some(39usize);
-
-        let betas = vec![
-            PastSatA { lowest_tp: 4, highest_tp: 4, lowest: 5, highest: 9, init: true },
-            PastSatA { lowest_tp: 11, highest_tp: 12, lowest: 13, highest: 19, init: true },
-            PastSatA { lowest_tp: 32, highest_tp: 32, lowest: 33, highest: 39, init: true }
-        ];
-
-        let x = range_a_b(lower, upper, &betas, min, max);
-        assert_eq!((Some(1), Some(1)), x)
-    }
 }

@@ -1,5 +1,31 @@
 use std::cmp::{Ordering};
-use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA};
+use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0, FutureSatA, FutureSatBounds};
+
+#[inline]
+fn overlaps_or_adjacent(high: usize, low: usize) -> bool { high >= low || high.wrapping_add(1) == low }
+
+/// Generic remove_loop that works with any type implementing FutureSatBounds
+/// Scans backwards from pred_index to find overlapping elements, then drains them in one operation
+pub fn remove_loop_generic<T: FutureSatBounds>(satisfactions: &mut Vec<T>, pred_index: usize, lowest: usize) -> (Vec<T>, usize, usize) {
+    if pred_index == 0 { return (vec![], 0, 1) }
+
+    // First pass: scan backwards to find the start of the range to remove
+    let mut start_index = pred_index;
+    for i in (0..pred_index).rev() {
+        let pred = &satisfactions[i];
+        let overlap = overlaps_or_adjacent(pred.highest(), lowest);
+        if !overlap { break }
+        start_index = i;
+        if lowest >= pred.lowest() { break }
+    }
+
+    let count = pred_index - start_index;
+    if count == 0 { return (vec![], 0, 1) }
+
+    // Single drain call removes the entire range efficiently
+    let remove_stack: Vec<_> = satisfactions.drain(start_index..pred_index).collect();
+    (remove_stack, count, count)
+}
 
 pub fn range_0_b(lower: usize, upper: usize, betas: &Vec<FutureSat0>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() {
@@ -81,7 +107,9 @@ pub fn range_a_b(lower: usize, upper: usize, betas: &Vec<FutureSatA>, min_opt: O
 }
 
 pub fn find_neighbours(v: &Vec<FutureSat0>, tp: usize) -> (Option<usize>, Option<usize>){
-    if v.len() == 1 {
+    if v.is_empty() {
+        (None, None)
+    } else if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].lowest > tp {
             (None, Some(0))
@@ -142,7 +170,9 @@ fn compare_sat0(tup : &FutureSat0, time_point : usize) -> i8 {
 
 
 pub fn find_neighbours_a_b(v: &Vec<FutureSatA>, tp: usize) -> (Option<usize>, Option<usize>){
-    if v.len() == 1 {
+    if v.is_empty() {
+        (None, None)
+    } else if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].highest_tp > tp {
             (None, Some(0))
