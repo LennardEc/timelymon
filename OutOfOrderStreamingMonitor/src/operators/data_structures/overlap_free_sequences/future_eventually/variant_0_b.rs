@@ -4,7 +4,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::BetaSatisfaction0;
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_neighbours, range_0_b, remove_loop_generic};
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_neighbours_generic, range_generic, remove_loop_generic};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_0b;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
@@ -32,7 +32,7 @@ fn process_data_eventually_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut
 }
 
 fn eventually_insert_0_b(betas: &mut BetaSatisfaction0, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
-    let (opt_pred, opt_succ) = find_neighbours(&betas.satisfactions, tp);
+    let (opt_pred, opt_succ) = find_neighbours_generic(&betas.satisfactions, tp);
 
     let pred_overlap = opt_pred.map_or(false, |pred_idx| {
         overlaps_or_adjacent(betas.satisfactions[pred_idx].highest, lowest)
@@ -103,7 +103,7 @@ fn eventually_insert_0_b_handle_succ(betas: &mut BetaSatisfaction0, tp: usize, l
 
 
 pub fn update_variant_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    match range_0_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp) {
+    match range_generic(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp) {
         (Some(lower_ind), Some(upper_ind)) => {
             process_time_eventually_0_b(betas, time_interval, obs_seq, lower_ind..upper_ind+1)
         } _ => { vec![] }

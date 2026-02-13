@@ -4,7 +4,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionA};
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_index_sat_a, find_neighbours_a_b, range_a_b, remove_loop_generic};
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_index_generic, find_neighbours_generic, range_generic, remove_loop_generic};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_ab;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
@@ -24,7 +24,7 @@ fn process_data_eventually_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut
         if low_ts < interval.get_raw_start() { return (0, 0, false); }
         let lowest = up_ts.saturating_sub(interval.get_raw_end());
         let highest = low_ts - interval.get_raw_start();
-        if lowest >= highest { return (0, 0, false); }
+        if lowest > highest { return (0, 0, false); }
         match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
             Literal(b) => { (b, b, true) }
             Interval(a, b) => { (a, b, true) }
@@ -39,7 +39,7 @@ fn eventually_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize
     betas.min_tp = min_tp(betas.min_tp, lowest);
     betas.max_tp = max_tp(betas.max_tp, tp);
 
-    let (opt_pred, opt_succ) = find_neighbours_a_b(&betas.satisfactions, tp);
+    let (opt_pred, opt_succ) = find_neighbours_generic(&betas.satisfactions, tp);
 
     let pred_overlap = opt_pred.map_or(false, |pred_idx| {
         overlaps_or_adjacent(betas.satisfactions[pred_idx].highest, lowest)
@@ -52,7 +52,7 @@ fn eventually_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize
     if !pred_overlap && !succ_overlap {
         let index = if betas.satisfactions.is_empty() { 0 } else { opt_succ.unwrap_or_else(|| opt_pred.unwrap() + 1) };
         betas.satisfactions.insert(index, FutureSatA::new((tp, lowest, highest, init)));
-        if init { vec![lowest..highest+1] } else { vec![] }
+        vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
         eventually_insert_a_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap())
     } else if !pred_overlap && succ_overlap {
@@ -89,8 +89,7 @@ fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: us
     if betas.parked.is_empty() {
         betas.parked.push(FutureSatA::new((tp, lowest, highest, init)));
     } else {
-        // find index and insert sorted
-        let index = find_index_sat_a(&betas.parked, tp).unwrap();
+        let index = find_index_generic(&betas.parked, tp).unwrap();
         betas.parked.insert(index, FutureSatA::new((tp, lowest, highest, init)));
     }
     vec![]
@@ -128,8 +127,8 @@ fn eventually_insert_a_b_handle_succ(betas: &mut BetaSatisfactionA, tp: usize, l
 
 
 pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp);
-    let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp_parked, betas.max_tp_parked);
+    let (lower_sats, upper_sats) = range_generic(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp);
+    let (lower_park, upper_park) = range_generic(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp_parked, betas.max_tp_parked);
 
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() { return vec![] }
 
@@ -270,7 +269,7 @@ fn handle_eventually_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence
         if low_ts < interval.get_raw_start() { return None }
         let lowest = up_ts.saturating_sub(interval.get_raw_end());
         let highest = low_ts - interval.get_raw_start();
-        if lowest >= highest { return None }
+        if lowest > highest { return None }
         match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
             Literal(b) => { Some(b..b) }
             Interval(a, b) => { Some(a..b) }

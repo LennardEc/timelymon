@@ -1,21 +1,25 @@
 use std::cmp::Ordering;
 
-/// Trait for satisfaction types with single tp (variant 0_b)
-/// Used to deduplicate logic in remove_loop and compressed_updates
-pub trait SatBounds0: Clone {
+pub trait SatBoundsCommon: Clone {
     fn lowest(&self) -> usize;
     fn highest(&self) -> usize;
+    fn low_tp(&self) -> usize;
+    fn high_tp(&self) -> usize;
+    fn compare_tp(&self, tp: usize) -> i8;
+    fn is_succ_of(&self, tp: usize) -> bool;
+    fn matches_lower(&self, lower: usize) -> bool;
+    fn matches_upper(&self, upper: usize) -> bool;
+    fn use_binary_search_range() -> bool;
+}
+
+pub trait SatBounds0: SatBoundsCommon {
     fn set_lowest(&mut self, val: usize);
     fn set_highest(&mut self, val: usize);
     fn tp(&self) -> usize;
     fn set_tp(&mut self, val: usize);
 }
 
-/// Trait for satisfaction types with lowest_tp/highest_tp (variant a_b)
-/// Used to deduplicate logic in remove_loop and compressed_updates
-pub trait SatBoundsA: Clone {
-    fn lowest(&self) -> usize;
-    fn highest(&self) -> usize;
+pub trait SatBoundsA: SatBoundsCommon {
     fn set_lowest(&mut self, val: usize);
     fn set_highest(&mut self, val: usize);
     fn lowest_tp(&self) -> usize;
@@ -25,7 +29,6 @@ pub trait SatBoundsA: Clone {
 }
 
 /// Trait for satisfaction types that have lowest/highest bounds
-/// Used to deduplicate logic in remove_loop and compressed_updates
 pub trait FutureSatBounds: Clone {
     fn lowest(&self) -> usize;
     fn highest(&self) -> usize;
@@ -489,10 +492,64 @@ impl PastSatBounds for PastSatA {
     }
 }
 
-// SatBounds0 implementations for types with single tp field
-impl SatBounds0 for FutureSat0 {
+impl SatBoundsCommon for FutureSat0 {
     fn lowest(&self) -> usize { self.lowest }
     fn highest(&self) -> usize { self.highest }
+    fn low_tp(&self) -> usize { self.tp }
+    fn high_tp(&self) -> usize { self.tp }
+    fn compare_tp(&self, tp: usize) -> i8 { if tp > self.tp { 1 } else if tp < self.tp { -1 } else { 0 } }
+    fn is_succ_of(&self, tp: usize) -> bool { self.lowest > tp }
+    fn matches_lower(&self, lower: usize) -> bool { self.tp >= lower }
+    fn matches_upper(&self, upper: usize) -> bool { upper >= self.tp }
+    fn use_binary_search_range() -> bool { true }
+}
+
+impl SatBoundsCommon for PastSat0 {
+    fn lowest(&self) -> usize { self.lowest }
+    fn highest(&self) -> usize { self.highest }
+
+    fn low_tp(&self) -> usize { self.tp }
+    fn high_tp(&self) -> usize { self.tp }
+    fn compare_tp(&self, tp: usize) -> i8 {
+        if tp > self.tp { 1 } else if tp < self.tp { -1 } else { 0 }
+    }
+    fn is_succ_of(&self, tp: usize) -> bool { self.lowest > tp }
+    fn matches_lower(&self, lower: usize) -> bool { self.tp >= lower }
+    fn matches_upper(&self, upper: usize) -> bool { upper >= self.tp }
+    fn use_binary_search_range() -> bool { true }
+}
+
+impl SatBoundsCommon for FutureSatA {
+    fn lowest(&self) -> usize { self.lowest }
+    fn highest(&self) -> usize { self.highest }
+
+    fn low_tp(&self) -> usize { self.lowest_tp }
+    fn high_tp(&self) -> usize { self.highest_tp }
+    fn compare_tp(&self, tp: usize) -> i8 {
+        if tp > self.highest_tp { 1 } else if tp < self.lowest_tp { -1 } else { 0 }
+    }
+    fn is_succ_of(&self, tp: usize) -> bool { self.highest_tp > tp }
+    fn matches_lower(&self, lower: usize) -> bool { self.lowest_tp >= lower || self.highest_tp >= lower }
+    fn matches_upper(&self, upper: usize) -> bool { upper >= self.highest_tp || upper >= self.lowest_tp }
+    fn use_binary_search_range() -> bool { false }
+}
+
+impl SatBoundsCommon for PastSatA {
+    fn lowest(&self) -> usize { self.lowest }
+    fn highest(&self) -> usize { self.highest }
+
+    fn low_tp(&self) -> usize { self.lowest_tp }
+    fn high_tp(&self) -> usize { self.highest_tp }
+    fn compare_tp(&self, tp: usize) -> i8 {
+        if tp > self.highest_tp { 1 } else if tp < self.lowest_tp { -1 } else { 0 }
+    }
+    fn is_succ_of(&self, tp: usize) -> bool { self.highest_tp > tp }
+    fn matches_lower(&self, lower: usize) -> bool { self.lowest_tp >= lower || self.highest_tp >= lower }
+    fn matches_upper(&self, upper: usize) -> bool { upper >= self.highest_tp || upper >= self.lowest_tp }
+    fn use_binary_search_range() -> bool { false }
+}
+
+impl SatBounds0 for FutureSat0 {
     fn set_lowest(&mut self, val: usize) { self.lowest = val; }
     fn set_highest(&mut self, val: usize) { self.highest = val; }
     fn tp(&self) -> usize { self.tp }
@@ -500,18 +557,13 @@ impl SatBounds0 for FutureSat0 {
 }
 
 impl SatBounds0 for PastSat0 {
-    fn lowest(&self) -> usize { self.lowest }
-    fn highest(&self) -> usize { self.highest }
     fn set_lowest(&mut self, val: usize) { self.lowest = val; }
     fn set_highest(&mut self, val: usize) { self.highest = val; }
     fn tp(&self) -> usize { self.tp }
     fn set_tp(&mut self, val: usize) { self.tp = val; }
 }
 
-// SatBoundsA implementations for types with lowest_tp/highest_tp fields
 impl SatBoundsA for FutureSatA {
-    fn lowest(&self) -> usize { self.lowest }
-    fn highest(&self) -> usize { self.highest }
     fn set_lowest(&mut self, val: usize) { self.lowest = val; }
     fn set_highest(&mut self, val: usize) { self.highest = val; }
     fn lowest_tp(&self) -> usize { self.lowest_tp }
@@ -521,8 +573,6 @@ impl SatBoundsA for FutureSatA {
 }
 
 impl SatBoundsA for PastSatA {
-    fn lowest(&self) -> usize { self.lowest }
-    fn highest(&self) -> usize { self.highest }
     fn set_lowest(&mut self, val: usize) { self.lowest = val; }
     fn set_highest(&mut self, val: usize) { self.highest = val; }
     fn lowest_tp(&self) -> usize { self.lowest_tp }

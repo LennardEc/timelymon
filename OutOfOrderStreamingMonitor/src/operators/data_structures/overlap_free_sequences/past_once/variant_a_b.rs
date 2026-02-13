@@ -4,7 +4,7 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfactionA, OverlapFreeSequencesPast};
-use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_index_sat_a, find_neighbours_a_b, range_a_b, remove_loop_past_generic};
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_index_generic, find_neighbours_generic, range_generic, remove_loop_past_generic};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_ab;
 use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
@@ -33,15 +33,8 @@ fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, high
 
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, highest);
-    
-    if betas.satisfactions.is_empty() {
-        // case 1 trivial insert
-        betas.satisfactions.push(PastSatA::new((tp, lowest, highest, init)));
-        return if init { vec![lowest..highest+1] } else { vec![] }
-    }
 
-    // in case the new satisfaction was merged with the successor notify pred
-    let (opt_pred, opt_succ) = find_neighbours_a_b(&betas.satisfactions, tp);
+    let (opt_pred, opt_succ) = find_neighbours_generic(&betas.satisfactions, tp);
 
     let pred_overlap = opt_pred.map_or(false, |pred_idx| {
         overlaps_or_adjacent(betas.satisfactions[pred_idx].highest, lowest)
@@ -102,7 +95,7 @@ fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: us
         betas.parked.push(PastSatA::new((tp, lowest, highest, init)));
     } else {
         // find index and insert sorted
-        let index = find_index_sat_a(&betas.parked, tp).unwrap();
+        let index = find_index_generic(&betas.parked, tp).unwrap();
         betas.parked.insert(index, PastSatA::new((tp, lowest, highest, init)));
     }
     vec![]
@@ -166,8 +159,8 @@ fn process_unpark_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInt
 }
 
 pub fn update_variant_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
-    let (lower_sats, upper_sats) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp);
-    let (lower_park, upper_park) = range_a_b(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp_parked, betas.max_tp_parked);
+    let (lower_sats, upper_sats) = range_generic(relevant_tp.start, relevant_tp.end, &betas.satisfactions, betas.min_tp, betas.max_tp);
+    let (lower_park, upper_park) = range_generic(relevant_tp.start, relevant_tp.end, &betas.parked, betas.min_tp_parked, betas.max_tp_parked);
 
     if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none() { return vec![] }
 

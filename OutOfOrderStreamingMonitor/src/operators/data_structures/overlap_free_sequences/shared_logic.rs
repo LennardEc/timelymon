@@ -5,8 +5,6 @@ use crate::operators::data_structures::types::CompressedUpdateVariant0b::{Compre
 use crate::operators::data_structures::types::CompressedUpdateVariantab::{Compressed as CompressedAb, Uncompressed as UncompressedAb};
 use crate::operators::data_structures::overlap_free_sequences::types::{SatBounds0, SatBoundsA};
 
-/// Generic compress_updates for 0_b variants (FutureSat0, PastSat0)
-/// Works with types that have a single `tp` field
 pub fn compress_updates_0b<T: SatBounds0>(
     pending_updates_raw: Vec<(usize, usize)>,
     satisfactions: &mut Vec<T>,
@@ -44,8 +42,6 @@ pub fn compress_updates_0b<T: SatBounds0>(
     (pending_updates, decompression_results)
 }
 
-/// Generic compress_updates for a_b variants (FutureSatA, PastSatA)
-/// Works with types that have `lowest_tp` and `highest_tp` fields
 pub fn compress_updates_ab<T: SatBoundsA>(
     pending_updates_raw: Vec<(usize, Range<usize>)>,
     satisfactions: &mut Vec<T>,
