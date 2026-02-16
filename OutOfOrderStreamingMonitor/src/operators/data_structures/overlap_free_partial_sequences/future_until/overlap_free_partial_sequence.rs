@@ -18,9 +18,6 @@ pub trait OverlapFreePartialSequencesFuture {
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize>;
 }
 
 pub trait SearchableSats0 {
@@ -234,18 +231,6 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_0_b::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_0_b::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
-    }
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
@@ -265,18 +250,6 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
-    }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_0_inf::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_0_inf::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }
 
@@ -312,18 +285,6 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_a_b::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_a_b::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
-    }
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
@@ -345,17 +306,5 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
-    }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_a_inf::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_a_inf::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }

@@ -29,7 +29,9 @@ pub struct PartialSequence { pub(crate) satisfactions: Vec<Intervals> }
 
 impl PartialSequence {
     pub(crate) fn empty() -> Self { PartialSequence { satisfactions: Vec::with_capacity(8) } }
-
+    
+    pub(crate) fn is_empty(&self) -> bool { self.satisfactions.is_empty() }
+    
     pub(crate) fn insert(&mut self, time_point: usize) -> Option<Intervals> {
         if self.satisfactions.is_empty() {
             let tmp = Literal(time_point);

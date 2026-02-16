@@ -7,11 +7,9 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_index_generic, find_neighbours_generic, range_generic, remove_loop_generic};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_ab;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatA};
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent};
 use crate::timeunits::TimeInterval;
 
-#[inline]
-fn overlaps_or_adjacent(high: usize, low: usize) -> bool { high >= low || high.wrapping_add(1) == low }
 
 pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     if tp == 0 { return vec![]; }
@@ -265,17 +263,16 @@ fn process_time_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: Tim
 }
 
 fn handle_eventually_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
-    if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(beta_tp) {
-        if low_ts < interval.get_raw_start() { return None }
-        let lowest = up_ts.saturating_sub(interval.get_raw_end());
-        let highest = low_ts - interval.get_raw_start();
-        if lowest > highest { return None }
-        match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
-            Literal(b) => { Some(b..b) }
-            Interval(a, b) => { Some(a..b) }
-            InfinityIntervalsReturn::Empty => { None }
-        }
-    } else { None }
+    let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(beta_tp)?;
+    if low_ts < interval.get_raw_start() { return None }
+    let lowest = up_ts.saturating_sub(interval.get_raw_end());
+    let highest = low_ts - interval.get_raw_start();
+    if lowest > highest { return None }
+    match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
+        Literal(b) => { Some(b..b) }
+        Interval(a, b) => { Some(a..b) }
+        InfinityIntervalsReturn::Empty => { None }
+    }
 }
 
 fn handle_eventually_time_a_b_2(beta: FutureSatA, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {

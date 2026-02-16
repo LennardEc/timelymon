@@ -7,7 +7,7 @@ mod test {
     use crate::operators::past_temporal::past_operators::{PastOperators};
     use crate::operators::past_temporal::past_shared_functionalities::mem_since;
     use crate::operators::support::support_operators::SupportOperators;
-    use crate::operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, sort_operator_result, StreamData};
+    use crate::operators::test_infrastructure::{new_order_reverse, new_order_shuffle, NUM_WORKERS, NUMBER_OF_ROUNDS, permutations, sort_operator_result, StreamData, print_operator_result_t};
     use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::TimeInterval;
@@ -1221,8 +1221,6 @@ mod test {
 
         // P(a) SINCE[2, 4] Q(a,b)
         let expected = vec![
-            //(2, vec![(2, vec![1, 10]), (2, vec![3, 10])]),
-            //(3, vec![(3, vec![1, 10])]),
             (4, vec![(4, vec![2, 100])]),
         ];
 
@@ -2387,11 +2385,11 @@ mod test {
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);
 
-        // Printing results:
-        /*println!("\nExpected:");
+        // Printing results
+        println!("\nExpected:");
         print_operator_result_t(&expected_res);
         println!("\nActual:");
-        print_operator_result_t(&actual_res);*/
+        print_operator_result_t(&actual_res);
 
         assert_eq!(expected_res, actual_res);
     }
