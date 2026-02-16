@@ -4,14 +4,12 @@ use crate::operators::data_structures::observation_sequence::{ObservationSequenc
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfactionA, OverlapFreeSequencesPast};
-use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_index_generic, find_neighbours_generic, range_generic, remove_loop_past_generic};
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_index_generic, find_neighbours_generic, range_generic};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_ab;
 use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_past_generic};
 use crate::timeunits::TimeInterval;
 
-#[inline]
-fn overlaps_or_adjacent(high: usize, low: usize) -> bool { high >= low || high.wrapping_add(1) == low }
 
 pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
     let (start, end, init) = process_data_once_a_b(tp, time_interval, obs_seq);
@@ -259,13 +257,12 @@ fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInter
 }
 
 fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
-    if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(beta_tp) {
-        match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
-            Literal(b) => { Some(b..b) }
-            Interval(a, b) => { Some(a..b) }
-            _ => None
-        }
-    } else { None }
+    let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(beta_tp)?;
+    match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
+        Literal(b) => { Some(b..b) }
+        Interval(a, b) => { Some(a..b) }
+        _ => None
+    }
 }
 
 fn handle_once_time_a_b_2(beta: PastSatA, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {

@@ -5,6 +5,9 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
 use crate::operators::data_structures::types::{CompressedUpdateVariantab};
 use crate::operators::data_structures::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
 
+#[inline]
+pub fn overlaps_or_adjacent(high: usize, low: usize) -> bool { high >= low || high.wrapping_add(1) == low }
+
 pub fn collect_compressed_intervals_ab(input: Vec<(usize, usize, usize)>) -> Vec<CompressedUpdateVariantab> {
     let mut compressed = Vec::new();
     if input.is_empty() {
@@ -58,11 +61,11 @@ pub fn compressed_updates_past_ab(pending_updates_raw: Vec<(usize, usize, usize)
             let final_ind = if indicies.start < off_set_decompressed as usize {0} else {indicies.start - off_set_decompressed as usize};
             let mut remove_stack = Vec::new();
             for _ in indicies.start..indicies.end {
-                remove_stack.push(betas.beta_satisfactions.remove(final_ind));
+                remove_stack.push(betas.satisfactions.remove(final_ind));
                 off_set_decompressed += 1;
             }
 
-            if let Some(succ) = betas.beta_satisfactions.get_mut(final_ind) {
+            if let Some(succ) = betas.satisfactions.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
                 for sat in remove_stack.iter().skip(1) {
                     //merge following updates into temporary collector first

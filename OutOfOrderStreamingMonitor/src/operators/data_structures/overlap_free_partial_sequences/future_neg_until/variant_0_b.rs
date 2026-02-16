@@ -182,10 +182,7 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequence0A, alpha_frontier: usi
         let mut updates = Vec::new();
         for (index, b) in beta.satisfactions.iter().enumerate() {
             if b.tp < alpha_frontier {
-                //println!("\n\n Anti sats {:?}", betas.satisfactions.satisfactions);
-                //println!("Before {:?}\n  {:?}", b, betas.satisfactions.future_from_to(b.tp));
                 if let Some(intervals) = betas.satisfactions.future_from_to(b.tp) {
-                    //println!("  Update {:?}", time_updates(b.tp, intervals.clone(), betas.interval, obs_seq));
                     if let Some(new_high) = time_updates(b.tp, intervals, betas.interval, obs_seq) {
                         updates.push((index, new_high));
                     }

@@ -7,6 +7,7 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
+use crate::operators::data_structures::overlap_free_sequences::types::PastSatBounds;
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -18,9 +19,6 @@ pub trait OverlapFreePartialSequencesPast {
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp;
     fn min_tp(self: &mut Self) -> Option<usize>;
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize>;
 }
 
 pub trait SearchableSats0 {
@@ -37,35 +35,48 @@ pub trait SearchableSatsA {
 
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct PastSats0 {
-    pub(crate) beta_satisfactions: Vec<PastSat0>,
+    pub(crate) satisfactions: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
 
 #[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
 pub struct PastSatsA {
-    pub(crate) beta_satisfactions: Vec<PastSatA>,
+    pub(crate) satisfactions: Vec<PastSatA>,
     pub(crate) parked: Vec<PastSatA>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
 
+impl PastSatBounds for PastSat0 {
+    fn lowest(&self) -> usize { self.lowest_out }
+
+    fn highest(&self) -> usize { self.highest_out }
+}
+
+impl PastSatBounds for PastSatA {
+    fn lowest(&self) -> usize { self.lowest_out }
+
+    fn highest(&self) -> usize { self.highest_out }
+}
+
+
 impl SearchableSats0 for PastSats0 {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.beta_satisfactions.is_empty() { return None }
+        if self.satisfactions.is_empty() { return None }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.beta_satisfactions.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                match self.satisfactions.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.beta_satisfactions.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.satisfactions.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.beta_satisfactions.binary_search_by(|x| { if x.tp > upper { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.satisfactions.binary_search_by(|x| { if x.tp > upper { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -76,20 +87,20 @@ impl SearchableSats0 for PastSats0 {
 
 impl SearchableSatsA for PastSatsA {
     fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.beta_satisfactions.is_empty() { return None }
+        if self.satisfactions.is_empty() { return None }
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.beta_satisfactions.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                match self.satisfactions.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => Some((idx, idx))
                 }
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.beta_satisfactions.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
+                let lower_index = match self.satisfactions.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
                     Ok(idx) | Err(idx) => idx
                 };
 
-                let upper_index = match self.beta_satisfactions.binary_search_by(|x| { if x.current_tp > upper { Ordering::Greater } else { Ordering::Less } }) {
+                let upper_index = match self.satisfactions.binary_search_by(|x| { if x.current_tp > upper { Ordering::Greater } else { Ordering::Less } }) {
                     Ok(idx) | Err(idx) => idx
                 };
                 Some((lower_index, upper_index))
@@ -98,17 +109,17 @@ impl SearchableSatsA for PastSatsA {
     }
 
     fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.beta_satisfactions.is_empty() { return None }
+        if self.satisfactions.is_empty() { return None }
 
         let mut lower_op = None;
         let lower = intervals.minimum_of();
-        for (ind, p) in self.beta_satisfactions.iter().enumerate() {
+        for (ind, p) in self.satisfactions.iter().enumerate() {
             let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
             let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
             if connect_tp || connect_seq { lower_op = Some(ind);break }
         }
 
-        if let Some(l_id) = lower_op { Some((l_id, self.beta_satisfactions.len())) } else { None }
+        if let Some(l_id) = lower_op { Some((l_id, self.satisfactions.len())) } else { None }
     }
 
     fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
@@ -214,18 +225,6 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_0_b::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_0_b::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
-    }
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
@@ -244,18 +243,6 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_0_inf::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_0_inf::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
-    }
 }
 
 fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, PastSats0>) -> Option<usize> {
@@ -296,18 +283,6 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_a_b::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_a_b::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
-    }
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
@@ -328,18 +303,6 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_a_inf::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_a_inf::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
-    }
 }
 
 fn inner_past_a_min_tp(subs: &mut HashMap<Vec<Constant>, PastSatsA>) -> Option<usize> {

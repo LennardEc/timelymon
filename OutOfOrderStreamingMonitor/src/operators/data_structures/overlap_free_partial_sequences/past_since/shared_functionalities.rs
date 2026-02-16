@@ -4,7 +4,9 @@ use crate::types::{Intervals};
 use crate::types::Intervals::{Interval, Literal};
 
 pub fn find_neighbours_sat_0(v: &Vec<PastSat0>, tp: usize) -> (Option<usize>, Option<usize>) {
-    if v.len() == 1 {
+    if v.is_empty() {
+        (None, None)
+    } else if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].lowest_out > tp {
             (None, Some(0))
@@ -70,7 +72,9 @@ fn compare_sat_0(tup : &PastSat0, time_point : usize) -> i8 {
 //  v is not empty
 //  the sat with tp will be unparked and hence have prev_tp==current_tp
 pub fn find_neighbours_sat_a(v: &Vec<PastSatA>, tp: usize) -> (Option<usize>, Option<usize>){
-    if v.len() == 1 {
+    if v.is_empty() {
+        (None, None)
+    } else if v.len() == 1 {
         if v[0].lowest_out > tp {
             (None, Some(0))
         } else {

@@ -175,13 +175,10 @@ fn handle_pred_succ(betas: &mut FutureSats0, sat: FutureSat0, pred_index: usize,
 
 pub fn compute_beta(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_frontier: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
-    //println!("\n\n");
     for (tuple, beta) in betas.subscribers.iter_mut() {
         let mut updates = Vec::new();
         for (index, b) in beta.satisfactions.iter().enumerate() {
             if b.tp < alpha_frontier {
-                //println!("{:?}\nb.tp {:?} <= alpha {:?}", tuple, b.tp, alpha_frontier);
-                //println!("Sats {:?}\n  {:?}", betas.satisfactions.clone().satisfactions, betas.satisfactions.future_from_to(b.tp));
                 if let Some(intervals) = betas.satisfactions.future_from_to(b.tp) {
                     updates.push((index, intervals));
                 }

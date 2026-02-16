@@ -1,6 +1,5 @@
 use std::cmp::{min};
 use std::ops::Range;
-use itertools::Itertools;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
@@ -462,43 +461,15 @@ fn time_update_single(sat: &mut FutureSat0, interval: TimeInterval, obs_seq: &mu
 }
 
 fn time_update_multiple(sats: &mut FutureSats0, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
-    if let Some(sat) = sats.satisfactions.get_mut(index) {
-        let (lower, _) = new_interval.flatten();
-        if lower <= sat.tp && sat.lowest_seq < sat.lowest_out{
-            if let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) {
-                if new_low < sat.lowest_out {
-                    return if new_low < sat.lowest_seq {
-                        Some(sat.lowest_seq)
-                    } else {
-                        Some(new_low)
-                    }
-                }
-            }
-        }
-    }
-    None
+    let sat = sats.satisfactions.get(index)?;
+    let (lower, _) = new_interval.flatten();
+    
+    (lower <= sat.tp && sat.lowest_seq < sat.lowest_out)
+        .then(|| insert_alpha_compute_sat(obs_seq, interval, sat.tp))
+        .flatten()
+        .filter(|&new_low| new_low < sat.lowest_out)
+        .map(|new_low| new_low.max(sat.lowest_seq))
 }
-
-
-pub fn get_beta_information(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation) -> (usize, usize, usize) {
-    if let Some(past) = beta_alpha.subscribers.get(&valuation) {
-        (past.satisfactions.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))
-    } else { (0,0,0) }
-}
-
-pub fn get_all_information(beta_alpha: &mut BetaAlphaSequence0) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-    let mut mins = Vec::with_capacity(beta_alpha.subscribers.len());
-    let mut maxs = Vec::with_capacity(beta_alpha.subscribers.len());
-    let mut lens = Vec::with_capacity(beta_alpha.subscribers.len());
-    for key in beta_alpha.subscribers.keys().sorted() {
-        let past = beta_alpha.subscribers.get(key).unwrap();
-        lens.push(past.satisfactions.len());
-        mins.push(past.min_tp.unwrap_or(0));
-        maxs.push(past.max_tp.unwrap_or(0));
-    }
-    (mins, maxs, lens)
-}
-
 
 pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, stats: &mut RangeStats) -> CleanUp {
     fn _inner_new_min_tp(fst: Option<&FutureSat0>, prev_min: Option<usize>) -> Option<usize> {
