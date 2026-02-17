@@ -50,7 +50,7 @@ impl Ord for PastSat0 {
 pub struct PastSatA {
     pub(crate) prev_tp: usize,
     pub(crate) current_tp: usize,
-    pub(crate) lowest_seq: usize, // maybe
+    pub(crate) lowest_seq: usize,
     pub(crate) lowest_out: usize,
     pub(crate) highest_seq: usize,
     pub(crate) highest_out: usize,
