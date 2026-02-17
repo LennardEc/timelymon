@@ -3,8 +3,10 @@ use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0, PastSats0, SearchableSats0};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence, insert_into_satisfactions};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSats0;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0, SearchableSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, remove_loop_past_generic};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
@@ -40,11 +42,7 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
 fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, sat: PastSat0) -> (Valuation, Vec<Range<usize>>) {
     let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) else {
         let res = sat.lowest_out..sat.highest_out + 1;
-        let new_sats = PastSats0 {
-            min_tp: Some(sat.tp),
-            max_tp: Some(sat.tp),
-            satisfactions: vec![sat],
-        };
+        let new_sats = PastSats0 { min_tp: Some(sat.tp), max_tp: Some(sat.tp), satisfactions: vec![sat] };
         beta_alpha.subscribers.insert(valuation.clone(), new_sats);
         return (valuation, vec![res]);
     };
@@ -139,7 +137,7 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
 
 
 
-pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence0, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence0, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     if beta_alpha.satisfactions.is_empty() { return result }
     for (valuation, sats) in beta_alpha.subscribers.iter_mut() {

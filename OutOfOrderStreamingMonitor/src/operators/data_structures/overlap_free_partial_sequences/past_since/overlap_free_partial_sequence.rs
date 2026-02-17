@@ -1,13 +1,11 @@
 use std::cmp::{max, min};
 use std::collections::HashMap;
-use std::fmt::{Debug};
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::{PartialSequence};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
-use crate::operators::data_structures::overlap_free_sequences::types::PastSatBounds;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{inner_past_a_min_tp, inner_past_min_tp, PastSats0, PastSatsA};
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -32,34 +30,6 @@ pub trait SearchableSatsA {
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
 }
 
-
-#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
-pub struct PastSats0 {
-    pub(crate) satisfactions: Vec<PastSat0>,
-    pub(crate) min_tp: Option<usize>,
-    pub(crate) max_tp: Option<usize>,
-}
-
-#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
-pub struct PastSatsA {
-    pub(crate) satisfactions: Vec<PastSatA>,
-    pub(crate) parked: Vec<PastSatA>,
-    pub(crate) min_tp: Option<usize>,
-    pub(crate) max_tp: Option<usize>,
-}
-
-impl PastSatBounds for PastSat0 {
-    fn lowest(&self) -> usize { self.lowest_out }
-
-    fn highest(&self) -> usize { self.highest_out }
-}
-
-impl PastSatBounds for PastSatA {
-    fn lowest(&self) -> usize { self.lowest_out }
-
-    fn highest(&self) -> usize { self.highest_out }
-}
-
 fn _minimum(_min: &mut Option<usize>, val: usize) {
     let new = match _min { None => {val} Some(x) => {min(*x, val)} };
     *_min = Some(new);
@@ -71,9 +41,7 @@ fn _maximum(_max: &mut Option<usize>, val: usize) {
 }
 
 #[inline]
-fn equal_or_adjacent(connect: usize, connected: usize) -> bool {
-    connect == connected || connect+1 == connected
-}
+fn equal_or_adjacent(connect: usize, connected: usize) -> bool { connect == connected || connect+1 == connected }
 
 
 impl SearchableSats0 for PastSats0 {
@@ -141,6 +109,19 @@ impl SearchableSatsA for PastSatsA {
         }
     }
 
+    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        if self.satisfactions.is_empty() { return None }
+        let mut lower_op = None;
+        let lower = intervals.minimum_of();
+        for (ind, p) in self.satisfactions.iter().enumerate() {
+            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
+            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
+            if connect_tp || connect_seq { lower_op = Some(ind); break }
+        }
+
+        if let Some(l_id) = lower_op { Some((l_id, self.satisfactions.len())) } else { None }
+    }
+
     fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
         if self.parked.is_empty() { return None }
 
@@ -171,19 +152,6 @@ impl SearchableSatsA for PastSatsA {
                 }
             }
         }
-    }
-
-    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.satisfactions.is_empty() { return None }
-        let mut lower_op = None;
-        let lower = intervals.minimum_of();
-        for (ind, p) in self.satisfactions.iter().enumerate() {
-            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
-            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
-            if connect_tp || connect_seq { lower_op = Some(ind); break }
-        }
-
-        if let Some(l_id) = lower_op { Some((l_id, self.satisfactions.len())) } else { None }
     }
 
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
@@ -284,11 +252,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
 }
 
-fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, PastSats0>) -> Option<usize> {
-    subs.iter()
-        .filter(|(_, past)| past.min_tp.is_some())
-        .map(|(_, past)| past.min_tp.unwrap()).min()
-}
+
 
 
 
@@ -342,10 +306,4 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
-}
-
-fn inner_past_a_min_tp(subs: &mut HashMap<Vec<Constant>, PastSatsA>) -> Option<usize> {
-    subs.iter()
-        .filter(|(_, past)| past.min_tp.is_some())
-        .map(|(_, past)| past.min_tp.unwrap()).min()
 }

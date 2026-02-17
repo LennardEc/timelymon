@@ -1,8 +1,10 @@
 use std::cmp::{max};
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf, PastSats0, SearchableSats0};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence, insert_into_satisfactions};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSats0;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf, SearchableSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, remove_loop_past_generic};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
