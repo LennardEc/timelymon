@@ -1,6 +1,5 @@
 use std::cmp::{max, min};
 use std::ops::Range;
-use itertools::Itertools;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequenceAInf, FutureSatsA, SearchableSatsA};
