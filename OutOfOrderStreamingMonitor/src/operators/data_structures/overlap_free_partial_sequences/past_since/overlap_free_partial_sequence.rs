@@ -1,4 +1,4 @@
-use std::cmp::{max, min, Ordering};
+use std::cmp::{max, min};
 use std::collections::HashMap;
 use std::fmt::{Debug};
 use std::ops::Range;
@@ -201,44 +201,6 @@ impl SearchableSatsA for PastSatsA {
 
         if let Some(l_id) = lower_op { Some((l_id, self.parked.len())) } else { None }
     }
-}
-
-#[test]
-fn t() {
-    let mut past_sats = PastSatsA {
-        satisfactions: vec![PastSatA { prev_tp: 0, current_tp: 1, lowest_seq: 1, lowest_out: 1, highest_seq: 1, highest_out: 1, init: true }],
-        parked: vec![],
-        min_tp: Some(0),
-        max_tp: Some(1),
-    };
-
-    /*println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Literal(2)));
-    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Interval(2, 5)));
-
-
-    println!("{:?}", past_sats.relevant_sats_a_inf(Intervals::Literal(3)));
-    println!("{:?}", past_sats.relevant_sats_a_inf(Intervals::Interval(3, 5)));*/
-
-
-
-    let mut past_sats = PastSatsA {
-        satisfactions: vec![
-            PastSatA { prev_tp: 1, current_tp: 1, lowest_seq: 1, lowest_out: 1, highest_seq: 1, highest_out: 1, init: true },
-            PastSatA { prev_tp: 3, current_tp: 3, lowest_seq: 3, lowest_out: 3, highest_seq: 3, highest_out: 3, init: true }
-        ],
-        parked: vec![],
-        min_tp: Some(1),
-        max_tp: Some(3),
-    };
-
-    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Literal(2)));
-    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Interval(2, 5)));
-
-
-    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Literal(3)));
-    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Interval(3, 5)));
-
-    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Interval(1, 5)));
 }
 
 pub fn init_overlap_free_partial_since(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesPast> {

@@ -5,9 +5,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
 use crate::operators::data_structures::types::{CompressedUpdateVariantab};
 use crate::operators::data_structures::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
 
-#[inline]
-pub fn overlaps_or_adjacent(high: usize, low: usize) -> bool { high >= low || high.wrapping_add(1) == low }
-
 pub fn collect_compressed_intervals_ab(input: Vec<(usize, usize, usize)>) -> Vec<CompressedUpdateVariantab> {
     let mut compressed = Vec::new();
     if input.is_empty() {

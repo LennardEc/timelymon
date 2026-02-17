@@ -28,14 +28,13 @@ fn overlap(tp: usize, seq_low: usize, seq_high: usize, out_low: usize, out_high:
 fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> PastSatA {
     let (seq_low, seq_up) = if let Interval(seq_low, seq_up) = relevant_seq { (seq_low, seq_up) } else { (tp, tp) };
 
-    let (out_low, out_up) = if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
+    let (out_low, out_up) = if let Some((_low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
         match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
-            InfinityIntervalsReturn::Literal(b) => (b, b),
-            InfinityIntervalsReturn::Interval(a, b) => (a, b),
+            InfinityIntervalsReturn::Literal(a) |
+            InfinityIntervalsReturn::Interval(a, _) => (a, seq_up),
             InfinityIntervalsReturn::Empty => (tp, tp)
         }
     } else { (tp, tp) };
-
     let (actual_out, init) = overlap(tp, seq_low, seq_up, out_low, out_up);
     init_sat_a(tp, seq_low, actual_out.start, seq_up, actual_out.end, init)
 }
@@ -295,8 +294,7 @@ fn insert_alpha_sats_update_sat(sats: &mut PastSatsA, new_interval: Intervals, i
 fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<usize> {
     let (_, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
     match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
-        InfinityIntervalsReturn::Literal(b) => { Some(b) }
-        InfinityIntervalsReturn::Interval(a, _) => { Some(a) }
+        InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => { Some(a) }
         _ => { None }
     }
 }
