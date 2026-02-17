@@ -117,7 +117,6 @@ fn once_handle_pred_succ(betas: &mut BetaSatisfaction0, highest: usize, pred_ind
     res
 }
 
-
 fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInterval, obs_seq: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
     let mut pending_updates_raw = Vec::new();
     for index in range {
@@ -166,10 +165,9 @@ fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInter
     results
 }
 
-
 fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(beta_tp)?;
     match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) { 
-            Literal(b) | Interval(_, b) => Some(b), _ => None
+        Literal(b) | Interval(_, b) => Some(b), _ => None
     }
 }

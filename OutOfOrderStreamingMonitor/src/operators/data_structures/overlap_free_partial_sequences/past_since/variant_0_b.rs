@@ -161,14 +161,9 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tps: Vec<Transm
         }
     }
     results
-
 }
 
 fn insert_alpha_sats_update(sats: &mut PastSats0, lower_ind: usize, upper_ind: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    if sats.satisfactions.len() == 1 {
-        return insert_alpha_sats_update_simple(sats, new_interval, interval, obs_seq)
-    }
-
     let mut pending_updates = Vec::with_capacity((lower_ind..upper_ind).len());
     for index in lower_ind..upper_ind+1 {
         if let Some(new_upper) = insert_alpha_sats_update_multiple(sats, new_interval, interval, obs_seq, index) {
@@ -213,25 +208,6 @@ fn insert_alpha_sats_update(sats: &mut PastSats0, lower_ind: usize, upper_ind: u
     results
 }
 
-fn insert_alpha_sats_update_simple(sats: &mut PastSats0, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    let sat = &mut sats.satisfactions[0];
-    let (lower, upper) = new_interval.flatten();
-
-    let is_relevant = sat.highest_seq < upper && (sat.lowest_seq >= lower || sat.lowest_seq + 1 == lower);
-    if !is_relevant { return vec![]; }
-
-    sat.highest_seq = max(upper, sat.highest_seq);
-
-    let Some(new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.tp)
-        .filter(|&new_up| new_up > sat.highest_out)
-    else { return vec![]; };
-
-    let capped = new_up.min(sat.highest_seq);
-    let range = sat.highest_out + 1..capped + 1;
-    sat.highest_out = capped;
-    vec![range]
-}
-
 fn insert_alpha_sats_update_multiple(sats: &mut PastSats0, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
     let sat = sats.satisfactions.get_mut(index)?;
     let (lower, upper) = new_interval.flatten();
@@ -254,7 +230,7 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
 }
 
 
-pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence0, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence0, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     if beta_alpha.satisfactions.is_empty() { return result }
     for (valuation, sats) in beta_alpha.subscribers.iter_mut() {
@@ -269,14 +245,10 @@ fn update_time_sats(sats: &mut PastSats0, interval: TimeInterval, obs_seq: &mut 
     let range_opt = sats.relevant_sats_0_b(new_interval);
     if range_opt.is_none() { return vec![] }
 
-    if sats.satisfactions.len() == 1 {
-        return time_update_single(&mut sats.satisfactions[0], interval, obs_seq)
-    }
-
     let (lower_ind, upper_ind) = range_opt.unwrap();
     let mut pending_updates = Vec::with_capacity((lower_ind..upper_ind).len());
     for index in lower_ind..upper_ind+1 {
-        if let Some(new_upper) = time_update_multiple(sats, new_interval, interval, obs_seq, index) {
+        if let Some(new_upper) = time_update(sats, new_interval, interval, obs_seq, index) {
             pending_updates.push((index, new_upper));
         }
     }
@@ -316,20 +288,7 @@ fn update_time_sats(sats: &mut PastSats0, interval: TimeInterval, obs_seq: &mut 
     results
 }
 
-fn time_update_single(sat: &mut PastSat0, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    let Some(new_up) = (sat.highest_seq > sat.highest_out)
-        .then(|| insert_alpha_compute_sat(obs_seq, interval, sat.tp))
-        .flatten()
-        .filter(|&new_up| new_up > sat.highest_out)
-    else { return vec![]; };
-
-    let capped = new_up.min(sat.highest_seq);
-    let range = vec![sat.highest_out + 1..capped + 1];
-    sat.highest_out = capped;
-    range
-}
-
-fn time_update_multiple(sats: &mut PastSats0, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
+fn time_update(sats: &mut PastSats0, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<usize> {
     let sat = sats.satisfactions.get(index)?;
     let (_, upper) = new_interval.flatten();
     (sat.tp <= upper)
