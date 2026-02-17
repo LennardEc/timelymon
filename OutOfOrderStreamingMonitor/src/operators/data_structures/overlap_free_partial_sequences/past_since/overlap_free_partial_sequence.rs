@@ -1,4 +1,4 @@
-use std::cmp::{Ordering};
+use std::cmp::{max, min, Ordering};
 use std::collections::HashMap;
 use std::fmt::{Debug};
 use std::ops::Range;
@@ -60,26 +60,49 @@ impl PastSatBounds for PastSatA {
     fn highest(&self) -> usize { self.highest_out }
 }
 
+fn _minimum(_min: &mut Option<usize>, val: usize) {
+    let new = match _min { None => {val} Some(x) => {min(*x, val)} };
+    *_min = Some(new);
+}
+
+fn _maximum(_max: &mut Option<usize>, val: usize) {
+    let new = match _max { None => {val} Some(x) => {max(*x, val)} };
+    *_max = Some(new);
+}
+
+#[inline]
+fn equal_or_adjacent(connect: usize, connected: usize) -> bool {
+    connect == connected || connect+1 == connected
+}
+
 
 impl SearchableSats0 for PastSats0 {
     fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
         if self.satisfactions.is_empty() { return None }
-
         match intervals {
             Intervals::Literal(lower) => {
-                match self.satisfactions.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
-                    Ok(idx) | Err(idx) => Some((idx, idx))
+                for (ind, sat) in self.satisfactions.iter().enumerate() {
+                    if sat.tp > lower { break }
+                    if equal_or_adjacent(sat.highest_out, lower) {
+                        return Some((ind, ind));
+                    }
                 }
+                None
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.satisfactions.binary_search_by(|x| { if x.tp < lower { Ordering::Less } else { Ordering::Greater } }) {
-                    Ok(idx) | Err(idx) => idx
-                };
-
-                let upper_index = match self.satisfactions.binary_search_by(|x| { if x.tp > upper { Ordering::Greater } else { Ordering::Less } }) {
-                    Ok(idx) | Err(idx) => idx
-                };
-                Some((lower_index, upper_index))
+                let mut start: Option<usize> = None;
+                let mut end: Option<usize> = None;
+                for (ind, sat) in self.satisfactions.iter().enumerate() {
+                    if upper < sat.tp { break }
+                    if sat.highest_out+1 < lower { continue }
+                    _minimum(&mut start, ind);
+                    _maximum(&mut end, ind);
+                }
+                match (start, end) {
+                    (None, None) => None,
+                    (None, x) | (x, None) => x.map(|idx| (idx, idx)),
+                    (Some(l), Some(u)) => Some((l, u))
+                }
             }
         }
     }
@@ -91,35 +114,31 @@ impl SearchableSatsA for PastSatsA {
 
         match intervals {
             Intervals::Literal(lower) => {
-                match self.satisfactions.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
-                    Ok(idx) | Err(idx) => Some((idx, idx))
+                for (ind, sat) in self.satisfactions.iter().enumerate() {
+                    if sat.current_tp > lower { break }
+                    if equal_or_adjacent(sat.highest_out, lower) {
+                        return Some((ind, ind));
+                    }
                 }
+                None
             }
             Intervals::Interval(lower, upper) => {
-                let lower_index = match self.satisfactions.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
-                    Ok(idx) | Err(idx) => idx
-                };
+                let mut start: Option<usize> = None;
+                let mut end: Option<usize> = None;
+                for (ind, sat) in self.satisfactions.iter().enumerate() {
+                    if upper < sat.current_tp { break }
+                    if sat.highest_out+1 < lower { continue }
+                    _minimum(&mut start, ind);
+                    _maximum(&mut end, ind);
 
-                let upper_index = match self.satisfactions.binary_search_by(|x| { if x.current_tp > upper { Ordering::Greater } else { Ordering::Less } }) {
-                    Ok(idx) | Err(idx) => idx
-                };
-                Some((lower_index, upper_index))
+                }
+                match (start, end) {
+                    (None, None) => None,
+                    (None, x) | (x, None) => x.map(|idx| (idx, idx)),
+                    (Some(l), Some(u)) => Some((l, u))
+                }
             }
         }
-    }
-
-    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.satisfactions.is_empty() { return None }
-
-        let mut lower_op = None;
-        let lower = intervals.minimum_of();
-        for (ind, p) in self.satisfactions.iter().enumerate() {
-            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
-            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
-            if connect_tp || connect_seq { lower_op = Some(ind);break }
-        }
-
-        if let Some(l_id) = lower_op { Some((l_id, self.satisfactions.len())) } else { None }
     }
 
     fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
@@ -127,28 +146,48 @@ impl SearchableSatsA for PastSatsA {
 
         match intervals {
             Intervals::Literal(lower) => {
-                let lower = if lower > 0 { lower-1 } else { lower };
-                match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
-                    Ok(idx) | Err(idx) => Some((idx, idx))
+                for (ind, sat) in self.parked.iter().enumerate() {
+                    if sat.current_tp > lower { break }
+                    if equal_or_adjacent(sat.highest_out, lower) {
+                        return Some((ind, ind));
+                    }
                 }
+                None
             }
             Intervals::Interval(lower, upper) => {
-                let lower = if lower > 0 { lower-1 } else { lower };
-                let lower_index = match self.parked.binary_search_by(|x| { if x.current_tp < lower { Ordering::Less } else { Ordering::Greater } }) {
-                    Ok(idx) | Err(idx) => idx
-                };
+                let mut start: Option<usize> = None;
+                let mut end: Option<usize> = None;
+                for (ind, sat) in self.parked.iter().enumerate() {
+                    if upper < sat.current_tp { break }
+                    if sat.highest_out+1 < lower { continue }
+                    _minimum(&mut start, ind);
+                    _maximum(&mut end, ind);
 
-                let upper_index = match self.parked.binary_search_by(|x| { if x.current_tp > upper { Ordering::Greater } else { Ordering::Less } }) {
-                    Ok(idx) | Err(idx) => idx
-                };
-                Some((lower_index, upper_index))
+                }
+                match (start, end) {
+                    (None, None) => None,
+                    (None, x) | (x, None) => x.map(|idx| (idx, idx)),
+                    (Some(l), Some(u)) => Some((l, u))
+                }
             }
         }
     }
 
+    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
+        if self.satisfactions.is_empty() { return None }
+        let mut lower_op = None;
+        let lower = intervals.minimum_of();
+        for (ind, p) in self.satisfactions.iter().enumerate() {
+            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
+            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
+            if connect_tp || connect_seq { lower_op = Some(ind); break }
+        }
+
+        if let Some(l_id) = lower_op { Some((l_id, self.satisfactions.len())) } else { None }
+    }
+
     fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
         if self.parked.is_empty() { return None }
-
         let mut lower_op = None;
         let lower = intervals.minimum_of();
         for (ind, p) in self.parked.iter().enumerate() {
@@ -162,6 +201,44 @@ impl SearchableSatsA for PastSatsA {
 
         if let Some(l_id) = lower_op { Some((l_id, self.parked.len())) } else { None }
     }
+}
+
+#[test]
+fn t() {
+    let mut past_sats = PastSatsA {
+        satisfactions: vec![PastSatA { prev_tp: 0, current_tp: 1, lowest_seq: 1, lowest_out: 1, highest_seq: 1, highest_out: 1, init: true }],
+        parked: vec![],
+        min_tp: Some(0),
+        max_tp: Some(1),
+    };
+
+    /*println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Literal(2)));
+    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Interval(2, 5)));
+
+
+    println!("{:?}", past_sats.relevant_sats_a_inf(Intervals::Literal(3)));
+    println!("{:?}", past_sats.relevant_sats_a_inf(Intervals::Interval(3, 5)));*/
+
+
+
+    let mut past_sats = PastSatsA {
+        satisfactions: vec![
+            PastSatA { prev_tp: 1, current_tp: 1, lowest_seq: 1, lowest_out: 1, highest_seq: 1, highest_out: 1, init: true },
+            PastSatA { prev_tp: 3, current_tp: 3, lowest_seq: 3, lowest_out: 3, highest_seq: 3, highest_out: 3, init: true }
+        ],
+        parked: vec![],
+        min_tp: Some(1),
+        max_tp: Some(3),
+    };
+
+    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Literal(2)));
+    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Interval(2, 5)));
+
+
+    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Literal(3)));
+    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Interval(3, 5)));
+
+    println!("{:?}", past_sats.relevant_sats_a_b(Intervals::Interval(1, 5)));
 }
 
 pub fn init_overlap_free_partial_since(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesPast> {

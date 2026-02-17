@@ -1,6 +1,5 @@
 use std::cmp::{max};
 use std::ops::Range;
-use itertools::Itertools;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf, PastSats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{find_neighbours_sat_0, init_sat_0, insert_beta_relevant_sequence};
@@ -14,7 +13,7 @@ use crate::types::Intervals::{Interval, Literal};
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
     let (low, up) = match insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp) {
         Interval(seq_low, seq_up) => { (seq_low, seq_up) }
-        Literal(a) => { (a,a)}
+        Literal(a) => { (a,a) }
     };
     insert_into_sats(beta_alpha, valuation, init_sat_0(tp, tp, low, tp, up))
 }
@@ -146,10 +145,6 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tps: Vec<Tra
 }
 
 fn insert_alpha_sats_update(sats: &mut PastSats0, lower_ind: usize, upper_ind: usize, new_interval: Intervals) -> Vec<Range<usize>> {
-    if sats.satisfactions.len() == 1 {
-        return insert_alpha_sats_update_simple(sats, new_interval)
-    }
-
     let mut pending_updates = Vec::with_capacity((lower_ind..upper_ind).len());
     for index in lower_ind..upper_ind+1 {
         if let Some(new_upper) = insert_alpha_sats_update_multiple(sats, new_interval, index) {
@@ -191,27 +186,6 @@ fn insert_alpha_sats_update(sats: &mut PastSats0, lower_ind: usize, upper_ind: u
         }
     }
     results
-}
-
-fn insert_alpha_sats_update_simple(sats: &mut PastSats0, new_interval: Intervals) -> Vec<Range<usize>> {
-    let sat = &mut sats.satisfactions[0];
-    let (lower, upper) = new_interval.flatten();
-
-    let is_relevant = sat.highest_seq < upper && (sat.lowest_seq >= lower || sat.lowest_seq + 1 == lower);
-    if !is_relevant {
-        return vec![];
-    }
-
-    sat.highest_seq = max(upper, sat.highest_seq);
-
-    if upper <= sat.highest_out {
-        return vec![];
-    }
-
-    let capped = upper.min(sat.highest_seq);
-    let range = sat.highest_out + 1..capped + 1;
-    sat.highest_out = capped;
-    vec![range]
 }
 
 fn insert_alpha_sats_update_multiple(sats: &mut PastSats0, new_interval: Intervals, index: usize) -> Option<usize> {

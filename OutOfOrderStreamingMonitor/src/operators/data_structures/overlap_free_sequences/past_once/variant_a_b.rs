@@ -47,7 +47,7 @@ fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, high
         betas.satisfactions.insert(index, PastSatA::new((tp, lowest, highest, init)));
         vec![lowest..highest+1]
     } else if pred_overlap && !succ_overlap {
-        once_insert_a_b_handle_single_pred(betas, tp, highest, opt_pred.unwrap())
+        once_insert_a_b_handle_pred(betas, tp, highest, opt_pred.unwrap())
     } else if !pred_overlap && succ_overlap {
         once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
@@ -99,7 +99,7 @@ fn park_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: us
     vec![]
 }
 
-fn once_insert_a_b_handle_single_pred(betas: &mut BetaSatisfactionA, tp: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
+fn once_insert_a_b_handle_pred(betas: &mut BetaSatisfactionA, tp: usize, highest: usize, index: usize) -> Vec<Range<usize>> {
     let pred = &mut betas.satisfactions[index];
     pred.highest_tp = max(tp, pred.highest_tp);
     let range = pred.highest+1..highest+1;
