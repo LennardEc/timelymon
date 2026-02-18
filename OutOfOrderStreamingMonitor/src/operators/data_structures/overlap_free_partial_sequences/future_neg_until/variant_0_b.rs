@@ -46,7 +46,6 @@ fn insert_into_sats(sats: &mut FutureSats0, sat: FutureSat0) -> Vec<Range<usize>
         sats.satisfactions.push(sat);
         return vec![res]
     }
-
     let (opt_pred, opt_succ) = find_neighbours_sat_0(&sats.satisfactions, sat.tp);
 
     let pred_overlap = if opt_pred.is_some() {

@@ -5,6 +5,8 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiPartialSequence, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -12,39 +14,14 @@ use crate::types::Valuation;
 
 pub trait OverlapFreePartialSequencesFuture {
     fn compute_sats(self: &mut Self, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    fn insert_alpha(self: &mut Self, tp:usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
+    fn insert_alpha(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp;
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
     fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
     fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
     fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize>;
-}
-
-#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
-pub struct FutureSats0 {
-    pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions: Vec<FutureSat0>,
-    pub(crate) min_tp: Option<usize>,
-    pub(crate) max_tp: Option<usize>,
-}
-
-#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
-pub struct FutureSatsA {
-    pub(crate) timepoints: BTreeSet<usize>,
-    pub(crate) satisfactions: Vec<FutureSatA>,
-    pub(crate) parked: Vec<FutureSatA>,
-    pub(crate) min_tp: Option<usize>,
-    pub(crate) max_tp: Option<usize>,
-}
-
-
-#[derive(Hash, Eq, Clone, Debug)]
-pub struct FutureSat0 {
-    pub(crate) tp: usize,
-    pub(crate) lowest_out: usize,
-    pub(crate) highest_out: usize,
 }
 
 impl PartialEq<Self> for FutureSat0 {
