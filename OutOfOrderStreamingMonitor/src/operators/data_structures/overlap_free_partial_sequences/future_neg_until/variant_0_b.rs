@@ -6,8 +6,10 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{FutureSat0, FutureSats0, NegativeBetaAlphaSequence0A};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequence0A};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::find_neighbours_sat_0;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSats0;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -22,17 +24,13 @@ pub fn insert_alpha_variant_0_b(betas: &mut NegativeBetaAlphaSequence0A, alpha_t
 
 pub fn insert_beta_variant_0_b(betas: &mut NegativeBetaAlphaSequence0A, tuple: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
     if let Some(beta) = betas.subscribers.get_mut(&tuple) {
-        if !beta.timepoints.contains(&tp) {
-            beta.timepoints.insert(tp);
             beta.min_tp = min_tp(beta.min_tp, tp);
             beta.max_tp = max_tp(beta.max_tp, tp);
             // find other betas and see if merge else insert and output tp..tp+1
-            (tuple, insert_into_sats(beta, FutureSat0 { tp, lowest_out: tp, highest_out: tp}))
-        } else { (tuple, vec![]) }
+            (tuple, insert_into_sats(beta, FutureSat0 { tp, lowest_seq: 0, lowest_out: tp, highest_seq: 0, highest_out: tp, init: false }))
     } else {
         let p = FutureSats0 {
-            timepoints: BTreeSet::from([tp]),
-            satisfactions: vec![FutureSat0 { tp, lowest_out: tp, highest_out: tp }],
+            satisfactions: vec![FutureSat0 { tp, lowest_seq: 0, lowest_out: tp, highest_seq: 0, highest_out: tp, init: false }],
             min_tp: Some(tp), max_tp: Some(tp),
         };
         betas.subscribers.insert(tuple.clone(), p);
@@ -267,24 +265,6 @@ fn update_loop(sats: &mut FutureSats0, updates: Vec<(usize, usize)>) -> Vec<Rang
     results
 }
 
-pub fn get_beta_information(beta_alpha: &mut NegativeBetaAlphaSequence0A, valuation: Valuation) -> (usize, usize, usize) {
-    if let Some(past) = beta_alpha.subscribers.get(&valuation) {
-        (past.satisfactions.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))
-    } else { (0,0,0) }
-}
-
-pub fn get_all_information(beta_alpha: &mut NegativeBetaAlphaSequence0A) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-    let mut mins = Vec::with_capacity(beta_alpha.subscribers.len());
-    let mut maxs = Vec::with_capacity(beta_alpha.subscribers.len());
-    let mut lens = Vec::with_capacity(beta_alpha.subscribers.len());
-    for key in beta_alpha.subscribers.keys().sorted() {
-        let past = beta_alpha.subscribers.get(key).unwrap();
-        lens.push(past.satisfactions.len());
-        mins.push(past.min_tp.unwrap_or(0));
-        maxs.push(past.max_tp.unwrap_or(0));
-    }
-    (mins, maxs, lens)
-}
 
 pub fn clean_up_0_b(beta_alpha: &mut NegativeBetaAlphaSequence0A, frontier_tp: usize, stats: &mut RangeStats) -> CleanUp {
     fn _inner_new_min_tp(fst: Option<&FutureSat0>, prev_min: Option<usize>) -> Option<usize> {
@@ -293,7 +273,6 @@ pub fn clean_up_0_b(beta_alpha: &mut NegativeBetaAlphaSequence0A, frontier_tp: u
 
     if let Some(gap_tp) = beta_alpha.satisfactions.has_gap(frontier_tp) {
         beta_alpha.subscribers.retain(|_, subs| {
-            subs.timepoints.retain(|tp| *tp > frontier_tp);
 
             let mut running_index = 0usize;
             let mut up_opt: Option<usize> = None;

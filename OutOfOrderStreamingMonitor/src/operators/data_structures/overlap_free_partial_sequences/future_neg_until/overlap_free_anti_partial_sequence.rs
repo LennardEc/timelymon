@@ -19,45 +19,7 @@ pub trait OverlapFreePartialSequencesFuture {
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp;
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize);
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>);
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize>;
 }
-
-impl PartialEq<Self> for FutureSat0 {
-    fn eq(&self, other: &Self) -> bool {
-        &self.tp == &other.tp
-    }
-}
-
-impl PartialOrd<Self> for FutureSat0 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Some(Ordering::Greater)
-        } else if self_tp < other_tp {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
-        }
-    }
-}
-
-impl Ord for FutureSat0 {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Ordering::Greater
-        } else if self_tp < other_tp {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    }
-}
-
 
 
 #[derive(Hash, Eq, Clone, Debug, Copy)]
@@ -149,18 +111,6 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_0_b::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_0_b::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
-    }
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
@@ -184,18 +134,6 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
-    }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_0_inf::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_0_inf::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }
 
@@ -227,18 +165,6 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_a_inf::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_a_inf::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
-    }
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
@@ -262,18 +188,6 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
-    }
-
-    fn get_beta_information(self: &mut Self, valuation: Valuation) -> (usize, usize, usize) {
-        variant_a_b::get_beta_information(self, valuation)
-    }
-
-    fn get_alpha_information(self: &mut Self) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
-        variant_a_b::get_all_information(self)
-    }
-
-    fn get_pseq_information(self: &mut Self, tp: Option<usize>) -> Option<usize> {
-        if let Some(tps) = tp { self.satisfactions.has_gap(tps) } else { None }
     }
 }
 
