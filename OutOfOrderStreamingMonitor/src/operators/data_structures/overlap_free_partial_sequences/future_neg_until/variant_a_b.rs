@@ -7,8 +7,9 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequenceAB};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::find_index_sat_a;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{find_index_sat_a, find_neighbours_sat_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -23,20 +24,18 @@ pub fn insert_alpha_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, alpha_t
 
 pub fn insert_beta_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, tuple: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
     if let Some(beta) = betas.subscribers.get_mut(&tuple) {
-        if !beta.timepoints.contains(&tp) {
-            beta.timepoints.insert(tp);
+
             beta.min_tp = min_tp(beta.min_tp, tp);
             beta.max_tp = max_tp(beta.max_tp, tp);
             // find other betas and see if merge else insert and output tp..tp+1
-            let sat = FutureSatA { prev_tp: tp, current_tp: tp, lowest_out: tp, highest_out: tp };
+            let sat = FutureSatA { prev_tp: tp, current_tp: tp, lowest_seq: 0, lowest_out: tp, highest_seq: 0, highest_out: tp, init: false };
             (tuple, insert_into_park(beta, sat))
-        } else { (tuple, vec![]) }
+
     } else {
         let p = FutureSatsA {
-            timepoints: BTreeSet::from([tp]),
             satisfactions: vec![],
             min_tp: Some(tp), max_tp: Some(tp),
-            parked: vec![FutureSatA { prev_tp: tp, current_tp: tp, lowest_out: tp, highest_out: tp }],
+            parked: vec![FutureSatA { prev_tp: tp, current_tp: tp, lowest_seq: 0, lowest_out: tp, highest_seq: 0, highest_out: tp, init: false }],
         };
         betas.subscribers.insert(tuple.clone(), p);
         (tuple, vec![])
@@ -380,7 +379,6 @@ pub fn clean_up_a_b(beta_alpha: &mut NegativeBetaAlphaSequenceAB, frontier_tp: u
 
     if let Some(gap_tp) = beta_alpha.satisfactions.has_gap(frontier_tp) {
         beta_alpha.subscribers.retain(|_, subs| {
-            subs.timepoints.retain(|tp| *tp > frontier_tp);
 
             let mut running_index = 0usize;
             let mut up_opt: Option<usize> = None;

@@ -3,12 +3,12 @@ use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::find_neighbours_sat_0;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{insert_into_satisfactions};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0};
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_future_generic};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, remove_loop_future_generic};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
@@ -28,7 +28,7 @@ fn overlap(seq_low: usize, seq_high: usize, out_low: usize, out_high: usize) -> 
 }
 
 fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> FutureSat0 {
-    let (seq_low, seq_up) = if let Interval(seq_low, seq_up) = relevant_seq { (seq_low, seq_up) } else { (tp, tp) };
+    let (seq_low, seq_up) = if let Interval(seq_low, _) = relevant_seq { (seq_low, tp) } else { (tp, tp) };
     let (out_low, out_up) = if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
         let up_low = up_ts.saturating_sub(interval.get_raw_end());
         if up_low < low_ts {
@@ -56,98 +56,6 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, s
     sats.max_tp = max_tp(sats.max_tp, sat.tp);
     (valuation, insert_into_satisfactions(sats, sat))
 }
-
-fn insert_into_satisfactions(betas: &mut FutureSats0, sat: FutureSat0) -> Vec<Range<usize>> {
-    let (opt_pred, opt_succ) = find_neighbours_sat_0(&betas.satisfactions, sat.tp);
-
-    let pred_overlap = opt_pred.map_or(false, |pred_idx| {
-        overlaps_or_adjacent(betas.satisfactions[pred_idx].highest_out, sat.lowest_out)
-    });
-
-    let succ_overlap = opt_succ.map_or(false, |succ_idx| {
-        overlaps_or_adjacent(sat.highest_out, betas.satisfactions[succ_idx].lowest_out)
-    });
-
-    if !pred_overlap && !succ_overlap {
-        let index = if betas.satisfactions.is_empty() { 0 } else { opt_succ.unwrap_or_else(|| opt_pred.unwrap() + 1) };
-        let res = vec![sat.lowest_out..sat.highest_out+1];
-        betas.satisfactions.insert(index, sat);
-        res
-    } else if pred_overlap && !succ_overlap {
-        insert_handle_pred(betas, sat, opt_pred.unwrap())
-    } else if !pred_overlap && succ_overlap {
-        insert_handle_succ(betas, sat, opt_succ.unwrap())
-    } else {
-        insert_handle_pred_succ(betas, sat, opt_pred.unwrap(), opt_succ.unwrap())
-    }
-}
-
-fn insert_handle_pred(betas: &mut FutureSats0, sat: FutureSat0, index: usize) -> Vec<Range<usize>> {
-    let mut range = Vec::new();
-    let mut offset: usize = 0;
-
-    let (remove_stack, tmp_offset, _) = remove_loop_future_generic(&mut betas.satisfactions, index, sat.lowest_out);
-    offset += tmp_offset;
-
-    let pred = betas.satisfactions.get_mut(index-offset).unwrap();
-    for prev_next in remove_stack.iter() {
-        range.push(prev_next.highest_out+1..pred.lowest_out);
-        pred.lowest_out = prev_next.lowest_out;
-        pred.lowest_seq = prev_next.lowest_seq;
-        pred.tp = prev_next.tp;
-    }
-
-    if pred.highest_out < sat.highest_out {
-        range.push(pred.highest_out+1..sat.highest_out+1);
-        pred.highest_out = sat.highest_out;
-        pred.highest_seq = sat.highest_seq;
-    }
-
-    if sat.lowest_out < pred.lowest_out {
-        range.push(sat.lowest_out..pred.lowest_out);
-        pred.lowest_out = sat.lowest_out;
-        pred.lowest_seq = sat.lowest_seq;
-    }
-
-    pred.tp = min(pred.tp, sat.tp);
-    range
-}
-
-fn insert_handle_succ(betas: &mut FutureSats0, sat: FutureSat0, index: usize) -> Vec<Range<usize>> {
-    let succ = &mut betas.satisfactions[index];
-    let mut ranges = Vec::new();
-    if sat.lowest_out < succ.lowest_out {
-        ranges.push(sat.lowest_out..succ.lowest_out);
-        succ.lowest_out = sat.lowest_out;
-        succ.lowest_seq = sat.lowest_seq;
-    }
-    succ.tp = min(succ.tp, sat.tp);
-    ranges
-}
-
-fn insert_handle_pred_succ(betas: &mut FutureSats0, sat: FutureSat0, pred_index: usize, succ_index: usize) -> Vec<Range<usize>> {
-    let mut new_elem = betas.satisfactions.remove(succ_index);
-    let mut res = Vec::new();
-
-    let (remove_stack, offset, _) = remove_loop_future_generic(&mut betas.satisfactions, pred_index+1, sat.lowest_out);
-    for prev_next in remove_stack.iter() {
-        res.push(prev_next.highest_out+1..new_elem.lowest_out);
-        new_elem.lowest_out = prev_next.lowest_out;
-        new_elem.lowest_seq = prev_next.lowest_seq;
-        new_elem.tp = prev_next.tp;
-    }
-
-    if sat.lowest_out < new_elem.lowest_out {
-        res.push(sat.lowest_out..new_elem.lowest_out);
-        new_elem.lowest_out = sat.lowest_out;
-        new_elem.lowest_seq = sat.lowest_seq;
-    }
-
-    let insert_idx = pred_index.saturating_sub(offset.saturating_sub(1)).min(betas.satisfactions.len());
-    betas.satisfactions.insert(insert_idx, new_elem);
-    res
-}
-
 
 
 
