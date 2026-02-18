@@ -7,7 +7,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{FutureSat0, FutureSats0, NegativeBetaAlphaSequence0A};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::shared_functionalities::find_neighbours_sat_0;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::find_neighbours_sat_0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;

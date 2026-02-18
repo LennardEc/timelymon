@@ -8,3 +8,5 @@ pub mod anti_partial_sequence;
 pub mod future_neg_until;
 mod past_shared_types;
 mod past_shared_functions;
+mod future_shared_types;
+mod future_shared_functions;

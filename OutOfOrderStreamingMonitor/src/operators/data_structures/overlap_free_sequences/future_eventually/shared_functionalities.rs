@@ -1,28 +1,6 @@
 use std::cmp::Ordering;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatBounds, SatBoundsCommon};
 
-#[inline]
-fn overlaps_or_adjacent(high: usize, low: usize) -> bool { high >= low || high.wrapping_add(1) == low }
-
-pub fn remove_loop_generic<T: FutureSatBounds>(satisfactions: &mut Vec<T>, pred_index: usize, lowest: usize) -> (Vec<T>, usize, usize) {
-    if pred_index == 0 { return (vec![], 0, 1) }
-
-    let mut start_index = pred_index;
-    for i in (0..pred_index).rev() {
-        let pred = &satisfactions[i];
-        let overlap = overlaps_or_adjacent(pred.highest(), lowest);
-        if !overlap { break }
-        start_index = i;
-        if lowest >= pred.lowest() { break }
-    }
-
-    let count = pred_index - start_index;
-    if count == 0 { return (vec![], 0, 1) }
-
-    let remove_stack: Vec<_> = satisfactions.drain(start_index..pred_index).collect();
-    (remove_stack, count, count)
-}
-
 pub fn range_generic<T: SatBoundsCommon>(lower: usize, upper: usize, betas: &Vec<T>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() { return (None, None) }
 

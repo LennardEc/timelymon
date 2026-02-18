@@ -253,9 +253,6 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
 }
 
 
-
-
-
 pub struct BetaAlphaSequenceA {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSatsA>,

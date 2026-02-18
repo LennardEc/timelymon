@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatBounds};
 
 #[derive(Hash, Eq, Clone, Debug)]
 pub struct PastSat0 {
@@ -181,4 +182,16 @@ impl Ord for FutureSatA {
             Ordering::Equal
         }
     }
+}
+
+impl FutureSatBounds for FutureSat0 {
+    fn lowest(&self) -> usize { self.lowest_out }
+
+    fn highest(&self) -> usize { self.highest_out }
+}
+
+impl FutureSatBounds for FutureSatA {
+    fn lowest(&self) -> usize { self.lowest_out }
+
+    fn highest(&self) -> usize { self.highest_out }
 }

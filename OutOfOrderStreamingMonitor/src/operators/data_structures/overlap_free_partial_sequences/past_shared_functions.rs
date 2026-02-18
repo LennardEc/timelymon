@@ -34,16 +34,11 @@ pub fn find_neighbours_sat_0(v: &Vec<PastSat0>, tp: usize) -> (Option<usize>, Op
 pub fn find_index_sat_0(tmp : &Vec<PastSat0>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
-    // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
-        // If k is found
-        if mid < 0 {
-            return None;
-        }
+        if mid < 0 { return None; }
 
         let comp = compare_sat_0(&tmp[mid as usize], k);
-
         if comp == 0 {
             return Some(mid as usize);
         } else if comp == 1 {
@@ -52,19 +47,12 @@ pub fn find_index_sat_0(tmp : &Vec<PastSat0>, k: usize) -> Option<usize> {
             end = mid - 1;
         }
     }
-    return Some((end + 1) as usize);
+    Some((end + 1) as usize)
 }
 
+#[inline]
 fn compare_sat_0(tup : &PastSat0, time_point : usize) -> i8 {
-    let tup_tp = tup.tp;
-    let lowest_tp = tup.lowest_out;
-    if time_point > tup_tp {
-        1
-    } else if time_point < lowest_tp {
-        -1
-    } else {
-        0
-    }
+    if time_point > tup.tp { 1 } else if time_point < tup.lowest_out { -1 } else { 0 }
 }
 
 pub fn find_neighbours_sat_a(v: &Vec<PastSatA>, tp: usize) -> (Option<usize>, Option<usize>){
@@ -98,13 +86,8 @@ pub fn find_index_sat_a(tmp : &Vec<PastSatA>, k: usize) -> Option<usize> {
     let mut end = (tmp.len() - 1) as i64;
     while start <= end {
         let mid = (start + end) / 2;
-        // If k is found
-        if mid < 0 {
-            return None;
-        }
-
+        if mid < 0 { return None; }
         let comp = compare_sat_a(&tmp[mid as usize], k);
-
         if comp == 0 {
             return Some(mid as usize);
         } else if comp == 1 {
@@ -117,16 +100,7 @@ pub fn find_index_sat_a(tmp : &Vec<PastSatA>, k: usize) -> Option<usize> {
 }
 
 fn compare_sat_a(tup : &PastSatA, time_point : usize) -> i8 {
-    let tup_tp = tup.current_tp;
-    let prev_tp = tup.prev_tp;
-
-    if time_point > tup_tp {
-        1
-    } else if time_point < prev_tp {
-        -1
-    } else {
-        0
-    }
+    if time_point > tup.current_tp { 1 } else if time_point < tup.prev_tp { -1 } else { 0 }
 }
 
 

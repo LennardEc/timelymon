@@ -4,10 +4,10 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::BetaSatisfaction0;
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_neighbours_generic, range_generic, remove_loop_generic};
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_neighbours_generic, range_generic};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_0b;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0};
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_future_generic};
 use crate::timeunits::TimeInterval;
 
 
@@ -57,7 +57,7 @@ fn eventually_handle_pred_succ(betas: &mut BetaSatisfaction0, lowest: usize, pre
     let mut new_elem = betas.satisfactions.remove(succ_index);
     let mut res = Vec::new();
 
-    let (remove_stack, offset, _) = remove_loop_generic(&mut betas.satisfactions, pred_index + 1, lowest);
+    let (remove_stack, offset, _) = remove_loop_future_generic(&mut betas.satisfactions, pred_index + 1, lowest);
     for prev_next in remove_stack.iter() {
         res.push(prev_next.highest + 1..new_elem.lowest);
         new_elem.lowest = prev_next.lowest;
@@ -132,7 +132,7 @@ fn process_time_eventually_0_b(betas: &mut BetaSatisfaction0, time_interval: Tim
         let (beta_index, new_lowest) = pending_updates[update_counter];
         let adjusted_beta_index = beta_index.saturating_sub(off_set);
         
-        let (remove_stack, tmp_off_set, tmp_update_counter) = remove_loop_generic(&mut betas.satisfactions, adjusted_beta_index, new_lowest);
+        let (remove_stack, tmp_off_set, tmp_update_counter) = remove_loop_future_generic(&mut betas.satisfactions, adjusted_beta_index, new_lowest);
         off_set += tmp_off_set;
         update_counter += tmp_update_counter;
 
