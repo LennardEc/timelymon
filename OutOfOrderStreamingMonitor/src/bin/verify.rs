@@ -68,7 +68,10 @@ fn eventually(interval: String, interval1: String) -> String {
 
 fn linear(interval: String, interval1: String) -> String {
     //format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
-    format!("EVENTUALLY {} (EVENTUALLY {} (B(a,b) OR C(a,b)))", &interval, &interval1)
+    //format!("EVENTUALLY {} (EVENTUALLY {} (B(a,b) OR C(a,b)))", &interval, &interval1)
+    //format!("(EVENTUALLY [0, 20) (EXISTS a. A(b,a))) SINCE {} ((EVENTUALLY [0, 20) (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    //format!("((EXISTS a. B(b,a))) SINCE {} (((EXISTS a. B(b,a))) SINCE {} A(a,b))", interval, interval1)
+    format!("((EXISTS a. B(b,a))) SINCE {} A(a,b)", interval)
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {
@@ -140,7 +143,7 @@ fn prepare_formula(file_path: String, str: String) {
 
     if let Ok(mut wf) = File::create(tim_file) {
         let _ = wf.write_all(tim_form.as_ref());
-    } else { println!("timly file error"); }
+    } else { println!("timely file error"); }
 
     if let Ok(mut wf) = File::create(mon_file) {
         let _ = wf.write_all(mon_form.as_ref());
@@ -154,7 +157,7 @@ fn main() {
     let data_specs = vec![100];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Linear"];//, "Star"];//, "Triangle", "Linear"];
-    let intervals = vec![("[0,0]", "[0,30]"), ("[0,11]", "[0,18]"), ("[0,18)", "[0,99)")];
+    let intervals = vec![("[1,*)", "[2,*)"), ("[3,*)", "[11,*)")];
         vec![("[0,999)", "[0,999)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,12)"), ("[6,13)", "[0,11]"), ("[33,43)", "[33,50)")];
         vec![("[1,1]", "[0,3]"), ("[0,11]", "[3,8]"), ("[16,18)", "[0,*)"), ("[6,*)", "[0,11]"), ("[33,*)", "[33,50)")];

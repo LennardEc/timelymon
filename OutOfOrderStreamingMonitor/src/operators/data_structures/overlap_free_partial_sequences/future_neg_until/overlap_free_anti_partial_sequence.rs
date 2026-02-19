@@ -1,12 +1,11 @@
 use std::cmp::{Ordering};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiPartialSequence, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::{variant_0_b, variant_0_inf, variant_a_b, variant_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;

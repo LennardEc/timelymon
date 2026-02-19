@@ -1,4 +1,4 @@
-use std::cmp::{max};
+use std::cmp::{max, min};
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
@@ -85,7 +85,7 @@ fn insert_alpha_sats_update(sats: &mut PastSatsA, new_interval: Intervals, inter
     let mut res = Vec::new();
     if park_a_op.is_some() {
         let (lower_ind, upper_ind) = park_a_op.unwrap();
-        for sat in insert_alpha_sats_unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
+        for sat in unpark_sats(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
             res.append(&mut insert_into_satisfactions_a(sats, sat));
         }
     }
@@ -107,53 +107,6 @@ fn insert_alpha_sats_update(sats: &mut PastSatsA, new_interval: Intervals, inter
     let mut results = perform_alpha_updates_a(sats, pending_updates);
     results.append(&mut res);
     results
-}
-
-fn insert_alpha_sats_unpark(sats: &mut PastSatsA, lower_ind: usize, upper_ind: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<PastSatA> {
-    let (lower, upper) = new_interval.flatten();
-    let mut to_remove = Vec::new();
-
-    for index in lower_ind..=upper_ind {
-        let Some(sat) = sats.parked.get_mut(index) else { continue };
-
-        let connects = (sat.lowest_seq >= lower || sat.lowest_seq + 1 == lower) && sat.highest_seq <= upper;
-        if !connects { continue }
-
-        sat.highest_seq = max(sat.highest_seq, upper);
-
-        let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) else { continue };
-        if sat.highest_seq < new_low { break }
-
-        if new_low == new_up {
-            if new_up <= sat.highest_seq {
-                sat.lowest_out = new_low;
-                sat.highest_out = new_up;
-                sat.init = true;
-            }
-        } else {
-            if new_low <= sat.highest_seq && new_low > sat.lowest_out {
-                sat.lowest_out = new_low;
-                sat.highest_out = new_low;
-                sat.init = true;
-            }
-
-            if new_up <= sat.highest_seq {
-                sat.highest_out = new_up;
-                if !sat.init { sat.lowest_out = new_up; }
-                sat.init = true;
-            } else if sat.highest_seq > sat.highest_out {
-                sat.highest_out = sat.highest_seq;
-                if !sat.init { sat.lowest_out = sat.highest_seq; }
-                sat.init = true;
-            }
-        }
-
-        if sat.init {
-            to_remove.push(index);
-        }
-    }
-
-    to_remove.iter().rev().map(|&i| sats.parked.remove(i)).collect::<Vec<_>>().into_iter().rev().collect()
 }
 
 fn insert_alpha_sats_update_sat(sats: &mut PastSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence, index: usize) -> Option<(usize, usize)> {
@@ -225,7 +178,7 @@ fn update_time_sats(sats: &mut PastSatsA, new_interval_op: Option<Intervals>, in
     let mut delayed_updates = Vec::new();
     if parked_opt.is_some() {
         let (lower_ind, upper_ind) = parked_opt.unwrap();
-        for sat in time_sats_unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
+        for sat in unpark_sats(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
             delayed_updates.push(sat);
         }
     }
@@ -303,51 +256,31 @@ fn time_update_sats(sats: &mut PastSatsA, interval: TimeInterval, obs_seq: &mut 
     }
 }
 
-fn time_sats_unpark(sats: &mut PastSatsA, lower_ind: usize, upper_ind: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<PastSatA> {
+fn unpark_sats(sats: &mut PastSatsA, lower_ind: usize, upper_ind: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<PastSatA> {
     let (lower, upper) = new_interval.flatten();
     let mut to_remove = Vec::new();
 
     for index in lower_ind..=upper_ind {
         let Some(sat) = sats.parked.get_mut(index) else { continue };
 
-        let connects = (sat.lowest_seq >= lower || sat.lowest_seq + 1 == lower) && sat.highest_seq <= upper;
-        if !connects { continue }
+        let connect = (sat.lowest_seq >= lower || sat.lowest_seq + 1 == lower) && sat.highest_seq <= upper;
+        let relevant = lower < sat.lowest_out || sat.highest_out < upper;
+        if !(relevant && connect) { continue; }
 
         sat.highest_seq = max(upper, sat.highest_seq);
-
         let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp) else { continue };
-        if sat.highest_seq < new_low { break }
+        let adj_new_low = max(new_low, sat.lowest_seq);
+        let adj_new_up = min(new_up, sat.highest_seq);
+        let to_high = adj_new_low > new_up || adj_new_up > new_up;
+        let to_low = adj_new_low < new_low || adj_new_up < new_low;
+        if to_high || to_low { continue }
 
-        if new_low == new_up {
-            if new_up <= sat.highest_seq {
-                sat.lowest_out = new_low;
-                sat.highest_out = new_up;
-                sat.init = true;
-            }
-        } else {
-            if new_low <= sat.highest_seq && new_low > sat.lowest_out {
-                sat.lowest_out = new_low;
-                sat.highest_out = new_low;
-                sat.init = true;
-            }
-
-            if new_up <= sat.highest_seq {
-                sat.highest_out = new_up;
-                if !sat.init { sat.lowest_out = new_up; }
-                sat.init = true;
-            } else if sat.highest_seq > sat.highest_out {
-                sat.highest_out = sat.highest_seq;
-                if !sat.init { sat.lowest_out = sat.highest_seq; }
-                sat.init = true;
-            }
-        }
-
-        if sat.init {
-            to_remove.push(index);
-        }
+        sat.lowest_out = adj_new_low;
+        sat.highest_out = adj_new_up;
+        sat.init = true;
+        to_remove.push(index);
     }
 
-    // Remove in reverse order to avoid index shifting issues
     to_remove.iter().rev().map(|&i| sats.parked.remove(i)).collect::<Vec<_>>().into_iter().rev().collect()
 }
 
