@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatBounds, SatBoundsCommon};
+use crate::operators::data_structures::overlap_free_sequences::types::{SatBoundsCommon};
 
 pub fn range_generic<T: SatBoundsCommon>(lower: usize, upper: usize, betas: &Vec<T>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
     if betas.is_empty() { return (None, None) }

@@ -1,12 +1,12 @@
 use std::cmp::min;
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{find_neighbours_sat_0, insert_into_satisfactions};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{insert_into_satisfactions};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, SearchableSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0Inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_future_generic};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, remove_loop_future_generic};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::Intervals::{Interval, Literal};

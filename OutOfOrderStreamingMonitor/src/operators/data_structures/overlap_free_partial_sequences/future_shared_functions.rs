@@ -344,7 +344,7 @@ pub fn perform_time_updates_a(sats: &mut FutureSatsA, pending_updates: Vec<(usiz
 pub fn overlap_a(tp: usize, seq_low: usize, seq_high: usize, out_low: usize, out_high: usize) -> (Range<usize>, bool)  {
     let lower = max(seq_low, out_low);
     let upper = min(seq_high, out_high);
-    if lower <= upper && lower > tp { (lower..upper, true) } else { (seq_low..seq_low, false) }
+    if lower <= upper && upper < tp { (lower..upper, true) } else { (seq_low..seq_low, false) }
 }
 
 pub fn perform_alpha_updates_a(sats: &mut FutureSatsA, pending_updates: Vec<(usize, usize, usize)>) -> Vec<Range<usize>> {
@@ -472,44 +472,17 @@ where
         if !(relevant && connect) { continue; }
 
         sat.lowest_seq = min(sat.lowest_out, lower);
-
         let Some((new_low, new_up)) = compute_sat(obs_seq, interval, sat.current_tp) else { continue };
-
         let adj_new_low = max(new_low, sat.lowest_seq);
         let adj_new_up = min(new_up, sat.highest_seq);
         let to_high = adj_new_low > new_up || adj_new_up > new_up;
         let to_low = adj_new_low < new_low || adj_new_up < new_low;
         if to_high || to_low { continue }
 
-        if adj_new_low == adj_new_up {
-            sat.lowest_out = adj_new_low;
-            sat.highest_out = adj_new_up;
-            sat.init = true;
-        } else {
-            let new_lower= adj_new_low < sat.lowest_out;
-            let new_upper= adj_new_up < sat.highest_out;
-            match (new_lower, new_upper) {
-                (true, true) => {
-                    sat.lowest_out = adj_new_low;
-                    sat.highest_out = adj_new_up;
-                    sat.init = true;
-                }
-                (true, false) => {
-                    sat.lowest_out = adj_new_low;
-                    sat.highest_out = adj_new_low;
-                    sat.init = true;
-                }
-                (false, true) => {
-                    sat.lowest_out = adj_new_up;
-                    sat.highest_out = adj_new_up;
-                    sat.init = true;
-                }
-                (false, false) => {}
-            }
-        }
-
-        if sat.init { to_remove.push(index); }
-
+        sat.lowest_out = adj_new_low;
+        sat.highest_out = adj_new_up;
+        sat.init = true;
+        to_remove.push(index);
     }
 
     to_remove.iter().rev().map(|&i| sats.parked.remove(i)).collect::<Vec<_>>().into_iter().rev().collect()
