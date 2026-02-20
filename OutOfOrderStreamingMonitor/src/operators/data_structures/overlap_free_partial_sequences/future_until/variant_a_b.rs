@@ -35,8 +35,8 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
 
         let lowest = up_ts.saturating_sub(interval.get_raw_end());
         let highest = low_ts - interval.get_raw_start();
-        println!("\nBETA TP {tp} ==> Obs {:?}", obs_seq.observations);
-        println!("lowest {} highest {}", lowest, highest);
+        //println!("\nBETA TP {tp} ==> Obs {:?}", obs_seq.observations);
+        //println!("lowest {} highest {}", lowest, highest);
 
         let valid = (lowest < highest) || (up_ts == low_ts && up_ts >= interval.get_raw_start());
         if valid {
@@ -45,7 +45,7 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
                 InfinityIntervalsReturn::Interval(a, b) => (a, b),
                 InfinityIntervalsReturn::Empty => (tp, tp)
             };
-            println!("Res {x:?}");
+            //println!("Res {x:?}");
             x
         } else { (tp, tp) }
     } else { (tp, tp) };
@@ -134,17 +134,17 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
     let lower = up_ts.saturating_sub(interval.get_raw_end());
     let upper = low_ts.saturating_sub(interval.get_raw_start());
-    println!("ALPHA TP {tp} ==> Obs {:?}", obs_seq.observations);
-    println!("lowest {} highest {}", lower, upper);
+    //println!("ALPHA TP {tp} ==> Obs {:?}", obs_seq.observations);
+    //println!("lowest {} highest {}", lower, upper);
     let valid = (lower < upper) || (up_ts == low_ts && up_ts >= interval.get_raw_start());
-    println!("valid = {}", valid);
+    //println!("valid = {}", valid);
     if !valid { return None; }
     let x = match obs_seq.associated_interval_ts_exact(lower, upper, Future) {
         InfinityIntervalsReturn::Literal(b) => { Some((b, b)) }
         InfinityIntervalsReturn::Interval(a, b) => { Some((a, b)) }
         _ => { None }
     };
-    println!("Res {x:?}");
+    //println!("Res {x:?}");
     x
 }
 
