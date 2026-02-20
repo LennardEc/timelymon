@@ -31,9 +31,10 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
     let (seq_low, seq_up) = if let Interval(seq_low, seq_up) = relevant_seq { (seq_low, seq_up) } else { (tp, tp) };
     let (out_low, out_up) = if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
         let up_low = up_ts.saturating_sub(interval.get_raw_end());
-        println!("Low ts {}  Up ts {}", low_ts, up_low);
+        println!("Low ts {}  Up ts {}", low_ts, up_ts);
         println!("Seq {}-{}", seq_low, seq_up);
 
+        println!("Up low {} < Low ts {}", up_low, low_ts);
         if up_low < low_ts {
             match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
                 InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
