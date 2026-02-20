@@ -1,6 +1,6 @@
 [workspace]
 members = [
-    #"DeltaDebugger",
+    "DeltaDebugger",
     "OutOfOrderStreamingMonitor"
 ]
 resolver = "2"
