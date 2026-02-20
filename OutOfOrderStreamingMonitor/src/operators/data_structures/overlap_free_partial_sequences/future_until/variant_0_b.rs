@@ -28,9 +28,12 @@ fn overlap(seq_low: usize, seq_high: usize, out_low: usize, out_high: usize) -> 
 }
 
 fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> FutureSat0 {
-    let (seq_low, seq_up) = if let Interval(seq_low, _) = relevant_seq { (seq_low, tp) } else { (tp, tp) };
+    let (seq_low, seq_up) = if let Interval(seq_low, seq_up) = relevant_seq { (seq_low, seq_up) } else { (tp, tp) };
     let (out_low, out_up) = if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
         let up_low = up_ts.saturating_sub(interval.get_raw_end());
+        println!("Low ts {}  Up ts {}", low_ts, up_low);
+        println!("Seq {}-{}", seq_low, seq_up);
+
         if up_low < low_ts {
             match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
                 InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
@@ -41,6 +44,7 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
     } else { (tp, tp) };
 
     let actual_out = overlap(seq_low, seq_up, out_low, out_up);
+
     init_sat_0(tp, seq_low, actual_out.start, seq_up, actual_out.end)
 }
 
