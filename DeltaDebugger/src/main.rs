@@ -17,6 +17,7 @@ mod reductions;
 mod paths;
 mod evaluation;
 mod reconstruction;
+mod DataRepresentation;
 
 fn main() {
     fn _new_or_existing_setting() -> (String, DeltaSetting, TimelySetting, bool) {
