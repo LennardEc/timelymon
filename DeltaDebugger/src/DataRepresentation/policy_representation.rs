@@ -12,6 +12,12 @@ pub struct TimeInterval {
     pub end: TS,
 }
 
+impl TimeInterval {
+    pub fn new(start: TS, end: TS) -> TimeInterval {
+        TimeInterval { start, end }
+    }
+}
+
 #[derive(Hash, Eq, Copy, Clone, Debug, PartialEq, Ord, PartialOrd)]
 pub enum AggFunc { Sum, Avg, Cnt, Max, Min, Med, }
 
@@ -25,7 +31,8 @@ pub enum Expr {
     Not(Box<Expr>),
     Join(Box<Expr>, Box<Expr>),
     UnionJoin(Box<Expr>, Box<Expr>),
-    Equals(String, Box<Arguments>, String),
+    //Equals(String, Box<Arguments>, String),
+    //VarEquals(String, Arguments, String),
 
     Since(Box<Expr>, Box<Expr>, TimeInterval),
     Until(Box<Expr>, Box<Expr>, TimeInterval),
@@ -37,9 +44,82 @@ pub enum Expr {
     Aggregation(String, AggFunc, String, Vec<String>, Box<Expr>),
     Let(String, Valuation, Box<Expr>, Box<Expr>),
 
-    VarEquals(String, Arguments, String),
     Project(Vec<String>, Box<Expr>),
     ExtendVar(String, String, Box<Expr>),
     ExtendVal(String, Arguments, Box<Expr>),
     Filter(String, Arguments, Box<Expr>, String),
+}
+
+enum SubFormulaChoice { No, Left, Right }
+impl SubFormulaChoice {
+    fn invert(self) -> SubFormulaChoice {
+        match self {
+            SubFormulaChoice::No => SubFormulaChoice::No,
+            SubFormulaChoice::Left => SubFormulaChoice::Right,
+            SubFormulaChoice::Right => SubFormulaChoice::Left
+        }
+    }
+}
+
+struct PreviousState {
+    expression: Expr,
+    choice: SubFormulaChoice,
+}
+
+pub struct Policy {
+    expression: Expr,
+    history: Vec<PreviousState>,
+}
+
+pub trait PolicyMutations {
+    fn reduce(&mut self) -> Policy;
+}
+
+impl PolicyMutations for Policy {
+    fn reduce(&mut self) {
+        // 1. adjust interval if temporal else no-op
+        self.expression = normalize_interval(self.expression);
+        // 2. strip if unary, split if binary
+
+        // handle bottom case
+        // the expressions is storing the history and the previous operation
+        // to make sure that the reducing is step by step
+    }
+}
+
+fn strip(expr: Expr) -> Option<Expr> {
+    match expr {
+        Expr::Not(lhs) | Expr::Aggregation(_, _, _, _, lhs) |
+        Expr::Project(_, lhs) | Expr::ExtendVar(_, _, lhs) |
+        Expr::Once(lhs, _) | Expr::Eventually(lhs, _) |
+        Expr::Next(lhs, _) | Expr::Prev(lhs, _) |
+        Expr::ExtendVal(_, _, lhs) | Expr::Filter(_, _, lhs, _) => Some(*lhs),
+        _ => None
+    }
+}
+
+fn split(expr: Expr) -> Option<(Expr, Expr)> {
+    match expr {
+        Expr::Join(lhs, rhs) |
+        Expr::UnionJoin(lhs, rhs) |
+        Expr::Since(lhs, rhs, _) |
+        Expr::Until(lhs,rhs, _) => Some((*lhs, *rhs)),
+        _ => None
+    }
+}
+
+fn normalize_interval(expr: Expr) -> Expr {
+    fn _normalize(interval: TimeInterval) -> TimeInterval {
+        TimeInterval { start: TS::FINITE(0), end: interval.end}
+    }
+
+    match expr {
+        Expr::Once(lhs, interval) => Expr::Once(lhs, _normalize(interval)),
+        Expr::Eventually(lhs, interval) => Expr::Eventually(lhs, _normalize(interval)),
+        Expr::Since(lhs, rhs, interval) => Expr::Since(lhs, rhs, _normalize(interval)),
+        Expr::Until(lhs,rhs, interval) => Expr::Until(lhs, rhs, _normalize(interval)),
+        Expr::Next(lhs, interval) => Expr::Next(lhs, _normalize(interval)),
+        Expr::Prev(lhs, interval) => Expr::Prev(lhs, _normalize(interval)),
+        _ => expr
+    }
 }

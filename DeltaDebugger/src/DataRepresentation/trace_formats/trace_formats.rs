@@ -1,5 +1,8 @@
-use std::fs;
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
+use std::fs;
+
+use crate::DataRepresentation::formats::{CSV, LOG};
 use crate::DataRepresentation::trace_representation::{Arguments, Entry, Trace, TraceEntry, Valuation, Watermark};
 
 pub trait TraceFormats {
@@ -7,9 +10,128 @@ pub trait TraceFormats {
     fn write(&self, file: &str, trace: &Trace);
 }
 
-pub struct LOG {}
 
-pub struct CSV {}
+impl TraceFormats for LOG {
+    fn read(&self, file: &str) -> Trace {
+        let file = fs::File::open(file).expect("Failed to open file");
+        let reader = BufReader::new(file);
+
+        let mut entries = Vec::new();
+
+        for (index, line) in reader.lines().enumerate() {
+            let line = line.expect("Failed to read line");
+            let trimmed = line.trim();
+
+            if !trimmed.starts_with('@') {
+                continue;
+            }
+
+            let rest = &trimmed[1..];
+            let mut parts = rest.splitn(2, ' ');
+            let ts: usize = parts.next()
+                .and_then(|s| s.parse().ok())
+                .expect("Invalid ts format in LOG");
+
+            let predicates_str = parts.next().unwrap_or("");
+
+            let mut valuations: Vec<Valuation> = Vec::new();
+            let mut current_name = String::new();
+            let mut chars = predicates_str.chars().peekable();
+
+            while let Some(c) = chars.next() {
+                match c {
+                    '(' => {
+                        // Parse arguments until ')'
+                        let mut args_str = String::new();
+                        while let Some(&inner) = chars.peek() {
+                            if inner == ')' {
+                                chars.next();
+                                break;
+                            }
+                            args_str.push(chars.next().unwrap());
+                        }
+
+                        let args: Vec<Arguments> = args_str
+                            .split(',')
+                            .filter(|s| !s.is_empty())
+                            .map(|s| {
+                                s.trim().parse::<usize>()
+                                    .map(Arguments::Int)
+                                    .unwrap_or_else(|_| Arguments::String(s.trim().to_string()))
+                            })
+                            .collect();
+
+                        valuations.push((current_name.clone(), args));
+                    }
+                    ';' => { }
+                    _ if c.is_alphabetic() || c == '_' => {
+                        // Start of a new predicate name
+                        current_name.clear();
+                        current_name.push(c);
+                        while let Some(&next) = chars.peek() {
+                            if next.is_alphanumeric() || next == '_' {
+                                current_name.push(chars.next().unwrap());
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            if !valuations.is_empty() {
+                entries.push(Entry::Data(TraceEntry {
+                    key: (index, ts), // tp is the line number
+                    satisfaction: valuations,
+                    original_index: index,
+                }));
+            }
+        }
+
+        Trace::from_entries(entries)
+    }
+
+    fn write(&self, file: &str, trace: &Trace) {
+        let mut file = fs::File::create(file).expect("Failed to create file");
+
+        // Group entries by key (tp, ts), ignoring watermarks
+        let mut grouped: BTreeMap<(usize, usize), Vec<&Valuation>> = BTreeMap::new();
+
+        for entry in trace.iterate() {
+            if let Entry::Data(data) = entry {
+                grouped.entry(data.key)
+                    .or_default()
+                    .extend(data.satisfaction.iter());
+            }
+        }
+
+        for ((_, ts), valuations) in grouped {
+            let mut by_name: BTreeMap<&String, Vec<&Vec<Arguments>>> = BTreeMap::new();
+            for (name, args) in &valuations {
+                by_name.entry(name).or_default().push(args);
+            }
+
+            let mut line = format!("@{}", ts);
+            for (name, args_list) in by_name {
+                line.push(' ');
+                line.push_str(name);
+                for args in args_list {
+                    line.push('(');
+                    let args_str: Vec<String> = args.iter().map(|a| match a {
+                        Arguments::Int(n) => n.to_string(),
+                        Arguments::String(s) => s.clone(),
+                    }).collect();
+                    line.push_str(&args_str.join(","));
+                    line.push(')');
+                }
+            }
+
+            line.push(';');
+            writeln!(file, "{}", line).expect("Failed to write line");
+        }
+    }
+}
 
 impl TraceFormats for CSV {
     fn read(&self, file: &str) -> Trace {
