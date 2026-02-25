@@ -1,3 +1,4 @@
+use crate::DataRepresentation::policy_representation::OperatorArity::{Binary, Bottom, Unary};
 use crate::DataRepresentation::trace_representation::{Arguments, Valuation};
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -31,8 +32,6 @@ pub enum Expr {
     Not(Box<Expr>),
     Join(Box<Expr>, Box<Expr>),
     UnionJoin(Box<Expr>, Box<Expr>),
-    //Equals(String, Box<Arguments>, String),
-    //VarEquals(String, Arguments, String),
 
     Since(Box<Expr>, Box<Expr>, TimeInterval),
     Until(Box<Expr>, Box<Expr>, TimeInterval),
@@ -50,6 +49,25 @@ pub enum Expr {
     Filter(String, Arguments, Box<Expr>, String),
 }
 
+enum OperatorArityPeek { Bottom, Unary, Binary }
+enum OperatorArity { Bottom(Expr), Unary(Expr), Binary(Expr, Expr) }
+
+impl Expr {
+    fn peek(self) -> OperatorArityPeek {
+        match self {
+            Expr::FULL | Expr::EMPTY | Expr::Fact(_, _) => OperatorArityPeek::Bottom,
+
+            Expr::Not(_) | Expr::Once(_, _) | Expr::Eventually(_, _) |
+            Expr::Next(_, _) | Expr::Prev(_, _) | Expr::Project(_, _) |
+            Expr::ExtendVar(_, _, _) |Expr::ExtendVal(_, _, _) |
+            Expr::Filter(_, _, _, _) => OperatorArityPeek::Unary,
+
+            Expr::Aggregation(_, _, _, _, _) | Expr::Join(_, _) | Expr::UnionJoin(_, _) |
+            Expr::Since(_, _, _) |Expr::Until(_, _, _) | Expr::Let(_, _, _, _) => OperatorArityPeek::Binary,
+        }
+    }
+}
+
 enum SubFormulaChoice { No, Left, Right }
 impl SubFormulaChoice {
     fn invert(self) -> SubFormulaChoice {
@@ -61,50 +79,58 @@ impl SubFormulaChoice {
     }
 }
 
-struct PreviousState {
-    expression: Expr,
-    choice: SubFormulaChoice,
-}
-
 pub struct Policy {
     expression: Expr,
-    history: Vec<PreviousState>,
+    history: Vec<Expr>,
 }
 
 pub trait PolicyMutations {
     fn reduce(&mut self) -> Policy;
+    fn undo(&mut self);
 }
 
 impl PolicyMutations for Policy {
-    fn reduce(&mut self) {
+    fn reduce(&mut self) -> OperatorArity {
         // 1. adjust interval if temporal else no-op
         self.expression = normalize_interval(self.expression);
         // 2. strip if unary, split if binary
+        match self.expression.peek() {
+            OperatorArityPeek::Bottom => Bottom(self.expression),
+            OperatorArityPeek::Unary => {
+                self.history.push(self.expression.clone());
+                Unary(strip(self.expression))
+            }
+            OperatorArityPeek::Binary => {
+                self.history.push(self.expression.clone());
+                let (lhs, rhs) = split(self.expression);
+                Binary(lhs, rhs)
+            }
+        }
+    }
 
-        // handle bottom case
-        // the expressions is storing the history and the previous operation
-        // to make sure that the reducing is step by step
+    fn undo(&mut self) {
+        if let Some(prev) = self.history.pop() { self.expression = prev; }
     }
 }
 
-fn strip(expr: Expr) -> Option<Expr> {
+fn strip(expr: Expr) -> Expr {
     match expr {
         Expr::Not(lhs) | Expr::Aggregation(_, _, _, _, lhs) |
         Expr::Project(_, lhs) | Expr::ExtendVar(_, _, lhs) |
         Expr::Once(lhs, _) | Expr::Eventually(lhs, _) |
         Expr::Next(lhs, _) | Expr::Prev(lhs, _) |
-        Expr::ExtendVal(_, _, lhs) | Expr::Filter(_, _, lhs, _) => Some(*lhs),
-        _ => None
+        Expr::ExtendVal(_, _, lhs) | Expr::Filter(_, _, lhs, _) => *lhs,
+        _ => unreachable!()
     }
 }
 
-fn split(expr: Expr) -> Option<(Expr, Expr)> {
+fn split(expr: Expr) -> (Expr, Expr) {
     match expr {
         Expr::Join(lhs, rhs) |
         Expr::UnionJoin(lhs, rhs) |
         Expr::Since(lhs, rhs, _) |
-        Expr::Until(lhs,rhs, _) => Some((*lhs, *rhs)),
-        _ => None
+        Expr::Until(lhs,rhs, _) => (*lhs, *rhs),
+        _ => unreachable!()
     }
 }
 
