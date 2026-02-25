@@ -27,7 +27,7 @@ pub fn expr_to_formula_string(expr: Expr) -> String {
 
     fn _inner(expr: Expr) -> String {
         match expr {
-            Expr::FULL => "True".to_string(),
+            Expr::FULL => "TRUE".to_string(),
             Expr::EMPTY => "FALSE".to_string(),
             Expr::Fact(name, d) => _inner_to_fact(name, d),
             Expr::Not(lhs) => format!("(NOT {})", _inner(*lhs)),
