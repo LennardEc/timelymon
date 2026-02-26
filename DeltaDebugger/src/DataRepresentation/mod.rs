@@ -6,3 +6,4 @@ pub mod result_formats;
 pub mod formats;
 pub mod signature_formats;
 pub mod signature_representation;
+pub mod result_trace_representation;
