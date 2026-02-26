@@ -3,7 +3,7 @@ use crate::DataRepresentation::policy_representation::Policy;
 
 pub trait PolicyFormats {
     fn read(&self, file: &str) -> Policy;
-    fn write(&self, file: &str, trace: &Policy);
+    fn write(&self, file: &str, policy: &Policy);
 }
 
 
@@ -13,7 +13,7 @@ impl PolicyFormats for MFOTL {
         todo!()
     }
 
-    fn write(&self, file: &str, trace: &Policy) {
+    fn write(&self, file: &str, policy: &Policy) {
         todo!()
     }
 }

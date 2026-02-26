@@ -1,1 +1,1 @@
-mod trace_formats;
+pub mod trace_formats;
