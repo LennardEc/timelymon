@@ -520,7 +520,7 @@ where
     if sat.prev_tp != sat.current_tp {
         if let Some((new_low, _)) = compute_sat(obs_seq, interval, sat.prev_tp) {
             let adj_low = new_low.max(sat.lowest_seq);
-            lower_op = (adj_low < sat.lowest_out).then(|| adj_low.max(sat.lowest_seq));
+            lower_op = (adj_low < sat.lowest_out).then(|| adj_low);
         }
     }
 

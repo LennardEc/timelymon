@@ -3,7 +3,7 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::{Future};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{generic_insert_alpha_sats_update_sat_a, generic_time_update_sats, insert_into_satisfactions_a, overlap_a, perform_alpha_updates_a, perform_time_updates_a, generic_unpark_sats};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSatsA, SearchableSatsA};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_a, FutureSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequenceA};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_a, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::insert_into_park;
@@ -35,22 +35,18 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
 
         let lowest = up_ts.saturating_sub(interval.get_raw_end());
         let highest = low_ts - interval.get_raw_start();
-        //println!("\nBETA TP {tp} ==> Obs {:?}", obs_seq.observations);
-        //println!("lowest {} highest {}", lowest, highest);
-
         let valid = (lowest < highest) || (up_ts == low_ts && up_ts >= interval.get_raw_start());
         if valid {
-            let x = match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
+            match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
                 InfinityIntervalsReturn::Literal(b) => (b, b),
                 InfinityIntervalsReturn::Interval(a, b) => (a, b),
                 InfinityIntervalsReturn::Empty => (tp, tp)
-            };
-            //println!("Res {x:?}");
-            x
+            }
         } else { (tp, tp) }
     } else { (tp, tp) };
 
     let (actual_out, init) = overlap_a(tp, seq_low, seq_up, out_low, out_up);
+    println!("Sat: {:?}", init_sat_a(tp, seq_low, actual_out.start, seq_up, actual_out.end, init));
     Some(init_sat_a(tp, seq_low, actual_out.start, seq_up, actual_out.end, init))
 }
 
@@ -98,7 +94,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceA, tps: Vec<Transm
 }
 
 fn insert_alpha_sats_update(sats: &mut FutureSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    let park_a_op = sats.relevant_sats_parked_a_b(new_interval);
+    let park_a_op = relevant_sats_a(&sats.parked, new_interval);
     let mut res = Vec::new();
     if park_a_op.is_some() {
         let (lower_ind, upper_ind) = park_a_op.unwrap();
@@ -107,7 +103,7 @@ fn insert_alpha_sats_update(sats: &mut FutureSatsA, new_interval: Intervals, int
         }
     }
 
-    let ind_a_op  = sats.relevant_sats_a_b(new_interval);
+    let ind_a_op = relevant_sats_a(&sats.satisfactions, new_interval);
     if ind_a_op.is_none() { return res; }
 
     let (lower_ind, upper_ind) = ind_a_op.unwrap();
@@ -134,18 +130,13 @@ fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInt
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
     let lower = up_ts.saturating_sub(interval.get_raw_end());
     let upper = low_ts.saturating_sub(interval.get_raw_start());
-    //println!("ALPHA TP {tp} ==> Obs {:?}", obs_seq.observations);
-    //println!("lowest {} highest {}", lower, upper);
     let valid = (lower < upper) || (up_ts == low_ts && up_ts >= interval.get_raw_start());
-    //println!("valid = {}", valid);
     if !valid { return None; }
-    let x = match obs_seq.associated_interval_ts_exact(lower, upper, Future) {
+    match obs_seq.associated_interval_ts_exact(lower, upper, Future) {
         InfinityIntervalsReturn::Literal(b) => { Some((b, b)) }
         InfinityIntervalsReturn::Interval(a, b) => { Some((a, b)) }
         _ => { None }
-    };
-    //println!("Res {x:?}");
-    x
+    }
 }
 
 
@@ -168,8 +159,8 @@ fn update_time_sats(sats: &mut FutureSatsA, new_interval_op: Option<Intervals>, 
 
     let new_interval = new_interval_op.unwrap();
     let relevant_interval = Interval(relevant_range.start, relevant_range.end);
-    let range_opt = sats.relevant_sats_a_b(relevant_interval);
-    let parked_opt = sats.relevant_sats_parked_a_b(relevant_interval);
+    let range_opt = relevant_sats_a(&sats.satisfactions, relevant_interval);
+    let parked_opt = relevant_sats_a(&sats.parked, relevant_interval);
     if range_opt.is_none() && parked_opt.is_none() { return vec![] }
 
     let mut delayed_updates = Vec::new();
