@@ -2,7 +2,7 @@ use std::cmp::min;
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{insert_into_satisfactions};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, SearchableSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_0, FutureSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0Inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
@@ -46,7 +46,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tps: Vec<Tra
     let mut results = Vec::new();
     for new_interval in new_intervals {
         for (valuation, sats) in &mut beta_alpha.subscribers {
-            let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) else { continue };
+            let Some((lower, upper)) = relevant_sats_0(&sats.satisfactions, new_interval) else { continue };
             results.push((valuation.clone(), insert_alpha_sats_update(sats, lower, upper, new_interval)));
         }
     }

@@ -1,4 +1,4 @@
-use std::cmp::min;
+use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
@@ -117,4 +117,14 @@ pub fn compressed_updates_future_ab(pending_updates_raw: Vec<(usize, usize, usiz
     }
 
     (pending_updates, decompression_results)
+}
+
+pub fn _minimum(_min: &mut Option<usize>, val: usize) {
+    let new = match _min { None => {val} Some(x) => {min(*x, val)} };
+    *_min = Some(new);
+}
+
+pub fn _maximum(_max: &mut Option<usize>, val: usize) {
+    let new = match _max { None => {val} Some(x) => {max(*x, val)} };
+    *_max = Some(new);
 }

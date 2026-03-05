@@ -2,7 +2,7 @@ use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{generic_insert_alpha_sats_update_sat_a, generic_time_update_sats, insert_into_park, insert_into_satisfactions_a, overlap_a, perform_alpha_updates_a, perform_time_updates_a, generic_unpark_sats};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSatsA, SearchableSatsA};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_inf, FutureSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequenceAInf};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_a, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_future_ab};
@@ -90,7 +90,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceAInf, tps: Vec<Tra
 }
 
 fn insert_alpha_sats_update(sats: &mut FutureSatsA, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-    let park_a_op = sats.relevant_sats_parked_a_inf(new_interval);
+    let park_a_op = relevant_sats_inf(&sats.parked, new_interval);
     let mut res = Vec::new();
     if park_a_op.is_some() {
         let (lower_ind, upper_ind) = park_a_op.unwrap();
@@ -99,7 +99,7 @@ fn insert_alpha_sats_update(sats: &mut FutureSatsA, new_interval: Intervals, int
         }
     }
 
-    let ind_a_op  = sats.relevant_sats_a_inf(new_interval);
+    let ind_a_op = relevant_sats_inf(&sats.satisfactions, new_interval);
     if ind_a_op.is_none() { return res; }
 
     let (lower_ind, upper_ind) = ind_a_op.unwrap();
@@ -148,8 +148,8 @@ fn update_time_sats(sats: &mut FutureSatsA, new_interval_op: Option<Intervals>, 
     if new_interval_op.is_none() { return Vec::new(); }
     let new_interval = new_interval_op.unwrap();
     let relevant_interval = Interval(relevant_range.start, relevant_range.end);
-    let range_opt = sats.relevant_sats_a_inf(relevant_interval);
-    let parked_opt = sats.relevant_sats_parked_a_inf(relevant_interval);
+    let range_opt = relevant_sats_inf(&sats.satisfactions, relevant_interval);
+    let parked_opt = relevant_sats_inf(&sats.parked, relevant_interval);
 
     if range_opt.is_none() && parked_opt.is_none() { return vec![] }
 

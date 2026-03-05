@@ -4,8 +4,8 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSats0;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0, SearchableSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{relevant_sats_0, PastSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, remove_loop_past_generic};
@@ -62,7 +62,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0, tps: Vec<Transm
     let mut results = Vec::new();
     for new_interval in new_intervals {
         for (valuation, sats) in &mut beta_alpha.subscribers {
-            let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) else { continue };
+            let Some((lower, upper)) = relevant_sats_0(&sats.satisfactions, new_interval) else { continue };
             results.push((valuation.clone(), insert_alpha_sats_update(sats, lower, upper, new_interval, beta_alpha.interval, obs_seq)));
         }
     }
@@ -149,7 +149,7 @@ pub fn update_time_variant(beta_alpha: &mut BetaAlphaSequence0, obs_seq: &mut Ob
 
 fn update_time_sats(sats: &mut PastSats0, interval: TimeInterval, obs_seq: &mut ObservationSequence, relevant_range: &Range<usize>) -> Vec<Range<usize>> {
     let new_interval = Interval(relevant_range.start, relevant_range.end);
-    let range_opt = sats.relevant_sats_0_b(new_interval);
+    let range_opt = relevant_sats_0(&sats.satisfactions, new_interval);
     if range_opt.is_none() { return vec![] }
 
     let (lower_ind, upper_ind) = range_opt.unwrap();

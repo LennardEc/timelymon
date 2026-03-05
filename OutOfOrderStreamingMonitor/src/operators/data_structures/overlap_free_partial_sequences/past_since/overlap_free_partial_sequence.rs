@@ -1,4 +1,3 @@
-use std::cmp::{max, min};
 use std::collections::HashMap;
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
@@ -9,7 +8,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_shar
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
-use crate::types::{Intervals, TransmissionRange, Valuation};
+use crate::types::{TransmissionRange, Valuation};
 
 pub trait OverlapFreePartialSequencesPast {
     fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
@@ -17,158 +16,6 @@ pub trait OverlapFreePartialSequencesPast {
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp;
     fn min_tp(self: &mut Self) -> Option<usize>;
-}
-
-pub trait SearchableSats0 {
-    fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-}
-
-pub trait SearchableSatsA {
-    fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-    fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-    fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)>;
-}
-
-fn _minimum(_min: &mut Option<usize>, val: usize) {
-    let new = match _min { None => {val} Some(x) => {min(*x, val)} };
-    *_min = Some(new);
-}
-
-fn _maximum(_max: &mut Option<usize>, val: usize) {
-    let new = match _max { None => {val} Some(x) => {max(*x, val)} };
-    *_max = Some(new);
-}
-
-#[inline]
-fn equal_or_adjacent(connect: usize, connected: usize) -> bool { connect == connected || connect+1 == connected }
-
-
-impl SearchableSats0 for PastSats0 {
-    fn relevant_sats_0_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.satisfactions.is_empty() { return None }
-        match intervals {
-            Intervals::Literal(lower) => {
-                for (ind, sat) in self.satisfactions.iter().enumerate() {
-                    if sat.tp > lower { break }
-                    if equal_or_adjacent(sat.highest_out, lower) {
-                        return Some((ind, ind));
-                    }
-                }
-                None
-            }
-            Intervals::Interval(lower, upper) => {
-                let mut start: Option<usize> = None;
-                let mut end: Option<usize> = None;
-                for (ind, sat) in self.satisfactions.iter().enumerate() {
-                    if upper < sat.tp { break }
-                    if sat.highest_out+1 < lower { continue }
-                    _minimum(&mut start, ind);
-                    _maximum(&mut end, ind);
-                }
-                match (start, end) {
-                    (None, None) => None,
-                    (None, x) | (x, None) => x.map(|idx| (idx, idx)),
-                    (Some(l), Some(u)) => Some((l, u))
-                }
-            }
-        }
-    }
-}
-
-impl SearchableSatsA for PastSatsA {
-    fn relevant_sats_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.satisfactions.is_empty() { return None }
-
-        match intervals {
-            Intervals::Literal(lower) => {
-                for (ind, sat) in self.satisfactions.iter().enumerate() {
-                    if sat.current_tp > lower { break }
-                    if equal_or_adjacent(sat.highest_out, lower) {
-                        return Some((ind, ind));
-                    }
-                }
-                None
-            }
-            Intervals::Interval(lower, upper) => {
-                let mut start: Option<usize> = None;
-                let mut end: Option<usize> = None;
-                for (ind, sat) in self.satisfactions.iter().enumerate() {
-                    if upper < sat.current_tp { break }
-                    if sat.highest_out+1 < lower { continue }
-                    _minimum(&mut start, ind);
-                    _maximum(&mut end, ind);
-
-                }
-                match (start, end) {
-                    (None, None) => None,
-                    (None, x) | (x, None) => x.map(|idx| (idx, idx)),
-                    (Some(l), Some(u)) => Some((l, u))
-                }
-            }
-        }
-    }
-
-    fn relevant_sats_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.satisfactions.is_empty() { return None }
-        let mut lower_op = None;
-        let lower = intervals.minimum_of();
-        for (ind, p) in self.satisfactions.iter().enumerate() {
-            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
-            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
-            if connect_tp || connect_seq { lower_op = Some(ind); break }
-        }
-
-        if let Some(l_id) = lower_op { Some((l_id, self.satisfactions.len())) } else { None }
-    }
-
-    fn relevant_sats_parked_a_b(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.parked.is_empty() { return None }
-
-        match intervals {
-            Intervals::Literal(lower) => {
-                for (ind, sat) in self.parked.iter().enumerate() {
-                    if sat.current_tp > lower { break }
-                    if equal_or_adjacent(sat.highest_out, lower) {
-                        return Some((ind, ind));
-                    }
-                }
-                None
-            }
-            Intervals::Interval(lower, upper) => {
-                let mut start: Option<usize> = None;
-                let mut end: Option<usize> = None;
-                for (ind, sat) in self.parked.iter().enumerate() {
-                    if upper < sat.current_tp { break }
-                    if sat.highest_out+1 < lower { continue }
-                    _minimum(&mut start, ind);
-                    _maximum(&mut end, ind);
-
-                }
-                match (start, end) {
-                    (None, None) => None,
-                    (None, x) | (x, None) => x.map(|idx| (idx, idx)),
-                    (Some(l), Some(u)) => Some((l, u))
-                }
-            }
-        }
-    }
-
-    fn relevant_sats_parked_a_inf(self: &mut Self, intervals: Intervals) -> Option<(usize, usize)> {
-        if self.parked.is_empty() { return None }
-        let mut lower_op = None;
-        let lower = intervals.minimum_of();
-        for (ind, p) in self.parked.iter().enumerate() {
-            let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
-            let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
-            if connect_tp || connect_seq {
-                lower_op = Some(ind);
-                break
-            }
-        }
-
-        if let Some(l_id) = lower_op { Some((l_id, self.parked.len())) } else { None }
-    }
 }
 
 pub fn init_overlap_free_partial_since(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesPast> {

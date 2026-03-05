@@ -2,8 +2,8 @@ use std::cmp::{max};
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSats0;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf, SearchableSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{relevant_sats_0, PastSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, remove_loop_past_generic};
@@ -47,7 +47,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tps: Vec<Tra
     let mut results = Vec::new();
     for new_interval in new_intervals {
         for (valuation, sats) in &mut beta_alpha.subscribers {
-            let Some((lower, upper)) = sats.relevant_sats_0_b(new_interval) else { continue };
+            let Some((lower, upper)) = relevant_sats_0(&sats.satisfactions, new_interval) else { continue };
             results.push((valuation.clone(), insert_alpha_sats_update(sats, lower, upper, new_interval)));
         }
     }
