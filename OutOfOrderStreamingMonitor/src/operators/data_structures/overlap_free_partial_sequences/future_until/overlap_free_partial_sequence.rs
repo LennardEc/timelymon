@@ -26,7 +26,7 @@ pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn Overl
                 subscribers: HashMap::new()
             })
         } else {
-            Box::new(BetaAlphaSequenceA {
+            Box::new(BetaAlphaSequenceAInf {
                 satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),
                 interval

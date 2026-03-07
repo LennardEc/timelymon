@@ -392,7 +392,7 @@ pub fn generic_time_update_sats<F>(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
     index: usize,
-    compute_sat: F,
+    compute_sat: F
 ) -> Option<(usize, usize)>
 where
     F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
@@ -418,7 +418,7 @@ where
     let curr_opt = compute_sat(obs_seq, interval, sat.current_tp);
 
     let compute_bounds = |new_low: usize, new_up: usize| -> (Option<usize>, Option<usize>) {
-        let capped_low = new_low.min(sat.lowest_seq);
+        let capped_low = new_low.max(sat.lowest_seq);
         let l = (capped_low <= sat.highest_seq && capped_low < sat.lowest_out).then_some(capped_low);
         let capped_up = new_up.min(sat.highest_seq);
         let r = (capped_up <= sat.highest_seq && capped_up > sat.highest_out).then_some(capped_up);
@@ -468,7 +468,7 @@ where
         let Some(sat) = sats.parked.get_mut(index) else { continue };
 
         let connect = sat.current_tp <= upper || sat.current_tp == upper + 1 || upper >= sat.lowest_seq || upper+1 == sat.lowest_seq;
-        let relevant = lower < sat.lowest_out || sat.highest_out < upper;
+        let relevant = lower <= sat.lowest_seq || sat.highest_seq < upper;
         if !(relevant && connect) { continue; }
 
         sat.lowest_seq = min(sat.lowest_out, lower);
