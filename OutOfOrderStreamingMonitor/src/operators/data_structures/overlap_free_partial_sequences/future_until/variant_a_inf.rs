@@ -83,16 +83,7 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceAInf, tps: Vec<Tra
     for new_interval in new_intervals {
         for (valuation, sats) in &mut beta_alpha.subscribers {
             if sats.satisfactions.is_empty() && sats.parked.is_empty() { continue }
-            /*if valuation == &vec![Int(558212441), Int(23)] {
-                println!("\n\nALPHA:\nBefore {:?}\n {:?}", sats.satisfactions, sats.parked);
-                println!("Sats {:?}", beta_alpha.satisfactions)
-            }*/
-            let x = insert_alpha_sats_update(sats, new_interval, beta_alpha.interval, obs_seq);
-            /*if valuation == &vec![Int(558212441), Int(23)] {
-                println!("Alpha Res {:?}", x);
-                println!("After {:?}\n {:?}\n\n", sats.satisfactions, sats.parked);
-            }*/
-            results.push((valuation.clone(), x));
+            results.push((valuation.clone(), insert_alpha_sats_update(sats, new_interval, beta_alpha.interval, obs_seq)));
         }
     }
     results
