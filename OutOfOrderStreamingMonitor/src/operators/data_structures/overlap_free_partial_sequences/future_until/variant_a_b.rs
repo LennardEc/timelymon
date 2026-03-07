@@ -34,7 +34,7 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
         if low_ts < interval.get_raw_start() && up_ts < interval.get_raw_start() { return None }
 
         let lowest = up_ts.saturating_sub(interval.get_raw_end());
-        let highest = low_ts - interval.get_raw_start();
+        let highest = low_ts.saturating_sub(interval.get_raw_start());
         let valid = (lowest < highest) || (up_ts == low_ts && up_ts >= interval.get_raw_start());
         if valid {
             match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
@@ -46,7 +46,6 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
     } else { (tp, tp) };
 
     let (actual_out, init) = overlap_a(tp, seq_low, seq_up, out_low, out_up);
-    println!("Sat: {:?}", init_sat_a(tp, seq_low, actual_out.start, seq_up, actual_out.end, init));
     Some(init_sat_a(tp, seq_low, actual_out.start, seq_up, actual_out.end, init))
 }
 
@@ -194,7 +193,7 @@ fn time_update_sats(sats: &mut FutureSatsA, interval: TimeInterval, obs_seq: &mu
 }
 
 fn unpark_sats(
-    sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence,
+    sats: &mut FutureSatsA, lower_ind: usize, upper_ind: usize, new_interval: Intervals, interval: TimeInterval, obs_seq: &mut ObservationSequence
 ) -> Vec<FutureSatA> {
     generic_unpark_sats(sats, lower_ind, upper_ind, new_interval, interval, obs_seq, insert_alpha_compute_sat)
 }
