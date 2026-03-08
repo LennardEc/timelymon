@@ -8,6 +8,12 @@ pub enum AntiIntervals {
     InfInterval(usize)
 }
 
+impl AntiIntervals {
+    pub fn lower(self) -> usize {
+        match self { Literal(i) | Interval(i, _) => i, _ => unreachable!() }
+    }
+}
+
 pub fn compare(interval : &AntiIntervals, time_point : usize) -> i8 {
     match interval {
         Interval(a, b) => if time_point < *a { -1 } else if time_point > *b { 1 } else { 0 },
