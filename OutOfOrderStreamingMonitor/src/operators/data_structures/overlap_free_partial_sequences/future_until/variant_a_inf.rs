@@ -73,7 +73,6 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequenceAInf, valuation: Valuation
 }
 
 
-
 pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequenceAInf, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let new_intervals: Vec<_> = tps.into_iter()
         .filter_map(|range| beta_alpha.satisfactions.range_insert(range))
