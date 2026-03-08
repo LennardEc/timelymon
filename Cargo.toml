@@ -1,11 +1,9 @@
 [workspace]
 members = [
-    #"DeltaDebugger",
     "OutOfOrderStreamingMonitor"
 ]
 resolver = "2"
 
 [profile.release]
-opt-level = 3
 debug = true
 lto = true

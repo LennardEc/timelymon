@@ -78,8 +78,6 @@ fn insert_alpha_sats_update(sats: &mut FutureSats0, lower_ind: usize, upper_ind:
         off_set += new_off_set;
         update_counter += new_update_counter;
 
-        if remove_stack.is_empty() { update_counter += 1 }
-
         let new_ind = beta_index.saturating_sub(off_set);
         let new_beta = &mut sats.satisfactions[new_ind];
 

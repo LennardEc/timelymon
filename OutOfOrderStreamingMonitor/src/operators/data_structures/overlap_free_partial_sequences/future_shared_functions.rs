@@ -365,8 +365,6 @@ pub fn perform_alpha_updates_a(sats: &mut FutureSatsA, pending_updates: Vec<(usi
         let new_ind = beta_index.saturating_sub(off_set);
         let new_beta = &mut sats.satisfactions[new_ind];
 
-        if remove_stack.is_empty() { update_counter += 1; }
-
         if new_beta.highest_out < new_highest {
             results.push(new_beta.highest_out+1..new_highest+1);
             new_beta.highest_out = new_highest;
