@@ -1,4 +1,3 @@
-use ooomonitor::tools::paths::PATH_TO_TIMELYMON;
 use crate::Components::monitors::Monitors;
 use crate::DataRepresentation::formats::{CSV, MFOTL, OUTPUT, SIGNATURE};
 use crate::DataRepresentation::policy_formats::policy_formats::PolicyFormats;
@@ -8,6 +7,7 @@ use crate::DataRepresentation::signature_formats::signature_formats::SignatureFo
 use crate::DataRepresentation::signature_representation::Signature;
 use crate::DataRepresentation::trace_formats::trace_formats::TraceFormats;
 use crate::DataRepresentation::trace_representation::Trace;
+use crate::paths::PATH_TO_TIMELYMON;
 
 pub struct TimelyMon {
     workers: usize,
