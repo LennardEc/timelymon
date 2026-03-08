@@ -1,17 +1,5 @@
-use std::fs;
-use std::path::PathBuf;
-use dialoguer::{Input};
-use ooomonitor::tools::shared_types::InputMode;
-use ooomonitor::tools::shared_types::InputMode::InOrder;
-use crate::data_types::data_types::{DeltaSetting, History, TimelySetting};
-use crate::file_handling::file_handlers::{clean_dirs_in_dir, clean_results, copy_data, delta_setting_from_file, get_files_in_dir, init_new_setting, reset_data, timely_setting_from_file};
-use crate::file_handling::wrapper::{select_bool_option, select_option};
-use crate::paths::PATH_TO_DELTA_DEBUG;
-use crate::strategies::interactive::interactive::interactive;
 
 mod strategies;
-mod functions;
-mod data_types;
 mod file_handling;
 mod reductions;
 mod paths;
@@ -23,7 +11,7 @@ mod ProcessHandling;
 mod Driver;
 
 fn main() {
-    fn _new_or_existing_setting() -> (String, DeltaSetting, TimelySetting, bool) {
+    /*fn _new_or_existing_setting() -> (String, DeltaSetting, TimelySetting, bool) {
         fn __existing_folders() -> Option<Vec<String>> {
             let mut dir_names = Vec::new();
             for entry in fs::read_dir(PATH_TO_DELTA_DEBUG).unwrap() {
@@ -105,7 +93,7 @@ fn main() {
         interactive(name, &mut setting, &mut timely_setting, &mut hist)
     } else {
         //automated(name, setting, timely_setting, &mut hist)
-    }
+    }*/
 }
 
 // todo enable to reduce a subformula by the evaluated result as an input csv

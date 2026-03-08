@@ -1,9 +1,7 @@
+/*
 use std::fs;
+
 use std::process::{Command, Stdio};
-use ooomonitor::Expr;
-use ooomonitor::parser::formula_syntax_tree::{AggFunc, Arg};
-use ooomonitor::timeunits::TimeInterval;
-use ooomonitor::tools::paths::PATH_TO_VERIMON;
 use crate::paths::PATH_TO_DELTA_DEBUG;
 
 pub fn expr_to_formula_string(expr: Expr) -> String {
@@ -55,8 +53,8 @@ pub fn expr_to_formula_string(expr: Expr) -> String {
             Expr::MultiTemporal(_, _) | Expr::Error(_) => panic!("Expr not expected {:?}", expr),
             Expr::Aggregation(result_var, func, term, group_by, f) => format!("({} <- {} {}; {} ({}))", result_var, _agg_to_string(func), term, group_by.join(","), _inner(*f)),
             //Expr::OnceAgg(_, _, _, _, _, _) | Expr::EventuallyAgg(_, _, _, _, _, _) => ,
-            //Expr::SinceAgg(_,_,_,_,_,_,_) | Expr::UntilAgg(_,_,_,_,_,_,_) => ,*/
-            _ => {panic!("Aggregation not implemented")}
+            //Expr::SinceAgg(_,_,_,_,_,_,_) | Expr::UntilAgg(_,_,_,_,_,_,_) => ,
+            _ => {panic!()}
         }
     }
 
@@ -226,3 +224,4 @@ pub fn count_operators(expr: Expr) -> usize {
     }
     _inner(expr)
 }
+*/

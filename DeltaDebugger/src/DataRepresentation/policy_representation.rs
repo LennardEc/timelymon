@@ -1,13 +1,13 @@
 use crate::DataRepresentation::policy_representation::OperatorArity::{Binary, Bottom, Unary};
 use crate::DataRepresentation::trace_representation::{Arguments, Valuation};
 
-#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum TS {
     FINITE(usize),
     INFINITY,
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord. Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct TimeInterval {
     pub start: TS,
     pub end: TS,
@@ -85,24 +85,24 @@ pub struct Policy {
 }
 
 pub trait PolicyMutations {
-    fn reduce(&mut self) -> Policy;
+    fn reduce(&mut self) -> OperatorArity;
     fn undo(&mut self);
 }
 
 impl PolicyMutations for Policy {
     fn reduce(&mut self) -> OperatorArity {
         // 1. adjust interval if temporal else no-op
-        self.expression = normalize_interval(self.expression);
+        self.expression = normalize_interval(self.expression.clone());
         // 2. strip if unary, split if binary
-        match self.expression.peek() {
-            OperatorArityPeek::Bottom => Bottom(self.expression),
+        match self.expression.clone().peek() {
+            OperatorArityPeek::Bottom => Bottom(self.expression.clone()),
             OperatorArityPeek::Unary => {
                 self.history.push(self.expression.clone());
-                Unary(strip(self.expression))
+                Unary(strip(self.expression.clone()))
             }
             OperatorArityPeek::Binary => {
                 self.history.push(self.expression.clone());
-                let (lhs, rhs) = split(self.expression);
+                let (lhs, rhs) = split(self.expression.clone());
                 Binary(lhs, rhs)
             }
         }
