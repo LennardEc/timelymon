@@ -123,23 +123,14 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 })
             }
             1 => {
-                let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
+                //let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
                 binary_sink(self, &time_stream, Pipeline, Pipeline, "Stdout",move |_| move |(time_input, _time_frontier), (data_input, _data_frontier)| {
                         time_input.for_each_time(|t, data| {
                             if let TimePoint(tp) = t.time() {
-                                
-                                for rec in data.flat_map(|d| d.drain(..)) { tp_to_ts.entry(*tp).or_insert(rec); }
-
-                                let mut tmp_res = Vec::with_capacity(4);
-                                stash.retain(|(tp, arg)| {
-                                    if let Some(ts) = tp_to_ts.get(tp) {
-                                        tmp_res.push(format!("@{ts} (time point {}): {}", tp, format_record_ref(arg)));
-                                        false
-                                    } else { true }
-                                });
-
-                                if !tmp_res.is_empty() { println!("{}", tmp_res.join("\n")); }
+                                for rec in data.flat_map(|d| d.drain(..)) {
+                                    tp_to_ts.entry(*tp).or_insert(rec);
+                                }
                             }
                         });
 
@@ -148,11 +139,11 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                 let mut tmp_res = Vec::with_capacity(4);
                                 for transmission_type in data.flat_map(|d| d.drain(..)) {
                                     for (val, sats) in transmission_type {
+                                        //println!("Output Sats {:?}", sats);
                                         let value = format_record(val.clone());
                                         for tp in flatten_transmission_ranges(sats) {
-                                            if let Some(ts) = tp_to_ts.get(&tp) {
-                                                tmp_res.push(format!("@{ts} (time point {}): {}", tp, value));
-                                            } else { stash.push((tp, val.clone())) }
+                                            let ts = tp_to_ts.get(&tp).map(|v| v.to_string()).unwrap_or_else(|| "?".to_string());
+                                            tmp_res.push(format!("@{ts} (time point {}): {}", tp, value));
                                         }
                                     }
                                 }
@@ -164,9 +155,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 empty(&self.scope())
             }
             2 => {
-                let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
                 let mut tp_to_ts = HashMap::with_capacity(8);
-
                 let mut counter = 0usize;
                 let batch_size = options.get_output_batch();
                 let mut res = Vec::with_capacity(batch_size);
@@ -174,13 +163,6 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                     time_input.for_each_time(|t, data| {
                         if let TimePoint(tp) = t.time() {
                             for rec in data.flat_map(|d| d.drain(..)) { tp_to_ts.entry(*tp).or_insert(rec); }
-
-                            stash.retain(|(tp, arg)| {
-                                if let Some(ts) = tp_to_ts.get(tp) {
-                                    res.push(format!("@{ts} (time point {}): {}", tp, format_record_ref(arg)));
-                                    counter += 1;
-                                    false } else { true }
-                            });
                         }
                     });
 
@@ -190,12 +172,9 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                                 for (val, sats) in transmission_type {
                                     let value = format_record(val.clone());
                                     for tp in flatten_transmission_ranges(sats) {
-                                        if let Some(ts) = tp_to_ts.get(&tp) {
-                                            res.push(format!("@{ts} (time point {}): {}", tp, value));
-                                            counter += 1;
-                                        } else {
-                                            stash.push((tp, val.clone()))
-                                        }
+                                        let ts = tp_to_ts.get(&tp).map(|v| v.to_string()).unwrap_or_else(|| "?".to_string());
+                                        res.push(format!("@{ts} (time point {}): {}", tp, value));
+                                        counter += 1;
                                     }
                                 }
                             }

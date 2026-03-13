@@ -158,7 +158,9 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
                             cap = cap.delayed(&TimePoint(t));
                         }
                         Seg(tp, ts, val) => {
-                            time_input.activate().session(&time_cap.delayed(&TimePoint(*tp))).give(*ts);
+                            if ts.is_some() {
+                                time_input.activate().session(&time_cap.delayed(&TimePoint(*tp))).give(ts.unwrap());
+                            }
                             threshold = threshold + val.len();
                             input.activate().session(&cap.delayed(&TimePoint(*tp))).give_iterator(val.clone().into_iter());
                         }

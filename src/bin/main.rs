@@ -124,45 +124,34 @@ fn main() {
             let s = vars.join(", ");
             println!("Order of free variables: ({})", s);
         }
-
         return;
     }
 
     // todo check if formula is monitorable
 
-    let (res, mut tp_to_ts) = if let Some(path_data) = some_path_data {
+    let (res, tp_to_ts) = if let Some(path_data) = some_path_data {
         let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
         (r, tpts)
     } else {
-        if args.latency_marker {
-            let (r, tpts) = execute_with_latency_markers(new_policy.clone(), options.clone());
-            (r, tpts)
-        } else {
-            let (r, tpts) = execute_from_stdin(new_policy.clone(), options.clone());
-            (r, tpts)
-        }
+        let fun = if args.latency_marker { execute_with_latency_markers } else { execute_from_stdin };
+        let (r, tpts) = fun(new_policy.clone(), options.clone());
+        (r, tpts)
     };
 
-    // support multiple output formats
-    if let Some(file_name) = options.get_output_file() {
-        if !res.is_empty() {
-            match File::create(file_name) {
-                Ok(file) => {
-                    let mut buff = BufWriter::new(file);
-                    res.iter().for_each(|(tp, flow)| {
-                        let out = flow.iter().flat_map(|val| {
-                            if val.is_empty() { None } else { Some(format_record_ref(val)) }
-                        }).collect::<Vec<String>>().join(" ");
+    if res.is_empty() { return }
+    let Some(file_name) = options.get_output_file() else { return };
+    if let Ok(file) = File::create(file_name) {
+        let mut buff = BufWriter::new(file);
+        res.iter().for_each(|(tp, flow)| {
+            let out = flow.iter().flat_map(|val| {
+                if val.is_empty() { None } else { Some(format_record_ref(val)) }
+            }).collect::<Vec<String>>().join(" ");
 
-                        let ts = *tp_to_ts.entry(*tp).or_default();
-                        let res = format!("@{ts} (time point {tp}): {}\n", out);
-                        let _ = buff.write(res.as_bytes());
-                    });
-                }
-                Err(e) => println!("Error {:?}", e),
-            }
-        }
-    }
+            let ts = tp_to_ts.get(&tp).map(|v| v.to_string()).unwrap_or_else(|| "?".to_string());
+            let res = format!("@{ts} (time point {tp}): {}\n", out);
+            let _ = buff.write(res.as_bytes());
+        });
+    } else { println!("Error file Opening File") }
 }
 
 
@@ -198,11 +187,13 @@ fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Ve
                 if let Ok(line) = line_res {
                     match parser_extended_wrapper(&line) {
                         ParserReturn::Data(tp, ts, val) => {
-                            if !tp_to_ts.contains_key(&tp) {
-                                time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts);
-                                tp_to_ts.entry(tp).or_insert(ts);
+                            if ts.is_some() {
+                                if !tp_to_ts.contains_key(&tp) {
+                                    time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts.unwrap());
+                                    tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                }
                             }
-                            input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
+                        input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
                             event_count += 1;
                             if options.get_step() == 1 { worker.step(); println!("Event count {event_count}"); } else { threshold += 1; }
                         }
@@ -292,10 +283,13 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
                 if let Ok(line) = line_res {
                     match parser_extended_wrapper(&line) {
                         ParserReturn::Data(tp, ts, val) => {
-                            if !tp_to_ts.contains_key(&tp) {
-                                time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts);
-                                tp_to_ts.entry(tp).or_insert(ts);
+                            if ts.is_some() {
+                                if !tp_to_ts.contains_key(&tp) {
+                                    time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts.unwrap());
+                                    tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                }
                             }
+
                             input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
                             if options.get_step() == 1 { worker.step(); } else { threshold += 1; }
                         }
@@ -390,9 +384,11 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                         worker.step();
                     }
                     Segment::Seg(tp, ts, val) => {
-                        if !tp_to_ts.contains_key(&tp) {
-                            time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts);
-                            tp_to_ts.entry(tp).or_insert(ts);
+                        if ts.is_some() {
+                            if !tp_to_ts.contains_key(&tp) {
+                                time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts.unwrap());
+                                tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                            }
                         }
                         threshold += val.len();
                         input.activate().session(&cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
