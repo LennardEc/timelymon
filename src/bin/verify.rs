@@ -381,14 +381,17 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
         if worker.index() == 0 {
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
+                let next_ts = times[round].1;
 
-                if Delay == mode || OooTuple == mode {
-                    if !unique_tp.contains(&next_epoch) {
-                        unique_tp.insert(next_epoch);
-                        time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
+                if next_ts.is_some() {
+                    if Delay == mode || OooTuple == mode {
+                        if !unique_tp.contains(&next_epoch) {
+                            unique_tp.insert(next_epoch);
+                            time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(next_ts.unwrap());
+                        }
+                    } else {
+                        time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(next_ts.unwrap());
                     }
-                } else {
-                    time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
                 }
 
                 let data = input_data.get(round).unwrap_or(&Vec::new()).clone();

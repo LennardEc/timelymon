@@ -11,7 +11,6 @@ use std::fs::File;
 use std::{io};
 use std::io::{BufWriter, Read, Write};
 use std::{println};
-use std::cmp::max;
 
 use ooomonitor::{create_dataflow, Formula, parse_formula, generate_evaluation_plan};
 use std::path::PathBuf;
@@ -78,7 +77,11 @@ pub struct ProgArgs {
 
     /// dynamic update of the clean-up threshold
     #[structopt(long = "clean-up-step", default_value = "0.025")]
-    clean_up_step: f64
+    clean_up_step: f64,
+
+    /// inject latency markers (online experiments only)
+    #[structopt(short, long)]
+    latency_marker: bool
 }
 
 fn main() {
@@ -101,12 +104,9 @@ fn main() {
     options.set_clean_up_step(args.clean_up_step);
 
     let out_put_mode = match args.mode_out_put {
-        0 | 1 | 2 => args.mode_out_put,
-        _ => 3
+        0 | 1 | 2 => args.mode_out_put, _ => {println!("Passed output mode is invalid!"); 3 }
     };
-    if out_put_mode == 3 { println!("Passed output mode is invalid!"); }
     options.set_output_mode(out_put_mode);
-
 
     // Check if policy is a file
     let new_policy = if let Ok(mut f) = File::open(policy.clone()) {
@@ -124,40 +124,132 @@ fn main() {
             let s = vars.join(", ");
             println!("Order of free variables: ({})", s);
         }
-
         return;
     }
 
     // todo check if formula is monitorable
 
-    let (res, mut tp_to_ts) = if let Some(path_data) = some_path_data {
+    let (res, tp_to_ts) = if let Some(path_data) = some_path_data {
         let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
         (r, tpts)
     } else {
-        let (r, tpts) = execute_from_stdin(new_policy.clone(), options.clone());
+        let fun = if args.latency_marker { execute_with_latency_markers } else { execute_from_stdin };
+        let (r, tpts) = fun(new_policy.clone(), options.clone());
         (r, tpts)
     };
 
-    // support multiple output formats
-    if let Some(file_name) = options.get_output_file() {
-        if !res.is_empty() {
-            match File::create(file_name) {
-                Ok(file) => {
-                    let mut buff = BufWriter::new(file);
-                    res.iter().for_each(|(tp, flow)| {
-                        let out = flow.iter().flat_map(|val| {
-                            if val.is_empty() { None } else { Some(format_record_ref(val)) }
-                        }).collect::<Vec<String>>().join(" ");
+    if res.is_empty() { return }
+    let Some(file_name) = options.get_output_file() else { return };
+    if let Ok(file) = File::create(file_name) {
+        let mut buff = BufWriter::new(file);
+        res.iter().for_each(|(tp, flow)| {
+            let out = flow.iter().flat_map(|val| {
+                if val.is_empty() { None } else { Some(format_record_ref(val)) }
+            }).collect::<Vec<String>>().join(" ");
 
-                        let ts = *tp_to_ts.entry(*tp).or_default();
-                        let res = format!("@{ts} (time point {tp}): {}\n", out);
-                        let _ = buff.write(res.as_bytes());
-                    });
+            let ts = tp_to_ts.get(&tp).map(|v| v.to_string()).unwrap_or_else(|| "?".to_string());
+            let res = format!("@{ts} (time point {tp}): {}\n", out);
+            let _ = buff.write(res.as_bytes());
+        });
+    } else { println!("Error file Opening File") }
+}
+
+
+fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
+    let (send, recv) = std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+
+    let (tp_send, tp_recv) = std::sync::mpsc::channel();
+    let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
+
+    let output_mode = options.get_output_mode();
+
+    let x = timely::execute(timely::Config::process(options.get_workers()), move |worker| {
+        let mut threshold = 0;
+        let mut event_count = 0usize;
+        let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
+        let send = send.lock().unwrap().clone();
+        let tp_send = tp_send.lock().unwrap().clone();
+        let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+            let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+
+            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
+
+            let probe = output.probe();
+            output.capture_into(send);
+
+            (input, input_cap, time_input, time_cap, probe)
+        });
+
+        if worker.index() == 0 {
+            for line_res in io::stdin().lines() {
+                if let Ok(line) = line_res {
+                    match parser_extended_wrapper(&line) {
+                        ParserReturn::Data(tp, ts, val) => {
+                            if ts.is_some() {
+                                if !tp_to_ts.contains_key(&tp) {
+                                    time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts.unwrap());
+                                    tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                }
+                            }
+                        input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
+                            event_count += 1;
+                            if options.get_step() == 1 { worker.step(); println!("Event count {event_count}"); } else { threshold += 1; }
+                        }
+                        ParserReturn::Watermark(wm) => {
+                            let t = if wm < 0 { 0 } else { wm as usize };
+                            cap.downgrade(&TimePoint(t));
+                            time_cap.downgrade(&TimePoint(t));
+                            worker.step();
+                            println!("Watermark");
+                        }
+                        ParserReturn::Error(s) => {
+                            println!("Parser Error: {}", s);
+                        }
+                    }
                 }
-                Err(e) => println!("Error {:?}", e),
+
+                if threshold >= options.get_step() {
+                    worker.step();
+                    println!("Event count {event_count}");
+                    threshold = 0;
+                }
+            }
+
+            if output_mode == 0 {
+                for tp_ts in tp_to_ts {
+                    let _ = tp_send.send(tp_ts);
+                }
             }
         }
+    });
+
+    if output_mode == 0 {
+        x.unwrap();
+        let mut tp_to_ts = HashMap::with_capacity(8);
+        for (tp, ts) in tp_recv.iter() {
+            tp_to_ts.entry(tp).or_insert(ts);
+        }
+
+        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for dat in data {
+                    for (val, tps) in dat {
+                        for tp in flatten_transmission_ranges(tps) {
+                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        let res = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
+        return (res, tp_to_ts.clone());
     }
+
+    (vec![], HashMap::new())
 }
 
 fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
@@ -187,59 +279,19 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
         });
 
         if worker.index() == 0 {
-            let mut current = 0;
-            let mut current_is_set = false;
-            let mut send = false;
-
             for line_res in io::stdin().lines() {
                 if let Ok(line) = line_res {
                     match parser_extended_wrapper(&line) {
                         ParserReturn::Data(tp, ts, val) => {
-                            if !tp_to_ts.contains_key(&tp) {
-                                tp_to_ts.entry(tp).or_insert(ts);
-                                send = true;
-                            }
-
-                            if current_is_set {
-                                if tp == current {
-                                    if options.get_step() == 1 {
-                                        input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
-                                        worker.step();
-                                    } else {
-                                        input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
-                                        threshold += 1;
-                                    }
-                                } else {
-                                    if send {
-                                        time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts);
-                                        send = false;
-                                    }
-
-                                    if options.get_step() == 1 {
-                                        input.activate().session(&cap.delayed(&TimePoint(tp))).give(val.clone());
-                                    }
-
-                                    current = tp;
-                                    worker.step();
-                                    threshold += 1;
-                                    input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
-                                }
-                            } else {
-                                if send {
-                                    time_input.activate().session(&time_cap.delayed(&TimePoint(current))).give(ts);
-                                    send = false;
-                                }
-                                current = tp;
-                                current_is_set = true;
-
-                                if options.get_step() == 1 {
-                                    input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
-                                    worker.step();
-                                } else {
-                                    input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
-                                    threshold += 1;
+                            if ts.is_some() {
+                                if !tp_to_ts.contains_key(&tp) {
+                                    time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts.unwrap());
+                                    tp_to_ts.entry(tp).or_insert(ts.unwrap());
                                 }
                             }
+
+                            input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
+                            if options.get_step() == 1 { worker.step(); } else { threshold += 1; }
                         }
                         ParserReturn::Watermark(wm) => {
                             let t = if wm < 0 { 0 } else { wm as usize };
@@ -289,11 +341,10 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
         }
 
         let res = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
-
         return (res, tp_to_ts.clone());
     }
 
-    return (vec![], HashMap::new());
+    (vec![], HashMap::new())
 }
 
 fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOptions) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
@@ -324,7 +375,6 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
 
         // Send data and step the workers
         if worker.index() == 0 {
-            let mut max_tp = 0;
             for segs in parse_file_to_segments(path_data.clone()) {
                 match segs {
                     Segment::Epoch(wm) => {
@@ -334,12 +384,13 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
                         worker.step();
                     }
                     Segment::Seg(tp, ts, val) => {
-                        if !tp_to_ts.contains_key(&tp) {
-                            time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts);
-                            tp_to_ts.entry(tp).or_insert(ts);
+                        if ts.is_some() {
+                            if !tp_to_ts.contains_key(&tp) {
+                                time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts.unwrap());
+                                tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                            }
                         }
-                        max_tp = max(max_tp, tp);
-                        threshold = threshold + val.len();
+                        threshold += val.len();
                         input.activate().session(&cap.delayed(&TimePoint(tp))).give_iterator(val.into_iter());
                     }
                 }
