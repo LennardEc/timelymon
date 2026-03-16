@@ -12,7 +12,7 @@ use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
 use crate::operators::aggregation::aggregation::get_group_by_indices;
-use crate::operators::operator_templates::general_operators_template::binary_sink;
+use crate::operators::operator_templates::general_operators_template::{binary_sink, unary_sink};
 
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::{Multiple, Single};
@@ -23,7 +23,7 @@ pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
     fn distribute(&self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
     fn distribute_agg(&self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G>;
     fn partition_hashing(&self,  bucket_size: usize) -> MonitorStream<G>;
-    fn sink_costume(&self, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G>;
+    fn sink_costume(&self, options: OperatorOptions) -> MonitorStream<G>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
@@ -111,7 +111,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         output
     }
 
-    fn sink_costume(&self, time_stream: Stream<G, usize>, options: OperatorOptions) -> MonitorStream<G> {
+    fn sink_costume(&self, options: OperatorOptions) -> MonitorStream<G> {
         let out_stream = match options.get_output_mode() {
             0 => {//write to file at the end
                 self.unary(Pipeline, "Propagate", |_,_| {
@@ -123,69 +123,45 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 })
             }
             1 => {
-                //let mut stash: Vec<(usize, Vec<Constant>)> = Vec::with_capacity(8);
-                let mut tp_to_ts = HashMap::with_capacity(8);
-                binary_sink(self, &time_stream, Pipeline, Pipeline, "Stdout",move |_| move |(time_input, _time_frontier), (data_input, _data_frontier)| {
-                        time_input.for_each_time(|t, data| {
-                            if let TimePoint(tp) = t.time() {
-                                for rec in data.flat_map(|d| d.drain(..)) {
-                                    tp_to_ts.entry(*tp).or_insert(rec);
+                unary_sink(self, Pipeline, "Stdout", move |_| move |(data_input, _data_frontier)| {
+                    data_input.for_each_time(|time, data| {
+                        let mut tmp_res = Vec::with_capacity(4);
+                        for transmission_type in data.flat_map(|d| d.drain(..)) {
+                            for (val, sats) in transmission_type {
+                                let value = format_record(val.clone());
+                                for sat in sats {
+                                    tmp_res.push(format!("{value}: Time point(s) {}", sat.stringify()));
                                 }
                             }
-                        });
+                        }
 
-                        data_input.for_each_time(|time, data| {
-                            if let TimePoint(_tp) = time.time() {
-                                let mut tmp_res = Vec::with_capacity(4);
-                                for transmission_type in data.flat_map(|d| d.drain(..)) {
-                                    for (val, sats) in transmission_type {
-                                        //println!("Output Sats {:?}", sats);
-                                        let value = format_record(val.clone());
-                                        for tp in flatten_transmission_ranges(sats) {
-                                            let ts = tp_to_ts.get(&tp).map(|v| v.to_string()).unwrap_or_else(|| "?".to_string());
-                                            tmp_res.push(format!("@{ts} (time point {}): {}", tp, value));
-                                        }
-                                    }
-                                }
-
-                                if !tmp_res.is_empty() { println!("{}", tmp_res.join("\n")); }
-                            }
-                        });
+                        if !tmp_res.is_empty() { println!("{}", tmp_res.join("\n")); }
+                    });
                 });
                 empty(&self.scope())
             }
             2 => {
-                let mut tp_to_ts = HashMap::with_capacity(8);
                 let mut counter = 0usize;
                 let batch_size = options.get_output_batch();
                 let mut res = Vec::with_capacity(batch_size);
-                binary_sink(self, &time_stream, Pipeline, Pipeline, "Batched Stdout",move |_| move |(time_input, _time_frontier), (data_input, _data_frontier)| {
-                    time_input.for_each_time(|t, data| {
-                        if let TimePoint(tp) = t.time() {
-                            for rec in data.flat_map(|d| d.drain(..)) { tp_to_ts.entry(*tp).or_insert(rec); }
-                        }
-                    });
 
-                    data_input.for_each(|time, data| {
-                        if let TimePoint(_tp) = time.time() {
-                            for transmission_type in data.drain(..) {
-                                for (val, sats) in transmission_type {
-                                    let value = format_record(val.clone());
-                                    for tp in flatten_transmission_ranges(sats) {
-                                        let ts = tp_to_ts.get(&tp).map(|v| v.to_string()).unwrap_or_else(|| "?".to_string());
-                                        res.push(format!("@{ts} (time point {}): {}", tp, value));
-                                        counter += 1;
-                                    }
+                unary_sink(self, Pipeline, "Stdout", move |_| move |(data_input, _data_frontier)| {
+                    data_input.for_each_time(|time, data| {
+                        for transmission_type in data.flat_map(|d| d.drain(..)) {
+                            for (val, sats) in transmission_type {
+                                let value = format_record(val.clone());
+                                for sat in sats {
+                                    res.push(format!("{value}: Time point(s) {}", sat.stringify()));
                                 }
                             }
                         }
-                    });
 
-                    if counter >= batch_size {
-                        print!("{}", res.join("\n"));
-                        res.clear();
-                        counter = 0;
-                    }
+                        if counter >= batch_size {
+                            print!("{}", res.join("\n"));
+                            res.clear();
+                            counter = 0;
+                        }
+                    });
                 });
                 empty(&self.scope())
             }

@@ -92,7 +92,7 @@ mod test {
                 let (_time_input, time_stream) = scope.new_input::<usize>();
                 let (input, stream) = scope.new_input::<TransmissionType>();
                 let output = stream.equality(&attrs, &target, &new_attr)
-                    .1.sink_costume( time_stream.broadcast(), default_options());
+                    .1.sink_costume(default_options());
 
                 let probe = output.probe();
                 output.capture_into(send);

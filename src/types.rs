@@ -19,6 +19,15 @@ pub enum TransmissionRange {
     Single(usize), Multiple(usize,usize)
 }
 
+impl TransmissionRange {
+    pub fn stringify(self) -> String {
+        match self {
+            Single(x) => { x.to_string() },
+            Multiple(x, y) => { format!("{}-{}", x.to_string(), y.to_string()) }
+        }
+    }
+}
+
 pub fn merge_and_sort_ranges(ranges: &mut Vec<TransmissionRange>) -> Vec<TransmissionRange> {
     // Step 1: Sort the ranges by their start value
     ranges.sort_unstable_by(|a, b| a.start().cmp(&b.start()));
