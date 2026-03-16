@@ -81,7 +81,7 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
         let (_, tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
-        return (tmp_str.clone(), tmp_stream.sink_costume(output_time_steam.broadcast(), options));
+        return (tmp_str.clone(), tmp_stream.sink_costume(options));
     } else {  panic!("Error - output stream missing"); }
 }
 

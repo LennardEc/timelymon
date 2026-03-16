@@ -242,13 +242,13 @@ mod test {
                             .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
                             .since_infinite( rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                                           time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
-                            .sink_costume(time_stream.broadcast(), default_options())
+                            .sink_costume(default_options())
                     } else {
                         lhs_stream
                             .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
                             .since_finite(rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                                           time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
-                            .sink_costume(time_stream.broadcast(), default_options())
+                            .sink_costume(default_options())
                     };
 
 
@@ -2267,7 +2267,7 @@ mod test {
                                 &rhs_attrs,
                                 time_interval,
                                 default_options()).1
-                            .sink_costume(time_stream.broadcast(), default_options())
+                            .sink_costume(default_options())
                     } else {
                         lhs_stream
                             .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
@@ -2278,7 +2278,7 @@ mod test {
                                 &rhs_attrs,
                                 time_interval,
                                 default_options()).1
-                            .sink_costume(time_stream.broadcast(), default_options())
+                            .sink_costume(default_options())
                     };
 
                     let probe = output.probe();

@@ -984,7 +984,7 @@ mod test {
                         .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
                         .until_finite(rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                                time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()).1
-                        .sink_costume(time_stream.broadcast(), default_options());
+                        .sink_costume(default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -1099,7 +1099,7 @@ mod test {
                             .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs).until_finite(
                             rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs),
                             time_stream.broadcast(), &lhs_attrs, &rhs_attrs, time_interval, default_options()
-                        ).1.sink_costume(time_stream.broadcast(), default_options());
+                        ).1.sink_costume(default_options());
 
                     let probe = output.probe();
                     output.capture_into(send);
@@ -1215,4 +1215,3 @@ mod test {
         assert_eq!(expected_res, actual_res);
     }
 }
-

@@ -1034,6 +1034,7 @@ mod test {
         let permuts1 = permutations(vecs);
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
         for rhs in permuts1.clone() {
             test_unary_eventually_special(
                 data_rhs.clone(),
@@ -1081,6 +1082,7 @@ mod test {
         let permuts1 = permutations(vecs);
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
+
         for rhs in permuts1.clone() {
             test_unary_eventually_special(
                 data_rhs.clone(),
@@ -1148,12 +1150,12 @@ mod test {
                             lhs_stream
                                 .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                                 .eventually_infinite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
-                                .sink_costume(time_stream.broadcast(), default_options())
+                                .sink_costume(default_options())
                         } else {
                             lhs_stream
                                 .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                                 .eventually_finite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
-                                .sink_costume(time_stream.broadcast(), default_options())
+                                .sink_costume(default_options())
                         };
 
                     let probe = output.probe();
@@ -1256,7 +1258,7 @@ mod test {
                     let output = lhs_stream
                         .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                         .eventually_infinite(&time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), INFINITY), default_options()).1
-                        .sink_costume(time_stream.broadcast(), default_options());
+                        .sink_costume(default_options());
                     let probe = output.probe();
                     output.capture_into(send);
                     (lhs_input, time_input, probe)
