@@ -113,7 +113,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
 
     fn sink_costume(&self, options: OperatorOptions) -> MonitorStream<G> {
         let out_stream = match options.get_output_mode() {
-            0 => {//write to file at the end
+            0 => {
                 self.unary(Pipeline, "Propagate", |_,_| {
                     move |input, output| {
                         input.for_each(|time, data| {
@@ -145,7 +145,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 let batch_size = options.get_output_batch();
                 let mut res = Vec::with_capacity(batch_size);
 
-                unary_sink(self, Pipeline, "Stdout", move |_| move |(data_input, _data_frontier)| {
+                unary_sink(self, Pipeline, "Stdout Batch", move |_| move |(data_input, _data_frontier)| {
                     data_input.for_each_time(|time, data| {
                         for transmission_type in data.flat_map(|d| d.drain(..)) {
                             for (val, sats) in transmission_type {
