@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod test {
     use std::collections::HashMap;
-    use timely::dataflow::operators::{Broadcast, Capture, Input, Probe};
+    use timely::dataflow::operators::{Capture, Input, Probe};
     use timely::dataflow::operators::capture::{Event};
     use crate::operators::non_temporal_shared_functions::get_wanted_indices;
     use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
@@ -79,11 +79,11 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (_time_input, time_stream) = scope.new_input::<usize>();
-                let (input, stream) = scope.new_input::<TransmissionType>();
+                let (_time_input, _time_stream) = scope.new_input::<Vec<usize>>();
+                let (input, stream) = scope.new_input::<Vec<TransmissionType>>();
                 let output = stream.projection(&attrs, &unwanted_attrs).1.sink_costume(default_options());
 
-                let probe = output.probe();
+                let (probe, output) = output.probe();
                 output.capture_into(send);
 
                 (input, probe)
@@ -94,7 +94,7 @@ mod test {
                     data.get(round).unwrap().iter().for_each(|tuple| {
                         let (ts, tup) = tuple.clone();
                         let event : Vec<Constant> = tup.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                        input.send(vec![(event, vec![Single(ts)])]);
+                        input.send((event, vec![Single(ts)]));
                     });
                 }
 
@@ -106,11 +106,9 @@ mod test {
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
-                for dat in data {
-                    for (val, tps) in dat {
-                        for tp in flatten_transmission_ranges(tps) {
-                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                        }
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                     }
                 }
             }

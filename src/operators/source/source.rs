@@ -17,11 +17,11 @@ use crate::types::TDataTime::{TimePoint};
 use crate::types::TransmissionRange::Single;
 
 pub trait SourceBase<G: Scope<Timestamp = TDataTime>> {
-    fn source_base(&self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<G>)>;
+    fn source_base(self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<G>)>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
-    fn source_base(&self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<G>)> {
+impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Vec<Formula>> {
+    fn source_base(self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<G>)> {
         let mut expr_to_output = HashMap::new();
         let exchange = Exchange::new(move |event|
             if let Formula::Fact(name,_) = event { calculate_hash(&name) } else { calculate_hash(event) }
@@ -72,13 +72,13 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
         }
 
         // create blue print to output handle
-        let outputs = unary_frontier_n_out(self,exchange,"Source Base Stream", i, move |_cap, _info| {
+        let outputs = unary_frontier_n_out(self, exchange,"Source Base Stream", i, move |_cap, _info| {
             let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut dedup: Vec<HashMap<usize, HashSet<Formula>>> = Vec::from_iter(iter::repeat_with(HashMap::new).take(i));
 
             move |(input, input_frontier), mut outputs| {
                 input.for_each_time(|time, data| {
-                    notifier.notify_at(time.delayed(&time));
+                    notifier.notify_at(time.delayed(&time, 0));
                     let tp_opt = if let TimePoint(x) = time.time() { Some(x) } else { None };
 
                     for d in data.flat_map(|d| d.drain(..)) {
@@ -94,13 +94,13 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                             if stash.contains_key(&tp) {
                                                 if !stash.entry(*tp).or_default().contains(&d) {
                                                     stash.entry(*tp).or_default().insert(d.clone());
-                                                    outputs[*output_id].session(&time).give(vec![(tmp, vec![Single(*tp)])]);
+                                                    outputs[*output_id].session(&time).give((tmp, vec![Single(*tp)]));
                                                 }
                                             } else {
                                                 let mut tmp1 = HashSet::with_capacity(8);
                                                 tmp1.insert(d.clone());
                                                 stash.insert(*tp, tmp1);
-                                                outputs[*output_id].session(&time).give(vec![(tmp, vec![Single(*tp)])]);
+                                                outputs[*output_id].session(&time).give((tmp, vec![Single(*tp)]));
                                             }
                                         }
                                     }
@@ -128,13 +128,13 @@ impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Formula> {
                                                 if stash.contains_key(&tp) {
                                                     if !stash.entry(*tp).or_default().contains(&d) {
                                                         stash.entry(*tp).or_default().insert(d.clone());
-                                                        outputs[*output_id].session(&time).give(vec![(new_vars, vec![Single(*tp)])]);
+                                                        outputs[*output_id].session(&time).give((new_vars, vec![Single(*tp)]));
                                                     }
                                                 } else {
                                                     let mut tmp = HashSet::with_capacity(8);
                                                     tmp.insert(d.clone());
                                                     stash.insert(*tp, tmp);
-                                                    outputs[*output_id].session(&time).give(vec![(new_vars, vec![Single(*tp)])]);
+                                                    outputs[*output_id].session(&time).give((new_vars, vec![Single(*tp)]));
                                                 }
                                             }
                                         }

@@ -18,7 +18,8 @@ use std::path::PathBuf;
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Event;
 use timely::dataflow::operators::capture::Capture;
-use timely::dataflow::operators::{Probe, UnorderedInput};
+use timely::dataflow::operators::{Probe};
+use timely::dataflow::operators::vec::UnorderedInput;
 use ooomonitor::dataflow_constructor::evaluation_plan_generator::variable_ordering;
 use ooomonitor::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges};
 use ooomonitor::types::TDataTime::{TimePoint};
@@ -171,12 +172,12 @@ fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Ve
         let send = send.lock().unwrap().clone();
         let tp_send = tp_send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-            let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
+            let ((input, input_cap), stream) = scope.new_unordered_input();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
 
-            let probe = output.probe();
+            let (probe, output) = output.probe();
             output.capture_into(send);
 
             (input, input_cap, time_input, time_cap, probe)
@@ -235,11 +236,9 @@ fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Ve
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
-                for dat in data {
-                    for (val, tps) in dat {
-                        for tp in flatten_transmission_ranges(tps) {
-                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                        }
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                     }
                 }
             }
@@ -272,7 +271,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
 
-            let probe = output.probe();
+            let (probe, output) = output.probe();
             output.capture_into(send);
 
             (input, input_cap, time_input, time_cap, probe)
@@ -330,11 +329,9 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
-                for dat in data {
-                    for (val, tps) in dat {
-                        for tp in flatten_transmission_ranges(tps) {
-                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                        }
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                     }
                 }
             }
@@ -362,12 +359,12 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
         let tp_send = tp_send.lock().unwrap().clone();
 
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-            let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
+            let ((input, input_cap), stream) = scope.new_unordered_input();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
 
-            let probe = output.probe();
+            let (probe, output) = output.probe();
             output.capture_into(send);
 
             (input, input_cap, time_input, time_cap, probe)
@@ -415,11 +412,9 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_, data) = event {
-                for dat in data {
-                    for (val, tps) in dat {
-                        for tp in flatten_transmission_ranges(tps) {
-                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                        }
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                     }
                 }
             }

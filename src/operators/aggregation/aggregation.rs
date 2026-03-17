@@ -13,13 +13,13 @@ use crate::types::{TDataTime, TransmissionRange, Valuation};
 
 
 pub trait AggregationOperators<G: Scope<Timestamp = TDataTime>> {
-    fn aggregation(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G>;
-    fn aggregation_special(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, term_type: Constant) -> MonitorReturn<G>;
+    fn aggregation(self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G>;
+    fn aggregation_special(self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, term_type: Constant) -> MonitorReturn<G>;
 }
 
 
 impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<G> {
-    fn aggregation(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
+    fn aggregation(self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term).unwrap();
 
@@ -29,21 +29,19 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
         new_attrs.insert(0, var);
 
         let output = self.binary_notify(
-            &time_stream, Pipeline, Pipeline,"Aggregation", None,
+            time_stream, Pipeline, Pipeline,"Aggregation", None,
             move |input, time_input, output, notificator | {
-                time_input.for_each(|time, _| { notificator.notify_at(time.delayed(&time.time())); });
+                time_input.for_each(|time, _| { notificator.notify_at(time.delayed(&time.time(), 0)); });
 
                 input.for_each(|time, data| {
-                    for transmission in data.drain(..) {
-                        for (tuple, range) in transmission.into_iter() {
-                            let group_key = reorder_agg_attributes(&tuple, &group_by_indices);
-                            let cst = tuple[term_index].clone();
-                            aggreg.entry(group_key)
-                                .or_insert(GroupAggregationSeqs::init(agg_f))
-                                .range_insert(cst, range);
-                        };
+                    for (tuple, range) in data.drain(..) {
+                        let group_key = reorder_agg_attributes(&tuple, &group_by_indices);
+                        let cst = tuple[term_index].clone();
+                        aggreg.entry(group_key)
+                            .or_insert(GroupAggregationSeqs::init(agg_f))
+                            .range_insert(cst, range);
                     }
-                    notificator.notify_at(time.delayed(&time.time()));
+                    notificator.notify_at(time.delayed(&time.time(), 0));
                 });
 
                 let mut min_cap = None;
@@ -59,8 +57,8 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
                         for (tup, agg) in aggreg.iter_mut() {
                             agg.release(tp, tup.clone(), &mut res);
                         }
-                        let send_result = res.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        output.session(&cap).give(send_result);
+                        let mut send_result = res.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        output.session(&cap).give_container(&mut send_result);
                     }
                 }
             }
@@ -68,7 +66,7 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
         (new_attrs, output)
     }
 
-    fn aggregation_special(&self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, default: Constant) -> MonitorReturn<G> {
+    fn aggregation_special(self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, default: Constant) -> MonitorReturn<G> {
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg = NoGroupAggregationSeqs::init(default, agg_f.clone());
 
@@ -76,17 +74,15 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
         let exchange1 = Exchange::new(|_| 0u64);
 
         let output = self.binary_notify(
-            &time_stream, exchange, exchange1,"Aggregation Special", None,
+            time_stream, exchange, exchange1,"Aggregation Special", None,
             move |input, time_input, output, notificator | {
-                time_input.for_each(|time, _| { notificator.notify_at(time.delayed(&time.time())); });
+                time_input.for_each(|time, _| { notificator.notify_at(time.delayed(&time.time(), 0)); });
 
                 input.for_each(|time, data| {
-                    for transmission in data.drain(..) {
-                        for (tuple, range) in transmission.into_iter() {
-                            aggreg.insert(tuple[term_index].clone(), range);
-                        };
+                    for (tuple, range) in data.drain(..) {
+                        aggreg.insert(tuple[term_index].clone(), range);
                     }
-                    notificator.notify_at(time.delayed(&time.time()));
+                    notificator.notify_at(time.delayed(&time.time(), 0));
                 });
 
 
@@ -101,8 +97,8 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
                     if let Some(tp) = highest_tp {
                         let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
                         aggreg.release(tp, &mut res);
-                        let send_result = res.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        output.session(&cap).give(send_result);
+                        let mut send_result = res.drain().collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        output.session(&cap).give_container(&mut send_result);
                     }
                 }
             }

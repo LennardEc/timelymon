@@ -2,7 +2,7 @@
 mod test {
     use std::cmp::max;
     use std::collections::HashMap;
-    use timely::dataflow::operators::{Broadcast, Capture, Input, Probe};
+    use timely::dataflow::operators::{Capture, Input, Probe};
     use timely::dataflow::operators::capture::{Event};
     use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, get_common_variables, split_keys, split_keys_values};
     use crate::operators::relational::relational_operators::RelationalOperators;
@@ -354,23 +354,23 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, time_input, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (time_input, time_stream) = scope.new_input::<usize>();
-                let (lhs_input, lhs_stream) = scope.new_input::<TransmissionType>();
-                let (rhs_input, rhs_stream) = scope.new_input::<TransmissionType>();
+                let (time_input, _time_stream) = scope.new_input::<Vec<usize>>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Vec<TransmissionType>>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Vec<TransmissionType>>();
 
                 let (_attr, output) = match join_var {
                     0 => lhs_stream.distribute( LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                        .join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options()),
+                        .join(rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options()),
                     1 => lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                        .union(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options()),
+                        .union(rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options()),
                     2 => lhs_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs)
-                        .anti_join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options()),
+                        .anti_join(rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options()),
                     _ => panic!(),
                 };
 
                 let output = output.sink_costume(default_options());
 
-                let probe = output.probe();
+                let (probe, output) = output.probe();
                 output.capture_into(send);
                 (lhs_input, rhs_input, time_input, probe)
             });
@@ -381,14 +381,14 @@ mod test {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                            lhs_input.send(vec![(event, vec![Single(*t)])]);
+                            lhs_input.send((event, vec![Single(*t)]));
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                            rhs_input.send(vec![(event, vec![Single(*t)])]);
+                            rhs_input.send((event, vec![Single(*t)]));
                         });
                     }
                 }
@@ -411,11 +411,9 @@ mod test {
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
-                for dat in data {
-                    for (val, tps) in dat {
-                        for tp in flatten_transmission_ranges(tps) {
-                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                        }
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                     }
                 }
             }
@@ -460,9 +458,9 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut lhs_input, mut rhs_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (_time_input, time_stream) = scope.new_input::<usize>();
-                let (lhs_input, lhs_stream) = scope.new_input::<TransmissionType>();
-                let (rhs_input, rhs_stream) = scope.new_input::<TransmissionType>();
+                let (_time_input, _time_stream) = scope.new_input::<Vec<usize>>();
+                let (lhs_input, lhs_stream) = scope.new_input::<Vec<TransmissionType>>();
+                let (rhs_input, rhs_stream) = scope.new_input::<Vec<TransmissionType>>();
 
                 let (_attr, output) = match join_var {
                     0 => {
@@ -470,29 +468,29 @@ mod test {
                         if lhs_attrs == rhs_attrs {
                             println!("join with equal");
                             lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                                .join_equal_attrs(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, default_options())
+                                .join_equal_attrs(rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, default_options())
                         } else {
                             lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other,&lhs_attrs, &rhs_attrs)
-                                .join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options())
+                                .join(rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options())
                         }
                     },
                     1 => {
                         if lhs_attrs == rhs_attrs {
                             lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                                .union_equal_attrs(&rhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, default_options())
+                                .union_equal_attrs(rhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, default_options())
                         } else {
                             lhs_stream.distribute(LHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs)
-                                .union(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options())
+                                .union(rhs_stream.distribute(RHS, Relational, DistributeOperatorType::Other, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options())
                         }
                     },
                     2 => lhs_stream.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs)
-                        .anti_join(&rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options()),
+                        .anti_join(rhs_stream.distribute(RHS, Relational, DistributeOperatorType::AntiJoin, &lhs_attrs, &rhs_attrs), &lhs_attrs, &rhs_attrs, default_options()),
                     _ => panic!(),
                 };
 
                 let output = output.sink_costume(default_options());
 
-                let probe = output.probe();
+                let (probe, output) = output.probe();
                 output.capture_into(send);
                 (lhs_input, rhs_input, probe)
             });
@@ -503,14 +501,14 @@ mod test {
                     if round < data_lhs.len() {
                         data_lhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event : Vec<Constant> = data.iter().cloned().map(|arg| Str(arg)).collect();
-                            lhs_input.send(vec![(event, vec![Single(*t)])]);
+                            lhs_input.send((event, vec![Single(*t)]));
                         });
                     }
 
                     if round < data_rhs.len() {
                         data_rhs.get(round).unwrap().iter().for_each(|(t, data)| {
                             let event : Vec<Constant> = data.iter().cloned().map(|arg| Str(arg)).collect();
-                            rhs_input.send(vec![(event, vec![Single(*t)])]);
+                            rhs_input.send((event, vec![Single(*t)]));
                         });
                     }
                 }
@@ -536,11 +534,9 @@ mod test {
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
-                for dat in data {
-                    for (val, tps) in dat {
-                        for tp in flatten_transmission_ranges(tps) {
-                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                        }
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                     }
                 }
             }

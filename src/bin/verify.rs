@@ -10,13 +10,14 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::num::ParseIntError;
 
-use ooomonitor::{create_dataflow, Formula, parse_formula};
+use ooomonitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
 use std::process::Command;
 use rand::prelude::SliceRandom;
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::{Event};
-use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
+use timely::dataflow::operators::{Capture, Probe};
+use timely::dataflow::operators::vec::UnorderedInput;
 use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
 use ooomonitor::types::TDataTime::TimePoint;
 use ooomonitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
@@ -365,12 +366,12 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-            let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
+            let ((input, input_cap), stream) = scope.new_unordered_input();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
 
-            let probe = output.probe();
+            let (probe, output) = output.probe();
             output.capture_into(send);
 
             (input, input_cap, time_input, time_cap, probe)
@@ -420,13 +421,11 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
     let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
     for event in recv {
         if let Event::Messages(_time, data) = event {
-            for dat in data {
-                for (val, tps) in dat {
-                    let tpss = flatten_transmission_ranges(tps);
-                    c += tpss.len();
-                    for tp in tpss{
-                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                    }
+            for (val, tps) in data {
+                let tpss = flatten_transmission_ranges(tps);
+                c += tpss.len();
+                for tp in tpss{
+                    tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                 }
             }
         }

@@ -1,10 +1,8 @@
-use std::collections::HashMap;
-
-use timely::dataflow::{Scope, Stream};
+use timely::dataflow::{Scope};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::operator::empty;
-use timely::dataflow::operators::Map;
+use timely::dataflow::operators::vec::Map;
 
 use crate::constants::calculate_hash;
 use crate::parser::formula_syntax_tree::Constant;
@@ -12,23 +10,22 @@ use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 
 use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
 use crate::operators::aggregation::aggregation::get_group_by_indices;
-use crate::operators::operator_templates::general_operators_template::{binary_sink, unary_sink};
+use crate::operators::operator_templates::general_operators_template::{unary_sink};
 
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::{Multiple, Single};
-use crate::types::{OperatorOptions, TDataTime, flatten_transmission_ranges, TransmissionType, DistributeSide, DistributeOperator, TransmissionRange, DistributeOperatorType};
-use crate::types::TDataTime::TimePoint;
+use crate::types::{OperatorOptions, TDataTime, DistributeSide, DistributeOperator, TransmissionRange, DistributeOperatorType};
 
 pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
-    fn distribute(&self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
-    fn distribute_agg(&self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G>;
-    fn partition_hashing(&self,  bucket_size: usize) -> MonitorStream<G>;
-    fn sink_costume(&self, options: OperatorOptions) -> MonitorStream<G>;
+    fn distribute(self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
+    fn distribute_agg(self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G>;
+    fn partition_hashing(self,  bucket_size: usize) -> MonitorStream<G>;
+    fn sink_costume(self, options: OperatorOptions) -> MonitorStream<G>;
 }
 
 impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(&self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
+    fn distribute(self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
         let peers = self.scope().peers() as u64;
         let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -41,48 +38,54 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         let rational_rhs = side == RHS && operation_type == DistributeOperatorType::AntiJoin;
         let temporal_lhs = side == LHS && DistributeOperator::Temporal == operator;
         let output = self
-            .flat_map(move |data| {
-                let mut results = HashMap::new();
-                for (tuple, ranges) in data.into_iter() {
-                    let range = if tuple.is_empty() && (temporal_lhs || rational_rhs) { 0..peers } else {
-                        let hash = calculate_hash(&split_keys_ref(&tuple, &key_indices));
-                        let index = hash % peers;
-                        index..index + 1
-                    };
+            .flat_map(move |(tuple, ranges)| {
+                let range = if tuple.is_empty() && (temporal_lhs || rational_rhs) { 0..peers } else {
+                    let hash = calculate_hash(&split_keys_ref(&tuple, &key_indices));
+                    let index = hash % peers;
+                    index..index + 1
+                };
 
-                    for ind in range {
-                        results.entry(ind as usize).or_insert_with(|| Vec::new()).push((tuple.clone(), ranges.clone()));
+                let length = (range.end - range.start) as usize;
+                if length == 0 {
+                    vec![(range.start, (tuple, ranges))]
+                } else {
+                    let mut res = Vec::with_capacity(length);
+                    for i in range {
+                        res.push((i, (tuple.clone(), ranges.clone())));
                     }
+                    res
                 }
-                results
             })
-            .exchange(|ix| ix.0 as u64)
+            .exchange(|ix| ix.0)
             .map(|i| i.1);
 
         output
     }
 
-    fn distribute_agg(&self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G> {
+    fn distribute_agg(self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G> {
         let peers = self.scope().peers() as u64;
 
         let group_by_indices = if side == LHS { get_group_by_indices(&lhs_attrs, &group_by) } else { get_group_by_indices(&rhs_attrs, &group_by) };
         let is_rhs = side == RHS;
 
         let output = self
-            .flat_map(move |data| {
-                let mut results = HashMap::new();
-                for (tuple, ranges) in data.into_iter() {
-                    let range = if tuple.is_empty() && is_rhs { 0..peers } else {
-                        let hash = calculate_hash(&split_keys_ref(&tuple, &group_by_indices));
-                        let index = hash % peers;
-                        index..index + 1
-                    };
+            .flat_map(move |(tuple, ranges)| {
+                let range = if tuple.is_empty() && is_rhs { 0..peers } else {
+                    let hash = calculate_hash(&split_keys_ref(&tuple, &group_by_indices));
+                    let index = hash % peers;
+                    index..index + 1
+                };
 
-                    for ind in range {
-                        results.entry(ind as usize).or_insert_with(|| Vec::new()).push((tuple.clone(), ranges.clone()));
+                let length = (range.end - range.start) as usize;
+                if length == 0 {
+                    vec![(range.start, (tuple, ranges))]
+                } else {
+                    let mut res = Vec::with_capacity(length);
+                    for i in range {
+                        res.push((i, (tuple.clone(), ranges.clone())));
                     }
+                    res
                 }
-                results
             })
             .exchange(|ix| ix.0 as u64)
             .map(|i| i.1);
@@ -90,28 +93,22 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         output
     }
 
-    fn partition_hashing(&self, bucket_size: usize) -> MonitorStream<G> {
+    fn partition_hashing(self, bucket_size: usize) -> MonitorStream<G> {
         let peers = self.scope().peers() as u64;
         let adj_bucket_size = bucket_size+1;
 
-        let output = self.flat_map(move |data| {
-            let mut results: Vec<(usize, TransmissionType)> = Vec::with_capacity(peers as usize);
-            for ind in 0..peers { results.insert(ind as usize, (ind as usize, vec![])); }
-
-            for (tuple, ranges) in data.iter() {
-                let ranges = split_ranges_into_global_segments(ranges.clone(), adj_bucket_size, peers as usize);
-                for (index, range) in ranges.iter() {
-                    results.push((*index, vec![(tuple.clone(), range.clone())]));
-                }
+        let output = self.flat_map(move |(tuple, ranges)| {
+            let mut results = Vec::new();
+            for (index, range) in split_ranges_into_global_segments(ranges.clone(), adj_bucket_size, peers as usize).iter() {
+                results.push((*index, (tuple.clone(), range.clone())));
             }
-            results.retain(|(_,y)| { !y.is_empty() });
             results
         }).exchange(|ix| ix.0 as u64)
             .map(|i| i.1);
         output
     }
 
-    fn sink_costume(&self, options: OperatorOptions) -> MonitorStream<G> {
+    fn sink_costume(self, options: OperatorOptions) -> MonitorStream<G> {
         let out_stream = match options.get_output_mode() {
             0 => {
                 self.unary(Pipeline, "Propagate", |_,_| {
@@ -123,15 +120,13 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 })
             }
             1 => {
-                unary_sink(self, Pipeline, "Stdout", move |_| move |(data_input, _data_frontier)| {
-                    data_input.for_each_time(|time, data| {
+                unary_sink(self.clone(), Pipeline, "Stdout", move |_| move |(data_input, _data_frontier)| {
+                    data_input.for_each_time(|_time, data| {
                         let mut tmp_res = Vec::with_capacity(4);
-                        for transmission_type in data.flat_map(|d| d.drain(..)) {
-                            for (val, sats) in transmission_type {
-                                let value = format_record(val.clone());
-                                for sat in sats {
-                                    tmp_res.push(format!("{value}: Time point(s) {}", sat.stringify()));
-                                }
+                        for (val, sats) in data.flat_map(|d| d.drain(..)) {
+                            let value = format_record(val.clone());
+                            for sat in sats {
+                                tmp_res.push(format!("{value}: Time point(s) {}", sat.stringify()));
                             }
                         }
 
@@ -145,14 +140,12 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                 let batch_size = options.get_output_batch();
                 let mut res = Vec::with_capacity(batch_size);
 
-                unary_sink(self, Pipeline, "Stdout Batch", move |_| move |(data_input, _data_frontier)| {
-                    data_input.for_each_time(|time, data| {
-                        for transmission_type in data.flat_map(|d| d.drain(..)) {
-                            for (val, sats) in transmission_type {
-                                let value = format_record(val.clone());
-                                for sat in sats {
-                                    res.push(format!("{value}: Time point(s) {}", sat.stringify()));
-                                }
+                unary_sink(self.clone(), Pipeline, "Stdout Batch", move |_| move |(data_input, _data_frontier)| {
+                    data_input.for_each_time(|_time, data| {
+                        for (val, sats)  in data.flat_map(|d| d.drain(..)) {
+                            let value = format_record(val.clone());
+                            for sat in sats {
+                                res.push(format!("{value}: Time point(s) {}", sat.stringify()));
                             }
                         }
 

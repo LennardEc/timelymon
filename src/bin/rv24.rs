@@ -19,8 +19,8 @@ use std::process::Command;
 use std::time::Instant;
 use rand::prelude::SliceRandom;
 use rand_chacha::ChaCha20Rng;
-use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
-
+use timely::dataflow::operators::{Capture, Probe};
+use timely::dataflow::operators::vec::UnorderedInput;
 use ooomonitor::types::{default_options, TDataTime};
 use ooomonitor::types::TDataTime::TimePoint;
 use ooomonitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec,};
@@ -239,12 +239,12 @@ fn measure_function(policy: String, path_data: String, workers: usize, mode: Inp
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-            let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-            let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+            let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
+            let ((input, input_cap), stream) = scope.new_unordered_input();
 
             let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
 
-            let probe = output.probe();
+            let (probe, output) = output.probe();
             output.capture_into(send);
 
             (input, input_cap, time_input, time_cap, probe)
