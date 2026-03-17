@@ -549,7 +549,7 @@ mod test {
     }*/
 
     #[allow(unused)]
-    fn debug_result(v: &mut Vec<AggrInterval>) -> TransmissionType {
+    fn debug_result(v: &mut Vec<AggrInterval>) -> Vec<TransmissionType> {
         v.iter_mut().map(|a| {
             match a {
                 Point(a, b) => (vec![b.extract()], vec![Single(*a)]),

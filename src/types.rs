@@ -188,7 +188,7 @@ impl IntoIterator for TransmissionRange {
 
 // todo consider adding a usize value representing the number of time-points encapsulated in the range
 // if the range is long enough consider truncation
-pub type TransmissionType = Vec<(Valuation, Vec<TransmissionRange>)>;
+pub type TransmissionType = (Valuation, Vec<TransmissionRange>);
 
 #[derive(Clone, Debug, Ord, Hash, Serialize, Deserialize)]
 pub enum TDataTime {

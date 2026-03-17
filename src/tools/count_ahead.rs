@@ -11,7 +11,9 @@ use nom::bytes::complete::{tag};
 use nom::character::complete::digit1;
 use nom::{IResult, Parser};
 use nom::multi::many0;
-use timely::dataflow::operators::{Capture, Probe, UnorderedInput};
+use timely::dataflow::operators::{Capture, Probe};
+use timely::dataflow::operators::vec::UnorderedInput;
+
 use timely::dataflow::operators::capture::{Event};
 use crate::{create_dataflow, parse_formula};
 use crate::Formula;
@@ -142,7 +144,7 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
 
                 let (_attrs, output) = create_dataflow(parse_formula(&pol), stream, time_stream, default_options());
 
-                let probe = output.probe();
+                let (probe, output) = output.probe();
                 output.capture_into(send);
 
                 (input, input_cap, time_input, time_cap, probe)
@@ -176,11 +178,9 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
-                for dat in data {
-                    for (val, tps) in dat {
-                        for tp in flatten_transmission_ranges(tps) {
-                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                        }
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                     }
                 }
             }

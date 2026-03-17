@@ -9,11 +9,11 @@ use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::types::{TDataTime, TransmissionType};
 
 pub trait LetBase<G: Scope<Timestamp = TDataTime>> {
-    fn let_base(stream: &MonitorStream<G>, blue_print: Expr) -> (Vec<String>, MonitorStream<G>);
+    fn let_base(stream: MonitorStream<G>, blue_print: Expr) -> (Vec<String>, MonitorStream<G>);
 }
 
 impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for MonitorStream<G> {
-    fn let_base(stream: &MonitorStream<G>, blue_print: Expr) -> (Vec<String>, MonitorStream<G>) {
+    fn let_base(stream: MonitorStream<G>, blue_print: Expr) -> (Vec<String>, MonitorStream<G>) {
         let pred_args = split_fact(&blue_print).1;
         let mut new_attrs = Vec::new();
 
@@ -29,15 +29,13 @@ impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for MonitorStream<G> {
         let out = stream.unary_frontier(Pipeline, "Let base", |_, _| {
             move |(input, _input_frontier), output| {
                 input.for_each_time(|time, data| {
-                    let mut buf : TransmissionType = Vec::with_capacity(8);
-                    for transmission_type in data.flat_map(|d| d.drain(..)) {
-                        for (val, data) in transmission_type {
-                            if let Some(val) = assign_d_vars(pred_args.clone(), val.clone()) {
-                                buf.push((val, data));
-                            }
+                    let mut buf : Vec<TransmissionType> = Vec::with_capacity(8);
+                    for (val, data) in data.flat_map(|d| d.drain(..)) {
+                        if let Some(val) = assign_d_vars(pred_args.clone(), val.clone()) {
+                            buf.push((val, data));
                         }
                     }
-                    output.session(&time).give_container(&mut vec![buf.clone()]);
+                    output.session(&time).give_container(&mut buf.clone());
                     buf.clear();
                 });
             }
@@ -48,13 +46,11 @@ impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for MonitorStream<G> {
 }
 
 pub fn reorder_attributes(transmission_type: &mut TransmissionType, indices: &Vec<usize>){
-    for (elem, _) in transmission_type.iter_mut() {
-        let mut keys = vec![Constant::Int(0); indices.len()];
-        for (elem, index) in zip(elem.clone(), indices) {
-            keys[*index] = elem.clone();
-        }
-
-        elem.clear();
-        elem.append(&mut keys);
+    let mut keys = vec![Constant::Int(0); indices.len()];
+    for (elem, index) in zip(transmission_type.0.clone(), indices) {
+        keys[*index] = elem.clone();
     }
+
+    transmission_type.0.clear();
+    transmission_type.0.append(&mut keys);
 }

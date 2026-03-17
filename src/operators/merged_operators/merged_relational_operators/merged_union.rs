@@ -43,7 +43,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedUnionOperator<G> for MonitorStream<G
         let (mut rhs_state, rhs_interval, rhs_constructor, rhs_relevant_range) = unfold_operator_typ(rhs_operator.clone());
 
         let mut safe_clean_up = SafeCleanUp::init(lhs_operator.clone(), rhs_operator.clone());
-        let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Union",move |capability, _| {
+        let output_stream = self.future_ternary_frontier(rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, "Merged Union",move |capability, _| {
             let mut cap = Some(capability);
             let top_chain = Antichain::from_elem(Top);
             let mut notificator = NotificatorWithMemory::init();
@@ -102,55 +102,51 @@ impl<G: Scope<Timestamp = TDataTime>> MergedUnionOperator<G> for MonitorStream<G
                 lhs_input.for_each_time(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
-                        for (key, sats) in transmission_vector {
-                            if !lhs_state.contains_key(&key) {
-                                lhs_state.insert(key.clone(),lhs_constructor(lhs_interval));
-                            }
+                    for (key, sats) in data.flat_map(|d| d.drain(..)) {
+                        if !lhs_state.contains_key(&key) {
+                            lhs_state.insert(key.clone(),lhs_constructor(lhs_interval));
+                        }
 
-                            let pseq = lhs_state.get_mut(&key).unwrap();
-                            pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
-                            let vals = pseq.insert_into(sats, &mut obs_seq);
+                        let pseq = lhs_state.get_mut(&key).unwrap();
+                        pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
+                        let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                        let vals = pseq.insert_into(sats, &mut obs_seq);
 
-                            if !stash.contains_key(&key) {
-                                stash.insert(key.clone(), init_satisfaction_sequence());
-                            }
+                        if !stash.contains_key(&key) {
+                            stash.insert(key.clone(), init_satisfaction_sequence());
+                        }
 
-                            let res = stash.get_mut(&key).unwrap().insert(vals);
-                            transmission_ranges_to_result(key.clone(), res, &mut results);
+                        let res = stash.get_mut(&key).unwrap().insert(vals);
+                        transmission_ranges_to_result(key.clone(), res, &mut results);
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                        };
+                        let (new_min, new_max, new_n) = pseq.get_min_max_len();
+                        lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                     }
                 });
 
                 rhs_input.for_each_time(|time, data| {
                     rhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
-                        for (key, sats) in transmission_vector {
-                            if !rhs_state.contains_key(&key) {
-                                rhs_state.insert(key.clone(),rhs_constructor(rhs_interval));
-                            }
+                    for (key, sats) in data.flat_map(|d| d.drain(..)) {
+                        if !rhs_state.contains_key(&key) {
+                            rhs_state.insert(key.clone(),rhs_constructor(rhs_interval));
+                        }
 
-                            let pseq = rhs_state.get_mut(&key).unwrap();
-                            pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
-                            let vals = pseq.insert_into(sats, &mut obs_seq);
+                        let pseq = rhs_state.get_mut(&key).unwrap();
+                        pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
+                        let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                        let vals = pseq.insert_into(sats, &mut obs_seq);
 
-                            let key = reorder_attributes(key, &rhs_key_indices);
-                            if !stash.contains_key(&key) {
-                                stash.insert(key.clone(), init_satisfaction_sequence());
-                            }
+                        let key = reorder_attributes(key, &rhs_key_indices);
+                        if !stash.contains_key(&key) {
+                            stash.insert(key.clone(), init_satisfaction_sequence());
+                        }
 
-                            let res = stash.get_mut(&key).unwrap().insert(vals);
-                            transmission_ranges_to_result(key.clone(), res, &mut results);
+                        let res = stash.get_mut(&key).unwrap().insert(vals);
+                        transmission_ranges_to_result(key.clone(), res, &mut results);
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                        };
+                        let (new_min, new_max, new_n) = pseq.get_min_max_len();
+                        rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                     }
                 });
 
@@ -164,9 +160,9 @@ impl<G: Scope<Timestamp = TDataTime>> MergedUnionOperator<G> for MonitorStream<G
 
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let mut send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
-                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give_container(&mut send_result);
                     }
                 }
 

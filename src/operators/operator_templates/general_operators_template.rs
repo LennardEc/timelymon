@@ -1,5 +1,5 @@
-use timely::{Container, ContainerBuilder, Data};
-use timely::dataflow::{Scope, StreamCore};
+use timely::{Container, ContainerBuilder};
+use timely::dataflow::{Scope, Stream};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::operators::Capability;
 use timely::dataflow::operators::generic::{InputHandleCore, OperatorInfo, OutputBuilder, OutputBuilderSession};
@@ -7,9 +7,9 @@ use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::frontier::MutableAntichain;
 use crate::types::TDataTime;
 
-pub fn unary_frontier_n_out<D, CB, B, L, G, P1>(stream : &StreamCore<G, D>, pact: P1, name: &str, n_outs: usize, constructor: B) -> Vec<StreamCore<G, CB::Container>>
+pub fn unary_frontier_n_out<D, CB, B, L, G, P1>(stream : Stream<G, D>, pact: P1, name: &str, n_outs: usize, constructor: B) -> Vec<Stream<G, CB::Container>>
     where
-        D: Container+Data,
+        D: Container,
         CB: ContainerBuilder,
         G: Scope<Timestamp = TDataTime>,
         B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
@@ -20,7 +20,7 @@ pub fn unary_frontier_n_out<D, CB, B, L, G, P1>(stream : &StreamCore<G, D>, pact
     let mut builder = OperatorBuilder::new(name.to_owned(), stream.scope());
     let operator_info = builder.operator_info();
 
-    let mut data_input = builder.new_input(&stream, pact);
+    let mut data_input = builder.new_input(stream, pact);
 
     let mut wrappers = Vec::with_capacity(n_outs);
     let mut streams = Vec::with_capacity(n_outs);
@@ -48,8 +48,8 @@ pub fn unary_frontier_n_out<D, CB, B, L, G, P1>(stream : &StreamCore<G, D>, pact
 }
 
 
-pub fn unary_sink<G, D, Constructor, Logic, DataPuller>(data_stream : &StreamCore<G, D>, data_pact: DataPuller, name: &str, constructor: Constructor)
-where G: Scope<Timestamp = TDataTime>, D: Container+Data,
+pub fn unary_sink<G, D, Constructor, Logic, DataPuller>(data_stream: Stream<G, D>, data_pact: DataPuller, name: &str, constructor: Constructor)
+where G: Scope<Timestamp = TDataTime>, D: Container,
       Constructor: FnOnce(OperatorInfo) -> Logic,
       Logic: FnMut(
           (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
@@ -58,7 +58,7 @@ where G: Scope<Timestamp = TDataTime>, D: Container+Data,
     let mut builder = OperatorBuilder::new(name.to_owned(), data_stream.scope());
     let operator_info = builder.operator_info();
 
-    let mut data_input = builder.new_input(&data_stream, data_pact);
+    let mut data_input = builder.new_input(data_stream, data_pact);
     builder.build(move |_| {
         let mut logic = constructor(operator_info);
         move |frontiers| { logic((&mut data_input, &frontiers[0])); }
@@ -66,8 +66,8 @@ where G: Scope<Timestamp = TDataTime>, D: Container+Data,
 }
 
 
-pub fn binary_sink<G, D, Time, Constructor, Logic, TimePuller, DataPuller>(data_stream : &StreamCore<G, D>, time_stream : &StreamCore<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor)
-    where G: Scope<Timestamp = TDataTime>, D: Container+Data, Time: Data + Container,
+pub fn binary_sink<G, D, Time, Constructor, Logic, TimePuller, DataPuller>(data_stream : Stream<G, D>, time_stream : Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor)
+    where G: Scope<Timestamp = TDataTime>, D: Container, Time: Container,
           Constructor: FnOnce(OperatorInfo) -> Logic,
           Logic: FnMut(
               (&mut InputHandleCore<G::Timestamp, Time, TimePuller::Puller>, &MutableAntichain<G::Timestamp>),
@@ -78,8 +78,8 @@ pub fn binary_sink<G, D, Time, Constructor, Logic, TimePuller, DataPuller>(data_
     let mut builder = OperatorBuilder::new(name.to_owned(), data_stream.scope());
     let operator_info = builder.operator_info();
 
-    let mut time_input = builder.new_input(&time_stream, time_pact);
-    let mut data_input = builder.new_input(&data_stream, data_pact);
+    let mut time_input = builder.new_input(time_stream, time_pact);
+    let mut data_input = builder.new_input(data_stream, data_pact);
 
     builder.build(move |_| {
         let mut logic = constructor(operator_info);

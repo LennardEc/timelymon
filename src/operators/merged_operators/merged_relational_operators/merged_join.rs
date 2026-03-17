@@ -63,7 +63,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
         let (mut rhs_state, rhs_interval, rhs_constructor, rhs_relevant_range) = unfold_operator_typ_nested(rhs_operator.clone());
 
         let mut safe_clean_up = SafeCleanUp::init(lhs_operator.clone(), rhs_operator.clone());
-        let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Join",move |capability, _| {
+        let output_stream = self.future_ternary_frontier(rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, "Merged Join",move |capability, _| {
             let mut cap = Some(capability);
             let top_chain = Antichain::from_elem(Top);
             let mut notificator = NotificatorWithMemory::init();
@@ -121,32 +121,30 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                 lhs_input.for_each_time(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
-                        for (tuple, sats) in transmission_vector {
-                            let (key, non_key) = split_keys(tuple, &lhs_key_indices);
-                            if !lhs_state.contains_key(&key) {
-                                lhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), lhs_constructor(lhs_interval))]));
-                            } else {
-                                let inner = lhs_state.get_mut(&key).unwrap();
-                                if !inner.contains_key(&non_key) {
-                                    inner.insert(non_key.clone(), lhs_constructor(lhs_interval));
-                                }
+                    for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                        let (key, non_key) = split_keys(tuple, &lhs_key_indices);
+                        if !lhs_state.contains_key(&key) {
+                            lhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), lhs_constructor(lhs_interval))]));
+                        } else {
+                            let inner = lhs_state.get_mut(&key).unwrap();
+                            if !inner.contains_key(&non_key) {
+                                inner.insert(non_key.clone(), lhs_constructor(lhs_interval));
                             }
+                        }
 
-                            let pseq = lhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                            pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                        let pseq = lhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
+                        pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
+                        let (old_min, old_max, old_n) = pseq.get_min_max_len();
 
-                            let vals = pseq.insert_into(sats, &mut obs_seq);
-                            join_with_ohs(&key, &non_key, vals, lhs_key_indices.clone(), Lhs, &mut rhs_state)
-                                .into_iter()
-                                .for_each(|(tup, val)| {
-                                    transmission_ranges_to_result(tup, val, &mut results);
-                                });
+                        let vals = pseq.insert_into(sats, &mut obs_seq);
+                        join_with_ohs(&key, &non_key, vals, lhs_key_indices.clone(), Lhs, &mut rhs_state)
+                            .into_iter()
+                            .for_each(|(tup, val)| {
+                                transmission_ranges_to_result(tup, val, &mut results);
+                            });
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                        };
+                        let (new_min, new_max, new_n) = pseq.get_min_max_len();
+                        lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                     }
                 });
 
@@ -162,32 +160,30 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                 rhs_input.for_each_time(|time, data| {
                     rhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
-                        for (tuple, sats) in transmission_vector {
-                            let (key, non_key) = split_keys(tuple, &rhs_key_indices);
-                            if !rhs_state.contains_key(&key) {
-                                rhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), rhs_constructor(rhs_interval))]));
-                            } else {
-                                let inner = rhs_state.get_mut(&key).unwrap();
-                                if !inner.contains_key(&non_key) {
-                                    inner.insert(non_key.clone(), rhs_constructor(rhs_interval));
-                                }
+                    for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                        let (key, non_key) = split_keys(tuple, &rhs_key_indices);
+                        if !rhs_state.contains_key(&key) {
+                            rhs_state.insert(key.clone(),HashMap::from([(non_key.clone(), rhs_constructor(rhs_interval))]));
+                        } else {
+                            let inner = rhs_state.get_mut(&key).unwrap();
+                            if !inner.contains_key(&non_key) {
+                                inner.insert(non_key.clone(), rhs_constructor(rhs_interval));
                             }
+                        }
 
-                            let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
-                            pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                        let pseq = rhs_state.get_mut(&key).unwrap().get_mut(&non_key).unwrap();
+                        pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
+                        let (old_min, old_max, old_n) = pseq.get_min_max_len();
 
-                            let vals = pseq.insert_into(sats, &mut obs_seq);
-                            join_with_ohs(&key, &non_key, vals, lhs_key_indices.clone(), Rhs, &mut lhs_state)
-                                .into_iter()
-                                .for_each(|(tup, val)| {
-                                    transmission_ranges_to_result(tup, val, &mut results);
-                                });
+                        let vals = pseq.insert_into(sats, &mut obs_seq);
+                        join_with_ohs(&key, &non_key, vals, lhs_key_indices.clone(), Rhs, &mut lhs_state)
+                            .into_iter()
+                            .for_each(|(tup, val)| {
+                                transmission_ranges_to_result(tup, val, &mut results);
+                            });
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                        };
+                        let (new_min, new_max, new_n) = pseq.get_min_max_len();
+                        rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                     }
                 });
 
@@ -202,9 +198,9 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
 
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let mut send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
-                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give_container(&mut send_result);
                     }
                 }
 
@@ -232,7 +228,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
 
         let mut safe_clean_up = SafeCleanUp::init(lhs_operator.clone(), rhs_operator.clone());
 
-        let output_stream = self.future_ternary_frontier(&rhs_stream, &time_stream, Pipeline, Pipeline, Pipeline, "Merged Join Eq Attributes",move |capability, _| {
+        let output_stream = self.future_ternary_frontier(rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, "Merged Join Eq Attributes",move |capability, _| {
             let mut cap = Some(capability);
             let top_chain = Antichain::from_elem(Top);
             let mut notificator = NotificatorWithMemory::init();
@@ -281,22 +277,20 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                 lhs_input.for_each_time(|time, data| {
                     lhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
-                        for (key, sats) in transmission_vector {
-                            if !lhs_state.contains_key(&key) {
-                                lhs_state.insert(key.clone(),lhs_constructor(lhs_interval));
-                            }
+                    for (key, sats) in data.flat_map(|d| d.drain(..)) {
+                        if !lhs_state.contains_key(&key) {
+                            lhs_state.insert(key.clone(),lhs_constructor(lhs_interval));
+                        }
 
-                            let pseq = lhs_state.get_mut(&key).unwrap();
-                            pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                        let pseq = lhs_state.get_mut(&key).unwrap();
+                        pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
+                        let (old_min, old_max, old_n) = pseq.get_min_max_len();
 
-                            let val = join_with_ohs_eq(&key, pseq.insert_into(sats, &mut obs_seq), &mut rhs_state);
-                            for (k, v) in val { transmission_ranges_to_result(k, v, &mut results); }
+                        let val = join_with_ohs_eq(&key, pseq.insert_into(sats, &mut obs_seq), &mut rhs_state);
+                        for (k, v) in val { transmission_ranges_to_result(k, v, &mut results); }
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                        };
+                        let (new_min, new_max, new_n) = pseq.get_min_max_len();
+                        lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                     }
                 });
 
@@ -309,22 +303,20 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
                 rhs_input.for_each_time(|time, data| {
                     rhs_state_cleaner.register_time(time.time().clone());
                     notificator.register_time_point(time.time().unwrap());
-                    for transmission_vector in data.flat_map(|d| d.drain(..)) {
-                        for (key, sats) in transmission_vector {
-                            if !rhs_state.contains_key(&key) {
-                                rhs_state.insert(key.clone(),rhs_constructor(rhs_interval));
-                            }
+                    for (key, sats) in data.flat_map(|d| d.drain(..)) {
+                        if !rhs_state.contains_key(&key) {
+                            rhs_state.insert(key.clone(),rhs_constructor(rhs_interval));
+                        }
 
-                            let pseq = rhs_state.get_mut(&key).unwrap();
-                            pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
-                            let (old_min, old_max, old_n) = pseq.get_min_max_len();
+                        let pseq = rhs_state.get_mut(&key).unwrap();
+                        pseq.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
+                        let (old_min, old_max, old_n) = pseq.get_min_max_len();
 
-                            let val = join_with_ohs_eq(&key, pseq.insert_into(sats, &mut obs_seq), &mut lhs_state);
-                            for (k, v) in val { transmission_ranges_to_result(k, v, &mut results); }
+                        let val = join_with_ohs_eq(&key, pseq.insert_into(sats, &mut obs_seq), &mut lhs_state);
+                        for (k, v) in val { transmission_ranges_to_result(k, v, &mut results); }
 
-                            let (new_min, new_max, new_n) = pseq.get_min_max_len();
-                            rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                        };
+                        let (new_min, new_max, new_n) = pseq.get_min_max_len();
+                        rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                     }
                 });
 
@@ -336,9 +328,9 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
 
                 if !results.is_empty() {
                     let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let mut send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
-                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give_container(&mut send_result);
                     }
                 }
 

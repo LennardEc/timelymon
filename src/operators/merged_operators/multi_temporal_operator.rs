@@ -43,7 +43,7 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
 
         let top_chain = Antichain::from_elem(Top);
 
-        let output = self.future_binary_frontier(&time_stream, Pipeline, Pipeline, "Merged Temporal Operator",move |capability, _| {
+        let output = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Merged Temporal Operator",move |capability, _| {
             // for now this operator is not appearing in let past
             let mut cap = Some(capability);
             let mut ts_stack = Vec::new();
@@ -71,20 +71,18 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
 
                 data_input.for_each_time(|time, data| {
                     if let TimePoint(_tp) = time.time().clone() {
-                        for transmission_data in data.flat_map(|d| d.drain(..)) {
-                            for (tuple, sats) in transmission_data {
-                                if !top_level_state.contains_key(&tuple) {
-                                    top_level_state.insert(tuple.clone(), seq_constructor(interval));
-                                }
-
-                                let beta_sats = top_level_state.get_mut(&tuple).unwrap();
-                                beta_sats.wrapper_set_max_tp(max(highest_tp, get_last_elem(&sats)));
-                                let vals = truncate_fn(sats, interval, &mut obs_seq).iter().flat_map(|tp| {
-                                    beta_sats.wrapper_insert(*tp, &mut obs_seq)
-                                }).collect::<Vec<Range<usize>>>();
-
-                                ranges_to_result(tuple.clone(), vals, &mut top_level_results);
+                        for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                            if !top_level_state.contains_key(&tuple) {
+                                top_level_state.insert(tuple.clone(), seq_constructor(interval));
                             }
+
+                            let beta_sats = top_level_state.get_mut(&tuple).unwrap();
+                            beta_sats.wrapper_set_max_tp(max(highest_tp, get_last_elem(&sats)));
+                            let vals = truncate_fn(sats, interval, &mut obs_seq).iter().flat_map(|tp| {
+                                beta_sats.wrapper_insert(*tp, &mut obs_seq)
+                            }).collect::<Vec<Range<usize>>>();
+
+                            ranges_to_result(tuple.clone(), vals, &mut top_level_results);
                         }
                     }
                 });
@@ -96,9 +94,9 @@ impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream
                 c += 1usize;
                 if !result.is_empty() {
                     let lowest_tp = result.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                    let send_result = result.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                    let mut send_result = result.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                     if let Some(capas) = cap.as_mut() {
-                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give(send_result);
+                        output.session(&capas.delayed(&TimePoint(lowest_tp))).give_container(&mut send_result);
                     }
                 }
 

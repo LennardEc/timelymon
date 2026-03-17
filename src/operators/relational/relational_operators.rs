@@ -21,50 +21,50 @@ use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs}
 use crate::types::TransmissionRange::Single;
 
 pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
-    fn join(&self,
-        rhs_stream: &MonitorStream<G>,
+    fn join(self,
+        rhs_stream: MonitorStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
-    fn join_equal_attrs(&self,
-        rhs_stream: &MonitorStream<G>,
+    fn join_equal_attrs(self,
+        rhs_stream: MonitorStream<G>,
         attrs: &Vec<String>, option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
-    fn union(&self,
-        rhs_stream: &MonitorStream<G>,
+    fn union(self,
+        rhs_stream: MonitorStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>, option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
-    fn union_equal_attrs(&self,
-        rhs_stream: &MonitorStream<G>,
+    fn union_equal_attrs(self,
+        rhs_stream: MonitorStream<G>,
         attrs: &Vec<String>, option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
-    fn anti_join(&self,
-        rhs_stream: &MonitorStream<G>,
+    fn anti_join(self,
+        rhs_stream: MonitorStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>, option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
-    fn anti_join_equal_attrs(&self,
-        rhs_stream: &MonitorStream<G>,
+    fn anti_join_equal_attrs(self,
+        rhs_stream: MonitorStream<G>,
         attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<G>);
 
-    fn cross_product(&self,
-        rhs_stream: &MonitorStream<G>,
+    fn cross_product(self,
+        rhs_stream: MonitorStream<G>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
     ) -> (Vec<String>, MonitorStream<G>);
 }
 
 impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G> {
-    fn join(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn join(self, rhs_stream: MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         // data structures
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // shared-key -> non-key -> SatisfactionSequence
@@ -72,20 +72,18 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut rhs_stash : HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>> = HashMap::with_capacity(8);
 
         let output_stream =
-            self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Join", |_, _| {
+            self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Join", |_, _| {
                 let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
                 let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
 
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     lhs_input.for_each_time(|time, data| {
-                        for transmission_type in data.flat_map(|d| d.drain(..)) {
-                            for (lhs_key, ranges) in transmission_type {
-                                let (key, non_key) = split_keys(lhs_key.clone(), &lhs_key_indices);
-                                let tmp_res = insert_into_nested_stash(key.clone(), non_key.clone(), ranges, &mut lhs_stash, &mut lhs_state_cleaner);
-                                if tmp_res.is_empty() { continue }
-                                let join_res = join_with_stash(key, non_key, tmp_res, lhs_key_indices.clone(),Lhs, &mut rhs_stash);
-                                if !join_res.is_empty() { output.session(&time).give(join_res); }
-                            }
+                        for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
+                            let (key, non_key) = split_keys(lhs_key.clone(), &lhs_key_indices);
+                            let tmp_res = insert_into_nested_stash(key.clone(), non_key.clone(), ranges, &mut lhs_stash, &mut lhs_state_cleaner);
+                            if tmp_res.is_empty() { continue }
+                            let mut join_res = join_with_stash(key, non_key, tmp_res, lhs_key_indices.clone(),Lhs, &mut rhs_stash);
+                            if !join_res.is_empty() { output.session(&time).give_container(&mut join_res); }
                         }
                         lhs_state_cleaner.register_time(time.time().clone());
                     });
@@ -99,14 +97,12 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     }
 
                     rhs_input.for_each_time(|time, data| {
-                        for transmission_type in data.flat_map(|d| d.drain(..))  {
-                            for (rhs_key, ranges) in transmission_type {
-                                let (key, non_key) = split_keys(rhs_key.clone(), &rhs_key_indices);
-                                let tmp_res = insert_into_nested_stash(key.clone(), non_key.clone(), ranges, &mut rhs_stash, &mut rhs_state_cleaner);
-                                if tmp_res.is_empty() { continue }
-                                let join_res = join_with_stash(key, non_key, tmp_res, lhs_key_indices.clone(),Rhs, &mut lhs_stash);
-                                if !join_res.is_empty() { output.session(&time).give(join_res); }
-                            }
+                        for (rhs_key, ranges) in data.flat_map(|d| d.drain(..))  {
+                            let (key, non_key) = split_keys(rhs_key.clone(), &rhs_key_indices);
+                            let tmp_res = insert_into_nested_stash(key.clone(), non_key.clone(), ranges, &mut rhs_stash, &mut rhs_state_cleaner);
+                            if tmp_res.is_empty() { continue }
+                            let mut join_res = join_with_stash(key, non_key, tmp_res, lhs_key_indices.clone(),Rhs, &mut lhs_stash);
+                            if !join_res.is_empty() { output.session(&time).give_container(&mut join_res); }
                         }
                         rhs_state_cleaner.register_time(time.time().clone());
                     });
@@ -123,21 +119,19 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (new_attrs, output_stream)
     }
 
-    fn join_equal_attrs(&self, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
+    fn join_equal_attrs(self, rhs_stream: MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
         let mut lhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
         let mut rhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
-        let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Equal Attributes Join", |_,_| {
+        let output_stream = self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Equal Attributes Join", |_,_| {
             let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 lhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..))  {
-                        for (key, sats) in transmission_type {
-                            let tmp_res = lhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
-                            let join_res = join_with_stash_equal_key(key, tmp_res, &mut rhs_stash);
-                            if !join_res.is_empty() { output.session(&time).give(join_res); }
-                        }
+                    for (key, sats) in data.flat_map(|d| d.drain(..))  {
+                        let tmp_res = lhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
+                        let mut join_res = join_with_stash_equal_key(key, tmp_res, &mut rhs_stash);
+                        if !join_res.is_empty() { output.session(&time).give_container(&mut join_res); }
                     }
                     lhs_state_cleaner.register_time(time.time().clone());
                 });
@@ -148,12 +142,10 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                 }
 
                 rhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..))  {
-                        for (key, sats) in transmission_type {
-                            let tmp_res = rhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
-                            let join_res = join_with_stash_equal_key(key, tmp_res, &mut lhs_stash);
-                            if !join_res.is_empty() { output.session(&time).give(join_res); }
-                        }
+                    for (key, sats) in data.flat_map(|d| d.drain(..))  {
+                        let tmp_res = rhs_stash.entry(key.clone()).or_insert_with(|| init_satisfaction_sequence()).insert(sats);
+                        let mut join_res = join_with_stash_equal_key(key, tmp_res, &mut lhs_stash);
+                        if !join_res.is_empty() { output.session(&time).give_container(&mut join_res); }
                     }
                     rhs_state_cleaner.register_time(time.time().clone());
                 });
@@ -168,30 +160,26 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (attrs.clone(), output_stream)
     }
 
-    fn union(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
+    fn union(self, rhs_stream: MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
         let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
-        let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Union", |_,_| {
+        let output_stream = self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Union", |_,_| {
             let mut state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 lhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..))  {
-                        for (tuple, sats) in transmission_type {
-                            let res = insert_into_shallow_stash(tuple.clone(), sats, &mut stash, &mut state_cleaner);
-                            if !res.is_empty() { output.session(&time).give(vec![(tuple, res)]) }
-                        }
+                    for (tuple, sats) in data.flat_map(|d| d.drain(..))  {
+                        let res = insert_into_shallow_stash(tuple.clone(), sats, &mut stash, &mut state_cleaner);
+                        if !res.is_empty() { output.session(&time).give((tuple, res)) }
                     }
                     state_cleaner.register_time(time.time().clone());
                 });
 
                 rhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..))  {
-                        for (tuple, sats) in transmission_type {
-                            let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
-                            let res = insert_into_shallow_stash(ordered_tuple.clone(), sats, &mut stash, &mut state_cleaner);
-                            if !res.is_empty() { output.session(&time).give(vec![(ordered_tuple, res)]) }
-                        }
+                    for (tuple, sats)  in data.flat_map(|d| d.drain(..))  {
+                        let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
+                        let res = insert_into_shallow_stash(ordered_tuple.clone(), sats, &mut stash, &mut state_cleaner);
+                        if !res.is_empty() { output.session(&time).give((ordered_tuple, res)) }
                     }
                     state_cleaner.register_time(time.time().clone());
                 });
@@ -206,28 +194,24 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (lhs_attrs.clone(), output_stream)
     }
 
-    fn union_equal_attrs(&self, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
+    fn union_equal_attrs(self, rhs_stream: MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
-        let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Equal Attributes Union", |_,_| {
+        let output_stream = self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Equal Attributes Union", |_,_| {
             let mut state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 lhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..)) {
-                        for (tuple, sats) in transmission_type {
-                            let res = insert_into_shallow_stash(tuple.clone(), sats, &mut stash, &mut state_cleaner);
-                            if !res.is_empty() { output.session(&time).give(vec![(tuple, res)]) }
-                        }
+                    for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                        let res = insert_into_shallow_stash(tuple.clone(), sats, &mut stash, &mut state_cleaner);
+                        if !res.is_empty() { output.session(&time).give((tuple, res)) }
                     }
                     state_cleaner.register_time(time.time().clone());
                 });
 
                 rhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..)) {
-                        for (tuple, sats) in transmission_type {
-                            let res = insert_into_shallow_stash(tuple.clone(), sats, &mut stash, &mut state_cleaner);
-                            if !res.is_empty() { output.session(&time).give(vec![(tuple, res)]) }
-                        }
+                    for (tuple, sats)  in data.flat_map(|d| d.drain(..)) {
+                        let res = insert_into_shallow_stash(tuple.clone(), sats, &mut stash, &mut state_cleaner);
+                        if !res.is_empty() { output.session(&time).give((tuple, res)) }
                     }
                     state_cleaner.register_time(time.time().clone());
                 });
@@ -242,7 +226,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (attrs.clone(), output_stream)
     }
 
-    fn anti_join(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn anti_join(self, rhs_stream: MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         let lhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
         let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> = HashMap::new();
@@ -251,7 +235,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
 
-        let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
+        let output_stream = self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
             let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
@@ -260,41 +244,37 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
             move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 let tmp_beta_frontier = beta_frontier_to_info(rhs_frontier.frontier().as_option());
                 lhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..)) {
-                        for (tuple, sats) in transmission_type {
-                            let tmp_res = insert_into_alpha_stash(tuple.clone(), sats, &mut alpha_stash, &mut lhs_state_cleaner, tmp_beta_frontier);
-                            if tmp_res.is_empty() { continue }
+                    for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                        let tmp_res = insert_into_alpha_stash(tuple.clone(), sats, &mut alpha_stash, &mut lhs_state_cleaner, tmp_beta_frontier);
+                        if tmp_res.is_empty() { continue }
 
-                            let beta_key = split_keys(tuple.clone(), &lhs_key_indices).0;
-                            if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
-                                let join_res = anti_sats_beta.anti_join(tmp_res);
-                                if !join_res.is_empty() {
-                                    if let Some(capas) = cap.as_mut() {
-                                        let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                        output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(tuple, join_res)])
-                                    }
-                                }
-                            } else {
+                        let beta_key = split_keys(tuple.clone(), &lhs_key_indices).0;
+                        if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                            let join_res = anti_sats_beta.anti_join(tmp_res);
+                            if !join_res.is_empty() {
                                 if let Some(capas) = cap.as_mut() {
-                                    let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
-                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(tuple, tmp_res)])
+                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                                    output.session(&capas.delayed(&TimePoint(minimal))).give((tuple, join_res))
                                 }
+                            }
+                        } else {
+                            if let Some(capas) = cap.as_mut() {
+                                let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
+                                output.session(&capas.delayed(&TimePoint(minimal))).give((tuple, tmp_res))
                             }
                         }
                     }
 
-                    notifier.notify_at(time.delayed(&time));
+                    notifier.notify_at(time.delayed(&time, 0));
                     lhs_state_cleaner.register_time(time.time().clone());
                 });
 
                 rhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..)) {
-                        for (tuple, sats) in transmission_type {
-                            let _ = insert_into_beta_stash(tuple, sats, &mut beta_stash, &mut rhs_state_cleaner);
-                        }
+                    for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                        let _ = insert_into_beta_stash(tuple, sats, &mut beta_stash, &mut rhs_state_cleaner);
                     }
 
-                    notifier.notify_at(time.delayed(&time));
+                    notifier.notify_at(time.delayed(&time, 0));
                     rhs_state_cleaner.register_time(time.time().clone());
                 });
 
@@ -311,7 +291,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         if join_res.is_empty() { continue }
                         if let Some(capas) = cap.as_mut() {
                             let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                            output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
+                            output.session(&capas.delayed(&TimePoint(minimal))).give((alpha_key.clone(), join_res))
                         }
                     }
                 }
@@ -346,7 +326,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         if join_res.is_empty() { continue }
                         if let Some(capas) = cap.as_mut() {
                             let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                            output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(alpha_key.clone(), join_res)])
+                            output.session(&capas.delayed(&TimePoint(minimal))).give((alpha_key.clone(), join_res))
                         }
                     }
                     cap = None;
@@ -357,12 +337,12 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (lhs_attrs.clone(), output_stream)
     }
 
-    fn anti_join_equal_attrs(&self, rhs_stream: &MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn anti_join_equal_attrs(self, rhs_stream: MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
         let mut stash: HashMap<Valuation, (Box<dyn AntiSatisfactionSequenceAlpha>, Box<dyn AntiSatisfactionSequenceBeta>)> = HashMap::new();
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
 
-        let output_stream = self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
+        let output_stream = self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Anti Join", move |capability,_| {
             let mut notificator: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut lhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
@@ -371,42 +351,38 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
             move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 let tmp_beta_frontier = beta_frontier_to_info(rhs_frontier.frontier().as_option());
                 lhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..)) {
-                        for (tuple, sats) in transmission_type {
-                            let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
-                            let (old_min, old_max, old_n) = alpha.min_max_len();
-                            let tmp_res = alpha.insert_alpha(sats, tmp_beta_frontier);
-                            let (new_min, new_max, new_n) = alpha.min_max_len();
-                            lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                            if tmp_res.is_empty() { continue }
+                    for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                        let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
+                        let (old_min, old_max, old_n) = alpha.min_max_len();
+                        let tmp_res = alpha.insert_alpha(sats, tmp_beta_frontier);
+                        let (new_min, new_max, new_n) = alpha.min_max_len();
+                        lhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                        if tmp_res.is_empty() { continue }
 
-                            let join_res = beta.anti_join(tmp_res);
-                            if !join_res.is_empty() {
-                                if let Some(capas) = cap.as_mut() {
-                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                    output.session(&capas.delayed(&TimePoint(minimal))).give(vec![(tuple, join_res)])
-                                }
+                        let join_res = beta.anti_join(tmp_res);
+                        if !join_res.is_empty() {
+                            if let Some(capas) = cap.as_mut() {
+                                let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                                output.session(&capas.delayed(&TimePoint(minimal))).give((tuple, join_res))
                             }
                         }
                     }
 
                     lhs_state_cleaner.register_time(time.time().clone());
-                    notificator.notify_at(time.delayed(&time.time()));
+                    notificator.notify_at(time.delayed(&time.time(), 0));
                 });
 
                 rhs_input.for_each_time(|time, data| {
-                    for transmission_type in data.flat_map(|d| d.drain(..)) {
-                        for (tuple, sats) in transmission_type {
-                            let (_, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
-                            let (old_min, old_max, old_n) = beta.min_max_len();
-                            let _ = beta.insert_beta(sats);
-                            let (new_min, new_max, new_n) = beta.min_max_len();
-                            rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                        }
+                    for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                        let (_, beta) = stash.entry(tuple.clone()).or_insert_with(|| (init_anti_satisfaction_sequence_alpha(), init_anti_satisfaction_sequence_beta()));
+                        let (old_min, old_max, old_n) = beta.min_max_len();
+                        let _ = beta.insert_beta(sats);
+                        let (new_min, new_max, new_n) = beta.min_max_len();
+                        rhs_state_cleaner.update_range(old_min, old_max, new_min, new_max, old_n, new_n);
                     }
 
                     rhs_state_cleaner.register_time(time.time().clone());
-                    notificator.notify_at(time.delayed(&time.time()));
+                    notificator.notify_at(time.delayed(&time.time(), 0));
                 });
 
                 if new_frontier(&mut beta_frontier, rhs_frontier.frontier().as_option()) {
@@ -417,7 +393,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         let join_res = beta.anti_join(tmp_res);
                         if !join_res.is_empty() {
                             if let Some(capas) = cap.as_mut() {
-                                output.session(&capas).give(vec![(alpha_key.clone(), join_res)])
+                                output.session(&capas).give((alpha_key.clone(), join_res))
                             }
                         }
                     }
@@ -451,7 +427,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         let join_res = beta.anti_join(tmp_res);
                         if !join_res.is_empty() {
                             if let Some(capas) = cap.as_mut() {
-                                output.session(&capas).give(vec![(alpha_key.clone(), join_res)])
+                                output.session(&capas).give((alpha_key.clone(), join_res))
                             }
                         }
                     }
@@ -464,7 +440,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (attrs.clone(), output_stream)
     }
 
-    fn cross_product(&self, rhs_stream: &MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
+    fn cross_product(self, rhs_stream: MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
         let mut new_attrs = lhs_attrs.clone();
         new_attrs.append(&mut rhs_attrs.clone());
 
@@ -474,59 +450,55 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let output_stream =
-            self.binary_frontier(&rhs_stream, Pipeline, Pipeline, "Cartesian Product", |_, _| {
+            self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Cartesian Product", |_, _| {
                 let mut minimal_capability = MinimalCapabilityRetainer::init();
                 move |(lhs_input, _lhs_frontier), (rhs_input, _rhs_frontier), output| {
                     lhs_input.for_each_time(|time, data| {
-                        for transmission_type in data.flat_map(|d| d.drain(..)) {
-                            for (lhs_key, ranges) in transmission_type {
-                                for tp in flatten_transmission_ranges(ranges) {
-                                    if lhs_stash.entry(tp).or_insert_with(|| HashSet::new()).insert(lhs_key.clone()) {
-                                        if let Some(rhs_vals) = rhs_stash.get(&tp) {
-                                            let mut res = Vec::with_capacity(rhs_vals.len());
-                                            for rhs in rhs_vals {
-                                                let mut x = lhs_key.clone();
-                                                x.append(&mut rhs.clone());
-                                                res.push(x)
-                                            }
-
-                                            relational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
+                        for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
+                            for tp in flatten_transmission_ranges(ranges) {
+                                if lhs_stash.entry(tp).or_insert_with(|| HashSet::new()).insert(lhs_key.clone()) {
+                                    if let Some(rhs_vals) = rhs_stash.get(&tp) {
+                                        let mut res = Vec::with_capacity(rhs_vals.len());
+                                        for rhs in rhs_vals {
+                                            let mut x = lhs_key.clone();
+                                            x.append(&mut rhs.clone());
+                                            res.push(x)
                                         }
+
+                                        relational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
                                     }
                                 }
                             }
                         }
 
-                        minimal_capability.register_capability(time.retain());
+                        minimal_capability.register_capability(time.retain(0));
                     });
 
                     rhs_input.for_each_time(|time, data| {
-                        for transmission_type in data.flat_map(|d| d.drain(..)) {
-                            for (rhs_key, ranges) in transmission_type {
-                                for tp in flatten_transmission_ranges(ranges) {
-                                    if rhs_stash.entry(tp).or_insert_with(|| HashSet::new()).insert(rhs_key.clone()) {
-                                        if let Some(lhs_vals) = lhs_stash.get(&tp) {
-                                            let mut res = Vec::with_capacity(lhs_vals.len());
-                                            for lhs in lhs_vals {
-                                                let mut x = lhs.clone();
-                                                x.append(&mut rhs_key.clone());
-                                                res.push(x)
-                                            }
-                                            relational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
+                        for (rhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
+                            for tp in flatten_transmission_ranges(ranges) {
+                                if rhs_stash.entry(tp).or_insert_with(|| HashSet::new()).insert(rhs_key.clone()) {
+                                    if let Some(lhs_vals) = lhs_stash.get(&tp) {
+                                        let mut res = Vec::with_capacity(lhs_vals.len());
+                                        for lhs in lhs_vals {
+                                            let mut x = lhs.clone();
+                                            x.append(&mut rhs_key.clone());
+                                            res.push(x)
                                         }
+                                        relational_ranges_to_result_unsorted_unmerged(res, tp, &mut results);
                                     }
                                 }
                             }
                         }
-                        minimal_capability.register_capability(time.retain());
+                        minimal_capability.register_capability(time.retain(0));
                     });
 
                     // drain results use cap
                     if !results.is_empty() {
                         rational_sorted_merged_ranges(&mut results);
                         let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        output.session(&minimal_capability.get_capability().delayed(&TimePoint(lowest_tp))).give(send_result);
+                        let mut send_result = results.drain().map(|(tup, data)| (tup, data)).collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        output.session(&minimal_capability.get_capability().delayed(&TimePoint(lowest_tp))).give_container(&mut send_result);
                     }
 
                     minimal_capability.reset();

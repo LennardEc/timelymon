@@ -1,7 +1,9 @@
 #[cfg(test)]
 mod test {
     use std::collections::HashMap;
-    use timely::dataflow::operators::{Broadcast, Capture, Probe, UnorderedInput};
+    use timely::dataflow::operators::{Capture, Probe};
+    use timely::dataflow::operators::vec::{Broadcast, UnorderedInput};
+
     use timely::dataflow::operators::capture::{Event};
     use crate::operators::future_temporal::future_operators::{FutureOperators};
     use crate::operators::support::support_operators::SupportOperators;
@@ -1149,16 +1151,16 @@ mod test {
                         if time_interval.is_infinite() {
                             lhs_stream
                                 .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                                .eventually_infinite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                .eventually_infinite(time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                 .sink_costume(default_options())
                         } else {
                             lhs_stream
                                 .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                                .eventually_finite(&time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
+                                .eventually_finite(time_stream.broadcast(), &lhs_attrs, time_interval, default_options()).1
                                 .sink_costume(default_options())
                         };
 
-                    let probe = output.probe();
+                    let (probe, output) = output.probe();
                     output.capture_into(send);
                     (lhs_input, time_input, probe)
                 });
@@ -1189,7 +1191,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event: Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    lhs_input.activate().session(&tmp_cap.clone()).give((event, vec![TransmissionRange::Single(org_tp)]));
                                 }
                                 _ => {}
                             };
@@ -1203,11 +1205,9 @@ mod test {
     let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
-                for dat in data {
-                    for (val, tps) in dat {
-                        for tp in flatten_transmission_ranges(tps) {
-                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                        }
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                     }
                 }
             }
@@ -1257,9 +1257,9 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
                     let output = lhs_stream
                         .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                        .eventually_infinite(&time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), INFINITY), default_options()).1
+                        .eventually_infinite(time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), INFINITY), default_options()).1
                         .sink_costume(default_options());
-                    let probe = output.probe();
+                    let (probe, output) = output.probe();
                     output.capture_into(send);
                     (lhs_input, time_input, probe)
                 });
@@ -1281,7 +1281,7 @@ mod test {
                             match data.clone() {
                                 StreamData::D(_ts, data) => {
                                     let event : Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
-                                    lhs_input.activate().session(&tmp_cap.clone()).give(vec![(event, vec![TransmissionRange::Single(org_tp)])]);
+                                    lhs_input.activate().session(&tmp_cap.clone()).give((event, vec![TransmissionRange::Single(org_tp)]));
                                 }
                                 _ => {}
                             };
@@ -1295,11 +1295,9 @@ mod test {
         let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
-                for dat in data {
-                    for (val, tps) in dat {
-                        for tp in flatten_transmission_ranges(tps) {
-                            tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
-                        }
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
                     }
                 }
             }
