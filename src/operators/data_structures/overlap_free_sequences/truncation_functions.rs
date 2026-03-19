@@ -36,7 +36,7 @@ pub enum TS { FINITE(usize), INFINITY }*/
 pub type BetterTruncationFunction = fn(Vec<TransmissionRange>, TimeInterval, &mut ObservationSequence) -> Vec<TransmissionRange>;
 
 
-pub fn truncation_once_0_b(vec: Vec<TransmissionRange>, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange> {
+/*pub fn truncation_once_0_b(vec: Vec<TransmissionRange>, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange> {
     let (first, last) = get_first_and_last(&vec);
     let mut sub_obs = obs_seq.range_query(first, last);
 
@@ -48,7 +48,7 @@ pub fn truncation_once_0_b(vec: Vec<TransmissionRange>, interval: TimeInterval, 
 
 
     todo!()
-}
+}*/
 
 
 
