@@ -6,8 +6,76 @@ use crate::timeunits::TimeInterval;
 use crate::types::{get_first_and_last, TransmissionRange};
 use crate::types::TransmissionRange::{Multiple, Single};
 
-// todo() extract a range from the lowest to highest time-point from the observation sequence
-// then the decision can be made before-hand and no work is duplicated
+/*pub enum TransmissionRange { Single(usize), Multiple(usize,usize) }
+
+pub struct TimeInterval { pub start: TS, pub end: TS }
+
+pub enum TS { FINITE(usize), INFINITY }*/
+
+
+
+// given a vector of TransmissionRange, interval and observation sequence
+// => determine the minimal amount of time-points that covers the entire vector
+
+// Past specific ops:
+// assume: non empty vector
+// get the time information for the range
+// get the "first" and last element
+// declare pointer starting at "first"
+//
+// definition safe-range: highest possible lower bound and the lowest possible upper bound
+//
+// loop:
+//       compute the "safe range" w.r.t "first"
+//       select the highest time-point in the safe-range to be the new "first" and add the old "first to results
+//       if "first" is equal or greater to the last element, store "first" and the last element
+// done
+
+
+
+pub type BetterTruncationFunction = fn(Vec<TransmissionRange>, TimeInterval, &mut ObservationSequence) -> Vec<TransmissionRange>;
+
+
+pub fn truncation_once_0_b(vec: Vec<TransmissionRange>, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange> {
+    let (first, last) = get_first_and_last(&vec);
+    let mut sub_obs = obs_seq.range_query(first, last);
+
+    let mut res = vec![];
+    let mut running = first;
+    loop {
+        let y = sub_obs[find_index_tp(&sub_obs, first)];
+    }
+
+
+    todo!()
+}
+
+
+
+pub fn truncation_once_inf(vec: Vec<TransmissionRange>, _interval: TimeInterval, _obs_seq: &mut ObservationSequence) -> Vec<TransmissionRange> {
+    let (first, last) = get_first_and_last(&vec);
+    if first != last { vec![Single(first), Single(last)] } else { vec![Single(first)] }
+}
+
+pub fn init_truncation_function_past(interval: TimeInterval) -> BetterTruncationFunction {
+    let zero_based = interval.get_raw_start() == 0;
+    let infinite = interval.is_infinite();
+
+    if infinite {
+        truncation_once_inf
+    } else {
+        if zero_based {
+
+        } else {
+
+        }
+        todo!()
+    }
+}
+
+
+
+
 
 pub type TruncationFunction = fn(Vec<TransmissionRange>, TimeInterval, &mut ObservationSequence) -> Vec<usize>;
 
@@ -52,7 +120,7 @@ pub fn once_a_b(vec: Vec<TransmissionRange>, interval: TimeInterval, obs_seq: &m
         match v {
             Single(tp) => {
                 let (low, up) = adjusted_once_a_b(sub_obs[find_index_tp(&sub_obs, tp)], interval);
-                SingleCase(tp, low,up)
+                SingleCase(tp, low, up)
             }
             Multiple(low_tp, up_tp) => {
                 let low_ind = find_index_tp(&sub_obs, low_tp);

@@ -424,5 +424,5 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
         return (res, tp_to_ts.clone());
     }
 
-    return (vec![], HashMap::new());
+    (vec![], HashMap::new())
 }
