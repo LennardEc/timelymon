@@ -392,6 +392,7 @@ pub struct OperatorOptions {
     signature_file: Option<String>,
     is_in_let_past: bool,
     check: bool,
+    batch_delimiter: String,
     min_max_depth: (usize, usize),
     future_temporal_clean_up: f64,
     past_temporal_clean_up: f64,
@@ -412,6 +413,7 @@ impl OperatorOptions {
             signature_file: None,
             is_in_let_past: false,
             check: false,
+            batch_delimiter: String::from("#"),
             min_max_depth: (1, 5),
             future_temporal_clean_up: 0.1,
             past_temporal_clean_up: 0.1,
@@ -431,6 +433,7 @@ impl OperatorOptions {
             signature_file: self.signature_file.clone(),
             is_in_let_past: self.is_in_let_past.clone(),
             check: self.check.clone(),
+            batch_delimiter: self.batch_delimiter.clone(),
             min_max_depth: self.min_max_depth.clone(),
             future_temporal_clean_up: self.future_temporal_clean_up.clone(),
             past_temporal_clean_up: self.past_temporal_clean_up.clone(),
@@ -454,6 +457,7 @@ impl OperatorOptions {
         self.step
     }
     pub fn get_check(&self) -> bool { self.check }
+    pub fn get_batch_delimiter(&self) -> String { self.batch_delimiter.clone() }
     pub fn get_output_mode(&self) -> usize {
         self.output_mode
     }
@@ -481,6 +485,7 @@ impl OperatorOptions {
         self.step = step;
     }
     pub fn set_check(&mut self, check: bool) { self.check = check }
+    pub fn set_batch_delimiter(&mut self, batch_delimiter: String) { self.batch_delimiter = batch_delimiter }
     pub fn set_output_mode(&mut self, output_mode: usize) {
         self.output_mode = output_mode;
     }
