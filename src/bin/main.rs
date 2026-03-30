@@ -82,7 +82,10 @@ pub struct ProgArgs {
 
     /// inject latency markers (online experiments only)
     #[structopt(short, long)]
-    latency_marker: bool
+    latency_marker: bool,
+
+    #[structopt(short="B", long)]
+    batch_delimiter: Option<String>,
 }
 
 fn main() {
@@ -98,6 +101,11 @@ fn main() {
     options.set_output_file(args.output_file);
     options.set_step(args.step);
     options.set_output_batch(args.batch_output);
+
+    match args.batch_delimiter {
+        None => options.set_batch_delimiter("#".to_string()),
+        Some(delimiter) => options.set_batch_delimiter(delimiter),
+    }
 
     options.set_future_temporal_clean_up(args.future_temporal_clean_up);
     options.set_past_temporal_clean_up(args.past_temporal_clean_up);
@@ -157,6 +165,7 @@ fn main() {
 
 
 fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
+    println!("Latency measurement");
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -164,9 +173,9 @@ fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Ve
     let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
 
     let output_mode = options.get_output_mode();
+    let batch_delimiter = options.get_batch_delimiter();
 
     let x = timely::execute(timely::Config::process(options.get_workers()), move |worker| {
-        let mut threshold = 0;
         let mut event_count = 0usize;
         let mut tp_to_ts : HashMap<usize, usize> = HashMap::with_capacity(8);
         let send = send.lock().unwrap().clone();
@@ -185,43 +194,40 @@ fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Ve
 
         if worker.index() == 0 {
             for line_res in io::stdin().lines() {
-                if let Ok(line) = line_res {
-                    match parser_extended_wrapper(&line) {
-                        ParserReturn::Data(tp, ts, val) => {
-                            if ts.is_some() {
-                                if !tp_to_ts.contains_key(&tp) {
-                                    time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts.unwrap());
-                                    tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                if let Ok(lines) = line_res {
+                    println!("Lines {lines}");
+                    // split lines separated by # here and then call a step after
+                    for line in lines.split(&batch_delimiter) {
+                        match parser_extended_wrapper(&line.to_string()) {
+                            ParserReturn::Data(tp, ts, val) => {
+                                if ts.is_some() {
+                                    if !tp_to_ts.contains_key(&tp) {
+                                        time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(ts.unwrap());
+                                        tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                    }
                                 }
+                                input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
+                                event_count += 1;
                             }
-                        input.activate().session(&cap.delayed(&TimePoint(tp))).give(val);
-                            event_count += 1;
-                            if options.get_step() == 1 { worker.step(); println!("Event count {event_count}"); } else { threshold += 1; }
-                        }
-                        ParserReturn::Watermark(wm) => {
-                            let t = if wm < 0 { 0 } else { wm as usize };
-                            cap.downgrade(&TimePoint(t));
-                            time_cap.downgrade(&TimePoint(t));
-                            worker.step();
-                            println!("Watermark");
-                        }
-                        ParserReturn::Error(s) => {
-                            println!("Parser Error: {}", s);
+                            ParserReturn::Watermark(wm) => {
+                                let t = if wm < 0 { 0 } else { wm as usize };
+                                cap.downgrade(&TimePoint(t));
+                                time_cap.downgrade(&TimePoint(t));
+                                event_count += 1;
+                            }
+                            ParserReturn::Error(_s) => {
+                                event_count += 1;
+                            }
                         }
                     }
-                }
 
-                if threshold >= options.get_step() {
                     worker.step();
                     println!("Event count {event_count}");
-                    threshold = 0;
                 }
             }
 
             if output_mode == 0 {
-                for tp_ts in tp_to_ts {
-                    let _ = tp_send.send(tp_ts);
-                }
+                for tp_ts in tp_to_ts { let _ = tp_send.send(tp_ts); }
             }
         }
     });
