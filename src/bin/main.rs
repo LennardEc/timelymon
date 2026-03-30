@@ -165,7 +165,6 @@ fn main() {
 
 
 fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
-    println!("Latency measurement");
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -195,7 +194,6 @@ fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Ve
         if worker.index() == 0 {
             for line_res in io::stdin().lines() {
                 if let Ok(lines) = line_res {
-                    println!("Lines {lines}");
                     // split lines separated by # here and then call a step after
                     for line in lines.split(&batch_delimiter) {
                         match parser_extended_wrapper(&line.to_string()) {
