@@ -647,7 +647,11 @@ fn variable(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
 
 fn interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((inf_interval, fin_interval)).parse(remaining)
+    if remaining.starts_with("(") || remaining.starts_with("[") {
+        alt((inf_interval, fin_interval)).parse(remaining)
+    } else {
+        Ok((remaining, TimeInterval::new(TS::new(0), TS::INFINITY)))
+    }
 }
 
 fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {

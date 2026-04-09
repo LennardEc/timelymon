@@ -90,7 +90,7 @@ impl TemporalStateCleanerSpecial {
 
         let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
 
-        return if _inner(self.notified_until, new_high) { None } else {
+        if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
             if !verdict_range_stats(&mut self.state_aggregator, new_high) { None } else {
                 reset_special(self);
