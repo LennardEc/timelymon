@@ -349,13 +349,20 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     let frontier_ind = find_index_tp(&obs_seq.observations, frontier_tp);
     let frontier_ts = _extract_ts(obs_seq.observations[frontier_ind]);
 
+    if frontier_ts < interval.get_raw_end() {
+        state.register_nothing();
+        return Keep
+    }
+
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;
+
+    // todo screams for binary search on betas.satisfactions
     loop {
         if let Some(beta) = betas.satisfactions.get(running_index) {
             if beta.tp > frontier_tp { break }
             let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.tp)]);
-            if beta_ts + interval.get_raw_start() < frontier_ts { up_opt = Some(running_index); } else { break }
+            if beta_ts + interval.get_raw_end() < frontier_ts { up_opt = Some(running_index); } else { break }
         } else { break }
         if running_index < betas.satisfactions.len() { running_index += 1 } else { break }
     }
@@ -385,6 +392,11 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
 
     let frontier_ind = find_index_tp(&obs_seq.observations, frontier_tp);
     let frontier_ts = _extract_ts(obs_seq.observations[frontier_ind]);
+
+    if frontier_ts < interval.get_raw_end() {
+        state.register_nothing();
+        return Keep
+    }
 
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;

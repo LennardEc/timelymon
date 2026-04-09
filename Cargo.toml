@@ -5,12 +5,11 @@ edition = "2021"
 rust-version = "1.84.1"
 
 [dependencies]
-timely = "0.28.0"
+timely = "0.28.1"
 
 serde = "1.0.228"
 nom = "8.0.0"
 rand = "0.10.0"
-rand_chacha = "0.10.0"
 rustyline = "18.0.0"
 itertools = "0.14.0"
 clap = { version = "4.6.0", features = ["derive"] }
@@ -21,10 +20,6 @@ dyn-clone = "1.0"
 [lib]
 name = "ooomonitor"
 path = "src/lib.rs"
-
-[[bin]]
-name = "rv24"
-path = "src/bin/rv24.rs"
 
 [[bin]]
 name = "timelymon"
@@ -41,7 +36,3 @@ path = "src/bin/count_output.rs"
 [[bin]]
 name = "compare"
 path = "src/bin/compare_results.rs"
-
-[[bin]]
-name = "log_analyzer"
-path = "src/bin/log_analyzer.rs"
