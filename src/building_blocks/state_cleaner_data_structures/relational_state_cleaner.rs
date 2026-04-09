@@ -78,7 +78,7 @@ impl RelationalStateCleaner {
             self.highest_time_point.unwrap()
         };
 
-        return if _inner(self.notified_until, new_high) { None } else {
+        if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
             if verdict(self, new_high) {
                 reset(self);
