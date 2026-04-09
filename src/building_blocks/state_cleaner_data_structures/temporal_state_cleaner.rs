@@ -14,15 +14,21 @@ pub struct TemporalStateCleanerSpecial {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,
     highest_time_point: Option<usize>,
-    state_aggregator: RangeStats
+    state_aggregator: RangeStats,
+    adaptation_threshold: f64
 }
 
 impl TemporalStateCleanerSpecial {
     pub fn init(minimal_percentage_of_outdated: f64, update_step: f64) -> Self {
         Self {
             notified_until: None, lowest_time_point: None,
-            highest_time_point: None, state_aggregator: RangeStats::init(minimal_percentage_of_outdated, update_step)
+            highest_time_point: None, state_aggregator: RangeStats::init(minimal_percentage_of_outdated, update_step),
+            adaptation_threshold: 0.75
         }
+    }
+
+    pub fn set_adaptation_threshold(&mut self, threshold: f64) {
+        self.adaptation_threshold = threshold;
     }
 
     pub fn register_remove(&mut self) { self.state_aggregator.register_remove() }
@@ -33,11 +39,6 @@ impl TemporalStateCleanerSpecial {
         let use_ful_work = self.state_aggregator.modified() + self.state_aggregator.removed();
         let use_less_work = self.state_aggregator.nothing();
         let total_num_operations = use_less_work + use_ful_work;
-        println!("Dynamic Adapting\nTotal_num_operations: {}", total_num_operations);
-        println!("Use ful Modified/Removed: {:?}/{:?}", self.state_aggregator.modified(), self.state_aggregator.removed() );
-        println!("use_less_work: {}", use_less_work);
-
-        println!("Before {:?}", self.state_aggregator.get_minimal_percentage());
 
         if total_num_operations == 0 { return; }
 
@@ -52,11 +53,16 @@ impl TemporalStateCleanerSpecial {
             let ratio_use_less = use_less_work as f64 / total_num_operations as f64;
             let ratio_use_ful = use_ful_work as f64 / total_num_operations as f64;
 
+            // dynamically adapt the adaptation threshold itself based on the moving average of ratios
+            self.adaptation_threshold = (self.adaptation_threshold * 0.9) + (ratio_use_ful * 0.1);
+
+            // bound the threshold to reasonable limits (e.g., between 0.5 and 0.95)
+            self.adaptation_threshold = self.adaptation_threshold.clamp(0.5, 0.95);
+
             // only update the threshold if
-            if ratio_use_less > 0.75 { self.state_aggregator.increment_minimal_percentage(); }
-            if ratio_use_ful > 0.75 { self.state_aggregator.decrement_minimal_percentage(); }
+            if ratio_use_less > self.adaptation_threshold { self.state_aggregator.increment_minimal_percentage(); }
+            if ratio_use_ful > self.adaptation_threshold { self.state_aggregator.decrement_minimal_percentage(); }
         }
-        println!("After {:?}", self.state_aggregator.get_minimal_percentage());
     }
 
     pub fn insert_range(&mut self, new_min: usize, new_max: usize, n: usize) {
@@ -94,10 +100,8 @@ impl TemporalStateCleanerSpecial {
     pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
-        //println!("\nAttempt Clean_up");
         let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
 
-        println!("new_high: {}", new_high);
         if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
             if !verdict_range_stats(&mut self.state_aggregator, new_high) { None } else {

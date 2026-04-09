@@ -405,13 +405,13 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
             if beta.lowest_tp > frontier_tp { break }
             if beta.lowest_tp == beta.highest_tp {
                 let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.lowest_tp)]);
-                if beta_ts + interval.get_raw_start() < frontier_ts { up_opt = Some(running_index); } else { break }
+                if beta_ts + interval.get_raw_end() < frontier_ts { up_opt = Some(running_index); } else { break }
             } else {
                 let beta_low_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.lowest_tp)]);
                 let beta_up_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.highest_tp)]);
 
-                let lower_out = beta_low_ts + interval.get_raw_start() < frontier_ts;
-                let upper_out = beta_up_ts + interval.get_raw_start() < frontier_ts;
+                let lower_out = beta_low_ts + interval.get_raw_end() < frontier_ts;
+                let upper_out = beta_up_ts + interval.get_raw_end() < frontier_ts;
 
                 if lower_out && upper_out {
                     up_opt = Some(running_index);
