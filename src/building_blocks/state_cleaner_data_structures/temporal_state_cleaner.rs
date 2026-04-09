@@ -33,6 +33,11 @@ impl TemporalStateCleanerSpecial {
         let use_ful_work = self.state_aggregator.modified() + self.state_aggregator.removed();
         let use_less_work = self.state_aggregator.nothing();
         let total_num_operations = use_less_work + use_ful_work;
+        println!("Dynamic Adapting\nTotal_num_operations: {}", total_num_operations);
+        println!("Use ful Modified/Removed: {:?}/{:?}", self.state_aggregator.modified(), self.state_aggregator.removed() );
+        println!("use_less_work: {}", use_less_work);
+
+        println!("Before {:?}", self.state_aggregator.get_minimal_percentage());
 
         if total_num_operations == 0 { return; }
 
@@ -51,6 +56,7 @@ impl TemporalStateCleanerSpecial {
             if ratio_use_less > 0.75 { self.state_aggregator.increment_minimal_percentage(); }
             if ratio_use_ful > 0.75 { self.state_aggregator.decrement_minimal_percentage(); }
         }
+        println!("After {:?}", self.state_aggregator.get_minimal_percentage());
     }
 
     pub fn insert_range(&mut self, new_min: usize, new_max: usize, n: usize) {
@@ -74,7 +80,7 @@ impl TemporalStateCleanerSpecial {
         if frontier.is_empty() { return None }
         let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
 
-        return if _inner(self.notified_until, new_high) { None } else {
+        if _inner(self.notified_until, new_high) { None } else {
             if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
                 self.notified_until = Some(safe_tp);
                 if !verdict_range_stats(&mut self.state_aggregator, safe_tp) { None } else {
@@ -88,8 +94,10 @@ impl TemporalStateCleanerSpecial {
     pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
+        //println!("\nAttempt Clean_up");
         let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
 
+        println!("new_high: {}", new_high);
         if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
             if !verdict_range_stats(&mut self.state_aggregator, new_high) { None } else {

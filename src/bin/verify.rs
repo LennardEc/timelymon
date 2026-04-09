@@ -20,8 +20,8 @@ use timely::dataflow::operators::{Capture, Probe};
 use timely::dataflow::operators::vec::UnorderedInput;
 use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
 use ooomonitor::types::TDataTime::TimePoint;
-use ooomonitor::parser::csv_parser::{parse_csv_file_to_btree, parse_delay_csv_file_to_vec, parse_verimon_results};
-use ooomonitor::parser::formula_parser::parse_formula_fact;
+use ooomonitor::parser::csv_parser::{parse_file_to_segments, parse_verimon_results, Segment};
+use ooomonitor::parser::csv_parser::Segment::Epoch;
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
 use ooomonitor::tools::shared_functions::{build_btree, verify_results, write_data_file};
 use ooomonitor::tools::shared_types::InputMode;
@@ -71,8 +71,9 @@ fn linear(interval: String, interval1: String) -> String {
     //format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
     //format!("EVENTUALLY {} (EVENTUALLY {} (B(a,b) OR C(a,b)))", &interval, &interval1)
     //format!("(EVENTUALLY [0, 20) (EXISTS a. A(b,a))) SINCE {} ((EVENTUALLY [0, 20) (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
-    format!("((EXISTS a. B(b,a))) UNTIL {} ((EXISTS a. B(b,a)) UNTIL {} A(a,b))", interval, interval1)
+    //format!("((EXISTS a. B(b,a))) UNTIL {} ((EXISTS a. B(b,a)) UNTIL {} A(a,b))", interval, interval1)
     //format!("(EXISTS a. B(b,a)) UNTIL {} A(a,b)", interval)
+    format!("ONCE {} A(a,b)", &interval)
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {
@@ -155,10 +156,10 @@ fn prepare_formula(file_path: String, str: String) {
 fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50];//, 100, 250];
+    let data_specs = vec![50, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Linear"];//, "Star"];//, "Triangle", "Linear"];
-    let intervals =
+    let intervals = vec![("[0,30)", "[0,30)")];
         vec![
             ("[1,*)", "[3,*)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)"),
             ("[0,3)", "[0,25)"), ("[0,12)", "[0,7)"), ("[0,*)", "[0,*)"), ("[1,1]", "[3,3]"),
@@ -281,87 +282,98 @@ fn main() {
     }
 }
 
-fn input_function(policy: String, path_data: String, path_result: String, workers: usize, mode: InputMode) {
-    let result = parse_csv_file_to_btree(PathBuf::from(path_data.clone()));
-
-    let mut times = Vec::new();
-    let mut datas = Vec::new();
-
-    result.iter().for_each(|((tp, ts), tuples)| {
-        times.push((*tp, *ts));
-        datas.push(tuples.clone());
-    });
-
-    match mode {
-        Delay => {
-            for (tp, ts, d) in parse_delay_csv_file_to_vec(path_data).1 {
-                times.push((tp, ts));
-                datas.push(d);
-            }
+fn interleave_watermarks(events: &mut Vec<Segment>, watermarks: Vec<usize>) {
+    if watermarks.is_empty() { return; }
+    let mut indices = Vec::new();
+    for wm in watermarks {
+        let mut earliest_valid_index = 0usize;
+        for (index, seg) in events.iter().enumerate() {
+            let segment_tp = if let Segment::Seg(tp, _, _) = seg { *tp } else { panic!("Not a segment"); };
+            if segment_tp <= wm { earliest_valid_index = index + 1; }
         }
-        OooTuple => {
-            let mut tmp_time = Vec::new();
-            let mut tmp_data = Vec::new();
+        indices.push((earliest_valid_index, Epoch(wm as i64)));
+    }
 
-            for i in 0..times.len() {
-                let tmp_tp_ts = times[i];
-                for d in datas[i].clone() {
-                    tmp_time.push(tmp_tp_ts);
-                    tmp_data.push(d);
+    let mut off_set = 0usize;
+    for (index, watermark) in indices {
+        let insert_at = (index + off_set).min(events.len());
+        events.insert(insert_at, watermark);
+        off_set += 1;
+    }
+}
+
+
+fn input_preprocessing(path_data: String, mode: InputMode) -> Vec<Segment> {
+    fn _save_order(indices: Vec<usize>) {
+        let mut file = File::create("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
+        let x = format!("{:?}", indices);
+        let y = x.as_str();
+        let _ = writeln!(file, "{}", y);
+    }
+
+    let raw_data = parse_file_to_segments(PathBuf::from(path_data.clone()));
+    if InOrder == mode || Delay == mode { return raw_data; }
+
+    let mut watermarks = vec![];
+    let filtered_raw_data = raw_data
+        .into_iter()
+        .filter_map(|rd| match rd {
+            Epoch(epoch) => {
+                watermarks.push(epoch as usize);
+                None
+            }
+            other => Some(other),
+        })
+        .collect::<Vec<_>>();
+
+    if Reverse == mode {
+        let mut tmp = filtered_raw_data;
+        tmp.reverse();
+        return tmp;
+    }
+
+
+    let filtered_raw_data = if OooEpoch == mode {
+        filtered_raw_data
+    } else {
+        let mut flatten = Vec::new();
+        for seg in filtered_raw_data {
+            if let Segment::Seg(tp, ts, vals) = seg {
+                for val in vals {
+                    flatten.push(Segment::Seg(tp, ts, vec![val]));
                 }
             }
-
-            let mut rng = rand::rng();
-            let mut indices : Vec<usize> = (0..tmp_time.len()).collect();
-            indices.shuffle(&mut rng);
-
-            //let indices = read_usize_vector_from_file();
-
-            let mut file = File::create("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
-            let x = format!("{:?}", indices);
-            let y = x.as_str();
-            let _ = writeln!(file, "{}", y);
-
-            times.clear();
-            datas.clear();
-            for i in indices {
-                times.push(tmp_time[i]);
-                datas.push(vec![tmp_data[i].clone()]);
-            }
         }
-        OooEpoch => {
-            let mut rng = rand::rng();
-            let mut indices : Vec<usize> = (0..times.len()).collect();
-            indices.shuffle(&mut rng);
+        flatten
+    };
 
-//            let indices = read_usize_vector_from_file();
+    let mut rng = rand::rng();
+    let mut indices : Vec<usize> = (0..filtered_raw_data.len()).collect();
+    indices.shuffle(&mut rng);
 
-            let mut tmp_times = Vec::with_capacity(times.len());
-            let mut tmp_datas = Vec::with_capacity(datas.len());
+    // comment in to fix order of the last experiment
+    // let indices = read_usize_vector_from_file();
+    _save_order(indices.clone());
 
-            let mut file = File::create("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
-            let x = format!("{:?}", indices);
-            let y = x.as_str();
-            let _ = writeln!(file, "{}", y);
-
-            for i in indices {
-                tmp_times.push(times[i]);
-                tmp_datas.push(datas[i].clone());
-            }
-
-            times = tmp_times;
-            datas = tmp_datas;
+    let mut slots: Vec<Option<Segment>> = filtered_raw_data.into_iter().map(Some).collect();
+    let mut new_raw_data = Vec::with_capacity(slots.len());
+    for i in indices {
+        if let Some(seg) = slots[i].take() {
+            new_raw_data.push(seg);
         }
-        Reverse => {
-            times.reverse();
-            datas.reverse();
-        }
-        _ => {}
     }
+
+    // insert watermarks
+    interleave_watermarks(&mut new_raw_data, watermarks.clone());
+    new_raw_data
+}
+
+fn input_function(policy: String, path_data: String, path_result: String, workers: usize, mode: InputMode) {
+    let inputs = input_preprocessing(path_data, mode);
 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-    let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| data.into_iter().collect()).collect();
+    //let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| data.into_iter().collect()).collect();
 
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
@@ -380,40 +392,39 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
         let mut c = 0;
         let mut unique_tp = HashSet::new();
         if worker.index() == 0 {
-            for round in 0usize..times.len() {
-                let next_epoch = times[round].0;
-                let next_ts = times[round].1;
-
-                if next_ts.is_some() {
-                    if Delay == mode || OooTuple == mode {
-                        if !unique_tp.contains(&next_epoch) {
-                            unique_tp.insert(next_epoch);
-                            time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(next_ts.unwrap());
+            for input_val in &inputs {
+                match input_val {
+                    Epoch(wm) => {
+                        let t = if wm < &0 { 0 } else { *wm as usize };
+                        cap.downgrade(&TimePoint(t));
+                        time_cap.downgrade(&TimePoint(t));
+                    }
+                    Segment::Seg(tp, ts, vals) => {
+                        if ts.is_some() {
+                            if Delay == mode || OooTuple == mode {
+                                if !unique_tp.contains(&tp) {
+                                    unique_tp.insert(tp);
+                                    time_input.activate().session(&time_cap.delayed(&TimePoint(*tp))).give(ts.unwrap());
+                                }
+                            } else {
+                                time_input.activate().session(&time_cap.delayed(&TimePoint(*tp))).give(ts.unwrap());
+                            }
                         }
-                    } else {
-                        time_input.activate().session(&time_cap.delayed(&TimePoint(next_epoch))).give(next_ts.unwrap());
+
+                        c += vals.len();
+                        input.activate().session(&cap.delayed(&TimePoint(*tp))).give_iterator(vals.into_iter());
+                        if Delay == mode || OooTuple == mode {
+                            if c > 500 {
+                                worker.step();
+                                c = 0;
+                            }
+                        } else {
+                            worker.step();
+                        }
                     }
                 }
-
-                let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                let mut send_data = Vec::with_capacity(data.len());
-                for d in data { send_data.push(parse_formula_fact(&d)); }
-
-                c += send_data.len();
-                input.activate().session(&cap.delayed(&TimePoint(next_epoch))).give_iterator(send_data.into_iter());
-                if InOrder == mode {
-                    time_cap = time_cap.delayed(&TimePoint(next_epoch));
-                    cap = cap.delayed(&TimePoint(next_epoch));
-                } else if Delay == mode || OooTuple == mode {
-                    if c > 500 {
-                        worker.step();
-                        c = 0;
-                    }
-                } else {
-                    worker.step();
-                }
+                worker.step();
             }
-            worker.step();
         }
     }).unwrap();
 

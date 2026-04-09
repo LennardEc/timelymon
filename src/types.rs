@@ -180,14 +180,6 @@ impl IntoIterator for TransmissionRange {
     }
 }
 
-// Overall structure
-// give overview over all satisfaction associated to a Valuation
-//  => naturally works for join
-//  => less unpacking for hashing/distribute
-// Vec<(Valuation, Vec<Range<usize))>
-
-// todo consider adding a usize value representing the number of time-points encapsulated in the range
-// if the range is long enough consider truncation
 pub type TransmissionType = (Valuation, Vec<TransmissionRange>);
 
 #[derive(Clone, Debug, Ord, Hash, Serialize, Deserialize)]
@@ -416,7 +408,7 @@ impl OperatorOptions {
             batch_delimiter: String::from("#"),
             min_max_depth: (1, 5),
             future_temporal_clean_up: 0.1,
-            past_temporal_clean_up: 0.1,
+            past_temporal_clean_up: 0.001,
             relational_clean_up: 0.1,
             clean_up_threshold: 0.1,
             clean_up_step: 0.025,
