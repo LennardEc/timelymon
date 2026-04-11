@@ -90,8 +90,8 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
 
                     if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option()]) {
                         lhs_stash.retain(|_, inner_map| {
-                            inner_map.retain(|_, inner| { CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner) });
-                            inner_map.is_empty()
+                            inner_map.retain(|_, inner| CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner));
+                            !inner_map.is_empty()
                         });
                         lhs_state_cleaner.dynamic_adapting();
                     }
@@ -110,7 +110,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option()]) {
                         rhs_stash.retain(|_, inner_map| {
                             inner_map.retain(|_, inner| { CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner) });
-                            inner_map.is_empty()
+                            !inner_map.is_empty()
                         });
                         lhs_state_cleaner.dynamic_adapting();
                     }
@@ -399,7 +399,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     }
                 }
 
-                let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option()]);
+                /*let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option()]);
                 let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option()]);
                 match (lhs_opt, rhs_opt) {
                     (Some(lhs_tp), Some(rhs_tp)) => {
@@ -413,7 +413,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         rhs_state_cleaner.dynamic_adapting();
                     }
                     _ => {}
-                }
+                }*/
 
                 notificator.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
                     if let Some(capas) = cap.as_mut() { capas.downgrade(time.time()); }
@@ -559,7 +559,7 @@ pub fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Con
     indices.iter().map(|i| tuple[*i].clone()).collect()
 }
 
-#[derive(PartialEq)]
+#[derive(PartialEq, Debug)]
 pub enum JoinWithSide { Lhs, Rhs }
 
 pub fn insert_into_nested_stash(key: Vec<Constant>, non_key: Vec<Constant>, input_ranges: Vec<TransmissionRange>, stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>, stats: &mut RelationalStateCleaner) -> Vec<TransmissionRange> {
@@ -629,7 +629,6 @@ fn insert_into_alpha_stash(key: Vec<Constant>, input_ranges: Vec<TransmissionRan
 }
 
 fn join_with_stash(key: Vec<Constant>, non_key: Vec<Constant>, input_ranges: Vec<TransmissionRange>, key_indices: Vec<usize>, join_with: JoinWithSide, stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>) -> Vec<(Valuation, Vec<TransmissionRange>)> {
-    // iterate over inner_stash and produce all possible tuples
     if let Some(inner) = stash.get_mut(&key) {
         let mut res = Vec::new();
         for (ohs_non_key, sats_seq) in inner {

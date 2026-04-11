@@ -1,5 +1,5 @@
 use nom::{IResult, Parser};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 

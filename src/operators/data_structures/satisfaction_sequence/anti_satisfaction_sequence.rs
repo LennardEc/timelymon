@@ -13,11 +13,11 @@ pub struct AntiSatisfactionSequenceAlphaData {
     stash: Vec<Intervals>,
     min: usize,
     max: usize,
-    processed_until: usize
+    processed_until: Option<usize>
 }
 
 pub fn init_anti_sats_alpha() -> AntiSatisfactionSequenceAlphaData {
-    AntiSatisfactionSequenceAlphaData { satisfactions: vec![], stash: vec![], min: 0, max: 0, processed_until: 0 }
+    AntiSatisfactionSequenceAlphaData { satisfactions: vec![], stash: vec![], min: 0, max: 0, processed_until: None }
 }
 
 pub trait AntiSatisfactionSequenceAlpha {
@@ -40,11 +40,17 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
                 vec![]
             }
             ElapsedUpTo(tp) => {
-                let mut res = if self.processed_until < tp {
-                    self.processed_until = tp;
+                let mut res = if self.processed_until.is_none() {
+                    self.processed_until = Some(tp);
                     self.unpark_stashed_alphas(ElapsedUpTo(tp))
-                } else { vec![] };
+                } else {
+                    if self.processed_until.unwrap() < tp {
+                        self.processed_until = Some(tp);
+                        self.unpark_stashed_alphas(ElapsedUpTo(tp))
+                    } else { vec![] }
+                };
                 let (new_sats, new_stash) = split_ranges_at(ranges, tp);
+
                 insert_into_alpha_stashed(self, new_stash);
                 res.append(&mut insert_into_alpha_satisfaction(self, new_sats));
                 res
@@ -128,7 +134,7 @@ fn insert_from_stash(alpha: &mut AntiSatisfactionSequenceAlphaData, ranges: Vec<
 
 
 pub fn init_anti_satisfaction_sequence_alpha() -> Box<dyn AntiSatisfactionSequenceAlpha> {
-    Box::new(AntiSatisfactionSequenceAlphaData { satisfactions: vec![], stash: vec![], min: 0, max: 0, processed_until: 0 })
+    Box::new(AntiSatisfactionSequenceAlphaData { satisfactions: vec![], stash: vec![], min: 0, max: 0, processed_until: None })
 }
 
 
@@ -158,7 +164,42 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
     }
 
     fn anti_join(self: &mut Self, alphas: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        insert_inner(&mut self.satisfactions.clone(), &mut 0, &mut 0, alphas)
+        let mut result = Vec::new();
+        for alpha in alphas {
+            let mut current = alpha;
+            let mut add_to_result = true;
+            for sat in &self.satisfactions {
+                if current.end() < sat.minimum_of() {
+                    break;
+                }
+                if current.start() > sat.maximum_of() {
+                    continue;
+                }
+                if current.start() < sat.minimum_of() {
+                    let before_end = sat.minimum_of() - 1;
+                    result.push(if current.start() == before_end {
+                        Single(current.start())
+                    } else {
+                        Multiple(current.start(), before_end)
+                    });
+                }
+                let new_start = sat.maximum_of() + 1;
+                if new_start > current.end() {
+                    add_to_result = false;
+                    break;
+                } else {
+                    current = if new_start == current.end() {
+                        Single(new_start)
+                    } else {
+                        Multiple(new_start, current.end())
+                    };
+                }
+            }
+            if add_to_result {
+                result.push(current);
+            }
+        }
+        result
     }
 
     fn clean_up_to(self: &mut Self, inclusive_cut_off: usize, state: &mut RelationalStateCleaner) -> CleanUp {
@@ -226,6 +267,7 @@ fn insert_into_alpha_stashed(stash: &mut AntiSatisfactionSequenceAlphaData, rang
 }
 
 fn split_stash_at(sats: &mut Vec<Intervals>, inclusive_cut_off: usize) -> Vec<Intervals> {
+    // todo exploits worst case vector behaviour, multiple removes at front
     let mut below = Vec::new();
     loop {
         if let Some(sats_interval) = sats.get(0usize) {
@@ -266,6 +308,12 @@ fn split_ranges_at(ranges: Vec<TransmissionRange>, inclusive_cut_off: usize) -> 
                 if range.clone().is_single() {
                     below.push(ranges.remove(0));
                 } else {
+                    let prev_low = range.start();
+                    if prev_low == inclusive_cut_off {
+                        below.push(Single(inclusive_cut_off));
+                    } else {
+                        below.push(Multiple(prev_low, inclusive_cut_off));
+                    }
                     let new_low = inclusive_cut_off+1;
                     let new_up = range.end();
                     let res = if new_low == new_up { Single(new_low) } else { Multiple(new_low, new_up) };

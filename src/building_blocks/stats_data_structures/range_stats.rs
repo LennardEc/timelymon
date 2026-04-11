@@ -59,7 +59,11 @@ impl RangeStats {
         self.global_max = self.global_max.max(max);
     }
     pub fn update_range(&mut self, old_min: f64, old_max: f64, new_min: f64, new_max: f64, old_n: usize, new_n: usize) {
-        self.n += new_n - old_n;
+        if new_n >= old_n {
+            self.n = self.n.saturating_add(new_n - old_n);
+        } else {
+            self.n = self.n.saturating_sub(old_n - new_n);
+        }
         self.sum_min += new_min - old_min;
         self.sum_max += new_max - old_max;
         self.sum_min_sq += new_min.powi(2) - old_min.powi(2);

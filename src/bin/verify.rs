@@ -73,7 +73,7 @@ fn linear(interval: String, interval1: String) -> String {
     //format!("(EVENTUALLY [0, 20) (EXISTS a. A(b,a))) SINCE {} ((EVENTUALLY [0, 20) (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
     //format!("((EXISTS a. B(b,a))) UNTIL {} ((EXISTS a. B(b,a)) UNTIL {} A(a,b))", interval, interval1)
     //format!("(EXISTS a. B(b,a)) UNTIL {} A(a,b)", interval)
-    format!("EVENTUALLY {} A(a,b)", &interval)
+    format!("(EVENTUALLY {} A(a,b)) AND (NOT (B(b,a)))", interval)
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {
@@ -159,7 +159,8 @@ fn main() {
     let data_specs = vec![50, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Linear"];//, "Star"];//, "Triangle", "Linear"];
-    let intervals = vec![("[0,30)", "3,30)"), ("[0, 300)", "[0,300)"), ("[0,2)", "[0,1)"), ("[0,5)", "[0,2]")];
+    let intervals = vec![("[0,10)", "[3,30)"), ("[0, 5)", "[0,300)"), ("[0,2)", "[0,1)"), ("[0,14)", "[0,2]")];
+        vec![("[0,30)", "3,30)"), ("[0, 300)", "[0,300)"), ("[0,2)", "[0,1)"), ("[0,5)", "[0,2]")];
         vec![("[2,30)", "3,30)"), ("[10, 300)", "[0,300)"), ("[1,2)", "[0,1)"), ("[3,5)", "[0,2]")];
         vec![
             ("[1,*)", "[3,*)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)"),
@@ -357,7 +358,7 @@ fn input_preprocessing(path_data: String, mode: InputMode) -> Vec<Segment> {
     _save_order(indices.clone());
 
     let mut slots: Vec<Option<Segment>> = filtered_raw_data.into_iter().map(Some).collect();
-    let mut new_raw_data = Vec::with_capacity(slots.len());
+    let mut new_raw_data = Vec::with_capacity(slots.len()+watermarks.len());
     for i in indices {
         if let Some(seg) = slots[i].take() {
             new_raw_data.push(seg);

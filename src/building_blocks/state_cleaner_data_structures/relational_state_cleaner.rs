@@ -8,7 +8,8 @@ pub struct RelationalStateCleaner {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,
     highest_time_point: Option<usize>,
-    state_aggregator: RangeStats
+    state_aggregator: RangeStats,
+    adaptation_threshold: f64
 }
 
 impl RelationalStateCleaner {
@@ -17,8 +18,13 @@ impl RelationalStateCleaner {
             notified_until: None,
             lowest_time_point: None,
             highest_time_point: None,
-            state_aggregator: RangeStats::init(minimal_percentage_of_outdated, update_step)
+            state_aggregator: RangeStats::init(minimal_percentage_of_outdated, update_step),
+            adaptation_threshold: 0.75
         }
+    }
+
+    pub fn set_adaptation_threshold(&mut self, threshold: f64) {
+        self.adaptation_threshold = threshold;
     }
 
     pub fn insert_range(&mut self, new_min: usize, new_max: usize, n: usize) {
@@ -33,7 +39,6 @@ impl RelationalStateCleaner {
         let use_ful_work = self.state_aggregator.modified() + self.state_aggregator.removed();
         let use_less_work = self.state_aggregator.nothing();
         let total_num_operations = use_less_work + use_ful_work;
-
         if total_num_operations == 0 { return; }
 
         if use_ful_work == total_num_operations {
@@ -47,9 +52,15 @@ impl RelationalStateCleaner {
             let ratio_use_less = use_less_work as f64 / total_num_operations as f64;
             let ratio_use_ful = use_ful_work as f64 / total_num_operations as f64;
 
+            // dynamically adapt the adaptation threshold itself based on the moving average of ratios
+            self.adaptation_threshold = (self.adaptation_threshold * 0.9) + (ratio_use_ful * 0.1);
+
+            // bound the threshold to reasonable limits (e.g., between 0.5 and 0.95)
+            self.adaptation_threshold = self.adaptation_threshold.clamp(0.5, 0.95);
+
             // only update the threshold if
-            if ratio_use_less > 0.75 { self.state_aggregator.increment_minimal_percentage(); }
-            if ratio_use_ful > 0.75 { self.state_aggregator.decrement_minimal_percentage(); }
+            if ratio_use_less > self.adaptation_threshold { self.state_aggregator.increment_minimal_percentage(); }
+            if ratio_use_ful > self.adaptation_threshold { self.state_aggregator.decrement_minimal_percentage(); }
         }
     }
 
