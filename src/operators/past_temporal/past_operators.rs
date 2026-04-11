@@ -766,7 +766,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             obs_seq.clean_up_ts(frontier_ts - (interval.get_raw_end()+1));
                         }
                     }
-                    println!("\nTP {tp}");
                     state_cleaner.dynamic_adapting();
                 }
 
