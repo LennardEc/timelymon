@@ -118,7 +118,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             if !alphas.contains_key(&tuple) {
-                                state_cleaner.register_alpha(tuple.clone());
+                                //state_cleaner.register_alpha(tuple.clone());
                                 alphas.insert(tuple.clone(), init_overlap_free_partial_future(interval));
                             }
 
@@ -140,7 +140,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             if !alphas.contains_key(&key_assignments) {
-                                state_cleaner.register_alpha(key_assignments.clone());
+                                //state_cleaner.register_alpha(key_assignments.clone());
                                 alphas.insert(key_assignments.clone(), init_overlap_free_partial_future(interval));
                             }
 
@@ -244,7 +244,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             if !alphas.contains_key(&tuple) {
-                                state_cleaner.register_alpha(tuple.clone());
+                                //state_cleaner.register_alpha(tuple.clone());
                                 alphas.insert(tuple.clone(), init_overlap_free_partial_future(interval));
                             }
 
@@ -266,7 +266,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             if !alphas.contains_key(&key_assignments) {
-                                state_cleaner.register_alpha(key_assignments.clone());
+                                //state_cleaner.register_alpha(key_assignments.clone());
                                 alphas.insert(key_assignments.clone(), init_overlap_free_partial_future(interval));
                             }
 
@@ -911,7 +911,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                         for (tuple, sats)  in data.flat_map(|d| d.drain(..)) {
                             if !alphas.contains_key(&tuple) {
-                                state_cleaner.register_alpha(tuple.clone());
+                                //state_cleaner.register_alpha(tuple.clone());
                                 alphas.insert(tuple.clone(), init_overlap_free_future_neg_until(interval));
                             }
 
@@ -934,7 +934,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         for (tuple, sats)  in data.flat_map(|d| d.drain(..)) {
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             if !alphas.contains_key(&key_assignments) {
-                                state_cleaner.register_alpha(key_assignments.clone());
+                                //state_cleaner.register_alpha(key_assignments.clone());
                                 alphas.insert(key_assignments.clone(), init_overlap_free_future_neg_until(interval));
                             }
 

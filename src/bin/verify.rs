@@ -73,7 +73,8 @@ fn linear(interval: String, interval1: String) -> String {
     //format!("(EVENTUALLY [0, 20) (EXISTS a. A(b,a))) SINCE {} ((EVENTUALLY [0, 20) (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
     //format!("((EXISTS a. B(b,a))) UNTIL {} ((EXISTS a. B(b,a)) UNTIL {} A(a,b))", interval, interval1)
     //format!("(EXISTS a. B(b,a)) UNTIL {} A(a,b)", interval)
-    format!("(EVENTUALLY {} A(a,b)) AND (NOT (B(b,a)))", interval)
+    //format!("(EVENTUALLY {} A(a,b)) AND (NOT (B(b,a)))", interval)
+    format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {

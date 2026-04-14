@@ -230,7 +230,7 @@ pub fn clean_up(beta_alpha: &mut BetaAlphaSequence0, frontier_tp: usize, obs_seq
                 if has_gap && sub.highest_seq < has_gap_opt.unwrap() { up_opt = Some(running_index); } else {
                     if sub.tp < frontier_tp {
                         let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, sub.tp)]);
-                        if beta_ts + beta_alpha.interval.get_raw_start() < frontier_ts { up_opt = Some(running_index); } else { break }
+                        if beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts { up_opt = Some(running_index); } else { break }
                     } else { break }
                 }
             } else { break }

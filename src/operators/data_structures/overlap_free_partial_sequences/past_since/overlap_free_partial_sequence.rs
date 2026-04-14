@@ -15,6 +15,7 @@ pub trait OverlapFreePartialSequencesPast {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp;
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn min_tp(self: &mut Self) -> Option<usize>;
 }
 
@@ -61,6 +62,35 @@ pub struct BetaAlphaSequence0Inf {
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSats0>
 }
 
+fn get_info_all_0(subs: &HashMap<Vec<Constant>, PastSats0>) -> Vec<(usize, usize, usize)> {
+    let mut info = Vec::with_capacity(subs.len());
+    subs.iter().for_each(|(_, past)| {
+        info.push((past.satisfactions.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0)))
+    });
+    info
+}
+
+fn get_info_one_0(key: Vec<Constant>, subs: &HashMap<Vec<Constant>, PastSats0>) -> Vec<(usize, usize, usize)> {
+    if !subs.contains_key(&key) { return vec![]; }
+    let past = &subs[&key];
+    vec![(past.satisfactions.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))]
+}
+
+
+fn get_info_all_a(subs: &HashMap<Vec<Constant>, PastSatsA>) -> Vec<(usize, usize, usize)> {
+    let mut info = Vec::with_capacity(subs.len());
+    subs.iter().for_each(|(_, past)| {
+        info.push((past.satisfactions.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0)))
+    });
+    info
+}
+
+fn get_info_one_a(key: Vec<Constant>, subs: &HashMap<Vec<Constant>, PastSatsA>) -> Vec<(usize, usize, usize)> {
+    if !subs.contains_key(&key) { return vec![]; }
+    let past = &subs[&key];
+    vec![(past.satisfactions.len(), past.min_tp.unwrap_or(0), past.max_tp.unwrap_or(0))]
+}
+
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
     fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_0_b::insert_alpha_variant(self, tps, obs_seq)
@@ -76,6 +106,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
         variant_0_b::clean_up(self, frontier_tp, obs_seq, stats)
+    }
+
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
+        if let Some(k) = keys {
+            get_info_one_0(k, &self.subscribers)
+        } else {
+            get_info_all_0(&self.subscribers)
+        }
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
@@ -94,6 +132,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
         variant_0_inf::clean_up(self, frontier_tp, stats)
+    }
+
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
+        if let Some(k) = keys {
+            get_info_one_0(k, &self.subscribers)
+        } else {
+            get_info_all_0(&self.subscribers)
+        }
     }
 
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_min_tp(&mut self.subscribers) }
@@ -129,6 +175,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         variant_a_b::clean_up(self, frontier_tp, obs_seq, stats)
     }
 
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
+        if let Some(k) = keys {
+            get_info_one_a(k, &self.subscribers)
+        } else {
+            get_info_all_a(&self.subscribers)
+        }
+    }
+
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
 }
 
@@ -149,5 +203,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         variant_a_inf::clean_up(self, frontier_tp, obs_seq, stats)
     }
 
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
+        if let Some(k) = keys {
+            get_info_one_a(k, &self.subscribers)
+        } else {
+            get_info_all_a(&self.subscribers)
+        }
+    }
+
     fn min_tp(self: &mut Self) -> Option<usize> { inner_past_a_min_tp(&mut self.subscribers) }
 }
+
