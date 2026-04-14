@@ -15,6 +15,7 @@ pub trait OverlapFreePartialSequencesFuture {
     fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp;
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
 }
 
@@ -60,6 +61,33 @@ pub struct BetaAlphaSequence0Inf {
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSats0>,
 }
 
+fn get_info_all_0(subs: &HashMap<Vec<Constant>, FutureSats0>) -> Vec<(usize, usize, usize)> {
+    let mut info = Vec::with_capacity(subs.len());
+    subs.iter().for_each(|(_, fut)| {
+        info.push((fut.satisfactions.len(), fut.min_tp.unwrap_or(0), fut.max_tp.unwrap_or(0)))
+    });
+    info
+}
+
+fn get_info_one_0(key: Vec<Constant>, subs: &HashMap<Vec<Constant>, FutureSats0>) -> Vec<(usize, usize, usize)> {
+    if !subs.contains_key(&key) { return vec![]; }
+    let fut = &subs[&key];
+    vec![(fut.satisfactions.len(), fut.min_tp.unwrap_or(0), fut.max_tp.unwrap_or(0))]
+}
+
+fn get_info_all_a(subs: &HashMap<Vec<Constant>, FutureSatsA>) -> Vec<(usize, usize, usize)> {
+    let mut info = Vec::with_capacity(subs.len());
+    subs.iter().for_each(|(_, fut)| {
+        info.push((fut.satisfactions.len(), fut.min_tp.unwrap_or(0), fut.max_tp.unwrap_or(0)))
+    });
+    info
+}
+
+fn get_info_one_a(key: Vec<Constant>, subs: &HashMap<Vec<Constant>, FutureSatsA>) -> Vec<(usize, usize, usize)> {
+    if !subs.contains_key(&key) { return vec![]; }
+    let fut = &subs[&key];
+    vec![(fut.satisfactions.len(), fut.min_tp.unwrap_or(0), fut.max_tp.unwrap_or(0))]
+}
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
     fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
@@ -76,6 +104,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
 
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
         variant_0_b::clean_up(self, frontier_tp, state)
+    }
+
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
+        if let Some(k) = keys {
+            get_info_one_0(k, &self.subscribers)
+        } else {
+            get_info_all_0(&self.subscribers)
+        }
     }
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
@@ -96,6 +132,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
 
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
         variant_0_inf::clean_up(self, frontier_tp, state)
+    }
+
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
+        if let Some(k) = keys {
+            get_info_one_0(k, &self.subscribers)
+        } else {
+            get_info_all_0(&self.subscribers)
+        }
     }
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
@@ -132,6 +176,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         variant_a_b::clean_up(self, frontier_tp, state)
     }
 
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
+        if let Some(k) = keys {
+            get_info_one_a(k, &self.subscribers)
+        } else {
+            get_info_all_a(&self.subscribers)
+        }
+    }
+
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
@@ -152,6 +204,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
 
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
         variant_a_inf::clean_up(self, frontier_tp, state)
+    }
+
+    fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
+        if let Some(k) = keys {
+            get_info_one_a(k, &self.subscribers)
+        } else {
+            get_info_all_a(&self.subscribers)
+        }
     }
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {

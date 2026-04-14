@@ -2,11 +2,10 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use crate::building_blocks::shared::{max_opt, min_opt};
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
-use crate::building_blocks::stats_data_structures::sequence_stats::SequenceStats;
 
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
-
+use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{TDataTime, Valuation};
 use crate::types::TDataTime::TimePoint;
 
@@ -145,10 +144,11 @@ pub struct TemporalStateCleanerGeneral {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,
     highest_time_point: Option<usize>,
-    pub state_aggregators: HashMap<Valuation, (RangeStats, SequenceStats)>,
+    pub state_aggregators: HashMap<Valuation, RangeStats>,
     minimal_percentage_of_outdated: f64,
     clean_up_threshold: f64,
-    update_step: f64
+    update_step: f64,
+    adaptation_threshold: f64
 }
 
 
@@ -157,43 +157,62 @@ impl TemporalStateCleanerGeneral {
         Self {
             notified_until: None, lowest_time_point: None,
             highest_time_point: None, state_aggregators: HashMap::new(),
-            minimal_percentage_of_outdated, clean_up_threshold: threshold, update_step
+            minimal_percentage_of_outdated, clean_up_threshold: threshold, update_step,
+            adaptation_threshold: 0.75,
+        }
+    }
+
+    pub fn register_data(&mut self, valuation: Valuation) {
+        if let Entry::Vacant(entry) = self.state_aggregators.entry(valuation) {
+            let _ = entry.insert(RangeStats::init(self.minimal_percentage_of_outdated, self.update_step));
+        }
+    }
+
+
+    pub fn dynamic_adapting(&mut self, key: Valuation) {
+        println!("Dynamic adapting");
+        let state_aggregator =self.state_aggregators.get_mut(&key).unwrap();
+
+        let use_ful_work = state_aggregator.modified() + state_aggregator.removed();
+        let use_less_work = state_aggregator.nothing();
+        let total_num_operations = use_less_work + use_ful_work;
+
+        if total_num_operations == 0 { return; }
+
+        if use_ful_work == total_num_operations {
+            // all useful ==> reduce threshold
+            state_aggregator.decrement_minimal_percentage();
+        } else if use_less_work == total_num_operations {
+            // all useless ==> increase threshold
+            state_aggregator.increment_minimal_percentage();
+        } else {
+            // mixed decide increase or decrease
+            let ratio_use_less = use_less_work as f64 / total_num_operations as f64;
+            let ratio_use_ful = use_ful_work as f64 / total_num_operations as f64;
+
+            // dynamically adapt the adaptation threshold itself based on the moving average of ratios
+            self.adaptation_threshold = (self.adaptation_threshold * 0.9) + (ratio_use_ful * 0.1);
+
+            // bound the threshold to reasonable limits (e.g., between 0.5 and 0.95)
+            self.adaptation_threshold = self.adaptation_threshold.clamp(0.5, 0.95);
+
+            // only update the threshold if
+            if ratio_use_less > self.adaptation_threshold { state_aggregator.increment_minimal_percentage(); }
+            if ratio_use_ful > self.adaptation_threshold { state_aggregator.decrement_minimal_percentage(); }
         }
     }
 
     pub fn get_mut(&mut self, valuation: &Valuation) -> &mut RangeStats {
-        if self.state_aggregators.get_mut(valuation).is_none() { println!("XXX {:?}", valuation) }
-        &mut self.state_aggregators.get_mut(valuation).unwrap().0
+        self.state_aggregators.get_mut(valuation).unwrap()
     }
 
-    pub fn register_alpha(&mut self, valuation: Valuation) {
-        if let Entry::Vacant(entry) = self.state_aggregators.entry(valuation) {
-            let _ = entry.insert((RangeStats::init(self.minimal_percentage_of_outdated, self.update_step), SequenceStats::init()));
+    pub fn update_information(&mut self, valuation: Vec<Constant>, old_vals: Vec<(usize, usize, usize)>, new_vals: Vec<(usize, usize, usize)>) {
+        let sub_range = self.state_aggregators.get_mut(&valuation).unwrap();
+        for i in 0..old_vals.len() {
+            let (old_min, old_max, old_len) = old_vals[i];
+            let (new_min, new_max, new_len) = new_vals[i];
+            sub_range.update_range(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_len, new_len);
         }
-    }
-
-    pub fn update_time(&mut self, valuation: Valuation, old_vals: (Vec<usize>, Vec<usize>, Vec<usize>), new_vals: (Vec<usize>, Vec<usize>, Vec<usize>)) {
-        let (sub_range, _) = self.state_aggregators.get_mut(&valuation).unwrap();
-
-        let (old_min, old_max, old_len) = old_vals;
-        let (new_min, new_max, new_len) = new_vals;
-
-        for i in 0..old_min.len() {
-            sub_range.update_range(old_min[i] as f64, old_max[i] as f64, new_min[i] as f64,
-                                   new_max[i] as f64, old_len[i], new_len[i]);
-        }
-    }
-
-    pub fn update_alpha(&mut self, valuation: Valuation, old_vals: (Vec<usize>, Vec<usize>, Vec<usize>), new_vals: (Vec<usize>, Vec<usize>, Vec<usize>), gap: Option<usize>) {
-        let (sub_range, pseq_range) = self.state_aggregators.get_mut(&valuation).unwrap();
-        let (old_min, old_max, old_len) = old_vals;
-        let (new_min, new_max, new_len) = new_vals;
-
-        for i in 0..old_min.len() {
-            sub_range.update_range(old_min[i] as f64, old_max[i] as f64, new_min[i] as f64,
-                                   new_max[i] as f64, old_len[i], new_len[i]);
-        }
-        pseq_range.update_sequence(gap);
     }
 
     pub fn register_time(self: &mut Self, time_point: TDataTime) {
@@ -203,20 +222,11 @@ impl TemporalStateCleanerGeneral {
         }
     }
 
-    pub fn update_beta(&mut self, valuation: Valuation, old_vals: (usize, usize, usize), new_vals: (usize, usize, usize)) {
-        let (sub_range, _) = self.state_aggregators.get_mut(&valuation).unwrap();
-        sub_range.update_range(old_vals.0 as f64, old_vals.1 as f64, new_vals.0 as f64, new_vals.1 as f64, old_vals.2, new_vals.2)
-    }
-
-    /*pub fn register_remove(&mut self) { self.state_aggregator.register_remove() }
-    pub fn register_modified(&mut self) { self.state_aggregator.register_modified() }
-    pub fn register_nothing(&mut self) { self.state_aggregator.register_nothing() }*/
-
     pub fn highest_tp_to_clean_up_past(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<(usize, Vec<Valuation>)> {
         fn _inner(nu: Option<usize>, new: usize) -> bool { match nu { None => false, Some(old) => new <= old } }
 
         let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
-        return if _inner(self.notified_until, new_high) { None } else {
+        if _inner(self.notified_until, new_high) { None } else {
             self.notified_until = Some(new_high);
             if let Some(to_reset) = verdict_general(self, new_high) {
                 reset_general(self, to_reset.clone());
@@ -231,7 +241,7 @@ impl TemporalStateCleanerGeneral {
         if frontier.is_empty() { return None }
         let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point) { val } else { return None };
 
-        return if _inner(self.notified_until, new_high) { None } else {
+        if _inner(self.notified_until, new_high) { None } else {
             if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
                 self.notified_until = Some(safe_tp);
                 if let Some(to_reset) = verdict_general(self, new_high) {
@@ -245,12 +255,8 @@ impl TemporalStateCleanerGeneral {
 
 fn verdict_general(tsc: &mut TemporalStateCleanerGeneral, cut_off: usize) -> Option<Vec<Valuation>> {
     let mut to_remove = Vec::new();
-    for (a_valuation, (range_stats, pseq_stats)) in tsc.state_aggregators.iter_mut() {
-        let (has_gap, gap_pct) = pseq_stats.has_gap_below(cut_off, range_stats.mean_min(), range_stats.mean_max());
-        let seqs_verdict = has_gap && gap_pct > range_stats.get_minimal_percentage();
-
-        let range_verdict = verdict_range_stats(range_stats, cut_off);
-        if range_verdict || seqs_verdict { to_remove.push(a_valuation.clone()) }
+    for (a_valuation, range_stats) in tsc.state_aggregators.iter_mut() {
+        if verdict_range_stats(range_stats, cut_off) { to_remove.push(a_valuation.clone()) }
     }
 
     if tsc.state_aggregators.len() > 0 && (to_remove.len() / tsc.state_aggregators.len()) as f64 > tsc.clean_up_threshold { Some(to_remove) } else { None }
@@ -258,8 +264,6 @@ fn verdict_general(tsc: &mut TemporalStateCleanerGeneral, cut_off: usize) -> Opt
 
 fn reset_general(tsc: &mut TemporalStateCleanerGeneral, to_reset: Vec<Valuation>) {
     for key in to_reset.iter() {
-        let (lhs, rhs) = tsc.state_aggregators.get_mut(key).unwrap();
-        lhs.reset();
-        rhs.reset();
+        tsc.state_aggregators.get_mut(key).unwrap().reset();
     }
 }

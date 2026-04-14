@@ -127,7 +127,7 @@ pub fn clean_up_a_b(beta_alpha: &mut NegativeBetaAlphaSequenceAB, frontier_tp: u
                 if has_gap && sub.highest_out < has_gap_opt.unwrap() { up_opt = Some(running_index); } else {
                     if sub.current_tp < frontier_tp {
                         let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, sub.current_tp)]);
-                        if beta_ts + beta_alpha.interval.get_raw_start() < frontier_ts { up_opt = Some(running_index); } else { break }
+                        if beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts { up_opt = Some(running_index); } else { break }
                     } else { break }
                 }
             } else { break }
