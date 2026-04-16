@@ -74,7 +74,9 @@ fn linear(interval: String, interval1: String) -> String {
     //format!("((EXISTS a. B(b,a))) UNTIL {} ((EXISTS a. B(b,a)) UNTIL {} A(a,b))", interval, interval1)
     //format!("(EXISTS a. B(b,a)) UNTIL {} A(a,b)", interval)
     //format!("(EVENTUALLY {} A(a,b)) AND (NOT (B(b,a)))", interval)
-    format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
+    //format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
+    //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND (NOT ((ONCE legal_grounds(dsid, data)) OR ((NOT ds_revoke(dsid, data)) SINCE ds_consent(dsid, data)))))")
+    format!("EXISTS data, dataid, dsid. use(data, dataid, dsid) AND NOT ((ONCE legal_grounds(dsid, data)) OR (NOT ds_revoke(dsid, data) SINCE ds_consent(dsid, data)))")
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {
@@ -157,10 +159,10 @@ fn prepare_formula(file_path: String, str: String) {
 fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50, 100, 250];
+    let data_specs = vec![50];//, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
-    let formulas = vec!["Linear"];//, "Star"];//, "Triangle", "Linear"];
-    let intervals = vec![("[0,10)", "[3,30)"), ("[0, 5)", "[0,300)"), ("[0,2)", "[0,1)"), ("[0,14)", "[0,2]")];
+    let formulas = vec!["Debug/GDPR"];//, "Star"];//, "Triangle", "Linear"];
+    let intervals = vec![("[0,10)", "[3,30)")];//, ("[0, 5)", "[0,300)"), ("[0,2)", "[0,1)"), ("[0,14)", "[0,2]")];
         vec![("[0,30)", "3,30)"), ("[0, 300)", "[0,300)"), ("[0,2)", "[0,1)"), ("[0,5)", "[0,2]")];
         vec![("[2,30)", "3,30)"), ("[10, 300)", "[0,300)"), ("[1,2)", "[0,1)"), ("[3,5)", "[0,2]")];
         vec![
@@ -235,10 +237,10 @@ fn main() {
             println!("{}", formula);
             let functions = vec![
                 ("".to_string(), InOrder),
-                ("reverse_".to_string(), Reverse),
-                ("reorder_epoch_".to_string(), OooEpoch),
-                ("reorder_tuple_".to_string(), OooTuple),
-                ("delay_input".to_string(), Delay)
+                //("reverse_".to_string(), Reverse),
+                //("reorder_epoch_".to_string(), OooEpoch),
+                //("reorder_tuple_".to_string(), OooTuple),
+                //("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
@@ -253,7 +255,8 @@ fn main() {
                                 }
                             }
                         } else {
-                            let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
+                            //let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
+                            let path_data = format!("./data/{}/gdpr.csv", formula_name);
                             println!("{}    run {:?}/{num_runs}", path_data, i + 1);
                             let path_result = format!("./data/{}/result_{}K{}{}", formula_name, num, interval.0, interval.1);
                             input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
@@ -450,7 +453,6 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
 
     let tree = build_btree(actual_res);
     let l = tree.len();
-    //println!("Actual: {:?}\nExpect: {:?}", tree, expected);
     let verdict = verify_results(tree, expected);
     assert!(verdict);
     println!("---- Number of Time points {:?} ---- tuples {:?}", l, c);

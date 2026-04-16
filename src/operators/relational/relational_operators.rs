@@ -227,7 +227,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
     }
 
     fn anti_join(self, rhs_stream: MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
-        let lhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
+        let (_, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> = HashMap::new();
         let mut beta_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceBeta>> = HashMap::new();
@@ -240,6 +240,18 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
             let mut rhs_state_cleaner = RelationalStateCleaner::init(option.get_relational_clean_up(), option.get_clean_up_step());
             let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut cap = Some(capability);
+            let lhs_idx = lhs_key_indices.clone();
+
+            let is_sorted = rhs_key_indices.is_sorted();
+            let rhs_indices = rhs_key_indices.clone();
+            let splitter: Box<dyn Fn(&Valuation, &Vec<usize>) -> Valuation> = if is_sorted {
+                Box::new(|val: &Valuation, indices: &Vec<usize>| split_keys(val.clone(), indices).0)
+            } else {
+                Box::new(move |val: &Valuation, indices: &Vec<usize>| {
+                    let k = split_keys(val.clone(), indices).0;
+                    reorder_attributes(k, &rhs_indices)
+                })
+            };
 
             move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 let tmp_beta_frontier = beta_frontier_to_info(rhs_frontier.frontier().as_option());
@@ -248,7 +260,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         let tmp_res = insert_into_alpha_stash(tuple.clone(), sats, &mut alpha_stash, &mut lhs_state_cleaner, tmp_beta_frontier);
                         if tmp_res.is_empty() { continue }
 
-                        let beta_key = split_keys(tuple.clone(), &lhs_key_indices).0;
+                        let beta_key = splitter(&tuple, &lhs_idx);
                         if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                             let join_res = anti_sats_beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
@@ -282,8 +294,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                     for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                         let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
                         if tmp_res.is_empty() { continue }
-
-                        let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
+                        let beta_key = splitter(&alpha_key, &lhs_idx);
                         let join_res = if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                             anti_sats_beta.anti_join(tmp_res)
                         } else { tmp_res };
@@ -318,7 +329,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
                         let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
                         if tmp_res.is_empty() { continue }
 
-                        let beta_key = split_keys(alpha_key.clone(), &lhs_key_indices).0;
+                        let beta_key = splitter(&alpha_key, &lhs_idx);
                         let join_res = if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                             anti_sats_beta.anti_join(tmp_res)
                         } else { tmp_res };
