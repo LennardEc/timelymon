@@ -15,14 +15,14 @@ pub fn verify_results(actual: HashMap<usize, Vec<Vec<Constant>>>, mut expected: 
         println!("Unequal length actual {} != expected {}", actual.len(), expected.len());
         for act_key in actual.keys().into_iter().sorted() {
             if !expected.contains_key(act_key) {
-                //println!(" Too much {:?}", act_key);
+                println!(" Too much {:?}", act_key);
                 //println!("  {:?}", actual.get(act_key));
             }
         }
 
         for act_key in expected.keys().into_iter().sorted() {
             if !actual.contains_key(act_key) {
-                //println!(" Missing {:?}", act_key);
+                println!(" Missing {:?}", act_key);
                 //println!("{:?}", expected.clone().get_mut(act_key));
             }
         }

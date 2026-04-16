@@ -1,3 +1,4 @@
+#[derive(Debug)]
 pub struct RangeStats {
     n: usize, global_min: f64, global_max: f64,
     sum_min: f64, sum_max: f64,
@@ -58,6 +59,32 @@ impl RangeStats {
         self.global_min = self.global_min.min(min);
         self.global_max = self.global_max.max(max);
     }
+
+    pub fn update_range_general(&mut self, old_min: f64, old_max: f64, new_min: f64, new_max: f64, old_n: usize, new_n: usize) {
+        //println!("  old min {old_min}-{old_max}-{new_min}-{new_max}-{old_n}-{new_n}");
+        println!("\nBefore {:?}", self.n);
+        if new_n >= old_n {
+            self.n = self.n.saturating_add(new_n - old_n);
+        } else {
+            self.n = self.n.saturating_sub(old_n - new_n);
+        }
+        if self.n == 0 { self.n = 1; }
+        println!("After {:?}", self.n);
+
+        self.sum_min += new_min - old_min;
+        if self.sum_min == 0.0 { self.sum_min = new_min; }
+
+        self.sum_max += new_max - old_max;
+        if self.sum_max == 0.0 { self.sum_max = new_max; }
+
+        self.sum_min_sq += new_min.powi(2) - old_min.powi(2);
+        self.sum_max_sq += new_max.powi(2) - old_max.powi(2);
+
+        self.global_min = self.global_min.min(new_min);
+        self.global_max = self.global_max.max(new_max);
+        //println!("  Self {self:?}    {}", self.mean_min());
+    }
+
     pub fn update_range(&mut self, old_min: f64, old_max: f64, new_min: f64, new_max: f64, old_n: usize, new_n: usize) {
         if new_n >= old_n {
             self.n = self.n.saturating_add(new_n - old_n);

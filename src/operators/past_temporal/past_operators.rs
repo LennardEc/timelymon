@@ -9,7 +9,7 @@ use timely::progress::Antichain;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::progress_data_structures::minimal_capability_retainer::MinimalCapabilityRetainer;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{TemporalStateCleanerGeneral, TemporalStateCleanerSpecial};
-
+use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::types::{
     OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges,
@@ -108,13 +108,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         // upon a new update give alpha frontier and probe
                         if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                             alphas.iter_mut().for_each(|(tuple, alpha)| {
-                                //todo let old_vals = alpha.get_information(None);
-                                alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
-                                    // do clean up here
+                                let range = state_cleaner.get_mut(tuple);
+                                //println!("Before {:?}", range);
+                                alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp, range).into_iter().for_each(|(tup, vals)| {
                                     ranges_to_result(tup, vals, &mut results);
-                                    // small steps no vectors, still repeated look-ups but not if range_stats extracted once before the loop
                                 });
-                                //state_cleaner.update_information(tuple.clone(), old_vals, alpha.get_information(None));
+                                //println!("After {:?}", range);
                             });
                         }
                     }
@@ -126,16 +125,17 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set), 0));
                         for (tuple, sats)  in data.flat_map(|d| d.drain(..)) {
                             if !alphas.contains_key(&tuple) {
-                                //state_cleaner.register_data(tuple.clone());
+                                state_cleaner.register_data(tuple.clone());
                                 alphas.insert(tuple.clone(), init_overlap_free_partial_since(interval));
                             }
 
                             let pseq = alphas.get_mut(&tuple).unwrap();
-                            //let old_vals = pseq.get_information(None);
-                            pseq.insert_alpha(sats, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                            let range = state_cleaner.get_mut(&tuple);
+                            //println!("Before {:?}", range);
+                            pseq.insert_alpha(sats, &mut obs_seq, range).into_iter().for_each(|(tup, vals)| {
                                 ranges_to_result(tup, vals, &mut results);
                             });
-                            //state_cleaner.update_information(tuple.clone(), old_vals, pseq.get_information(None));
+                            //println!("After {:?}", range);
                         }
                     }
                 });
@@ -148,16 +148,18 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             let key_assignments = split_keys_values(tuple.clone(), rhs_index_location.clone());
                             if !alphas.contains_key(&key_assignments) {
-                                //state_cleaner.register_data(key_assignments.clone());
+                                state_cleaner.register_data(key_assignments.clone());
                                 alphas.insert(key_assignments.clone(), init_overlap_free_partial_since(interval));
                             }
 
                             let pseq = alphas.get_mut(&key_assignments).unwrap();
-                            //let old_vals = pseq.get_information(Some(key_assignments.clone()));
+                            let range = state_cleaner.get_mut(&key_assignments);
+                            //println!("\nBefore {:?}", range);
                             flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
+                                let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq, range);
                                 ranges_to_result(tup, vals, &mut results);
                             });
+                            //println!("After {:?}", range);
                             //state_cleaner.update_information(key_assignments.clone(), old_vals, pseq.get_information(Some(key_assignments.clone())));
                         }
                     }
@@ -240,7 +242,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                                 alphas.iter_mut().for_each(|(tuple, alpha)| {
                                     let old_vals = alpha.get_information(None);
-                                    alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
+                                    alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp, &mut RangeStats::init(0.0, 0.0)).into_iter().for_each(|(tup, vals)| {
                                         ranges_to_result(tup, vals, &mut results);
                                     });
                                     state_cleaner.update_information(tuple.clone(), old_vals, alpha.get_information(None));
@@ -262,7 +264,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                             let pseq = alphas.get_mut(&tuple).unwrap();
                             let old_vals = pseq.get_information(None);
-                            pseq.insert_alpha(sats, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                            pseq.insert_alpha(sats, &mut obs_seq, &mut RangeStats::init(0.0, 0.0)).into_iter().for_each(|(tup, vals)| {
                                 ranges_to_result(tup, vals, &mut results);
                             });
                             state_cleaner.update_information(tuple, old_vals, pseq.get_information(None));
@@ -285,7 +287,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             let pseq = alphas.get_mut(&key_assignments).unwrap();
                             let old_vals = pseq.get_information(Some(key_assignments.clone()));
                             flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
+                                let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq, &mut RangeStats::init(0.0, 0.0));
                                 ranges_to_result(tup, vals, &mut results);
                             });
                             state_cleaner.update_information(key_assignments.clone(), old_vals, pseq.get_information(Some(key_assignments.clone())));
@@ -365,7 +367,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                             alphas.iter_mut().for_each(|(_, alpha)| {
-                                alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
+                                alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp, &mut RangeStats::init(0.0, 0.0)).into_iter().for_each(|(tup, vals)| {
                                     if !vals.is_empty() {
                                         let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                         let cst = tup[term_index].clone();
@@ -388,7 +390,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
 
                             let pseq = alphas.get_mut(&tuple).unwrap();
-                            pseq.insert_alpha(sats, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                            pseq.insert_alpha(sats, &mut obs_seq, &mut RangeStats::init(0.0, 0.0)).into_iter().for_each(|(tup, vals)| {
                                 if !vals.is_empty() {
                                     let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                     let cst = tuple[term_index].clone();
@@ -412,7 +414,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                             let pseq = alphas.get_mut(&key_assignments).unwrap();
                             flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
+                                let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq, &mut RangeStats::init(0.0, 0.0));
                                 if !vals.is_empty() {
                                     let val_key = reorder_agg_attributes(&tup, &group_by_indices);
                                     let cst = tuple[term_index].clone();
@@ -497,7 +499,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                             alphas.iter_mut().for_each(|(_, alpha)| {
-                                alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
+                                alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp, &mut RangeStats::init(0.0, 0.0)).into_iter().for_each(|(tup, vals)| {
                                     if !vals.is_empty() {
                                         let cst = tup[term_index].clone();
                                         aggreg.entry(reorder_agg_attributes(&tup, &group_by_indices))
@@ -520,7 +522,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                             }
 
                             let pseq = alphas.get_mut(&tuple).unwrap();
-                            pseq.insert_alpha(sats, &mut obs_seq).into_iter().for_each(|(tup, vals)| {
+                            pseq.insert_alpha(sats, &mut obs_seq, &mut RangeStats::init(0.0, 0.0)).into_iter().for_each(|(tup, vals)| {
                                 if !vals.is_empty() {
                                     let cst = tuple[term_index].clone();
                                     aggreg.entry(reorder_agg_attributes(&tup, &group_by_indices))
@@ -543,7 +545,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                             let pseq = alphas.get_mut(&key_assignments).unwrap();
                             flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq);
+                                let (tup, vals) = pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq, &mut RangeStats::init(0.0, 0.0));
                                 if !vals.is_empty() {
                                     let cst = tuple[term_index].clone();
                                     aggreg.entry(reorder_agg_attributes(&tup, &group_by_indices))
@@ -828,7 +830,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                             let beta = betas.get_mut(&tuple).unwrap();
 
-                            // unify by removing get_last and first bu
+                            // unify by removing get_last and first
                             let (insert_tp, _) = get_first_and_last(&sats);
 
                             beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));

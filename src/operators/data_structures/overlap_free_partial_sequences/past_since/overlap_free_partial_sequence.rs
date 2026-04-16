@@ -11,9 +11,9 @@ use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
 
 pub trait OverlapFreePartialSequencesPast {
-    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>);
-    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp:usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>);
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn min_tp(self: &mut Self) -> Option<usize>;
@@ -92,16 +92,16 @@ fn get_info_one_a(key: Vec<Constant>, subs: &HashMap<Vec<Constant>, PastSatsA>) 
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
-    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::insert_alpha_variant(self, tps, obs_seq)
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_0_b::insert_alpha_variant(self, tps, obs_seq, stats)
     }
 
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
-        variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq)
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
+        variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq, stats)
     }
 
-    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp)
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp, stats)
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
@@ -120,15 +120,15 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
-    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_0_inf::insert_alpha_variant(self, tps)
     }
 
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
         variant_0_inf::insert_beta_variant(self, tuple, tp)
     }
 
-    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
+    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
         variant_0_inf::clean_up(self, frontier_tp, stats)
@@ -159,15 +159,15 @@ pub struct BetaAlphaSequenceAInf {
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
-    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_b::insert_alpha_variant(self, tps, obs_seq)
     }
 
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
         variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq)
     }
 
-    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
@@ -187,15 +187,15 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
-    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_inf::insert_alpha_variant(self, tps, obs_seq)
     }
 
-    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence) -> (Valuation, Vec<Range<usize>>) {
+    fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
         variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq)
     }
 
-    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 

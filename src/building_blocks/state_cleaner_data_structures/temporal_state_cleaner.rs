@@ -26,9 +26,7 @@ impl TemporalStateCleanerSpecial {
         }
     }
 
-    pub fn set_adaptation_threshold(&mut self, threshold: f64) {
-        self.adaptation_threshold = threshold;
-    }
+    pub fn set_adaptation_threshold(&mut self, threshold: f64) { self.adaptation_threshold = threshold; }
 
     pub fn register_remove(&mut self) { self.state_aggregator.register_remove() }
     pub fn register_modified(&mut self) { self.state_aggregator.register_modified() }
@@ -128,6 +126,7 @@ fn reset_special(stc: &mut TemporalStateCleanerSpecial) {
 }
 
 fn verdict_range_stats(state_aggregator: &mut RangeStats, highest_elapsed: usize) -> bool {
+    //println!("    Verdict range stats {state_aggregator:?} {:?}    {:?}", state_aggregator.mean_min(), highest_elapsed);
     let mean_min_val = state_aggregator.mean_min();
     if mean_min_val > highest_elapsed as f64 { return false }
 
@@ -144,7 +143,7 @@ pub struct TemporalStateCleanerGeneral {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,
     highest_time_point: Option<usize>,
-    pub state_aggregators: HashMap<Valuation, RangeStats>,
+    state_aggregators: HashMap<Valuation, RangeStats>,
     minimal_percentage_of_outdated: f64,
     clean_up_threshold: f64,
     update_step: f64,
@@ -167,7 +166,6 @@ impl TemporalStateCleanerGeneral {
             let _ = entry.insert(RangeStats::init(self.minimal_percentage_of_outdated, self.update_step));
         }
     }
-
 
     pub fn dynamic_adapting(&mut self, key: Valuation) {
         println!("Dynamic adapting");

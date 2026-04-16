@@ -402,9 +402,18 @@ fn constant_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> 
 
 fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, n) = digit1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, Int(n.parse::<i64> ().unwrap())))
+    let (remaining_after, n) = digit1(remaining)?;
+    let (remaining_after, _) = multispace0(remaining_after)?;
+
+    let is_term = remaining_after.is_empty()
+        || remaining_after.starts_with(',')
+        || remaining_after.starts_with(')');
+
+    if is_term {
+        Ok((remaining_after, Int(n.parse::<i64>().unwrap())))
+    } else {
+        Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Digit)))
+    }
 }
 
 #[cfg(test)]
@@ -543,5 +552,14 @@ mod tests {
 
         tmp1 = parse_watermark_extended("dasdfafagfsfdsad>WATErMARK 100<").unwrap();
         assert_eq!(tmp1.1, Watermark(100));
+    }
+
+    #[test]
+    fn correct_quoute_less_string_parsing() {
+        //  ==> Data(0, Some(16069), Fact("ds_consent", [Cst(Int(14))]))
+        let input = "ds_consent, tp=0, ts=16069, x0=14a-027, x1=APPL";
+        let (t, res) = parser_extended(input).unwrap();
+        assert_eq!(res, ParserReturn::Data(0, Some(16069), Fact("ds_consent".to_string(), vec![Cst(Str("14a-027".to_string())), Cst(Str("APPL".to_string()))])));
+        println!("t {:?}\nRes: {:?}", t, res);
     }
 }
