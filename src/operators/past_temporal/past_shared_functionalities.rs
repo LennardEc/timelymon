@@ -75,7 +75,7 @@ pub fn once_relevant_range_0_b(lower: Option<usize>, upper: Option<usize>, obs_s
 }
 
 pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -> bool {
-    let a = time_interval.get_raw_start();
+    let a = time_interval.get_start();
     let is_right_infinite = time_interval.is_infinite();
     let b = time_interval.get_raw_end();
 
@@ -94,7 +94,7 @@ pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
 
 pub fn once_relevant_range_a_b_special(ts: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
     let mut range = Some(tp..tp);
-    let a = interval.get_raw_start();
+    let a = interval.get_start();
     let lower = if a > ts { None } else { Some(ts - a) };
     let b = interval.get_raw_end();
     let upper = if b > ts { None } else { Some(ts - b) };
@@ -122,7 +122,7 @@ pub fn once_relevant_range_a_b_special(ts: usize, interval: TimeInterval, obs_se
 }
 
 pub fn once_relevant_range_0_b_special(ts: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
-    let a = interval.get_raw_start();
+    let a = interval.get_start();
     let lower = if a > ts { None } else { Some(ts - a) };
     let b = interval.get_raw_end();
     let upper = if b > ts { None } else { Some(ts - b) };

@@ -58,7 +58,7 @@ pub fn truncation_once_inf(vec: Vec<TransmissionRange>, _interval: TimeInterval,
 }
 
 pub fn init_truncation_function_past(interval: TimeInterval) -> BetterTruncationFunction {
-    let zero_based = interval.get_raw_start() == 0;
+    let zero_based = interval.get_start() == 0;
     let infinite = interval.is_infinite();
 
     if infinite {
@@ -85,8 +85,8 @@ pub fn eventually_inf(vec: Vec<TransmissionRange>, _interval: TimeInterval, _obs
 
 fn adjusted_once_a_b(i: InfinityIntervals, interval: TimeInterval) -> (usize, usize) {
     match i {
-        Literal(_, ts) => (ts + interval.get_raw_start(), ts + interval.get_raw_end()),
-        Interval(_, _, low_ts, up_ts) => (up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end()),
+        Literal(_, ts) => (ts + interval.get_start(), ts + interval.get_raw_end()),
+        Interval(_, _, low_ts, up_ts) => (up_ts + interval.get_start(), low_ts + interval.get_raw_end()),
         InfinityIntervals::InfInterval(_, ts) => (ts, ts)
     }
 }
@@ -94,7 +94,7 @@ fn adjusted_once_a_b(i: InfinityIntervals, interval: TimeInterval) -> (usize, us
 fn adjusted_interval_once_a_b(i: InfinityIntervals, interval: TimeInterval) -> (usize, usize, usize, usize) {
     match i {
         Interval(_, _, low_ts, up_ts) => {
-            (low_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), up_ts + interval.get_raw_start(), up_ts + interval.get_raw_end())
+            (low_ts + interval.get_start(), low_ts + interval.get_raw_end(), up_ts + interval.get_start(), up_ts + interval.get_raw_end())
         }, Literal(_, _) | InfinityIntervals::InfInterval(_, _) => (0usize, 0usize, 0usize, 0usize)
     }
 }
@@ -289,12 +289,12 @@ fn adjusted_eventually_a_b(i: InfinityIntervals, interval: TimeInterval) -> (usi
     match i {
         Literal(_, ts) => {
             let lower = if ts < interval.get_raw_end() { 0usize } else { ts - interval.get_raw_end() };
-            let upper = if ts < interval.get_raw_start() { 0usize } else { ts - interval.get_raw_start() };
+            let upper = if ts < interval.get_start() { 0usize } else { ts - interval.get_start() };
             (lower, upper)
         },
         Interval(_, _, low_ts, up_ts) => {
             let lower = if up_ts < interval.get_raw_end() { 0usize } else { up_ts - interval.get_raw_end() };
-            let upper = if low_ts < interval.get_raw_start() { 0usize } else { low_ts - interval.get_raw_start() };
+            let upper = if low_ts < interval.get_start() { 0usize } else { low_ts - interval.get_start() };
             (lower, upper)
         },
         InfinityIntervals::InfInterval(_, ts) => (ts, ts)
@@ -305,9 +305,9 @@ fn adjusted_interval_eventually_a_b(i: InfinityIntervals, interval: TimeInterval
     match i {
         Interval(_, _, low_ts, up_ts) => {
             let l_lower = if low_ts < interval.get_raw_end() { 0usize } else { low_ts - interval.get_raw_end() };
-            let l_upper = if low_ts < interval.get_raw_start() { 0usize } else { low_ts - interval.get_raw_start() };
+            let l_upper = if low_ts < interval.get_start() { 0usize } else { low_ts - interval.get_start() };
             let u_lower = if up_ts < interval.get_raw_end() { 0usize } else { up_ts - interval.get_raw_end() };
-            let u_upper = if up_ts < interval.get_raw_start() { 0usize } else { up_ts - interval.get_raw_start() };
+            let u_upper = if up_ts < interval.get_start() { 0usize } else { up_ts - interval.get_start() };
             (l_lower, l_upper, u_lower, u_upper)
         }, Literal(_, _) | InfinityIntervals::InfInterval(_, _) => (0usize, 0usize, 0usize, 0usize)
     }

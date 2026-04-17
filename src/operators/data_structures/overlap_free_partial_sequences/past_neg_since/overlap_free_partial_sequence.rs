@@ -71,7 +71,7 @@ fn get_info_one_a(key: Vec<Constant>, subs: &HashMap<Vec<Constant>, PastSatsA>) 
 }
 
 pub fn init_overlap_free_partial_neg_since(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesPast> {
-    if interval.get_raw_start() == 0 {
+    if interval.get_start() == 0 {
         if interval.is_infinite() {
             Box::new(NegativeBetaAlphaSequence0Inf {
                 satisfactions: AntiPartialSequence::empty(),

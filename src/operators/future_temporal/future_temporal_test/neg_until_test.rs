@@ -61,7 +61,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(4), TS::new(5));
+        let time_interval = TimeInterval::new(4, TS::new(5));
 
         let vecs = &[0, 1, 2, 3, 4];
         let permuts = permutations(vecs);
@@ -106,7 +106,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["y".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(1));
+        let time_interval = TimeInterval::new(0, TS::new(1));
 
         let vecs = &[0, 1, 2];
         let permuts = permutations(vecs);
@@ -150,7 +150,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["y".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        let time_interval = TimeInterval::new(1, TS::new(1));
 
         let vecs = &[0, 1, 2];
         let permuts = permutations(vecs);
@@ -206,7 +206,7 @@ mod test {
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(4), TS::new(5));
+        let time_interval = TimeInterval::new(4, TS::new(5));
 
         let vecs = &[0, 1, 2, 3, 4, 5];
         let permuts = permutations(vecs);
@@ -270,7 +270,7 @@ mod test {
             (4, vec![(4, vec![7, 7])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(2));
+        let time_interval = TimeInterval::new(1, TS::new(2));
         for rhs in permuts.clone() {
             for lhs in &permuts.clone() {
                 test_negative_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
@@ -327,7 +327,7 @@ mod test {
             (3, vec![(3, vec![6, 6])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        let time_interval = TimeInterval::new(1, TS::INFINITY);
         for rhs in permuts.clone() {
             for lhs in permuts.clone() {
                 test_negative_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);
@@ -388,7 +388,7 @@ mod test {
             (5, vec![(5, vec![7, 7])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for rhs in permuts.clone() {
             for lhs in permuts.clone() {
                 test_negative_until_property(data_lhs.clone(), data_rhs.clone(), lhs_attrs.clone(), rhs_attrs.clone(), times.clone(), expected.clone(), rhs.clone(), lhs.clone(), time_interval);

@@ -7,9 +7,9 @@ use crate::timeunits::TimeInterval;
 
 pub(crate) fn mem_until(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -> bool {
     return if !time_interval.is_infinite() {
-        alpha_ts + time_interval.get_raw_start() <= beta_ts && alpha_ts + time_interval.get_raw_end() >= beta_ts
+        alpha_ts + time_interval.get_start() <= beta_ts && alpha_ts + time_interval.get_raw_end() >= beta_ts
     } else {
-        alpha_ts + time_interval.get_raw_start() <= beta_ts
+        alpha_ts + time_interval.get_start() <= beta_ts
     }
 }
 
@@ -30,7 +30,7 @@ pub(crate) fn eventually_relevant_range_a_b(lower: usize, upper: usize, obs_seq:
 }
 
 pub(crate) fn eventually_relevant_range_0_b_special(ts: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, _tp: usize) -> Option<Range<usize>> {
-    match obs_seq.associated_interval_ts_exact(ts + interval.get_raw_start(), ts + interval.get_raw_end(), Future) {
+    match obs_seq.associated_interval_ts_exact(ts + interval.get_start(), ts + interval.get_raw_end(), Future) {
         Literal(a) => { Some(a..a+1) }
         InfinityIntervalsReturn::Interval(a, b) => { Some(a..b+1) }
         _ => { None }
@@ -38,7 +38,7 @@ pub(crate) fn eventually_relevant_range_0_b_special(ts: usize, interval: TimeInt
 }
 
 pub(crate) fn eventually_relevant_range_a_b_special(ts: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence, tp: usize) -> Option<Range<usize>> {
-    match obs_seq.associated_interval_ts_exact(ts + interval.get_raw_start(), ts + interval.get_raw_end(), Future) {
+    match obs_seq.associated_interval_ts_exact(ts + interval.get_start(), ts + interval.get_raw_end(), Future) {
         Literal(a) => { Some(build_range(a..a + 1, tp)) }
         InfinityIntervalsReturn::Interval(a, b) => { Some(build_range(a..b + 1, tp)) }
         _ => { Some(tp..tp) }

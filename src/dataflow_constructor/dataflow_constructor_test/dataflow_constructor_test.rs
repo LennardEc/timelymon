@@ -2020,8 +2020,8 @@ mod tests {
                                  build_fact("edit", vec!["user", "0"]),
                                  build_once(
                                      build_fact("edit", vec!["user", "0"]),
-                                     TimeInterval::new(TS::FINITE(1), TS::FINITE(3)))
-                             ), TimeInterval::new(TS::FINITE(1), TS::FINITE(3))
+                                     TimeInterval::new(1, TS::FINITE(3)))
+                             ), TimeInterval::new(1, TS::FINITE(3))
                              )
         );
         assert_eq!(graph, exp);

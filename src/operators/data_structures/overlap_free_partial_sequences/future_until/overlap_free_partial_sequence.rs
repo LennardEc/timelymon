@@ -21,7 +21,7 @@ pub trait OverlapFreePartialSequencesFuture {
 
 pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
     if interval.is_infinite() {
-        if interval.get_raw_start() == 0 {
+        if interval.get_start() == 0 {
             Box::new(BetaAlphaSequence0Inf {
                 satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new()
@@ -34,7 +34,7 @@ pub fn init_overlap_free_partial_future(interval: TimeInterval) -> Box<dyn Overl
             })
         }
     } else {
-        if interval.get_raw_start() == 0 {
+        if interval.get_start() == 0 {
             Box::new(BetaAlphaSequence0 {
                 satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::new(),

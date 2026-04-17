@@ -21,154 +21,154 @@ mod test {
 
     #[test]
     fn mem_until_inf_interval() {
-        assert!(mem_until(0, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_until(1, 0, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_until(1, 1, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_until(3, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(0, 0, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_until(1, 0, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_until(1, 1, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_until(3, 2, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_until(5, 4, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_until(5, 5, TimeInterval::new(0, TS::INFINITY)));
 
 
-        assert!(!mem_until(1, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(!mem_until(2, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_until(3, 1, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_until(6, 5, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(!mem_until(6, 6, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(!mem_until(1, 2, TimeInterval::new(1, TS::INFINITY)));
+        assert!(!mem_until(2, 2, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_until(3, 1, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_until(6, 5, TimeInterval::new(1, TS::INFINITY)));
+        assert!(!mem_until(6, 6, TimeInterval::new(1, TS::INFINITY)));
     }
 
     #[test]
     fn mem_until_0_diff_interval() {
-        assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(!mem_until(10, 9, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(mem_until(9, 9, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(!mem_until(9, 8, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(mem_until(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(!mem_until(5, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(mem_until(10, 10, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(!mem_until(10, 9, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(mem_until(9, 9, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(!mem_until(9, 8, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(mem_until(5, 5, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(!mem_until(5, 4, TimeInterval::new(0, TS::FINITE(0))));
 
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
-        assert!(mem_until(10, 9, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
-        assert!(!mem_until(9, 9, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
-        assert!(mem_until(9, 8, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
-        assert!(!mem_until(4, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
-        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(!mem_until(10, 10, TimeInterval::new(1, TS::FINITE(1))));
+        assert!(mem_until(10, 9, TimeInterval::new(1, TS::FINITE(1))));
+        assert!(!mem_until(9, 9, TimeInterval::new(1, TS::FINITE(1))));
+        assert!(mem_until(9, 8, TimeInterval::new(1, TS::FINITE(1))));
+        assert!(!mem_until(4, 4, TimeInterval::new(1, TS::FINITE(1))));
+        assert!(mem_until(4, 3, TimeInterval::new(1, TS::FINITE(1))));
     }
 
     #[test]
     fn mem_until_test_inf_at_x() {
-        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(!mem_until(4, 6, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_until(4, 2, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_until(4, 4, TimeInterval::new(0, TS::INFINITY)));
+        assert!(!mem_until(4, 6, TimeInterval::new(0, TS::INFINITY)));
 
 
-        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(!mem_until(4, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_until(8, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(mem_until(4, 2, TimeInterval::new(1, TS::INFINITY)));
+        assert!(!mem_until(4, 4, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_until(4, 3, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_until(8, 4, TimeInterval::new(1, TS::INFINITY)));
 
 
-        assert!(mem_until(6, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_until(6, 4, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(!mem_until(6, 6, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(!mem_until(6, 8, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(mem_until(6, 2, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_until(6, 4, TimeInterval::new(2, TS::INFINITY)));
+        assert!(!mem_until(6, 6, TimeInterval::new(2, TS::INFINITY)));
+        assert!(!mem_until(6, 8, TimeInterval::new(2, TS::INFINITY)));
 
 
-        assert!(mem_until(6, 3, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(mem_until(8, 5, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(mem_until(10, 6, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(mem_until(12, 8, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(mem_until(6, 3, TimeInterval::new(3, TS::INFINITY)));
+        assert!(mem_until(8, 5, TimeInterval::new(3, TS::INFINITY)));
+        assert!(mem_until(10, 6, TimeInterval::new(3, TS::INFINITY)));
+        assert!(mem_until(12, 8, TimeInterval::new(3, TS::INFINITY)));
 
 
-        assert!(!mem_until(8, 8, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
-        assert!(!mem_until(8, 10, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
-        assert!(mem_until(12, 8, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
+        assert!(!mem_until(8, 8, TimeInterval::new(4, TS::INFINITY)));
+        assert!(!mem_until(8, 10, TimeInterval::new(4, TS::INFINITY)));
+        assert!(mem_until(12, 8, TimeInterval::new(4, TS::INFINITY)));
     }
 
     #[test]
     fn mem_until_test_eq_ts() {
-        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_until(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_until(4, 3, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(mem_until(4, 4, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_until(4, 3, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_until(4, 4, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_until(4, 3, TimeInterval::new(1, TS::INFINITY)));
 
 
-        assert!(mem_until(5, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(!mem_until(11, 10, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_until(12, 10, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_until(13, 10, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(mem_until(5, 4, TimeInterval::new(1, TS::INFINITY)));
+        assert!(!mem_until(11, 10, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_until(12, 10, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_until(13, 10, TimeInterval::new(3, TS::INFINITY)));
 
 
-        assert!(mem_until(12, 10, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_until(4, 1, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(!mem_until(4, 2, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(mem_until(12, 10, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_until(4, 1, TimeInterval::new(3, TS::INFINITY)));
+        assert!(!mem_until(4, 2, TimeInterval::new(3, TS::INFINITY)));
 
-        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_until(4, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(!mem_until(9, 8, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(mem_until(4, 2, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_until(4, 2, TimeInterval::new(2, TS::INFINITY)));
+        assert!(!mem_until(9, 8, TimeInterval::new(2, TS::INFINITY)));
 
-        assert!(mem_until(11, 8, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(mem_until(11, 8, TimeInterval::new(3, TS::INFINITY)));
+        assert!(!mem_until(10, 10, TimeInterval::new(3, TS::INFINITY)));
     }
 
     #[test]
     fn mem_until_inf_test() {
-        assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
-        assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
-        assert!(mem_until(10, 8, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
-        assert!(mem_until(10, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(8))));
+        assert!(mem_until(10, 10, TimeInterval::new(0, TS::FINITE(8))));
+        assert!(mem_until(10, 10, TimeInterval::new(0, TS::FINITE(8))));
+        assert!(mem_until(10, 8, TimeInterval::new(0, TS::FINITE(8))));
+        assert!(mem_until(10, 4, TimeInterval::new(0, TS::FINITE(8))));
+        assert!(mem_until(10, 4, TimeInterval::new(0, TS::FINITE(8))));
+        assert!(mem_until(10, 2, TimeInterval::new(0, TS::FINITE(8))));
 
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(1), TS::FINITE(8))));
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(1), TS::FINITE(8))));
-        assert!(mem_until(10, 8, TimeInterval::new(TS::FINITE(1), TS::FINITE(8))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(8))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(1), TS::FINITE(8))));
-        assert!(mem_until(10, 2, TimeInterval::new(TS::FINITE(1), TS::FINITE(8))));
+        assert!(!mem_until(10, 10, TimeInterval::new(1, TS::FINITE(8))));
+        assert!(!mem_until(10, 10, TimeInterval::new(1, TS::FINITE(8))));
+        assert!(mem_until(10, 8, TimeInterval::new(1, TS::FINITE(8))));
+        assert!(mem_until(10, 4, TimeInterval::new(1, TS::FINITE(8))));
+        assert!(mem_until(10, 4, TimeInterval::new(1, TS::FINITE(8))));
+        assert!(mem_until(10, 2, TimeInterval::new(1, TS::FINITE(8))));
 
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(2), TS::FINITE(8))));
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(2), TS::FINITE(8))));
-        assert!(mem_until(10, 8, TimeInterval::new(TS::FINITE(2), TS::FINITE(8))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(2), TS::FINITE(8))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(2), TS::FINITE(8))));
-        assert!(mem_until(10, 2, TimeInterval::new(TS::FINITE(2), TS::FINITE(8))));
+        assert!(!mem_until(10, 10, TimeInterval::new(2, TS::FINITE(8))));
+        assert!(!mem_until(10, 10, TimeInterval::new(2, TS::FINITE(8))));
+        assert!(mem_until(10, 8, TimeInterval::new(2, TS::FINITE(8))));
+        assert!(mem_until(10, 4, TimeInterval::new(2, TS::FINITE(8))));
+        assert!(mem_until(10, 4, TimeInterval::new(2, TS::FINITE(8))));
+        assert!(mem_until(10, 2, TimeInterval::new(2, TS::FINITE(8))));
 
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(3), TS::FINITE(8))));
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(3), TS::FINITE(8))));
-        assert!(!mem_until(10, 8, TimeInterval::new(TS::FINITE(3), TS::FINITE(8))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(3), TS::FINITE(8))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(3), TS::FINITE(8))));
-        assert!(mem_until(10, 2, TimeInterval::new(TS::FINITE(3), TS::FINITE(8))));
+        assert!(!mem_until(10, 10, TimeInterval::new(3, TS::FINITE(8))));
+        assert!(!mem_until(10, 10, TimeInterval::new(3, TS::FINITE(8))));
+        assert!(!mem_until(10, 8, TimeInterval::new(3, TS::FINITE(8))));
+        assert!(mem_until(10, 4, TimeInterval::new(3, TS::FINITE(8))));
+        assert!(mem_until(10, 4, TimeInterval::new(3, TS::FINITE(8))));
+        assert!(mem_until(10, 2, TimeInterval::new(3, TS::FINITE(8))));
     }
 
     #[test]
     fn mem_until_test_eq_ts_2() {
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
-        assert!(!mem_until(10, 8, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
-        assert!(!mem_until(10, 2, TimeInterval::new(TS::FINITE(4), TS::FINITE(6))));
+        assert!(!mem_until(10, 10, TimeInterval::new(4, TS::FINITE(6))));
+        assert!(!mem_until(10, 10, TimeInterval::new(4, TS::FINITE(6))));
+        assert!(!mem_until(10, 8, TimeInterval::new(4, TS::FINITE(6))));
+        assert!(mem_until(10, 4, TimeInterval::new(4, TS::FINITE(6))));
+        assert!(mem_until(10, 4, TimeInterval::new(4, TS::FINITE(6))));
+        assert!(!mem_until(10, 2, TimeInterval::new(4, TS::FINITE(6))));
 
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(8), TS::FINITE(8))));
-        assert!(!mem_until(10, 10, TimeInterval::new(TS::FINITE(8), TS::FINITE(8))));
-        assert!(!mem_until(10, 8, TimeInterval::new(TS::FINITE(8), TS::FINITE(8))));
-        assert!(!mem_until(10, 4, TimeInterval::new(TS::FINITE(8), TS::FINITE(8))));
-        assert!(!mem_until(10, 4, TimeInterval::new(TS::FINITE(8), TS::FINITE(8))));
-        assert!(mem_until(10, 2, TimeInterval::new(TS::FINITE(8), TS::FINITE(8))));
+        assert!(!mem_until(10, 10, TimeInterval::new(8, TS::FINITE(8))));
+        assert!(!mem_until(10, 10, TimeInterval::new(8, TS::FINITE(8))));
+        assert!(!mem_until(10, 8, TimeInterval::new(8, TS::FINITE(8))));
+        assert!(!mem_until(10, 4, TimeInterval::new(8, TS::FINITE(8))));
+        assert!(!mem_until(10, 4, TimeInterval::new(8, TS::FINITE(8))));
+        assert!(mem_until(10, 2, TimeInterval::new(8, TS::FINITE(8))));
 
-        assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(3))));
-        assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(3))));
-        assert!(mem_until(10, 8, TimeInterval::new(TS::FINITE(0), TS::FINITE(3))));
-        assert!(!mem_until(10, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3))));
-        assert!(!mem_until(10, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(3))));
-        assert!(!mem_until(10, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(3))));
+        assert!(mem_until(10, 10, TimeInterval::new(0, TS::FINITE(3))));
+        assert!(mem_until(10, 10, TimeInterval::new(0, TS::FINITE(3))));
+        assert!(mem_until(10, 8, TimeInterval::new(0, TS::FINITE(3))));
+        assert!(!mem_until(10, 4, TimeInterval::new(0, TS::FINITE(3))));
+        assert!(!mem_until(10, 4, TimeInterval::new(0, TS::FINITE(3))));
+        assert!(!mem_until(10, 2, TimeInterval::new(0, TS::FINITE(3))));
 
-        assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(7))));
-        assert!(mem_until(10, 10, TimeInterval::new(TS::FINITE(0), TS::FINITE(7))));
-        assert!(mem_until(10, 8, TimeInterval::new(TS::FINITE(0), TS::FINITE(7))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(7))));
-        assert!(mem_until(10, 4, TimeInterval::new(TS::FINITE(0), TS::FINITE(7))));
-        assert!(!mem_until(10, 2, TimeInterval::new(TS::FINITE(0), TS::FINITE(7))));
+        assert!(mem_until(10, 10, TimeInterval::new(0, TS::FINITE(7))));
+        assert!(mem_until(10, 10, TimeInterval::new(0, TS::FINITE(7))));
+        assert!(mem_until(10, 8, TimeInterval::new(0, TS::FINITE(7))));
+        assert!(mem_until(10, 4, TimeInterval::new(0, TS::FINITE(7))));
+        assert!(mem_until(10, 4, TimeInterval::new(0, TS::FINITE(7))));
+        assert!(!mem_until(10, 2, TimeInterval::new(0, TS::FINITE(7))));
     }
 
     #[test]
@@ -219,7 +219,7 @@ mod test {
 
         let mut c = 0;
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        let time_interval = TimeInterval::new(0, TS::new(10));
         for rhs in permutations_rhs.clone() {
             for lhs in permutations_lhs.clone() {
                 c += 1;
@@ -279,7 +279,7 @@ mod test {
 
         let mut c = 0;
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        let time_interval = TimeInterval::new(0, TS::new(10));
         for _x in 0..500 {
             for rhs in vec![vec![0, 1, 2, 3, 4, 5]] {
                 for lhs in vec![vec![3, 1, 2, 4, 5, 0]] {
@@ -341,7 +341,7 @@ mod test {
 
         let mut c = 0;
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        let time_interval = TimeInterval::new(0, TS::new(10));
         for rhs in &permutations_lhs[0..100] {
             for lhs in permutations_lhs.clone() {
                 c += 1;
@@ -411,7 +411,7 @@ mod test {
 
         let mut c = 0;
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(12));
+        let time_interval = TimeInterval::new(0, TS::new(12));
         for rhs in permutations_rhs.clone() {
             for lhs in permutations_lhs.clone() {
                 c += 1;
@@ -478,7 +478,7 @@ mod test {
 
         let mut c = 0;
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(6));
+        let time_interval = TimeInterval::new(0, TS::new(6));
         for rhs in permutations_rhs.clone() {
             for lhs in permutations_lhs.clone() {
                 c += 1;
@@ -546,7 +546,7 @@ mod test {
 
         let mut c = 0;
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(8));
+        let time_interval = TimeInterval::new(0, TS::new(8));
         for rhs in permutations_rhs.clone() {
             for lhs in permutations_lhs.clone() {
                 c += 1;
@@ -600,7 +600,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(3), TS::new(10));
+        let time_interval = TimeInterval::new(3, TS::new(10));
 
         for _i in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
@@ -691,8 +691,8 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        //let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
-        let time_interval = TimeInterval::new(TS::new(3), TS::new(8));
+        //let time_interval = TimeInterval::new(0, TS::new(0));
+        let time_interval = TimeInterval::new(3, TS::new(8));
 
         for _i in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
@@ -754,7 +754,7 @@ mod test {
 
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(4));
+        let time_interval = TimeInterval::new(0, TS::new(4));
 
         for _i in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
@@ -817,7 +817,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        let time_interval = TimeInterval::new(1, TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -880,7 +880,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        let time_interval = TimeInterval::new(1, TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -914,7 +914,7 @@ mod test {
             (5, vec![(5, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -943,7 +943,7 @@ mod test {
             (0, vec![(0, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        let time_interval = TimeInterval::new(5, TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),

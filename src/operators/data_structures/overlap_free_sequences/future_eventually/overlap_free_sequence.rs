@@ -21,7 +21,7 @@ pub trait OverlapFreeSequencesFuture {
 }
 
 pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
-    if interval.get_raw_start() != 0 {
+    if interval.get_start() != 0 {
         if interval.is_infinite() {
             Box::new(BetaSatisfactionAInf {
                 satisfactions: FutureSatAInf::new((0,0,false)),
@@ -62,7 +62,7 @@ pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<
 }
 
 pub fn init_overlap_free_future_eventually(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesFuture> {
-    if interval.get_raw_start() != 0 {
+    if interval.get_start() != 0 {
         if interval.is_infinite() {
             Box::new(BetaSatisfactionAInf {
                 satisfactions: FutureSatAInf::new((0,0,false)),

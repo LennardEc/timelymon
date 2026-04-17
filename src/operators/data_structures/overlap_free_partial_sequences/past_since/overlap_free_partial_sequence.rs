@@ -21,7 +21,7 @@ pub trait OverlapFreePartialSequencesPast {
 
 pub fn init_overlap_free_partial_since(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesPast> {
     let is_infinite = interval.is_infinite();
-    if interval.get_raw_start() == 0 {
+    if interval.get_start() == 0 {
         if is_infinite {
             Box::new(BetaAlphaSequence0Inf {
                 satisfactions: PartialSequence::empty(),

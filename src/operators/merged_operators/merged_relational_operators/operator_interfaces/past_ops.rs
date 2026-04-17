@@ -14,7 +14,7 @@ use crate::types::{flatten_transmission_ranges, get_first_and_last, Intervals, T
 
 pub fn init_once_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalSatisfactionSequence> {
     let is_infinite = interval.is_infinite();
-    let based_0 = interval.get_raw_start() == 0;
+    let based_0 = interval.get_start() == 0;
 
     if !based_0 && ! is_infinite {
         Box::new(BetaSatisfactionA {

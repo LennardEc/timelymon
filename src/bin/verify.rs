@@ -76,7 +76,7 @@ fn linear(interval: String, interval1: String) -> String {
     //format!("(EVENTUALLY {} A(a,b)) AND (NOT (B(b,a)))", interval)
     //format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
     //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND (NOT ((ONCE legal_grounds(dsid, data)) OR ((NOT ds_revoke(dsid, data)) SINCE ds_consent(dsid, data)))))")
-    format!("EXISTS data, dataid, dsid. use(data, dataid, dsid) AND NOT ((ONCE legal_grounds(dsid, data)) OR (NOT ds_revoke(dsid, data) SINCE ds_consent(dsid, data)))")
+    format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND NOT ((ONCE legal_grounds(dsid, data)) OR (NOT ds_revoke(dsid, data) SINCE ds_consent(dsid, data))))")
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {

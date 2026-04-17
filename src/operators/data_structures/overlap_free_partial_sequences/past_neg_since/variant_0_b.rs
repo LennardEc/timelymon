@@ -60,7 +60,7 @@ fn time_updates(beta_tp: usize, extension: AntiIntervals, interval: TimeInterval
     };
 
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(beta_tp)?;
-    match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
+    match obs_seq.associated_interval_ts_exact(up_ts + interval.get_start(), low_ts + interval.get_raw_end(), Past) {
         InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => {
             Some(if b > high { high } else { b })
         } _ => { None }

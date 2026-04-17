@@ -78,19 +78,19 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
         let mut obs_seq = ObservationSequence::init();
-        let relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { relevant_range_since_a_b };
+        let relevant_range = if interval.get_start() == 0 { once_relevant_range_0_b } else { relevant_range_since_a_b };
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
-        let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
-        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+        let summary = if interval.get_start() == 0 { TimePoint(0) } else { TimePoint(1) };
+        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
         let top_chain = Antichain::from_elem(Top);
 
         let output_stream = self.past_ternary_frontier(rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, "Since finite", summary, move |capability, _| {
             let mut notificator: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
             let mut state_cleaner = TemporalStateCleanerGeneral::init(options.get_past_temporal_clean_up(), options.get_clean_up_step(), options.get_clean_up_threshold());
-            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
+            let mut cap = Some(if interval.get_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 time_input.for_each_time(|time, data| {
@@ -100,7 +100,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         obs_seq.insert(tp, ts);
-                        let a = interval.get_raw_start();
+                        let a = interval.get_start();
                         let lower = if a > ts { None } else { Some(ts - a) };
                         let b = interval.get_raw_end();
                         let upper = if b > ts { None } else { Some(ts - b) };
@@ -216,15 +216,15 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
         let top_chain = Antichain::from_elem(Top);
 
-        let relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
-        let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
-        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+        let relevant_range = if interval.get_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
+        let summary = if interval.get_start() == 0 { TimePoint(0) } else { TimePoint(1) };
+        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
 
         let output_stream = self.past_ternary_frontier(rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, "Since infinite", summary, move |capability, _| {
             let mut notificator: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
             let mut state_cleaner = TemporalStateCleanerGeneral::init(options.get_past_temporal_clean_up(), options.get_clean_up_step(), options.get_clean_up_threshold());
-            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
+            let mut cap = Some(if interval.get_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 time_input.for_each_time(|time, data| {
@@ -233,12 +233,12 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp+off_set), 0));
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         obs_seq.insert(tp, ts);
-                        let a = interval.get_raw_start();
+                        let a = interval.get_start();
                         let lower = if a > ts { None } else { Some(ts - a) };
                         let b = interval.get_raw_end();
                         let upper = if b > ts { None } else { Some(ts - b) };
 
-                        if interval.get_raw_start() != 0 {
+                        if interval.get_start() != 0 {
                             if let Some(relevant_range) = relevant_range(lower, upper, &mut obs_seq, tp) {
                                 alphas.iter_mut().for_each(|(tuple, alpha)| {
                                     let old_vals = alpha.get_information(None);
@@ -342,9 +342,9 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::new();
 
         let top_chain = Antichain::from_elem(Top);
-        let summary = if interval.get_raw_start() == 0 && group_by.is_empty() { TimePoint(0) } else { TimePoint(1) };
-        let off_set = if interval.get_raw_start() == 0 && group_by.is_empty() { 0usize } else { 1usize };
-        let relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
+        let summary = if interval.get_start() == 0 && group_by.is_empty() { TimePoint(0) } else { TimePoint(1) };
+        let off_set = if interval.get_start() == 0 && group_by.is_empty() { 0usize } else { 1usize };
+        let relevant_range = if interval.get_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -360,7 +360,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         notificator.notify_at(time.delayed(&TimePoint(tp+off_set), 0));
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         obs_seq.insert(tp, ts);
-                        let a = interval.get_raw_start();
+                        let a = interval.get_start();
                         let lower = if a > ts { None } else { Some(ts - a) };
                         let b = interval.get_raw_end();
                         let upper = if b > ts { None } else { Some(ts - b) };
@@ -470,19 +470,19 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::new();
 
         let top_chain = Antichain::from_elem(Top);
-        let relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
+        let relevant_range = if interval.get_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
 
-        let summary = if interval.get_raw_start() == 0 { TimePoint(0usize) } else { TimePoint(1usize) };
-        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+        let summary = if interval.get_start() == 0 { TimePoint(0usize) } else { TimePoint(1usize) };
+        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
 
         let output_stream = self.past_ternary_frontier(rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, "Since Aggregation", summary, move |capability, _| {
             let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1)) });
+            let mut cap = Some(if interval.get_start() == 0 { capability } else { capability.delayed(&TimePoint(1)) });
 
             move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 time_input.for_each_time(|time, data| {
@@ -492,7 +492,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         obs_seq.insert(tp, ts);
-                        let a = interval.get_raw_start();
+                        let a = interval.get_start();
                         let lower = if a > ts { None } else { Some(ts - a) };
                         let b = interval.get_raw_end();
                         let upper = if b > ts { None } else { Some(ts - b) };
@@ -686,17 +686,17 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
-        let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
-        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+        let summary = if interval.get_start() == 0 { TimePoint(0) } else { TimePoint(1) };
+        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
 
-        let once_relevant_range = if interval.get_raw_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
+        let once_relevant_range = if interval.get_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
 
         let output_stream = self.past_binary_frontier(time_stream, Pipeline, Pipeline, "Once finite", summary, move |capability, _info| {
             let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
             let mut state_cleaner = TemporalStateCleanerSpecial::init(options.get_past_temporal_clean_up(), options.get_clean_up_step());
-            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
+            let mut cap = Some(if interval.get_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |(time_input, time_frontier), (data_input, data_frontier), output| {
                 time_input.for_each_time(|time, data| {
@@ -707,7 +707,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         obs_seq.insert(tp, ts);
-                        let a = interval.get_raw_start();
+                        let a = interval.get_start();
                         let lower = if a > ts { None } else { Some(ts - a) };
                         let b = interval.get_raw_end();
                         let upper = if b > ts { None } else { Some(ts - b) };
@@ -790,8 +790,8 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
     fn once_infinite(self, time_stream: TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
-        let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
-        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+        let summary = if interval.get_start() == 0 { TimePoint(0) } else { TimePoint(1) };
+        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
@@ -800,7 +800,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
+            let mut cap = Some(if interval.get_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
             let mut highest_tp = 0;
             move |(time_input, time_frontier), (data_input, _data_frontier), output| {
                 time_input.for_each_time(|time, data| {
@@ -810,7 +810,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
 
                         highest_tp = max(highest_tp, tp);
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                        if interval.get_raw_start() != 0 { obs_seq.insert(tp, ts); }
+                        if interval.get_start() != 0 { obs_seq.insert(tp, ts); }
 
                         betas.iter_mut().for_each(|(tuple, beta)| {
                             let vals = beta.update(&mut obs_seq, tp..tp);
@@ -881,7 +881,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
 
-        let relevant_range_fn = if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } };
+        let relevant_range_fn = if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } };
         let truncation_fn = if interval.is_infinite() { get_first } else { flatten_transmission_ranges };
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
@@ -971,10 +971,10 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
 
-        let relevant_range_fn = if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } };
+        let relevant_range_fn = if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } };
         let truncation_fn = if interval.is_infinite() { get_first } else { flatten_transmission_ranges };
-        let summary = if interval.get_raw_start() == 0 { TimePoint(0usize) } else { TimePoint(1usize) };
-        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+        let summary = if interval.get_start() == 0 { TimePoint(0usize) } else { TimePoint(1usize) };
+        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -983,7 +983,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
             let mut notifier = NotificatorWithMemory::init();
             let mut time_notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
-            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1)) });
+            let mut cap = Some(if interval.get_start() == 0 { capability } else { capability.delayed(&TimePoint(1)) });
             let mut highest_tp = 0;
 
             move |(time_input, time_frontier), (data_input, data_frontier),  output| {
@@ -1079,14 +1079,14 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         let mut max_tp: Option<usize> = None;
 
         let top_chain = Antichain::from_elem(Top);
-        let summary = if interval.get_raw_start() == 0 { TimePoint(0) } else { TimePoint(1) };
-        let off_set = if interval.get_raw_start() == 0 { 0usize } else { 1usize };
+        let summary = if interval.get_start() == 0 { TimePoint(0) } else { TimePoint(1) };
+        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
 
         let output_stream = self.past_ternary_frontier(rhs_stream, time_stream,Pipeline, Pipeline, Pipeline, "Negative Since", summary,move |capability, _| {
             let mut clean_up_notificator: FrontierNotificator<TDataTime> = FrontierNotificator::default();
             let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
             let mut state_cleaner = TemporalStateCleanerGeneral::init(options.get_past_temporal_clean_up(), options.get_clean_up_step(), options.get_clean_up_threshold());
-            let mut cap = Some(if interval.get_raw_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
+            let mut cap = Some(if interval.get_start() == 0 { capability } else { capability.delayed(&TimePoint(1))});
 
             move |(time_input, time_frontier), (lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 time_input.for_each_time(|time, data| {
@@ -1096,7 +1096,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                         clean_up_notificator.notify_at(time.delayed(&TimePoint(tp+off_set), 0));
                         minimal_beta_cap.register_capability(time.delayed(&TimePoint(tp+off_set), 0));
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                        if !(interval.is_infinite() && interval.get_raw_start() == 0) { obs_seq.insert(tp, ts); }
+                        if !(interval.is_infinite() && interval.get_start() == 0) { obs_seq.insert(tp, ts); }
                     }
                 });
 

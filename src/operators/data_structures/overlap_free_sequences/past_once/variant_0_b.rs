@@ -19,7 +19,7 @@ pub fn insert_variant_0_b(betas: &mut BetaSatisfaction0, tp: usize, time_interva
 
 fn process_data_once_0_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> Range<usize> {
     if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        if let Literal(b) | Interval(_, b) = obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
+        if let Literal(b) | Interval(_, b) = obs_seq.associated_interval_ts_exact(up_ts + interval.get_start(), low_ts + interval.get_raw_end(), Past) {
             return tp..b
         }
     }
@@ -167,7 +167,7 @@ fn process_time_once_0_b(betas: &mut BetaSatisfaction0, time_interval: TimeInter
 
 fn handle_once_time_0_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(beta_tp)?;
-    match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) { 
+    match obs_seq.associated_interval_ts_exact(up_ts + interval.get_start(), low_ts + interval.get_raw_end(), Past) {
         Literal(b) | Interval(_, b) => Some(b), _ => None
     }
 }

@@ -19,9 +19,9 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
 
 fn process_data_eventually_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> (usize, usize, bool) {
     if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        if low_ts < interval.get_raw_start() { return (0, 0, false); }
+        if low_ts < interval.get_start() { return (0, 0, false); }
         let lowest = up_ts.saturating_sub(interval.get_raw_end());
-        let highest = low_ts - interval.get_raw_start();
+        let highest = low_ts - interval.get_start();
         if lowest > highest { return (0, 0, false); }
         match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
             Literal(b) => { (b, b, true) }
@@ -264,9 +264,9 @@ fn process_time_eventually_a_b(betas: &mut BetaSatisfactionA, time_interval: Tim
 
 fn handle_eventually_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(beta_tp)?;
-    if low_ts < interval.get_raw_start() { return None }
+    if low_ts < interval.get_start() { return None }
     let lowest = up_ts.saturating_sub(interval.get_raw_end());
-    let highest = low_ts - interval.get_raw_start();
+    let highest = low_ts - interval.get_start();
     if lowest > highest { return None }
     match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
         Literal(b) => { Some(b..b) }

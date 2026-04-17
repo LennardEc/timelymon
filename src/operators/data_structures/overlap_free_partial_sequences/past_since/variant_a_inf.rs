@@ -25,7 +25,7 @@ fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSeq
     let (seq_low, seq_up) = if let Interval(seq_low, seq_up) = relevant_seq { (seq_low, seq_up) } else { (tp, tp) };
 
     let (out_low, out_up) = if let Some((_low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
+        match obs_seq.associated_lower_bound_ts(up_ts + interval.get_start()) {
             InfinityIntervalsReturn::Literal(a) |
             InfinityIntervalsReturn::Interval(a, _) => (a, seq_up),
             InfinityIntervalsReturn::Empty => (tp, tp)
@@ -139,7 +139,7 @@ fn insert_alpha_sats_update_sat(sats: &mut PastSatsA, new_interval: Intervals, i
 
 fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<usize> {
     let (_, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
-    match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
+    match obs_seq.associated_lower_bound_ts(up_ts + interval.get_start()) {
         InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => { Some(a) }
         _ => { None }
     }

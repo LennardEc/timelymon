@@ -654,7 +654,7 @@ fn interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
             Ok((remaining, TimeInterval::new(TS::new(0), TS::INFINITY)))
         }
     } else {
-        Ok((remaining, TimeInterval::new(TS::new(0), TS::INFINITY)))
+        Ok((remaining, TimeInterval::new(0, TS::INFINITY)))
     }
 }
 
@@ -672,13 +672,13 @@ fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>>
     let (remaining, _) = multispace0(remaining)?;
 
     let x = if open_paran == "[" && closing_paran == "]" {
-        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap()))
+        TimeInterval::new(start.parse::<usize>().unwrap(), TS::new(end.parse::<usize>().unwrap()))
     } else if open_paran == "(" && closing_paran == ")" {
-        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::new(end.parse::<usize>().unwrap()-1))
+        TimeInterval::new(start.parse::<usize>().unwrap()+1, TS::new(end.parse::<usize>().unwrap()-1))
     } else if open_paran == "[" && closing_paran == ")" {
-        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::new(end.parse::<usize>().unwrap()-1))
+        TimeInterval::new(start.parse::<usize>().unwrap(), TS::new(end.parse::<usize>().unwrap()-1))
     } else { //if open_paran == "(" && closing_paran == "]" {
-        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::new(end.parse::<usize>().unwrap()))
+        TimeInterval::new(start.parse::<usize>().unwrap()+1, TS::new(end.parse::<usize>().unwrap()))
     };
 
     Ok((remaining, x))
@@ -696,9 +696,9 @@ fn inf_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>>
     let (remaining, _) = multispace0(remaining)?;
 
     let x = if open_paran == "[" {
-        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()), TS::INFINITY)
+        TimeInterval::new(start.parse::<usize>().unwrap(), TS::INFINITY)
     } else {
-        TimeInterval::new(TS::new(start.parse::<usize>().unwrap()+1), TS::INFINITY)
+        TimeInterval::new(start.parse::<usize>().unwrap()+1, TS::INFINITY)
     };
 
     Ok((remaining, x))
@@ -830,7 +830,7 @@ mod tests {
         let input = &format!("ONCE [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
-            build_once(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
+            build_once(test_formula(None), TimeInterval::new(0, TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
@@ -841,10 +841,10 @@ mod tests {
         let expected_output =
         build_anticonj(
             build_conj(
-                build_once(build_fact("A", vec!["x", "y"]), TimeInterval::new(TS::new(0), TS::new(1))),
+                build_once(build_fact("A", vec!["x", "y"]), TimeInterval::new(0, TS::new(1))),
                 build_fact("B", vec!["y", "z"])
             ),
-            build_eventually(build_fact("C", vec!["z", "x"]), TimeInterval::new(TS::new(0), TS::new(1)))
+            build_eventually(build_fact("C", vec!["z", "x"]), TimeInterval::new(0, TS::new(1)))
         );
         assert_eq!(expected_output, output);
     }
@@ -854,7 +854,7 @@ mod tests {
         let input = &format!("NEXT [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
-            build_next(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
+            build_next(test_formula(None), TimeInterval::new(0, TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
@@ -863,7 +863,7 @@ mod tests {
         let input = &format!("PREVIOUS [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
-            build_prev(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
+            build_prev(test_formula(None), TimeInterval::new(0, TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
@@ -872,7 +872,7 @@ mod tests {
         let input = &format!("EVENTUALLY [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
         let expected_output =
-            build_eventually(test_formula(None), TimeInterval::new(TS::new(0), TS::new(1)));
+            build_eventually(test_formula(None), TimeInterval::new(0, TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
@@ -880,10 +880,10 @@ mod tests {
     fn historically_basic() {
         let input = &format!("PAST_ALWAYS [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+        //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(0, TS::new(1)));
         let expected_output = build_not(build_once(
             build_not(test_formula(None)),
-            TimeInterval::new(TS::new(0), TS::new(1)),
+            TimeInterval::new(0, TS::new(1)),
         ));
         assert_eq!(expected_output, output);
     }
@@ -892,19 +892,19 @@ mod tests {
     fn always_basic() {
         let input = &format!("ALWAYS [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+        //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(0, TS::new(1)));
         let expected_output = build_not(build_eventually(
             build_not(test_formula(None)),
-            TimeInterval::new(TS::new(0), TS::new(1)),
+            TimeInterval::new(0, TS::new(1)),
         ));
         assert_eq!(expected_output, output);
 
         let input = &format!("ALWAYS [0,1) {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(TS::new(0), TS::new(1)));
+        //let expected_output = build_historically( TEST_FORMULA!(), TimeInterval::new(0, TS::new(1)));
         let expected_output = build_not(build_eventually(
             build_not(test_formula(None)),
-            TimeInterval::new(TS::new(0), TS::new(0)),
+            TimeInterval::new(0, TS::new(0)),
         ));
         assert_eq!(expected_output, output);
     }
@@ -1203,7 +1203,7 @@ mod tests {
 
         let expected = build_prev(
             build_fact("p", vec![variable1]),
-            TimeInterval::new(TS::FINITE(0), TS::INFINITY)
+            TimeInterval::new(0, TS::INFINITY)
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
@@ -1258,10 +1258,10 @@ mod tests {
                         build_conj(
                             build_fact("P0", vec![]),
                             build_fact("P1", vec![])),
-                        TimeInterval::new(TS::new(0), TS::new(312))),
+                        TimeInterval::new(0, TS::new(312))),
                     build_fact("P2", vec!["x2", "x1"]),
-                    TimeInterval::new(TS::new(0), TS::new(300))
-                ), TimeInterval::new(TS::new(1), TS::new(176))
+                    TimeInterval::new(0, TS::new(300))
+                ), TimeInterval::new(1, TS::new(176))
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
@@ -1300,11 +1300,13 @@ mod tests {
     #[test]
     fn rand_20() {
         for f in vec![
-            &format!("(((ONCE(0,*) ((PREVIOUS(0,*) (ONCE[0,*) P0())) UNTIL[0,63) P1(x1,x2))) AND (x2 = 22)) AND (ONCE(0,*) (ONCE[0,*) (((ONCE[0,*) (ONCE[0,*) (EXISTS y1. (P2(y1,x2) AND (NOT (EVENTUALLY(0,213) P3(y1))))))) AND ((ONCE[0,346) ((NOT (NEXT[0,274] (P4() SINCE(0,334] (5 = 4)))) SINCE[0,459] P5(x2))) AND (x2 = 8))) AND (x2 = 18)))))"),
+            &format!("(((ONCE(0,177) ((NOT (ONCE[0,312] (P0() AND P1()))) SINCE[0,301) P2(x2,x1))) AND (x2 = 22)) AND (ONCE(0,*) (ONCE[0,*) (((ONCE[0,*) (ONCE[0,*) (EXISTS y1. (P2(y1,x2) AND (NOT (EVENTUALLY(0,213) P3(y1))))))) AND ((ONCE[0,346) ((NOT (NEXT[0,274] (P4() SINCE(0,334] (5 = 4)))) SINCE[0,459] P5(x2))) AND (x2 = 8))) AND (x2 = 18)))))"),
             &format!("(EVENTUALLY[0,343) (ONCE[0,240) (ONCE[0,255] ((NOT (EXISTS y1. (EVENTUALLY[0,372) P0(x3,y1,x4,x1)))) SINCE[0,*) (((ONCE(0,*) (((((NOT P1()) UNTIL(0,153) (42 = 31)) SINCE(0,*) P2(x2,x1)) AND (NOT P3(x2,x1))) AND (NOT (x1 = 7)))) AND (NOT P4(x1,x2))) AND ((NOT (x3 = 14)) SINCE[0,*) (((NOT (((P4(x1,x4) AND (NOT P2(x1,x4))) AND P5(x4,x3,x1)) AND (NOT (P5(x4,x1,x3) AND (NOT P5(x3,x1,x4)))))) SINCE(0,194) P6(x3,x4,x2,x1)) OR P0(x1,x4,x2,x3))))))))"),
-            &format!("(((EVENTUALLY(0,339) P0(x1,x2,x6,x3)) OR ((P1(x2,x1,x3) UNTIL[0,7] (P2(x1,x6,x2,x3) AND (NOT P2(x2,x1,x6,x3)))) AND (NOT (x1 = 35)))) UNTIL(0,214] (EXISTS y1. (((((P3(y1,x3) AND P3(y1,x3)) AND P4(y1,x3)) AND (NOT (EVENTUALLY(0,446] (P4(y1,x3) AND P5(y1))))) SINCE[0,*) ((NOT (EXISTS y2. (ONCE(0,142) (P6(y1,x4,y2,x2) AND (NOT P2(y2,x2,x4,y1)))))) SINCE[0,195] P0(x4,x2,x3,y1))) SINCE(0,*) (P7(x4,x5,y1,x2,x1,x6,x3) AND (NOT ((NOT P8(x6,y1,x5,x2,x3,x1)) SINCE(0,*) P7(y1,x3,x4,x6,x5,x2,x1)))))))"),
-            &format!("((PREVIOUS(0,354) (P0(x5,x7,x1,x2) AND ((EXISTS y1. (P1(x3,y1,x7,x4,x5,x8) OR P1(x8,x7,x5,y1,x3,x4))) SINCE(0,*) P2(x7,x4,x3,x5,x6,x8,x1)))) AND (NOT (((ONCE(0,*) (NEXT(0,150] (ONCE[0,*) (EVENTUALLY(0,237) ((P3(x7) AND ((NOT (20 = 40)) UNTIL[0,375] P4())) AND (x7 = 0)))))) AND (P3(x7) AND (EVENTUALLY[0,149) (P4() SINCE[0,*) P5(x7))))) SINCE[0,*) ((NOT (P6(x4,x6) OR P7(x6,x4))) SINCE(0,*) P8(x4,x6,x7,x5)))))"),
-            &format!("((NOT ((P0(x10,x4,x8) OR P1(x10,x8,x4)) OR (ONCE(0,*) (P2(x8,x10,x4) AND (NOT (P3(x10,x4) AND P3(x10,x8))))))) SINCE[0,*) ((ONCE(0,*) (EXISTS y1. (ONCE[0,*) (EVENTUALLY(0,10) ((ONCE[0,*) P4(x4,x3,y1,x2,x8)) AND (NOT (ONCE[0,*) ((P4(y1,x3,x4,x8,x2) AND (x3 = 37)) AND (NOT (NEXT[0,358) (EVENTUALLY(0,27) (P5(y1) AND P5(y1))))))))))))) SINCE[0,*) (P6(x8,x3,x2,x1,x5,x6,x9,x7,x10,x4) AND P6(x5,x7,x2,x3,x9,x8,x6,x1,x4,x10))))"),
+            &format!("((NEXT[0,211] ((NOT P0(x5,x1)) SINCE(0,399] ((NOT (PREVIOUS(0,266) ((NOT (x2 = 19)) SINCE(0,295) P1(x5,x2)))) SINCE(0,*) P2(x3,x1,x6,x5,x4,x2)))) AND (EVENTUALLY[0,65] (NEXT[0,275] (NEXT[0,46) ((NOT P3()) SINCE[0,*) P4(x2,x5,x4))))))"),
+
+            &format!("(((NOT (P0() SINCE[0,*) P1(x3,x2,x7,x6))) UNTIL(0,84] (EVENTUALLY[0,305) (P2(x1,x6,x5,x8,x7,x4,x3) SINCE(0,*) (P3(x1,x3,x8,x7,x6,x4,x2,x5) AND (x8 = 40))))) AND (NOT (((EXISTS y1. P1(x4,y1,x7,x2)) AND (NEXT(0,363] P1(x5,x2,x4,x7))) AND P4(x4,x3,x7))))"),
+            &format!("(EVENTUALLY(0,25] ((P0(x10,x3,x6,x4) AND (P1(x6,x3,x10) AND P2())) SINCE(0,*) (ONCE(0,*) ((ONCE(0,*) (EVENTUALLY[0,103) (NEXT(0,140) P3(x3,x5,x9,x6,x1)))) AND (EXISTS y1. P4(x7,x8,y1,x2,x4,x10,x9,x6,x5))))))"),
+            //&format!("EXISTS y1. P4(x7,x8,y1,x2,x4,x10,x9,x6,x5))))))")
         ] {
             let actual = parse_formula(f);
             println!("{}", actual);
@@ -1318,7 +1320,7 @@ mod tests {
             &format!("((NOT (NEXT(0,434] (((NOT (42 = 23)) UNTIL[0,312] (ONCE(0,*) (ONCE[0,*) (EVENTUALLY[0,23) ((NOT (ONCE(0,*) ((EXISTS y1. (((NOT ((EVENTUALLY[0,25) P0(y1)) AND P1(y1))) SINCE(0,*) P0(y1)) AND ((NOT P2(y1)) UNTIL[0,178) (y1 = 6)))) AND ((21 = 3) SINCE[0,*) (PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30)))))))) SINCE[0,408] ((EVENTUALLY(0,478] P4()) AND (P3() AND (NOT (15 = 32))))))))) AND (ONCE[0,133] (ONCE[0,425] (NEXT(0,73] P4())))))) SINCE[0,94] (NEXT[0,292) (P5(x1,x3,x4,x2) OR (P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2))))))"),
             &format!("((EVENTUALLY[0,192] ((EVENTUALLY(0,469] (((NEXT[0,164) ((x1 = 23) AND (PREVIOUS(0,*) ((EVENTUALLY(0,497] (x2 = 39)) OR (x2 = 18))))) UNTIL(0,430) P0(x6,x2,x1,x4)) OR ((ONCE[0,*) (P1(x4,x2,x6,x1) AND (NOT ((NOT (x1 = 7)) UNTIL(0,295] P2(x1,x6))))) AND (NOT ((((NEXT[0,298] P3()) AND (ONCE(0,*) ((17 = 13) UNTIL[0,469] ((P4(x4) UNTIL[0,221] (x4 = 21)) AND (x4 = 29))))) AND (x4 = 7)) AND (x4 = 11)))))) AND (ONCE(0,*) (((x1 = 25) AND (NOT P3())) AND P5(x1,x6))))) AND ((P2(x6,x5) AND (EXISTS y1. P6(x1,x2,y1,x3,x4))) AND (NOT (EXISTS y1. P7(x2,y1,x1,x4,x3)))))"),
             &format!("(EXISTS y1. (((ONCE[0,*) (ONCE[0,*) (((ONCE(0,47) P0(x8,x2,y1)) UNTIL[0,398] (ONCE[0,*) (ONCE[0,*) ((PREVIOUS[0,281] ((NOT P1(x1,y1,x2)) UNTIL[0,4] ((P1(x2,y1,x1) AND (NOT P1(x1,y1,x2))) AND P2(x2,x1,x8,y1)))) AND ((EVENTUALLY(0,255) (P3(y1,x1) AND P4(x1,y1))) SINCE[0,*) (NEXT[0,280] ((ONCE(0,*) (P5(y1,x8) AND (y1 = 1))) UNTIL[0,353) (NEXT(0,361) P6(y1,x8,x2,x1))))))))) AND ((NOT P6(x1,y1,x5,x2)) UNTIL[0,167] ((ONCE[0,325) P7(x4,x2,x1,x5,y1)) AND (NOT P7(x5,x1,y1,x4,x2))))))) AND (NOT (P1(x1,x5,y1) AND (NOT (P8(y1,x5,x1) SINCE[0,377] ((NOT P0(y1,x1,x5)) UNTIL(0,413] P8(x1,y1,x5))))))) SINCE(0,*) (ONCE(0,375] P9(y1,x3,x5,x7,x6,x2,x4,x8,x1))))"),
-            &format!("((NOT (EVENTUALLY[0,400) ((P0(x6) AND (PREVIOUS[0,360) (((NOT P1(x7,x6,x9)) UNTIL(0,164] (PREVIOUS[0,294] ((P2(x7,x9) SINCE[0,*) P3(x9,x8,x6,x7)) SINCE[0,*) ((NOT P1(x6,x4,x3)) SINCE(0,369) P4(x6,x9,x8,x3,x7,x4))))) OR ((ONCE(0,396) (P4(x4,x9,x6,x3,x8,x7) AND (ONCE(0,*) P4(x8,x7,x9,x6,x3,x4)))) OR ((EVENTUALLY(0,405] (P5(x7,x9,x3) AND (NOT ((NOT P6(x7,x3)) SINCE(0,197) P1(x7,x9,x3))))) SINCE(0,*) (NEXT[0,330] (ONCE[0,*) ((NOT ((NOT (1 = 30)) UNTIL[0,53) P7(x4,x6,x7))) SINCE(0,*) P4(x8,x3,x7,x4,x6,x9))))))))) AND ((P2(x2,x5) UNTIL(0,322) P8(x8,x5,x10,x6,x2)) SINCE[0,*) (ONCE[0,*) P9(x3,x8,x10,x5,x2,x6)))))) UNTIL[0,73) (P10(x5,x2,x10,x4,x6,x3,x9,x8) UNTIL[0,209) ((P11(x4,x6,x1,x9,x3,x10,x8,x7,x2,x5) AND (NOT (ONCE(0,68] P12(x9)))) AND (x3 = 0))))"),
+            &format!("(ONCE(0,488] ((ONCE(0,*) ((NOT (EXISTS y1. (EXISTS y2. ((NOT P0(y2,y1)) SINCE(0,61] P1(y1,x7,y2))))) SINCE[0,489) (NEXT(0,360] ((((x7 = 40) AND (P0(x7,x1) AND (EXISTS y1. (P1(y1,x1,x7) AND P1(x1,x7,y1))))) AND (NOT ((NOT ((((NOT (P2() AND (NOT (ONCE(0,361] P3())))) UNTIL(0,433] (PREVIOUS[0,*) P3())) SINCE(0,*) (EVENTUALLY(0,429] (x1 = 38))) AND (x1 = 42))) UNTIL(0,65] (x1 = 16)))) AND (x1 = 7))))) SINCE(0,*) (EVENTUALLY[0,459] ((PREVIOUS(0,*) (ONCE[0,*) ((NOT P1(x2,x6,x5)) UNTIL(0,214] ((EVENTUALLY[0,418) ((P4(x4,x7,x9,x3,x10,x2) AND P5(x9,x5,x6,x8,x1,x3,x10,x7,x4)) AND (EVENTUALLY[0,424] P6(x3,x10,x2,x1,x6,x5,x9,x8,x4,x7)))) OR ((NOT P7(x2,x5,x8,x7,x1,x9)) SINCE[0,*) P6(x3,x7,x9,x8,x4,x5,x10,x6,x1,x2))))))"),
         ] {
             let actual = parse_formula(f);
             println!("{}", actual);
@@ -1367,8 +1369,8 @@ mod tests {
         let lhs = "ONCE [0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
         let rhs = "EVENTUALLY[0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
 
-        let lhs_expected = build_once(build_exists(vec!["u"], build_exists(vec!["v"], build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));
-        let rhs_expected = build_eventually(build_exists(vec!["u"], build_exists(vec!["v"], build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(TS::new(0), TS::new(108000)));
+        let lhs_expected = build_once(build_exists(vec!["u"], build_exists(vec!["v"], build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(0, TS::new(108000)));
+        let rhs_expected = build_eventually(build_exists(vec!["u"], build_exists(vec!["v"], build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(0, TS::new(108000)));
 
         let lhs_actual = parse_formula(&lhs);
         assert_eq!(lhs_actual, lhs_expected);

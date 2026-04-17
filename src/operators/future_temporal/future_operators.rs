@@ -81,7 +81,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
-        let relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+        let relevant_range = if interval.get_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
 
         let output_stream = self.future_ternary_frontier(
             rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, "Until finite",move |capability, _| {
@@ -99,7 +99,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         obs_seq.insert(tp, ts);
 
-                        if let Some(relevant_range) = relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                        if let Some(relevant_range) = relevant_range(ts + interval.get_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                             alphas.iter_mut().for_each(|(tuple, alpha)| {
                                 //let old_vals = alpha.get_alpha_information();
                                 alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
@@ -207,7 +207,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
-        let relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+        let relevant_range = if interval.get_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
 
         let output_stream = self.future_ternary_frontier(
             rhs_stream, time_stream, Pipeline, Pipeline, Pipeline, "Until finite", move |capability, _| {
@@ -223,8 +223,8 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         obs_seq.insert(tp, ts);
 
-                        if interval.get_raw_start() != 0 {
-                            if let Some(relevant_range) = relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                        if interval.get_start() != 0 {
+                            if let Some(relevant_range) = relevant_range(ts + interval.get_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                                 alphas.iter_mut().for_each(|(tuple, alpha)| {
                                     //let old_vals = alpha.get_alpha_information();
                                     alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
@@ -302,7 +302,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 notificator.for_each(&[&time_frontier, &lhs_frontier, &rhs_frontier], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
-                            let upper_bound = interval.get_raw_start();
+                            let upper_bound = interval.get_start();
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
@@ -352,7 +352,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut highest_tp = 0usize;
 
         let top_chain = Antichain::from_elem(Top);
-        let relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+        let relevant_range = if interval.get_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -371,7 +371,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                             obs_seq.insert(tp, ts);
                             highest_tp = max(highest_tp, tp);
 
-                            if let Some(relevant_range) = relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                            if let Some(relevant_range) = relevant_range(ts + interval.get_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                                 alphas.iter_mut().for_each(|(_, alpha)| {
                                     alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp).into_iter().for_each(|(tup, vals)| {
                                         if !vals.is_empty() {
@@ -606,7 +606,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
 
-        let eventually_relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+        let eventually_relevant_range = if interval.get_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
 
         let output_stream = self.future_binary_frontier(time_stream, Pipeline, Pipeline, "Eventually finite", move |capability, _info| {
             let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
@@ -621,7 +621,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         obs_seq.insert(tp, ts);
 
-                        if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                        if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tup, beta_sats)| {
                                 let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                 let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
@@ -700,7 +700,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                     if let TimePoint(tp) = time.time().clone() {
                         notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                        if interval.get_raw_start() != 0 { obs_seq.insert(tp, ts); }
+                        if interval.get_start() != 0 { obs_seq.insert(tp, ts); }
 
                         betas.iter_mut().for_each(|(tup, beta)| {
                             ranges_to_result(tup.clone(), beta.update(&mut obs_seq, 0..0), &mut results);
@@ -737,7 +737,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 notifier.for_each(&[&time_frontier, &data_frontier], |time, _| {
                     if let TimePoint(tp) = time.time() {
                         if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(*tp, *tp, Future)  {
-                            let upper_bound = interval.get_raw_start();
+                            let upper_bound = interval.get_start();
 
                             if upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
@@ -772,7 +772,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = HashMap::with_capacity(8);
 
-        let eventually_relevant_range = if interval.get_raw_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+        let eventually_relevant_range = if interval.get_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
         let truncation_fn = if interval.is_infinite() { get_last } else { flatten_transmission_ranges };
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
@@ -789,7 +789,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                         let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                         obs_seq.insert(tp, ts);
 
-                        if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_raw_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
+                        if let Some(relevant_range) = eventually_relevant_range(ts + interval.get_start(), ts + interval.get_raw_end(), &mut obs_seq, tp) {
                             betas.iter_mut().for_each(|(tup, beta_sats)| {
                                 let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
                                 if !vals.is_empty() {
@@ -985,7 +985,7 @@ impl<G: Scope<Timestamp = TDataTime>> FutureOperators<G> for MonitorStream<G> {
                 clean_up_notificator.for_each(&[&time_frontier, &lhs_frontier, &rhs_frontier],|time, _| {
                     let frontier_tp = time.time().unwrap();
                     if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(frontier_tp, frontier_tp, Future)  {
-                        let upper_bound = if interval.is_infinite() { interval.get_raw_start() } else { interval.get_raw_end() };
+                        let upper_bound = if interval.is_infinite() { interval.get_start() } else { interval.get_raw_end() };
 
                         if upper_bound <= current_ts {
                             let cut_off = current_ts - upper_bound;

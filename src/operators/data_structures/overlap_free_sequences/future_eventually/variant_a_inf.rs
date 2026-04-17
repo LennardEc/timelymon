@@ -15,8 +15,8 @@ pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_in
 
 fn process_data_eventually_a_inf(tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, bool) {
     if let Some((low_ts, _)) = obs_seq.new_associated_interval_tp(tp) {
-        if low_ts < interval.get_raw_start() { return (0, false) }
-        match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
+        if low_ts < interval.get_start() { return (0, false) }
+        match obs_seq.associated_upper_bound_ts(low_ts - interval.get_start()) {
             Literal(up) | Interval(_, up) => { (up, true) } _ => { (0, false) }
         }
     } else { (0, false) }
@@ -88,8 +88,8 @@ pub fn update_variant_a_inf(betas: &mut BetaSatisfactionAInf, time_interval: Tim
 
 fn process_time_eventually_a_inf_in(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<usize> {
     if let Some((low_ts,_)) = obs_seq.new_associated_interval_tp(beta_tp) {
-        if low_ts < interval.get_raw_start() { return None }
-        match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
+        if low_ts < interval.get_start() { return None }
+        match obs_seq.associated_upper_bound_ts(low_ts - interval.get_start()) {
             Literal(b) | Interval(_, b) => { Some(b) } _ => None
         }
     } else { None }

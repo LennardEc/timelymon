@@ -14,7 +14,7 @@ use crate::operators::merged_operators::merged_relational_operators::shared_func
 use crate::types::{flatten_transmission_ranges, get_first_and_last, Intervals, TransmissionRange};
 
 pub fn init_eventually_merged_connectives(interval: TimeInterval) -> Box<dyn TemporalSatisfactionSequence> {
-    if interval.get_raw_start() != 0 {
+    if interval.get_start() != 0 {
         if interval.is_infinite() {
             Box::new(BetaSatisfactionAInf {
                 satisfactions: FutureSatAInf::new((0,0,false)),

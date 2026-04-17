@@ -72,7 +72,7 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_frontier: u
 
 fn compute_sats(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize, intervals: AntiIntervals) -> Option<(usize, usize)> {
     let (_, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
-    let tmp_res = match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
+    let tmp_res = match obs_seq.associated_lower_bound_ts(up_ts + interval.get_start()) {
         InfinityIntervalsReturn::Literal(b) => { Some(b) }
         InfinityIntervalsReturn::Interval(a, _) => { Some(a) }
         _ => { None }

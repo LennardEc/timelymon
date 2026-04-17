@@ -280,7 +280,7 @@ fn slp(name: String, arity: usize, expr: Expr) -> RecSafety {
         Expr::NegSince(lhs, rhs, interval) | Expr::Since(lhs, rhs, interval) =>
             RecSafety::least_upper_bound(
                 slp(name.clone(), arity, *lhs),
-                RecSafety::combine(slp(name, arity, *rhs), if interval.get_raw_start() == 0 { RecSafety::NF } else { RecSafety::P }),
+                RecSafety::combine(slp(name, arity, *rhs), if interval.get_start() == 0 { RecSafety::NF } else { RecSafety::P }),
             ),
         Expr::NegUntil(lhs, rhs, _) | Expr::Until(lhs, rhs, _) =>
             RecSafety::combine(
@@ -289,7 +289,7 @@ fn slp(name: String, arity: usize, expr: Expr) -> RecSafety {
             ),
         Expr::Once(lhs, interval) =>
             RecSafety::least_upper_bound(
-                if interval.get_raw_start() == 0 { RecSafety::NF } else { RecSafety::P },
+                if interval.get_start() == 0 { RecSafety::NF } else { RecSafety::P },
                 slp(name, arity, *lhs)
             ),
         Expr::Eventually(lhs, _) => RecSafety::combine(RecSafety::A, slp(name, arity, *lhs)),
@@ -447,6 +447,80 @@ impl fmt::Display for Expr {
     }
 }
 
+
+pub fn format_record_args(rec: Vec<Arg>) -> String {
+    let str_arg = rec.into_iter().map(|arg|
+        match arg {
+            Arg::Cst(x) => {x.to_string()}
+            Arg::Var(v) => v.to_string()
+        }).collect::<Vec<String>>().join(",");
+    format!("{}", str_arg)
+}
+
+pub fn print_expression_as_mfotl(plan: Expr) -> String {
+    match plan {
+        FULL => "TRUE".to_string(),
+        EMPTY => "FALSE".to_string(),
+
+        Expr::Fact(name, v) => format!("{name}({})", format_record_args(v)),
+        Expr::Not(sub) => format!("(NOT {})", print_expression_as_mfotl(*sub)),
+        Join(lhs, rhs) => format!("({} AND {})", print_expression_as_mfotl(*lhs), print_expression_as_mfotl(*rhs)),
+        UnionJoin(lhs, rhs) => format!("({} OR {})", print_expression_as_mfotl(*lhs), print_expression_as_mfotl(*rhs)),
+        Antijoin(lhs, rhs) => format!("({} AND (NOT {}))", print_expression_as_mfotl(*lhs), print_expression_as_mfotl(*rhs)),
+        Expr::Since(lhs, rhs, interval) =>
+            format!("({} SINCE {:?} {})", print_expression_as_mfotl(*lhs), interval, print_expression_as_mfotl(*rhs)),
+        Expr::Until(lhs, rhs, interval) =>
+            format!("({} UNTIL {:?} {})", print_expression_as_mfotl(*lhs), interval, print_expression_as_mfotl(*rhs)),
+        Expr::NegSince(lhs, rhs, interval) =>
+            format!("((NOT {}) SINCE {:?} {})", print_expression_as_mfotl(*lhs), interval, print_expression_as_mfotl(*rhs)),
+        Expr::NegUntil(lhs, rhs, interval) =>
+            format!("((NOT {}) UNTIL {:?} {})", print_expression_as_mfotl(*lhs), interval, print_expression_as_mfotl(*rhs)),
+        Expr::Once(lhs, interval) => format!("(ONCE {:?} {})", interval, print_expression_as_mfotl(*lhs)),
+        Expr::Eventually(lhs, interval) => format!("(EVENTUALLY {:?} {})", interval, print_expression_as_mfotl(*lhs)),
+        Expr::Next(lhs, interval) => format!("(NEXT {:?} {})", interval, print_expression_as_mfotl(*lhs)),
+        Expr::Prev(lhs, interval) => format!("(PREVIOUS {:?} {})", interval, print_expression_as_mfotl(*lhs)),
+        Expr::Equals(var, val, bin_op) => format!("({var} {bin_op} {val})"),
+
+
+        Expr::Aggregation(result_var, agg, term, group_by, lhs) =>
+            format!("({result_var} <- {agg:?} {term}; {} ({}))", group_by.join(","), print_expression_as_mfotl(*lhs)),
+        OnceAgg(result_var, agg, term, group_by, lhs, interval) =>
+            format!("({result_var} <- {agg:?} {term}; {} (ONCE {interval:?} {}))", group_by.join(","), print_expression_as_mfotl(*lhs)),
+        EventuallyAgg(result_var, agg, term, group_by, lhs, interval) =>
+            format!("({result_var} <- {agg:?} {term}; {} (EVENTUALLY {interval:?} {}))", group_by.join(","), print_expression_as_mfotl(*lhs)),
+        SinceAgg(result_var, agg, term, group_by, lhs, rhs, interval) =>
+            format!("({result_var} <- {agg:?} {term}; {} ({} SINCE {:?} {}))", group_by.join(","), print_expression_as_mfotl(*lhs), interval, print_expression_as_mfotl(*rhs)),
+        UntilAgg(result_var, agg, term, group_by, lhs, rhs, interval) =>
+            format!("({result_var} <- {agg:?} {term}; {} ({} UNTIL {:?} {}))", group_by.join(","), print_expression_as_mfotl(*lhs), interval, print_expression_as_mfotl(*rhs)),
+
+        Expr::LetSimple(name, args, lhs, rhs) =>
+            format!("(LET {name}({}) = {} IN {})", format_record_args(args), print_expression_as_mfotl(*lhs), print_expression_as_mfotl(*rhs)),
+        Expr::LetPast(name, args, lhs, rhs) =>
+            format!("(LETPAST {name}({}) = {} IN {})", format_record_args(args), print_expression_as_mfotl(*lhs), print_expression_as_mfotl(*rhs)),
+
+        VarEquals(var, arg, bin_op) => format!("({var} {bin_op} {arg})"),
+        Project(project, lhs) => format!("(EXISTS {}. {})", project.join(","), print_expression_as_mfotl(*lhs)),
+
+        ExtendVar(var, var1, lhs) =>
+            format!("({} AND ({var} = {var1}))", print_expression_as_mfotl(*lhs)),
+        ExtendVal(var, cst, lhs) =>
+            format!("({} AND ({var} = {cst}))", print_expression_as_mfotl(*lhs)),
+
+        Filter(var, val, lhs, bin_op) =>
+            format!("({} AND ({var} {bin_op} {val}))", print_expression_as_mfotl(*lhs)),
+        NegFilter(var, val, lhs) =>
+            format!("({} AND ({var} != {val}))", print_expression_as_mfotl(*lhs)),
+
+
+        /*MultiTemporal(_, _) => {}
+        TemporalConnectiveJoin(_, _, _, _) => {}
+        TemporalConnectiveUnion(_, _, _, _) => {}
+        TemporalConnectiveAntiJoin(_, _, _, _) => {}
+        Error(_) => {}*/
+        _ => { panic!("Not a valid expression {plan}"); }
+    }
+}
+
 pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
     fn optimize_cases(plan : Expr) -> Expr {
         match plan.clone() {
@@ -582,7 +656,7 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
             Expr::Since(lhs, rhs, interval) => {
                 match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                     (_, EMPTY) => EMPTY,
-                    (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
+                    (EMPTY, rhs) => if interval.get_start() == 0 { rhs } else { EMPTY },
                     (FULL, rhs) => Expr::Once(Box::new(rhs), interval),
                     (lhs, rhs) => Expr::Since(Box::new(lhs), Box::new(rhs), interval)
                 }
@@ -590,7 +664,7 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
             Expr::Until(lhs, rhs, interval) => {
                 match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                     (_, EMPTY) => EMPTY,
-                    (EMPTY, rhs) => if interval.get_raw_start() == 0 { rhs } else { EMPTY },
+                    (EMPTY, rhs) => if interval.get_start() == 0 { rhs } else { EMPTY },
                     (FULL, rhs) => Expr::Eventually(Box::new(rhs), interval),
                     (lhs, rhs) => Expr::Until(Box::new(lhs), Box::new(rhs), interval)
                 }
@@ -598,14 +672,14 @@ pub fn optimize_evaluation_plan(plan : Expr) -> Expr {
             Expr::NegSince(lhs, rhs, interval) => {
                 match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                     (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
-                    (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
+                    (FULL, rhs) => if interval.get_start() == 0 {rhs} else { EMPTY },
                     (lhs, rhs) => Expr::NegSince(Box::new(lhs), Box::new(rhs), interval)
                 }
             }
             Expr::NegUntil(lhs, rhs, interval) => {
                 match (optimize_cases(*lhs), optimize_cases(*rhs)) {
                     (EMPTY, EMPTY) | (FULL, EMPTY) => EMPTY,
-                    (FULL, rhs) => if interval.get_raw_start() == 0 {rhs} else { EMPTY },
+                    (FULL, rhs) => if interval.get_start() == 0 {rhs} else { EMPTY },
                     (lhs, rhs) => Expr::NegUntil(Box::new(lhs), Box::new(rhs), interval)
                 }
             }
@@ -971,7 +1045,7 @@ mod tests {
         let expected = build_since(
             build_assignment(build_fact("P0", vec![])),
             build_assignment(build_equals("x2", Cst(Int(0)), "=")),
-            TimeInterval::new(TS::new(0), TS::new(10))
+            TimeInterval::new(0, TS::new(10))
         );
 
 
@@ -1085,13 +1159,13 @@ mod tests {
         let f = formula_syntax_tree::build_since(
             lhs.clone(),
             rhs.clone(),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         let expected = build_since(
             build_assignment(lhs),
             build_assignment(rhs),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         test_bool_formula(f, expected);
@@ -1106,13 +1180,13 @@ mod tests {
         let f = formula_syntax_tree::build_neg_since(
             lhs.clone(),
             rhs.clone(),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         let expected = build_neg_since(
             build_assignment(lhs),
             build_assignment(rhs),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         test_bool_formula(f, expected);
@@ -1126,13 +1200,13 @@ mod tests {
         let f = formula_syntax_tree::build_until(
             lhs.clone(),
             rhs.clone(),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         let expected = build_until(
             build_assignment(lhs),
             build_assignment(rhs),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         test_bool_formula(f, expected);
@@ -1144,12 +1218,12 @@ mod tests {
 
         let f = formula_syntax_tree::build_prev(
             rhs.clone(),
-            TimeInterval::new(TS::new(1), TS::INFINITY),
+            TimeInterval::new(1, TS::INFINITY),
         );
 
         let expected = build_prev(
             build_assignment(rhs),
-            TimeInterval::new(TS::new(1), TS::INFINITY),
+            TimeInterval::new(1, TS::INFINITY),
         );
 
         test_bool_formula(f, expected);
@@ -1161,12 +1235,12 @@ mod tests {
 
         let f = formula_syntax_tree::build_prev(
             rhs.clone(),
-            TimeInterval::new(TS::new(1), TS::new(7)),
+            TimeInterval::new(1, TS::new(7)),
         );
 
         let expected = build_prev(
             build_assignment(rhs),
-            TimeInterval::new(TS::new(1), TS::new(7)),
+            TimeInterval::new(1, TS::new(7)),
         );
 
         test_bool_formula(f, expected);
@@ -1178,11 +1252,11 @@ mod tests {
         let rhs = test_formula(Some(vec![2]));
         let f = formula_syntax_tree::build_next(
             rhs.clone(),
-            TimeInterval::new(TS::new(1), TS::INFINITY),
+            TimeInterval::new(1, TS::INFINITY),
         );
         let expected = build_next(
             build_assignment(rhs),
-            TimeInterval::new(TS::new(1), TS::INFINITY),
+            TimeInterval::new(1, TS::INFINITY),
         );
         test_bool_formula(f, expected);
     }
@@ -1192,11 +1266,11 @@ mod tests {
         let rhs = test_formula(Some(vec![2]));
         let f = formula_syntax_tree::build_next(
             rhs.clone(),
-            TimeInterval::new(TS::new(1), TS::new(7)),
+            TimeInterval::new(1, TS::new(7)),
         );
         let expected = build_next(
             build_assignment(rhs),
-            TimeInterval::new(TS::new(1), TS::new(7)),
+            TimeInterval::new(1, TS::new(7)),
         );
         test_bool_formula(f, expected);
     }
@@ -1208,12 +1282,12 @@ mod tests {
 
         let f = formula_syntax_tree::build_once(
             rhs.clone(),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         let expected = build_once(
             build_assignment(rhs),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         test_bool_formula(f, expected);
@@ -1225,12 +1299,12 @@ mod tests {
 
         let f = formula_syntax_tree::build_eventually(
             rhs.clone(),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         let expected = build_eventually(
             build_assignment(rhs),
-            TimeInterval::new(TS::new(1), TS::new(5)),
+            TimeInterval::new(1, TS::new(5)),
         );
 
         test_bool_formula(f, expected);
@@ -1244,12 +1318,12 @@ mod tests {
         let f = formula_syntax_tree::build_once(
                 build_conj(
                     lhs.clone(), rhs.clone()
-                ), TimeInterval::new(TS::new(0), TS::new(7))
+                ), TimeInterval::new(0, TS::new(7))
         );
 
         let expected = build_once(
             build_assignment(con),
-            TimeInterval::new(TS::new(0), TS::new(7)),
+            TimeInterval::new(0, TS::new(7)),
         );
 
         test_bool_formula(f, expected);
