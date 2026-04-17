@@ -37,7 +37,7 @@ fn compute_satisfaction(tp: usize, interval: TimeInterval, obs_seq: &mut Observa
                     let up  = mem_until(upper_ts, exact_succ_ts, interval);
 
                     let lower_is_higher = !interval.is_infinite() && lower_ts > exact_succ_ts + interval.get_raw_end();
-                    let higher_is_higher = exact_succ_ts + interval.get_raw_start() > upper_ts;
+                    let higher_is_higher = exact_succ_ts + interval.get_start() > upper_ts;
                     if lower_is_higher || higher_is_higher { None } else {
                         if low && up { Some(true) } else { Some(false) }
                     }

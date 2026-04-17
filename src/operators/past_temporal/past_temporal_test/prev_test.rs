@@ -163,7 +163,7 @@ mod test {
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        let time_interval = TimeInterval::new(0, TS::new(10));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_prev_reordered(
                 data_lhs.clone(),
@@ -191,7 +191,7 @@ mod test {
 
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
+        let time_interval = TimeInterval::new(10, TS::new(10));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_prev_reordered(
                 data_lhs.clone(),
@@ -216,7 +216,7 @@ mod test {
 
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_prev_reordered(
 
@@ -253,7 +253,7 @@ mod test {
 
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
+        let time_interval = TimeInterval::new(0, TS::new(40));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_prev_reordered(
                 data_lhs.clone(),
@@ -296,7 +296,7 @@ mod test {
         let permutations = permutations(vecs);
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        let time_interval = TimeInterval::new(0, TS::new(10));
         for rhs in permutations.clone() {
             test_prev_property(
                 data_lhs.clone(),
@@ -316,7 +316,7 @@ mod test {
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
+        let time_interval = TimeInterval::new(0, TS::new(10));
         for rhs in permutations.clone() {
             test_prev_property(
                 data_lhs.clone(),
@@ -333,7 +333,7 @@ mod test {
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for rhs in permutations.clone() {
             test_prev_property(
                 data_lhs.clone(),
@@ -361,7 +361,7 @@ mod test {
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
+        let time_interval = TimeInterval::new(0, TS::new(40));
         for rhs in permutations.clone() {
             test_prev_property(
                 data_lhs.clone(),
@@ -387,7 +387,7 @@ mod test {
                     let output = lhs_stream
                         .distribute(RHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
                         .prev(time_stream.broadcast(), &lhs_attrs,
-                    TimeInterval::new(TS::new(0), TS::INFINITY), default_options()).1
+                    TimeInterval::new(0, TS::INFINITY), default_options()).1
                         .sink_costume(default_options());
 
                     let (probe, output) = output.probe();

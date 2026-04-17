@@ -260,7 +260,7 @@ fn inner_past_a_min_tp(subs: &mut HashMap<Vec<Constant>, FutureSatsA>) -> Option
 
 
 pub fn init_overlap_free_future_neg_until(interval: TimeInterval) -> Box<dyn OverlapFreePartialSequencesFuture> {
-    if interval.get_raw_start() == 0 {
+    if interval.get_start() == 0 {
         if interval.is_infinite() {
             Box::new(NegativeBetaAlphaSequence0Inf {
                 satisfactions: AntiPartialSequence::empty(),

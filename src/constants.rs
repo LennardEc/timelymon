@@ -10,9 +10,7 @@ use crate::parser::formula_syntax_tree::{build_fact_int};
 use crate::parser::formula_syntax_tree::Constant::{Str};
 
 
-pub fn default_start_time() -> TS {
-    TS::new(0)
-}
+pub fn default_start_time() -> usize { 0 }
 
 pub fn default_end_time() -> TS {
     TS::INFINITY

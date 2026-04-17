@@ -290,7 +290,7 @@ mod tests {
                 Box::new(
                     Expr::Once(
                         Box::new(p_fact.clone()),
-                        TimeInterval::new(TS::FINITE(1), TS::FINITE(10))
+                        TimeInterval::new(1, TS::FINITE(10))
                     )
                 ),
                 Box::new(q_fact.clone())

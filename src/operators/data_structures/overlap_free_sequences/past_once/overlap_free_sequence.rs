@@ -26,7 +26,7 @@ pub trait OverlapFreeSequencesPast {
 
 pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
     let is_infinite = interval.is_infinite();
-    let based_0 = interval.get_raw_start() == 0;
+    let based_0 = interval.get_start() == 0;
     if !based_0 && ! is_infinite {
         Box::new(BetaSatisfactionA {
             satisfactions: Vec::new(),
@@ -62,7 +62,7 @@ pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn Mult
 
 pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesPast> {
     let is_infinite = interval.is_infinite();
-    let based_0 = interval.get_raw_start() == 0;
+    let based_0 = interval.get_start() == 0;
 
     if !based_0 && ! is_infinite {
         Box::new(BetaSatisfactionA {

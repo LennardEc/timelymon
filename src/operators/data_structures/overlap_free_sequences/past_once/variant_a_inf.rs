@@ -61,7 +61,7 @@ pub fn insert_variant_a_inf(betas: &mut BetaSatisfactionAInf, tp: usize, time_in
 
 fn process_data_once_a_inf(tp: usize, highest: Option<usize>, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, usize, bool) {
     let res = if let Some((_, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        match obs_seq.associated_lower_bound_ts(up_ts + interval.get_raw_start()) {
+        match obs_seq.associated_lower_bound_ts(up_ts + interval.get_start()) {
             Literal(low) | Interval(low, _) => {
                 if let Some(highest_tp) = highest { Some(low..highest_tp) } else { None }
             } _ => {None}

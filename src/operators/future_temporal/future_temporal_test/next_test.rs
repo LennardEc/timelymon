@@ -36,7 +36,7 @@ mod test {
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        let time_interval = TimeInterval::new(0, TS::new(10));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_next_reordered(
                 data_lhs.clone(),
@@ -66,7 +66,7 @@ mod test {
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
+        let time_interval = TimeInterval::new(10, TS::new(10));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_next_reordered(
                 data_lhs.clone(),
@@ -92,7 +92,7 @@ mod test {
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_next_reordered(
                 data_lhs.clone(),
@@ -129,7 +129,7 @@ mod test {
 
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
+        let time_interval = TimeInterval::new(0, TS::new(40));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_next_reordered(
                 data_lhs.clone(),
@@ -173,7 +173,7 @@ mod test {
         let permutations_lhs = permutations(vecs);
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        let time_interval = TimeInterval::new(0, TS::new(10));
         for rhs in permutations_lhs.clone() {
             test_next_property(
                 data_lhs.clone(),
@@ -194,7 +194,7 @@ mod test {
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(10), TS::new(10));
+        let time_interval = TimeInterval::new(10, TS::new(10));
         for rhs in permutations_lhs.clone() {
             test_next_property(
                 data_lhs.clone(),
@@ -211,7 +211,7 @@ mod test {
         let times = vec![(0,0), (1,10), (2,20), (3,30), (4,40), (5,50)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for rhs in permutations_lhs.clone() {
             test_next_property(
                 data_lhs.clone(),
@@ -240,7 +240,7 @@ mod test {
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(40));
+        let time_interval = TimeInterval::new(0, TS::new(40));
         for rhs in permutations_lhs.clone() {
             test_next_property(
                 data_lhs.clone(),
@@ -282,7 +282,7 @@ mod test {
                 times.clone(),
                 expected.clone(),
                 rhs.clone(),
-                TimeInterval::new(TS::FINITE(0), TS::INFINITY)
+                TimeInterval::new(0, TS::INFINITY)
             );
         }
 
@@ -309,7 +309,7 @@ mod test {
                 times.clone(),
                 expected.clone(),
                 rhs.clone(),
-                TimeInterval::new(TS::FINITE(0), TS::INFINITY)
+                TimeInterval::new(0, TS::INFINITY)
             );
         }
 
@@ -336,7 +336,7 @@ mod test {
                 times.clone(),
                 expected.clone(),
                 rhs.clone(),
-                TimeInterval::new(TS::FINITE(0), TS::INFINITY)
+                TimeInterval::new(0, TS::INFINITY)
             );
         }
     }

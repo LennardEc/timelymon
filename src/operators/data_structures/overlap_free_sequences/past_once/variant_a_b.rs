@@ -18,7 +18,7 @@ pub fn insert_variant_a_b(betas: &mut BetaSatisfactionA, tp: usize, time_interva
 
 fn process_data_once_a_b(tp: usize, interval: TimeInterval, obs_seq : &mut ObservationSequence) -> (usize, usize, bool) {
     let res = if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
+        match obs_seq.associated_interval_ts_exact(up_ts + interval.get_start(), low_ts + interval.get_raw_end(), Past) {
             Literal(b) => { Some(b..b) } Interval(a, b) => { Some(a..b) } _ => { None }
         }
     } else { None };
@@ -258,7 +258,7 @@ fn process_time_once_a_b(betas: &mut BetaSatisfactionA, time_interval: TimeInter
 
 fn handle_once_time_a_b(beta_tp: usize, obs_seq : &mut ObservationSequence, interval: TimeInterval) -> Option<Range<usize>> {
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(beta_tp)?;
-    match obs_seq.associated_interval_ts_exact(up_ts + interval.get_raw_start(), low_ts + interval.get_raw_end(), Past) {
+    match obs_seq.associated_interval_ts_exact(up_ts + interval.get_start(), low_ts + interval.get_raw_end(), Past) {
         Literal(b) => { Some(b..b) }
         Interval(a, b) => { Some(a..b) }
         _ => None

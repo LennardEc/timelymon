@@ -71,8 +71,8 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAB, alpha_frontier: usi
 fn compute_sats(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize, intervals: AntiIntervals) -> Option<(usize, usize)> {
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
     let lower = up_ts.saturating_sub(interval.get_raw_end());
-    let upper = low_ts.saturating_sub(interval.get_raw_start());
-    let valid = (lower < upper) || (up_ts == low_ts && up_ts >= interval.get_raw_start());
+    let upper = low_ts.saturating_sub(interval.get_start());
+    let valid = (lower < upper) || (up_ts == low_ts && up_ts >= interval.get_start());
     if !valid { return None; }
 
     let tmp_res = match obs_seq.associated_interval_ts_exact(lower, upper, Future) {

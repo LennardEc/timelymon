@@ -30,7 +30,7 @@ mod test {
 
         let mut obs_seq = ObservationSequence::init();
         obs_seq.observations = vec![Literal(0, 0), Interval(2, 4, 0, 1), Literal(6, 1)];
-        let x = once_a_b(vec![Single(0), Multiple(2, 4), Single(6)], TimeInterval::new(TS::FINITE(2), TS::FINITE(6)), &mut obs_seq);
+        let x = once_a_b(vec![Single(0), Multiple(2, 4), Single(6)], TimeInterval::new(2, TS::FINITE(6)), &mut obs_seq);
         println!("{:?}", flatten_range(x));
 
         relevance(&vec![Single(0), Multiple(2, 40), Single(60)]);
@@ -58,12 +58,12 @@ mod test {
     fn test_eventually_a_b() {
         let mut obs_seq = ObservationSequence::init();
         obs_seq.observations = vec![Literal(0, 3), Interval(2, 4, 3, 6), Literal(6, 6)];
-        let x = eventually_a_b(vec![Single(0), Multiple(2, 4), Single(6)], TimeInterval::new(TS::FINITE(0), TS::FINITE(5)), &mut obs_seq);
+        let x = eventually_a_b(vec![Single(0), Multiple(2, 4), Single(6)], TimeInterval::new(0, TS::FINITE(5)), &mut obs_seq);
         println!("{:?}", flatten_range(x));
 
         let mut obs_seq = ObservationSequence::init();
         obs_seq.observations = vec![Literal(0, 0), Interval(2, 4, 3, 6), Literal(6, 6)];
-        let x = eventually_a_b(vec![Single(0), Multiple(2, 4), Single(6)], TimeInterval::new(TS::FINITE(0), TS::FINITE(5)), &mut obs_seq);
+        let x = eventually_a_b(vec![Single(0), Multiple(2, 4), Single(6)], TimeInterval::new(0, TS::FINITE(5)), &mut obs_seq);
         println!("{:?}", flatten_range(x));
     }
 }

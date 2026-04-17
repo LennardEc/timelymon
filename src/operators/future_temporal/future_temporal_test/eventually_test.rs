@@ -46,7 +46,7 @@ mod test {
 
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), INFINITY);
+        let time_interval = TimeInterval::new(1, INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -76,7 +76,7 @@ mod test {
             (5, vec![(5, vec![7,7])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -102,7 +102,7 @@ mod test {
             (1, vec![(1, vec![7,7])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(4), TS::INFINITY);
+        let time_interval = TimeInterval::new(4, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -153,7 +153,7 @@ mod test {
 
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        let time_interval = TimeInterval::new(1, INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -183,7 +183,7 @@ mod test {
             (5, vec![(5, vec![7,7])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -209,7 +209,7 @@ mod test {
             (1, vec![(1, vec![7,7])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(4), TS::INFINITY);
+        let time_interval = TimeInterval::new(4, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -258,7 +258,7 @@ mod test {
 
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        let time_interval = TimeInterval::new(1, TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -288,7 +288,7 @@ mod test {
             (5, vec![(5, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -313,7 +313,7 @@ mod test {
             (0, vec![(0, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        let time_interval = TimeInterval::new(5, TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -361,7 +361,7 @@ mod test {
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        let time_interval = TimeInterval::new(1, TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -391,7 +391,7 @@ mod test {
             (5, vec![(5, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -416,7 +416,7 @@ mod test {
             (0, vec![(0, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        let time_interval = TimeInterval::new(5, TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -464,7 +464,7 @@ mod test {
         let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        let time_interval = TimeInterval::new(1, TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -494,7 +494,7 @@ mod test {
             (5, vec![(15, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -519,7 +519,7 @@ mod test {
             (0, vec![(10, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        let time_interval = TimeInterval::new(5, TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -567,7 +567,7 @@ mod test {
         let times = vec![(0,10), (1,11), (2,12), (3,13), (4,14), (5,15)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        let time_interval = TimeInterval::new(1, TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -597,7 +597,7 @@ mod test {
             (5, vec![(15, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -622,7 +622,7 @@ mod test {
             (0, vec![(10, vec![7, 7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        let time_interval = TimeInterval::new(5, TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -661,7 +661,7 @@ mod test {
         let times = vec![(0,0), (1,1), (2,2)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        let time_interval = TimeInterval::new(0, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -707,7 +707,7 @@ mod test {
         let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        let time_interval = TimeInterval::new(0, TS::new(7));
         for _x in 0..10 {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -753,7 +753,7 @@ mod test {
         let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        let time_interval = TimeInterval::new(0, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -782,7 +782,7 @@ mod test {
             (4, vec![(4, vec![6, 6])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(7));
+        let time_interval = TimeInterval::new(1, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -808,7 +808,7 @@ mod test {
             (1, vec![(1, vec![6, 6])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(4), TS::new(7));
+        let time_interval = TimeInterval::new(4, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -1113,7 +1113,7 @@ mod test {
         let times = vec![(10,10), (11,11), (12,12)];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        let time_interval = TimeInterval::new(0, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_unary_eventually(
                 data_rhs.clone(),
@@ -1257,7 +1257,7 @@ mod test {
                     let (lhs_input, lhs_stream) = scope.new_unordered_input::<TransmissionType>();
                     let output = lhs_stream
                         .distribute(LHS, Temporal, DistributeOperatorType::Other, &lhs_attrs, &vec![])
-                        .eventually_infinite(time_stream.broadcast(), &lhs_attrs, TimeInterval::new(TS::FINITE(0), INFINITY), default_options()).1
+                        .eventually_infinite(time_stream.broadcast(), &lhs_attrs, TimeInterval::new(0, INFINITY), default_options()).1
                         .sink_costume(default_options());
                     let (probe, output) = output.probe();
                     output.capture_into(send);

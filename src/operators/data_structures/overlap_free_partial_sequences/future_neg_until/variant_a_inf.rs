@@ -81,16 +81,16 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_frontier: u
 fn compute_sats(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize, intervals: AntiIntervals) -> Option<(usize, usize)> {
     let tmp_res = match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(beta_ts) => {
-            if beta_ts >= interval.get_raw_start() {
-                match obs_seq.associated_upper_bound_ts(beta_ts - interval.get_raw_start()) {
+            if beta_ts >= interval.get_start() {
+                match obs_seq.associated_upper_bound_ts(beta_ts - interval.get_start()) {
                     InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => { Some((0, b)) }
                     _ => { None }
                 }
             } else { None }
         }
         InfinityIntervalsReturn::Interval(low_ts, _up_ts) => {
-            if low_ts >= interval.get_raw_start() {
-                match obs_seq.associated_upper_bound_ts(low_ts - interval.get_raw_start()) {
+            if low_ts >= interval.get_start() {
+                match obs_seq.associated_upper_bound_ts(low_ts - interval.get_start()) {
                     InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => { Some((0, b)) }
                     _ => { None }
                 }

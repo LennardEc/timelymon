@@ -31,11 +31,11 @@ pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequenceA, valuation: Valua
 fn insert_beta_compute_sat(relevant_seq: Intervals, obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<FutureSatA> {
     let (seq_low, seq_up) = if let Interval(seq_low, seq_up) = relevant_seq { (seq_low, seq_up) } else { (tp, tp) };
     let (out_low, out_up) = if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        if low_ts < interval.get_raw_start() && up_ts < interval.get_raw_start() { return None }
+        if low_ts < interval.get_start() && up_ts < interval.get_start() { return None }
 
         let lowest = up_ts.saturating_sub(interval.get_raw_end());
-        let highest = low_ts.saturating_sub(interval.get_raw_start());
-        let valid = (lowest < highest) || (up_ts == low_ts && up_ts >= interval.get_raw_start());
+        let highest = low_ts.saturating_sub(interval.get_start());
+        let valid = (lowest < highest) || (up_ts == low_ts && up_ts >= interval.get_start());
         if valid {
             match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
                 InfinityIntervalsReturn::Literal(b) => (b, b),
@@ -128,8 +128,8 @@ fn insert_alpha_sats_update_sat(sats: &mut FutureSatsA, new_interval: Intervals,
 fn insert_alpha_compute_sat(obs_seq: &mut ObservationSequence, interval: TimeInterval, tp: usize) -> Option<(usize, usize)> {
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
     let lower = up_ts.saturating_sub(interval.get_raw_end());
-    let upper = low_ts.saturating_sub(interval.get_raw_start());
-    let valid = (lower < upper) || (up_ts == low_ts && up_ts >= interval.get_raw_start());
+    let upper = low_ts.saturating_sub(interval.get_start());
+    let valid = (lower < upper) || (up_ts == low_ts && up_ts >= interval.get_start());
     if !valid { return None; }
     match obs_seq.associated_interval_ts_exact(lower, upper, Future) {
         InfinityIntervalsReturn::Literal(b) => { Some((b, b)) }

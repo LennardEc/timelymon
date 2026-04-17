@@ -4,37 +4,31 @@ use crate::timeunits::TS::*;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TimeInterval {
-    pub start: TS,
+    pub start: usize,
     pub end: TS,
 }
 
 impl fmt::Debug for TimeInterval {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&*format!("Interval [{:?},{:?}]", self.start, self.end))
+        if self.is_infinite() {
+            f.write_str(&*format!("Interval [{:?},*)", self.start))
+        } else {
+            f.write_str(&*format!("Interval [{:?},{:?}]", self.start, self.end))
+        }
     }
 }
 
 impl TimeInterval {
-    pub fn new(start: TS, end: TS) -> TimeInterval {
-        match (start, end) {
-            (FINITE(a), FINITE(b)) => {
-                if b >= a {
+    pub fn new(start: usize, end: TS) -> TimeInterval {
+        match end {
+            FINITE(b) => {
+                if b >= start {
                     TimeInterval { start, end }
                 } else {
-                    panic!("Lower bound of the interval is higher than upper bound [{:?}, {:?})", a,b)
+                    panic!("Lower bound of the interval is higher than upper bound [{:?}, {:?})", start, b)
                 }
             }
-            (INFINITY, _) => panic!("Lower bound cannot be infinite"),
-            _ => TimeInterval { start, end }
-        }
-    }
-
-    pub fn get_start(self) -> Option<usize> {
-        match self {
-            TimeInterval { start, end: _ } => match start {
-                FINITE(x) => Some(x),
-                INFINITY => None
-            },
+            INFINITY => TimeInterval { start, end },
         }
     }
 
@@ -47,13 +41,8 @@ impl TimeInterval {
         }
     }
 
-    pub fn get_raw_start(self) -> usize {
-        match self {
-            TimeInterval { start, end: _ } => match start {
-                FINITE(x) => x,
-                INFINITY => 0
-            },
-        }
+    pub fn get_start(self) -> usize {
+        self.start
     }
 
     pub fn get_raw_end(self) -> usize {

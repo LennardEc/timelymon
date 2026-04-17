@@ -67,7 +67,7 @@ mod test {
 
         let mut c = 0;
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for rhs in permutations_rhs.clone() {
             for lhs in permutations_lhs.clone() {
                 c += 1;
@@ -134,7 +134,7 @@ mod test {
 
         let mut c = 0;
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for rhs in permutations_rhs.clone() {
             for lhs in permutations_lhs.clone() {
                 c += 1;
@@ -193,7 +193,7 @@ mod test {
         let permutations_lhs = permutations(vecs);
 
         let mut c = 0;
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for rhs in &permutations_lhs[0..100] {
             for lhs in permutations_lhs.clone() {
                 c += 1;
@@ -384,7 +384,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        let time_interval = TimeInterval::new(1, TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -417,7 +417,7 @@ mod test {
             (5, vec![(15, vec![7,7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -446,7 +446,7 @@ mod test {
             (5, vec![(15, vec![1, 10]), (15, vec![3, 10]), (15, vec![4, 10])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        let time_interval = TimeInterval::new(5, TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -503,7 +503,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(1));
+        let time_interval = TimeInterval::new(1, TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -534,7 +534,7 @@ mod test {
             (5, vec![(15, vec![7,7])])
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -561,7 +561,7 @@ mod test {
 
         let expected = vec![];
 
-        let time_interval = TimeInterval::new(TS::new(5), TS::new(5));
+        let time_interval = TimeInterval::new(5, TS::new(5));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -648,7 +648,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec![];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(7));
+        let time_interval = TimeInterval::new(0, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -697,7 +697,7 @@ mod test {
             ),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(7));
+        let time_interval = TimeInterval::new(1, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -727,7 +727,7 @@ mod test {
             (5, vec![(5, vec![1, 1]), (5, vec![3, 3])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(4), TS::new(7));
+        let time_interval = TimeInterval::new(4, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -788,7 +788,7 @@ mod test {
             (5, vec![(5, vec![1, 1])])//, (5, vec![3, 3])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(4), TS::new(7));
+        let time_interval = TimeInterval::new(4, TS::new(7));
         for x in 0..NUMBER_OF_ROUNDS {
             println!("                {x}");
             test_temporal_reordered(
@@ -910,7 +910,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1019,7 +1019,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1083,7 +1083,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(2), TS::INFINITY);
+        let time_interval = TimeInterval::new(2, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1116,7 +1116,7 @@ mod test {
             (5, vec![(5, vec![1, 10])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::INFINITY);
+        let time_interval = TimeInterval::new(1, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1147,7 +1147,7 @@ mod test {
             (4, vec![(4, vec![2, 100])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(2), TS::new(3));
+        let time_interval = TimeInterval::new(2, TS::new(3));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1259,7 +1259,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(10));
+        let time_interval = TimeInterval::new(0, TS::new(10));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1336,7 +1336,7 @@ mod test {
             (4, vec![(4, vec![2, 100])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(2), TS::new(4));
+        let time_interval = TimeInterval::new(2, TS::new(4));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1363,7 +1363,7 @@ mod test {
         // P(a) SINCE[6, 7] Q(a,b)
         let expected = vec![];
 
-        let time_interval = TimeInterval::new(TS::new(6), TS::new(7));
+        let time_interval = TimeInterval::new(6, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1442,7 +1442,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(2));
+        let time_interval = TimeInterval::new(1, TS::new(2));
 
         // P(a) SINCE[1, 2] Q(a,b)
         let expected = vec![
@@ -1482,7 +1482,7 @@ mod test {
             (4, vec![(4, vec![1, 10]), (4, vec![2, 100])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(2), TS::new(4));
+        let time_interval = TimeInterval::new(2, TS::new(4));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1509,7 +1509,7 @@ mod test {
         // P(a) SINCE[6, 7] Q(a,b)
         let expected = vec![];
 
-        let time_interval = TimeInterval::new(TS::new(6), TS::new(7));
+        let time_interval = TimeInterval::new(6, TS::new(7));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1607,7 +1607,7 @@ mod test {
             (5, vec![(5, vec![7, 7])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(1));
+        let time_interval = TimeInterval::new(0, TS::new(1));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1634,7 +1634,7 @@ mod test {
 
         let expected = vec![(4, vec![(4, vec![1, 10])]), (5, vec![(5, vec![1, 10])])];
 
-        let time_interval = TimeInterval::new(TS::new(4), TS::INFINITY);
+        let time_interval = TimeInterval::new(4, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1663,7 +1663,7 @@ mod test {
         // P(a) SINCE[4, 4] Q(a,b)
         let expected = vec![(4, vec![(4, vec![1, 10])])];
 
-        let time_interval = TimeInterval::new(TS::new(4), TS::new(4));
+        let time_interval = TimeInterval::new(4, TS::new(4));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1699,7 +1699,7 @@ mod test {
             (5, vec![(5, vec![7, 7])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(0));
+        let time_interval = TimeInterval::new(0, TS::new(0));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1798,7 +1798,7 @@ mod test {
             (7, vec![(7, vec![2, 2])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::new(3));
+        let time_interval = TimeInterval::new(0, TS::new(3));
 
         for _x in 0..NUMBER_OF_ROUNDS {
             //println!("===========================");
@@ -1876,7 +1876,7 @@ mod test {
             (3, vec![(3, vec![2, 10])]),
         ];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -1962,7 +1962,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(0), TS::INFINITY);
+        let time_interval = TimeInterval::new(0, TS::INFINITY);
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -2031,7 +2031,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(3));
+        let time_interval = TimeInterval::new(1, TS::new(3));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -2090,7 +2090,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(3));
+        let time_interval = TimeInterval::new(1, TS::new(3));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -2154,7 +2154,7 @@ mod test {
         let lhs_attrs: Vec<String> = vec!["x".into()];
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
-        let time_interval = TimeInterval::new(TS::new(1), TS::new(3));
+        let time_interval = TimeInterval::new(1, TS::new(3));
         for _x in 0..NUMBER_OF_ROUNDS {
             test_temporal_reordered(
                 data_lhs.clone(),
@@ -2183,71 +2183,71 @@ mod test {
     #[test]
     fn mem_since_test_inf_at_0() {
         let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
-        assert!(mem_since(2, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_since(2, 6, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(mem_since(2, 2, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_since(2, 4, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_since(2, 6, TimeInterval::new(0, TS::INFINITY)));
 
 
-        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_since(2, 6, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(!mem_since(2, 2, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_since(2, 4, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_since(2, 6, TimeInterval::new(1, TS::INFINITY)));
 
 
-        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_since(2, 6, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_since(2, 8, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(!mem_since(2, 2, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_since(2, 4, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_since(2, 6, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_since(2, 8, TimeInterval::new(2, TS::INFINITY)));
 
 
-        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(!mem_since(2, 4, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(mem_since(2, 6, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(mem_since(2, 8, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(!mem_since(2, 2, TimeInterval::new(3, TS::INFINITY)));
+        assert!(!mem_since(2, 4, TimeInterval::new(3, TS::INFINITY)));
+        assert!(mem_since(2, 6, TimeInterval::new(3, TS::INFINITY)));
+        assert!(mem_since(2, 8, TimeInterval::new(3, TS::INFINITY)));
 
 
-        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
-        assert!(!mem_since(2, 4, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
-        assert!(mem_since(2, 6, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
-        assert!(mem_since(2, 8, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
-        assert!(mem_since(2, 10, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
+        assert!(!mem_since(2, 2, TimeInterval::new(4, TS::INFINITY)));
+        assert!(!mem_since(2, 4, TimeInterval::new(4, TS::INFINITY)));
+        assert!(mem_since(2, 6, TimeInterval::new(4, TS::INFINITY)));
+        assert!(mem_since(2, 8, TimeInterval::new(4, TS::INFINITY)));
+        assert!(mem_since(2, 10, TimeInterval::new(4, TS::INFINITY)));
 
 
-        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(5), TS::INFINITY)));
-        assert!(!mem_since(2, 4, TimeInterval::new(TS::FINITE(5), TS::INFINITY)));
-        assert!(!mem_since(2, 6, TimeInterval::new(TS::FINITE(5), TS::INFINITY)));
-        assert!(mem_since(2, 8, TimeInterval::new(TS::FINITE(5), TS::INFINITY)));
-        assert!(mem_since(2, 10, TimeInterval::new(TS::FINITE(5), TS::INFINITY)));
+        assert!(!mem_since(2, 2, TimeInterval::new(5, TS::INFINITY)));
+        assert!(!mem_since(2, 4, TimeInterval::new(5, TS::INFINITY)));
+        assert!(!mem_since(2, 6, TimeInterval::new(5, TS::INFINITY)));
+        assert!(mem_since(2, 8, TimeInterval::new(5, TS::INFINITY)));
+        assert!(mem_since(2, 10, TimeInterval::new(5, TS::INFINITY)));
     }
 
     #[test]
     fn mem_since_test_inf_at_x() {
         let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 6), (3, 8), (4, 10), (5, 12)]);
-        assert!(!mem_since(4, 2, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_since(4, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_since(4, 6, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
+        assert!(!mem_since(4, 2, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_since(4, 4, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_since(4, 6, TimeInterval::new(0, TS::INFINITY)));
 
 
-        assert!(!mem_since(4, 2, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(!mem_since(4, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_since(4, 6, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_since(4, 8, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(!mem_since(4, 2, TimeInterval::new(1, TS::INFINITY)));
+        assert!(!mem_since(4, 4, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_since(4, 6, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_since(4, 8, TimeInterval::new(1, TS::INFINITY)));
 
 
-        assert!(!mem_since(6, 2, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(!mem_since(6, 4, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(!mem_since(6, 6, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_since(6, 8, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
+        assert!(!mem_since(6, 2, TimeInterval::new(2, TS::INFINITY)));
+        assert!(!mem_since(6, 4, TimeInterval::new(2, TS::INFINITY)));
+        assert!(!mem_since(6, 6, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_since(6, 8, TimeInterval::new(2, TS::INFINITY)));
 
 
-        assert!(!mem_since(6, 6, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(!mem_since(6, 8, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(mem_since(6, 10, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
-        assert!(mem_since(6, 12, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(!mem_since(6, 6, TimeInterval::new(3, TS::INFINITY)));
+        assert!(!mem_since(6, 8, TimeInterval::new(3, TS::INFINITY)));
+        assert!(mem_since(6, 10, TimeInterval::new(3, TS::INFINITY)));
+        assert!(mem_since(6, 12, TimeInterval::new(3, TS::INFINITY)));
 
 
-        assert!(!mem_since(8, 8, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
-        assert!(!mem_since(8, 10, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
-        assert!(mem_since(8, 12, TimeInterval::new(TS::FINITE(4), TS::INFINITY)));
+        assert!(!mem_since(8, 8, TimeInterval::new(4, TS::INFINITY)));
+        assert!(!mem_since(8, 10, TimeInterval::new(4, TS::INFINITY)));
+        assert!(mem_since(8, 12, TimeInterval::new(4, TS::INFINITY)));
     }
 
     #[test]
@@ -2259,91 +2259,91 @@ mod test {
         assert!(mem_since(
             0,
             1,
-            TimeInterval::new(TS::FINITE(0), TS::FINITE(1))
+            TimeInterval::new(0, TS::FINITE(1))
         ));
         // 2 [0,1] -> [1, 2]; 0 + 0 <= 2 left holds; 2 <= 0 + 1 is violated
         assert!(!mem_since(
             0,
             2,
-            TimeInterval::new(TS::FINITE(0), TS::FINITE(1))
+            TimeInterval::new(0, TS::FINITE(1))
         ));
 
         // 4 [1,2]; 0 + 1 <= 4 left holds;  4 <= 0 + 2 right holds
         assert!(!mem_since(
             0,
             4,
-            TimeInterval::new(TS::FINITE(1), TS::FINITE(2))
+            TimeInterval::new(1, TS::FINITE(2))
         ));
         // 4 [1,2]; 4 + 1 <= 4 doesn't left bound; 4 <= 4 + 2 right holds
         assert!(!mem_since(
             4,
             4,
-            TimeInterval::new(TS::FINITE(1), TS::FINITE(2))
+            TimeInterval::new(1, TS::FINITE(2))
         ));
         // 4 [1,2]; 3 + 1 <= 4 doesn't left bound; 4 <= 3 + 2 right holds
         assert!(mem_since(
             3,
             4,
-            TimeInterval::new(TS::FINITE(1), TS::FINITE(2))
+            TimeInterval::new(1, TS::FINITE(2))
         ));
 
         // 4 [0,3]; 2 + 0 <= 4 left holds; 4 <= 2 + 3 right holds
         assert!(mem_since(
             2,
             4,
-            TimeInterval::new(TS::FINITE(0), TS::FINITE(3))
+            TimeInterval::new(0, TS::FINITE(3))
         ));
         // 4 [0,3]; 1 + 0 <= 4 left holds; 4 <= 1 + 3 right holds
         assert!(mem_since(
             1,
             4,
-            TimeInterval::new(TS::FINITE(0), TS::FINITE(3))
+            TimeInterval::new(0, TS::FINITE(3))
         ));
     }
 
     #[test]
     fn mem_since_test_eq_ts() {
         let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 2), (1, 4), (2, 4), (3, 8), (4, 10), (5, 10)]);
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(0), TS::INFINITY)));
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
+        assert!(mem_since(2, 4, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_since(2, 4, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_since(2, 4, TimeInterval::new(0, TS::INFINITY)));
+        assert!(mem_since(2, 4, TimeInterval::new(1, TS::INFINITY)));
 
 
-        assert!(!mem_since(4, 4, TimeInterval::new(TS::FINITE(1), TS::INFINITY)));
-        assert!(mem_since(2, 10, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_since(4, 10, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(!mem_since(4, 4, TimeInterval::new(1, TS::INFINITY)));
+        assert!(mem_since(2, 10, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_since(4, 10, TimeInterval::new(3, TS::INFINITY)));
 
 
-        assert!(mem_since(2, 10, TimeInterval::new(TS::FINITE(2), TS::INFINITY)));
-        assert!(mem_since(4, 10, TimeInterval::new(TS::FINITE(3), TS::INFINITY)));
+        assert!(mem_since(2, 10, TimeInterval::new(2, TS::INFINITY)));
+        assert!(mem_since(4, 10, TimeInterval::new(3, TS::INFINITY)));
 
 
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(2), TS::FINITE(3))));
-        assert!(mem_since(2, 4, TimeInterval::new(TS::FINITE(2), TS::FINITE(3))));
-        assert!(!mem_since(2, 8, TimeInterval::new(TS::FINITE(2), TS::FINITE(3))));
+        assert!(mem_since(2, 4, TimeInterval::new(2, TS::FINITE(3))));
+        assert!(mem_since(2, 4, TimeInterval::new(2, TS::FINITE(3))));
+        assert!(!mem_since(2, 8, TimeInterval::new(2, TS::FINITE(3))));
 
 
-        assert!(mem_since(4, 8, TimeInterval::new(TS::FINITE(3), TS::FINITE(4))));
-        assert!(!mem_since(4, 10, TimeInterval::new(TS::FINITE(3), TS::FINITE(4))));
+        assert!(mem_since(4, 8, TimeInterval::new(3, TS::FINITE(4))));
+        assert!(!mem_since(4, 10, TimeInterval::new(3, TS::FINITE(4))));
     }
 
     #[test]
     fn mem_since_0_diff_interval() {
         let _tp_to_ts : HashMap<usize, usize> = HashMap::from([(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)]);
-        assert!(mem_since(0, 0, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(!mem_since(0, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(mem_since(1, 1, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(!mem_since(2, 3, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(!mem_since(4, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
-        assert!(mem_since(5, 5, TimeInterval::new(TS::FINITE(0), TS::FINITE(0))));
+        assert!(mem_since(0, 0, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(!mem_since(0, 1, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(mem_since(1, 1, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(!mem_since(2, 3, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(!mem_since(4, 5, TimeInterval::new(0, TS::FINITE(0))));
+        assert!(mem_since(5, 5, TimeInterval::new(0, TS::FINITE(0))));
 
 
-        assert!(mem_since(1, 2, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
-        assert!(!mem_since(2, 2, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
-        assert!(!mem_since(1, 3, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
-        assert!(mem_since(5, 6, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
-        assert!(!mem_since(6, 6, TimeInterval::new(TS::FINITE(1), TS::FINITE(1))));
+        assert!(mem_since(1, 2, TimeInterval::new(1, TS::FINITE(1))));
+        assert!(!mem_since(2, 2, TimeInterval::new(1, TS::FINITE(1))));
+        assert!(!mem_since(1, 3, TimeInterval::new(1, TS::FINITE(1))));
+        assert!(mem_since(5, 6, TimeInterval::new(1, TS::FINITE(1))));
+        assert!(!mem_since(6, 6, TimeInterval::new(1, TS::FINITE(1))));
     }
 
 

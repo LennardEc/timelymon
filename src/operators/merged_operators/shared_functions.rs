@@ -29,8 +29,8 @@ pub fn place_holder_truncate(v: Vec<TransmissionRange>, _interval: TimeInterval,
 
 pub fn init_relevant_range_function(operator: MergedTemporalOperator, interval: TimeInterval) -> RelevantRangeFunction {
     match operator {
-        MergedTemporalOperator::Eventually => if interval.get_raw_start() == 0 { eventually_relevant_range_0_b_special } else { eventually_relevant_range_a_b_special },
-        MergedTemporalOperator::Once => if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } }
+        MergedTemporalOperator::Eventually => if interval.get_start() == 0 { eventually_relevant_range_0_b_special } else { eventually_relevant_range_a_b_special },
+        MergedTemporalOperator::Once => if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } }
         MergedTemporalOperator::Next | MergedTemporalOperator::Prev => |_,_,_,tp| { Some((if tp > 0 { tp-1 } else { 0 })..tp+1) }
     }
 }
@@ -76,7 +76,7 @@ fn get_interval_connective(operator: OperatorTyp) -> TimeInterval {
     match operator {
         OperatorTyp::FutureOp(interval) => interval,
         OperatorTyp::PastOp(interval) => interval,
-        OperatorTyp::BaseOp => TimeInterval::new(TS::FINITE(0), TS::FINITE(0))
+        OperatorTyp::BaseOp => TimeInterval::new(0, TS::FINITE(0))
     }
 }
 
@@ -84,8 +84,8 @@ fn default_base_op(_ts: usize, _interval: TimeInterval, _obs: &mut ObservationSe
 
 pub fn init_relevant_range_connective(operator: OperatorTyp) -> RelevantRangeFunction {
     match operator {
-        OperatorTyp::FutureOp(interval) => if interval.get_raw_start() == 0 { eventually_relevant_range_0_b_special } else { eventually_relevant_range_a_b_special },
-        OperatorTyp::PastOp(interval) => if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_raw_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } },
+        OperatorTyp::FutureOp(interval) => if interval.get_start() == 0 { eventually_relevant_range_0_b_special } else { eventually_relevant_range_a_b_special },
+        OperatorTyp::PastOp(interval) => if interval.is_infinite() { once_relevant_range_0_a_inf_special } else { if interval.get_start() == 0 { once_relevant_range_0_b_special } else { once_relevant_range_a_b_special } },
         OperatorTyp::BaseOp => default_base_op
     }
 }
