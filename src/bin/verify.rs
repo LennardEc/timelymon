@@ -75,9 +75,11 @@ fn linear(interval: String, interval1: String) -> String {
     //format!("((EXISTS a. B(b,a))) UNTIL {} ((EXISTS a. B(b,a)) UNTIL {} A(a,b))", interval, interval1)
     //format!("(EXISTS a. B(b,a)) UNTIL {} A(a,b)", interval)
     //format!("(EVENTUALLY {} A(a,b)) AND (NOT (B(b,a)))", interval)
-    format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
+    //format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
     //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND (NOT ((ONCE legal_grounds(dsid, data)) OR ((NOT ds_revoke(dsid, data)) SINCE ds_consent(dsid, data)))))")
     //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND NOT ((ONCE legal_grounds(dsid, data)) OR (NOT ds_revoke(dsid, data) SINCE ds_consent(dsid, data))))")
+    //format!("(NOT (EXISTS a. A(b,a))) SINCE {} ((NOT (EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
+    format!("((EXISTS a. A(b,a))) SINCE {} (((EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {
@@ -160,7 +162,7 @@ fn prepare_formula(file_path: String, str: String) {
 fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50, 100, 250];
+    let data_specs = vec![50];//, 100];//, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
     let formulas = vec!["Linear"];//, "Star", "Triangle"];
     let intervals = vec![("[0,10)", "[0,12)"), ("[2,30)", "[3,30)"), ("[10, 300)", "[0,300)"), ("[1,*)", "[0,1)"), ("[0,*)", "[0,2]")];
