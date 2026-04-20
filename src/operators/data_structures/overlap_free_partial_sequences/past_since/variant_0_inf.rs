@@ -12,15 +12,15 @@ use crate::operators::data_structures::types::CleanUp::{Keep};
 use crate::types::{Intervals, TransmissionRange, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
-pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
+pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, tp: usize, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
     let (low, up) = match insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp) {
         Interval(seq_low, seq_up) => { (seq_low, seq_up) }
         Literal(a) => { (a,a) }
     };
-    insert_into_sats(beta_alpha, valuation, init_sat_0(tp, tp, low, tp, up))
+    insert_into_sats(beta_alpha, valuation, init_sat_0(tp, tp, low, tp, up), stats)
 }
 
-fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, sat: PastSat0) -> (Valuation, Vec<Range<usize>>) {
+fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation, sat: PastSat0, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
     let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) else {
         let res = sat.lowest_out..sat.highest_out + 1;
         let new_sats = PastSats0 {
@@ -32,14 +32,18 @@ fn insert_into_sats(beta_alpha: &mut BetaAlphaSequence0Inf, valuation: Valuation
         return (valuation, vec![res]);
     };
 
+    let (old_min, old_max, old_len) = (sats.min_tp.unwrap_or(0), sats.max_tp.unwrap_or(0), sats.satisfactions.len());
     sats.min_tp = min_tp(sats.min_tp, sat.tp);
     sats.max_tp = max_tp(sats.max_tp, sat.tp);
-    (valuation, insert_into_satisfactions(sats, sat))
+    let res = insert_into_satisfactions(sats, sat);
+    let (new_min, new_max, new_len) = (sats.min_tp.unwrap_or(0), sats.max_tp.unwrap_or(0), sats.satisfactions.len());
+    stats.update_range_general(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_len, new_len);
+    (valuation, res)
 }
 
 
 
-pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tps: Vec<TransmissionRange>) -> Vec<(Valuation, Vec<Range<usize>>)> {
+pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tps: Vec<TransmissionRange>, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let new_intervals: Vec<_> = tps.into_iter()
         .filter_map(|range| beta_alpha.satisfactions.range_insert(range))
         .collect();
@@ -48,7 +52,10 @@ pub fn insert_alpha_variant(beta_alpha: &mut BetaAlphaSequence0Inf, tps: Vec<Tra
     for new_interval in new_intervals {
         for (valuation, sats) in &mut beta_alpha.subscribers {
             let Some((lower, upper)) = relevant_sats_0(&sats.satisfactions, new_interval) else { continue };
+            let (old_min, old_max, old_len) = (sats.min_tp.unwrap_or(0), sats.max_tp.unwrap_or(0), sats.satisfactions.len());
             results.push((valuation.clone(), insert_alpha_sats_update(sats, lower, upper, new_interval)));
+            let (new_min, new_max, new_len) = (sats.min_tp.unwrap_or(0), sats.max_tp.unwrap_or(0), sats.satisfactions.len());
+            stats.update_range_general(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_len, new_len);
         }
     }
     results

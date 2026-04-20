@@ -18,8 +18,7 @@ use crate::types::Intervals::{Interval};
 pub fn insert_beta_variant(beta_alpha: &mut BetaAlphaSequence0, valuation: Valuation, tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-    let res = insert_into_sats(beta_alpha, valuation.clone(), sat, stats);
-    res
+    insert_into_sats(beta_alpha, valuation.clone(), sat, stats)
 }
 
 fn overlap(seq_low: usize, seq_high: usize, out_low: usize, out_high: usize) -> Range<usize>  {

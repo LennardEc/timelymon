@@ -9,6 +9,7 @@ use std::{fs};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::num::ParseIntError;
+use std::time::Instant;
 
 use ooomonitor::{create_dataflow, parse_formula};
 use std::path::PathBuf;
@@ -74,9 +75,9 @@ fn linear(interval: String, interval1: String) -> String {
     //format!("((EXISTS a. B(b,a))) UNTIL {} ((EXISTS a. B(b,a)) UNTIL {} A(a,b))", interval, interval1)
     //format!("(EXISTS a. B(b,a)) UNTIL {} A(a,b)", interval)
     //format!("(EVENTUALLY {} A(a,b)) AND (NOT (B(b,a)))", interval)
-    //format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
+    format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
     //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND (NOT ((ONCE legal_grounds(dsid, data)) OR ((NOT ds_revoke(dsid, data)) SINCE ds_consent(dsid, data)))))")
-    format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND NOT ((ONCE legal_grounds(dsid, data)) OR (NOT ds_revoke(dsid, data) SINCE ds_consent(dsid, data))))")
+    //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND NOT ((ONCE legal_grounds(dsid, data)) OR (NOT ds_revoke(dsid, data) SINCE ds_consent(dsid, data))))")
 }
 
 fn neg_triangle(interval: String, interval1: String) -> String {
@@ -159,12 +160,10 @@ fn prepare_formula(file_path: String, str: String) {
 fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50];//, 100, 250];
+    let data_specs = vec![50, 100, 250];
     let is_since = false; match ProgArgs::from_args().since { 0 => false, _ => true };
-    let formulas = vec!["Debug/GDPR"];//, "Star"];//, "Triangle", "Linear"];
-    let intervals = vec![("[0,10)", "[3,30)")];//, ("[0, 5)", "[0,300)"), ("[0,2)", "[0,1)"), ("[0,14)", "[0,2]")];
-        vec![("[0,30)", "3,30)"), ("[0, 300)", "[0,300)"), ("[0,2)", "[0,1)"), ("[0,5)", "[0,2]")];
-        vec![("[2,30)", "3,30)"), ("[10, 300)", "[0,300)"), ("[1,2)", "[0,1)"), ("[3,5)", "[0,2]")];
+    let formulas = vec!["Linear"];//, "Star", "Triangle"];
+    let intervals = vec![("[0,10)", "[0,12)"), ("[2,30)", "[3,30)"), ("[10, 300)", "[0,300)"), ("[1,*)", "[0,1)"), ("[0,*)", "[0,2]")];
         vec![
             ("[1,*)", "[3,*)"), ("[12,*)", "[15,*)"), ("[11,*)", "[11,*)"), ("[33,*)", "[33,*)"), ("[1,*)", "[44,*)"),
             ("[0,3)", "[0,25)"), ("[0,12)", "[0,7)"), ("[0,*)", "[0,*)"), ("[1,1]", "[3,3]"),
@@ -237,10 +236,10 @@ fn main() {
             println!("{}", formula);
             let functions = vec![
                 ("".to_string(), InOrder),
-                //("reverse_".to_string(), Reverse),
-                //("reorder_epoch_".to_string(), OooEpoch),
-                //("reorder_tuple_".to_string(), OooTuple),
-                //("delay_input".to_string(), Delay)
+                ("reverse_".to_string(), Reverse),
+                ("reorder_epoch_".to_string(), OooEpoch),
+                ("reorder_tuple_".to_string(), OooTuple),
+                ("delay_input".to_string(), Delay)
             ];
             for i in 0..num_runs {
                 for (name, mode) in functions.clone() {
@@ -255,8 +254,7 @@ fn main() {
                                 }
                             }
                         } else {
-                            //let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
-                            let path_data = format!("./data/{}/gdpr.csv", formula_name);
+                            let path_data = format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
                             println!("{}    run {:?}/{num_runs}", path_data, i + 1);
                             let path_result = format!("./data/{}/result_{}K{}{}", formula_name, num, interval.0, interval.1);
                             input_function(formula.clone(), path_data.clone(), path_result.clone(), num_workers, mode);
@@ -379,8 +377,8 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
 
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-    //let input_data: Vec<Vec<String>> = datas.clone().into_iter().map(|data| data.into_iter().collect()).collect();
 
+    let exec_start = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
         let send = send.lock().unwrap().clone();
         let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
@@ -433,6 +431,8 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             }
         }
     }).unwrap();
+    let exec_elapsed = exec_start.elapsed().as_secs_f64();
+    println!("timely::execute elapsed: {:.3}s", exec_elapsed);
 
     let mut c = 0;
     let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
