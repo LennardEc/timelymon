@@ -18,12 +18,16 @@ pub fn insert_alpha_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, alpha_t
 
 
 
-pub fn insert_beta_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, tuple: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
+pub fn insert_beta_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, tuple: Valuation, tp: usize, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
     if let Some(beta) = betas.subscribers.get_mut(&tuple) {
+        let (old_min, old_max, old_len) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0), beta.satisfactions.len());
         beta.min_tp = min_tp(beta.min_tp, tp);
         beta.max_tp = max_tp(beta.max_tp, tp);
         let sat = PastSatA { prev_tp: tp, current_tp: tp, lowest_seq: 0, lowest_out: tp, highest_seq: 0, highest_out: tp, init: false };
-        (tuple, insert_into_park(beta, sat))
+        let res = insert_into_park(beta, sat);
+        let (new_min, new_max, new_len) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0), beta.satisfactions.len());
+        stats.update_range_general(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_len, new_len);
+        (tuple, res)
     } else {
         let p = PastSatsA {
             satisfactions: vec![],
@@ -37,9 +41,10 @@ pub fn insert_beta_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, tuple: V
 
 
 
-pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAB, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAB, alpha_frontier: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     for (tuple, beta) in betas.subscribers.iter_mut() {
+        let (old_min, old_max, old_len) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0), beta.satisfactions.len());
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
             if b.current_tp >= alpha_frontier { continue };
@@ -67,6 +72,8 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAB, alpha_frontier: usi
         }
 
         result.push((tuple.clone(), update_loop_a(beta, updates)));
+        let (new_min, new_max, new_len) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0), beta.satisfactions.len());
+        stats.update_range_general(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_len, new_len);
     }
     result
 }

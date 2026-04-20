@@ -121,14 +121,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
     fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_inf::insert_alpha_variant(self, tps)
+        variant_0_inf::insert_alpha_variant(self, tps, stats)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
-        variant_0_inf::insert_beta_variant(self, tuple, tp)
+        variant_0_inf::insert_beta_variant(self, tuple, tp, stats)
     }
 
-    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
+    fn insert_time(self: &mut Self, _obs_seq: &mut ObservationSequence, _relevant_range: Range<usize>, _tp: usize, _stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> { vec![] }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, _obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
         variant_0_inf::clean_up(self, frontier_tp, stats)
@@ -160,15 +160,15 @@ pub struct BetaAlphaSequenceAInf {
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
     fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::insert_alpha_variant(self, tps, obs_seq)
+        variant_a_b::insert_alpha_variant(self, tps, obs_seq, stats)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
-        variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq)
+        variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq, stats)
     }
 
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp)
+        variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp, stats)
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
@@ -188,15 +188,15 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
     fn insert_alpha(self: &mut Self, tps: Vec<TransmissionRange>, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::insert_alpha_variant(self, tps, obs_seq)
+        variant_a_inf::insert_alpha_variant(self, tps, obs_seq, stats)
     }
 
     fn insert_beta(self: &mut Self, tuple: Valuation, tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
-        variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq)
+        variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq, stats)
     }
 
     fn insert_time(self: &mut Self, obs_seq: &mut ObservationSequence, relevant_range: Range<usize>, tp: usize, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp)
+        variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp, stats)
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> CleanUp {
