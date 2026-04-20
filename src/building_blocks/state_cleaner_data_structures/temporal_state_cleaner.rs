@@ -201,7 +201,12 @@ impl TemporalStateCleanerGeneral {
     }
 
     pub fn get_mut(&mut self, valuation: &Valuation) -> &mut RangeStats {
-        self.state_aggregators.get_mut(valuation).unwrap()
+        if self.state_aggregators.contains_key(valuation) {
+            self.state_aggregators.get_mut(valuation).unwrap()
+        } else {
+            self.register_data(valuation.clone());
+            self.state_aggregators.get_mut(valuation).unwrap()
+        }
     }
 
     pub fn update_information(&mut self, valuation: Vec<Constant>, old_vals: Vec<(usize, usize, usize)>, new_vals: Vec<(usize, usize, usize)>) {
