@@ -1141,7 +1141,6 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
                 for (tuple, betas) in alphas.iter_mut() {
                     let min_relevant_tp = betas.min_tp().unwrap_or(0);
                     if !(min_relevant_tp..max_relevant_tp+1).is_empty() && max_relevant_tp > 0 {
-
                         let key_assignment = split_keys_values(tuple.clone(), rhs_index_location.clone());
                         let range = state_cleaner.get_mut(&key_assignment);
                         for (tup, vals) in betas.compute_sats(max_relevant_tp, &mut obs_seq, range) {

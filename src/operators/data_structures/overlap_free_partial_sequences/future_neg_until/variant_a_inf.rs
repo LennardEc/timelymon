@@ -18,11 +18,15 @@ pub fn insert_alpha_variant_a_inf(betas: &mut NegativeBetaAlphaSequenceAInf, alp
 
 
 
-pub fn insert_beta_variant_a_inf(betas: &mut NegativeBetaAlphaSequenceAInf, tuple: Valuation, tp: usize) -> (Valuation, Vec<Range<usize>>) {
+pub fn insert_beta_variant_a_inf(betas: &mut NegativeBetaAlphaSequenceAInf, tuple: Valuation, tp: usize, stats: &mut RangeStats) -> (Valuation, Vec<Range<usize>>) {
     if let Some(beta) = betas.subscribers.get_mut(&tuple) {
+            let (old_min, old_max, old_len) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0), beta.satisfactions.len());
             beta.min_tp = min_tp(beta.min_tp, tp);
             beta.max_tp = max_tp(beta.max_tp, tp);
-            (tuple, insert_into_park(beta, FutureSatA { prev_tp: tp, current_tp: tp, lowest_seq: tp, lowest_out: tp, highest_seq: tp, highest_out: tp, init: false }))
+            let res = insert_into_park(beta, FutureSatA { prev_tp: tp, current_tp: tp, lowest_seq: tp, lowest_out: tp, highest_seq: tp, highest_out: tp, init: false });
+            let (new_min, new_max, new_len) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0), beta.satisfactions.len());
+            stats.update_range_general(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_len, new_len);
+            (tuple, res)
     } else {
         let p = FutureSatsA {
             satisfactions: vec![],
@@ -36,9 +40,10 @@ pub fn insert_beta_variant_a_inf(betas: &mut NegativeBetaAlphaSequenceAInf, tupl
 
 
 
-pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_frontier: usize, obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_frontier: usize, obs_seq: &mut ObservationSequence, stats: &mut RangeStats) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     for (tuple, beta) in betas.subscribers.iter_mut() {
+        let (old_min, old_max, old_len) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0), beta.satisfactions.len());
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
             if let Some(intervals) = betas.satisfactions.future_from_to(b.current_tp) {
@@ -74,6 +79,8 @@ pub fn compute_beta(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_frontier: u
 
         // process updates
         result.push((tuple.clone(), update_loop(beta, updates)));
+        let (new_min, new_max, new_len) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0), beta.satisfactions.len());
+        stats.update_range_general(old_min as f64, old_max as f64, new_min as f64, new_max as f64, old_len, new_len);
     }
     result
 }
