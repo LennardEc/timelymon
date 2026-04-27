@@ -1,9 +1,0 @@
-[package]
-name = "DeltaDebugger"
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-timelymon = { path = "../OutOfOrderStreamingMonitor" }
-dialoguer = "0.11"
-itertools = "0.11.0"

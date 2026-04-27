@@ -1,0 +1,90 @@
+use timely::{Container, ContainerBuilder};
+use timely::dataflow::{Scope, Stream};
+use timely::dataflow::channels::pact::ParallelizationContract;
+use timely::dataflow::operators::Capability;
+use timely::dataflow::operators::generic::{InputHandleCore, OperatorInfo, OutputBuilder, OutputBuilderSession};
+use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
+use timely::progress::frontier::MutableAntichain;
+use crate::types::TDataTime;
+
+pub fn unary_frontier_n_out<D, CB, B, L, G, P1>(stream : Stream<G, D>, pact: P1, name: &str, n_outs: usize, constructor: B) -> Vec<Stream<G, CB::Container>>
+    where
+        D: Container,
+        CB: ContainerBuilder,
+        G: Scope<Timestamp = TDataTime>,
+        B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
+        L: FnMut(
+            (&mut InputHandleCore<G::Timestamp, D, P1::Puller>, &MutableAntichain<G::Timestamp>),
+            Vec<OutputBuilderSession<'_, G::Timestamp, CB,>>)+'static,
+        P1: ParallelizationContract<TDataTime, D> {
+    let mut builder = OperatorBuilder::new(name.to_owned(), stream.scope());
+    let operator_info = builder.operator_info();
+
+    let mut data_input = builder.new_input(stream, pact);
+
+    let mut wrappers = Vec::with_capacity(n_outs);
+    let mut streams = Vec::with_capacity(n_outs);
+    for _ in 0..n_outs {
+        let (output, output_stream) = builder.new_output();
+        let output = OutputBuilder::from(output);
+        wrappers.push(output);
+        streams.push(output_stream);
+    }
+
+    builder.build(move |mut capability| {
+        let capability = capability.pop().unwrap();
+        let mut logic = constructor(capability, operator_info);
+
+        move |frontiers| {
+            let mut handles = Vec::new();
+            for wrapper in wrappers.iter_mut() {
+                let handle = wrapper.activate();
+                handles.push(handle)
+            }
+            logic((&mut data_input, &frontiers[0]), handles);
+        }
+    });
+    streams
+}
+
+
+pub fn unary_sink<G, D, Constructor, Logic, DataPuller>(data_stream: Stream<G, D>, data_pact: DataPuller, name: &str, constructor: Constructor)
+where G: Scope<Timestamp = TDataTime>, D: Container,
+      Constructor: FnOnce(OperatorInfo) -> Logic,
+      Logic: FnMut(
+          (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
+      ) + 'static,
+      DataPuller: ParallelizationContract<TDataTime, D> {
+    let mut builder = OperatorBuilder::new(name.to_owned(), data_stream.scope());
+    let operator_info = builder.operator_info();
+
+    let mut data_input = builder.new_input(data_stream, data_pact);
+    builder.build(move |_| {
+        let mut logic = constructor(operator_info);
+        move |frontiers| { logic((&mut data_input, &frontiers[0])); }
+    });
+}
+
+
+pub fn binary_sink<G, D, Time, Constructor, Logic, TimePuller, DataPuller>(data_stream : Stream<G, D>, time_stream : Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor)
+    where G: Scope<Timestamp = TDataTime>, D: Container, Time: Container,
+          Constructor: FnOnce(OperatorInfo) -> Logic,
+          Logic: FnMut(
+              (&mut InputHandleCore<G::Timestamp, Time, TimePuller::Puller>, &MutableAntichain<G::Timestamp>),
+              (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
+          ) + 'static,
+          TimePuller: ParallelizationContract<TDataTime, Time>,
+          DataPuller: ParallelizationContract<TDataTime, D> {
+    let mut builder = OperatorBuilder::new(name.to_owned(), data_stream.scope());
+    let operator_info = builder.operator_info();
+
+    let mut time_input = builder.new_input(time_stream, time_pact);
+    let mut data_input = builder.new_input(data_stream, data_pact);
+
+    builder.build(move |_| {
+        let mut logic = constructor(operator_info);
+        move |frontiers| {
+            logic((&mut time_input, &frontiers[0]), (&mut data_input, &frontiers[1]));
+        }
+    });
+}

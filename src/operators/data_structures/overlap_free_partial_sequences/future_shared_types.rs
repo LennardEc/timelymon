@@ -1,0 +1,69 @@
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{_maximum, _minimum};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
+use crate::types::Intervals;
+
+#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
+pub struct FutureSats0 {
+    pub(crate) satisfactions: Vec<FutureSat0>,
+    pub(crate) min_tp: Option<usize>,
+    pub(crate) max_tp: Option<usize>,
+}
+
+#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
+pub struct FutureSatsA {
+    pub(crate) satisfactions: Vec<FutureSatA>,
+    pub(crate) parked: Vec<FutureSatA>,
+    pub(crate) min_tp: Option<usize>,
+    pub(crate) max_tp: Option<usize>,
+}
+
+pub fn relevant_sats_0(sats: &[FutureSat0], relevant_range: Intervals) -> Option<(usize, usize)> {
+    if sats.is_empty() { return None }
+    let (lower, upper) = relevant_range.flatten();
+
+    let mut start: Option<usize> = None;
+    let mut end: Option<usize> = None;
+    for (ind, sat) in sats.iter().enumerate() {
+        if upper+1 < sat.lowest_seq { break }
+        if sat.tp < lower { continue }
+        _minimum(&mut start, ind);
+        _maximum(&mut end, ind);
+    }
+
+    match (start, end) {
+        (None, None) => None,
+        (None, x) | (x, None) => x.map(|idx| (idx, idx)),
+        (Some(l), Some(u)) => Some((l, u))
+    }
+}
+
+pub fn relevant_sats_a(sats: &[FutureSatA], intervals: Intervals) -> Option<(usize, usize)> {
+    if sats.is_empty() { return None }
+    let (lower, upper) = intervals.flatten();
+
+    let mut start: Option<usize> = None;
+    let mut end: Option<usize> = None;
+    for (ind, sat) in sats.iter().enumerate() {
+        if upper+1 < sat.lowest_seq { break }
+        if sat.current_tp < lower { continue }
+        _minimum(&mut start, ind);
+        _maximum(&mut end, ind);
+    }
+    match (start, end) {
+        (None, None) => None,
+        (None, x) | (x, None) => x.map(|idx| (idx, idx)),
+        (Some(l), Some(u)) => Some((l, u))
+    }
+}
+
+pub fn relevant_sats_inf(sats: &[FutureSatA], intervals: Intervals) -> Option<(usize, usize)> {
+    if sats.is_empty() { return None }
+    let mut lower_op = None;
+    let lower = intervals.minimum_of();
+    for (ind, p) in sats.iter().enumerate() {
+        let connect_tp = p.current_tp >= lower || p.current_tp+1 == lower;
+        let connect_seq = p.highest_seq >= lower || p.highest_seq+1 == lower;
+        if connect_tp || connect_seq { lower_op = Some(ind); break }
+    }
+    if let Some(l_id) = lower_op { Some((l_id, sats.len())) } else { None }
+}

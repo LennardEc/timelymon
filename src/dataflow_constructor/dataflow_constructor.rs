@@ -1,0 +1,583 @@
+#![allow(dead_code)]
+
+use std::collections::{HashMap, HashSet};
+use std::iter::{zip};
+
+use timely::dataflow::channels::pact::{Pipeline};
+use timely::dataflow::operators::{Feedback};
+
+use timely::dataflow::operators::vec::Map;
+
+use timely::dataflow::operators::ConnectLoop;
+use timely::dataflow::operators::{Operator};
+use timely::dataflow::operators::vec::Broadcast;
+use timely::dataflow::{Stream, Scope};
+
+use crate::parse_formula;
+use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
+use crate::types::{default_options, DistributeOperatorType, extract_base_blue_prints, OperatorOptions, TDataTime, TransmissionType};
+
+use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
+use crate::dataflow_constructor::evaluation_plan_generator::*;
+use crate::dataflow_constructor::type_system::{constant_to_type, get_reordered_signature, merge_signature, TypeSystem};
+use crate::operators::aggregation::aggregation::{AggregationOperators, get_group_by_indices, get_term_index};
+
+use crate::parser::formula_syntax_tree::Arg::*;
+use crate::parser::formula_syntax_tree::*;
+
+use crate::operators::let_stream::let_stream::{LetBase, reorder_attributes};
+use crate::operators::filter::filters::FilterOperators;
+use crate::operators::future_temporal::future_operators::FutureOperators;
+use crate::operators::merged_operators::merged_relational_operators::merged_anti_join::MergedAntiJoinOperator;
+use crate::operators::merged_operators::merged_relational_operators::merged_join::MergedJoinOperator;
+use crate::operators::merged_operators::merged_relational_operators::merged_union::MergedUnionOperator;
+use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
+use crate::operators::past_temporal::past_operators::PastOperators;
+use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
+use crate::operators::relational::relational_operators::RelationalOperators;
+use crate::operators::source::source::SourceBase;
+use crate::types::TDataTime::{TimePoint, Top};
+use crate::operators::support::support_operators::SupportOperators;
+use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
+use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
+use crate::parser::signature_parser::SigType;
+use crate::types::DistributeOperator::{Relational, Temporal};
+use crate::types::DistributeSide::{LHS, RHS};
+use crate::types::TransmissionRange::Single;
+
+pub type MonitorStream<G> = Stream<G, Vec<TransmissionType>>;
+type DataStream<G> = Stream<G, Vec<Formula>>;
+pub type TimeStream<G> = Stream<G, Vec<usize>>;
+pub type MonitorReturn<G> = (Vec<String>, MonitorStream<G>);
+
+struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
+    data_stream: DataStream<G>,
+    stream_map: HashMap<Expr, (Vec<SigType>, Vec<String>, MonitorStream<G>)>,
+    time_stream: Stream<G, Vec<usize>>,
+    expr_to_base: HashMap<Expr, (Vec<SigType>, MonitorStream<G>)>,
+    type_system: TypeSystem
+}
+
+pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    let plan = generate_evaluation_plan(&policy);
+    let optimized_plan = optimize_evaluation_plan(plan.clone());
+    //println!("EXPR: {}", print_expression_as_mfotl(optimized_plan.clone()));
+
+    // verify formula
+    // fn check_plan(plan) -> bool
+
+    // check let past
+    // fn check_let_past(plan) -> bool
+
+    let blue_prints = extract_base_blue_prints(optimized_plan.clone());
+    let mut type_system = TypeSystem::build_type_system(options.get_signature_file());
+    let infused_signature = type_system.infuse_signature(blue_prints);
+    let mapping = SourceBase::source_base(data_stream.clone(), infused_signature);
+
+    let mut dataflow_constructor = DataflowConstructor {
+        data_stream,
+        stream_map: HashMap::new(),
+        time_stream,
+        expr_to_base: mapping,
+        type_system
+    };
+    dataflow_constructor.create_stream(optimized_plan.clone(), options.clone());
+
+    if dataflow_constructor.stream_exists(optimized_plan.clone()) {
+        let (_, tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
+        (tmp_str.clone(), tmp_stream.sink_costume(options))
+    } else { panic!("Error - output stream missing"); }
+}
+
+type InternalReturn<G> = (Vec<SigType>, Vec<String>, MonitorStream<G>);
+
+impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
+    fn create_stream(&mut self, plan: Expr, options: OperatorOptions) {
+        self.create_stream_from_evaluation_plan(plan, options, &mut HashMap::new());
+    }
+
+    fn create_true_stream(&mut self) -> InternalReturn<G> {
+        let output = self.time_stream.clone()
+            .unary(Pipeline, "True Stream", move |_cap, _info| {
+                move |input, output| {
+                    input.for_each_time(|time, _| {
+                        output.session(&time).give((Vec::new(), Vec::new()));
+                    })
+                }
+            });
+        self.stream_map.insert(FULL, (vec![], vec![], output.clone()));
+        (vec![], vec![], output)
+    }
+
+    fn create_value_stream(&mut self, f: String, value: Arg) -> InternalReturn<G> {
+        let val_type = constant_to_type(value.clone());
+        let val = match value {
+            Cst(x) => {x}
+            Var(x) => {Str(x)}
+        };
+
+        let output = self.time_stream.clone()
+            .unary(Pipeline, "Fixed Value Stream", move |_cap, _info| {
+                move |input, output| {
+                    input.for_each_time(|time, _| {
+                        if let TimePoint(tp) = time.time() {
+                            output.session(&time).give((vec![val.clone()], vec![Single(*tp)]));
+                        }
+                    })
+                }
+            });
+
+        let plan = generate_evaluation_plan(&parse_formula("VALUE"));
+        let f_vars = vec![f.clone()];
+        let val_sig = vec![val_type];
+        self.stream_map.insert(plan, (val_sig.clone(), f_vars.clone(), output.clone()));
+        (val_sig, f_vars, output)
+    }
+
+    fn create_false_stream(&mut self) -> InternalReturn<G> {
+        let output = self.time_stream.clone()
+            .unary(Pipeline, "False Stream", move |_cap, _info| {
+                move |input, output| {
+                    input.for_each_time(|time, _| {
+                        if let Top = time.time() { output.session(&time).give((Vec::new(), Vec::new())); }
+                    })
+                }
+            });
+        self.stream_map.insert(EMPTY, (vec![], vec![], output.clone()));
+        (vec![], vec![], output)
+    }
+
+    fn create_stream_from_evaluation_plan(&mut self, plan: Expr, options: OperatorOptions, let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<G>)>) -> InternalReturn<G> {
+        if !plan.is_fact() && self.stream_map.contains_key(&plan) { return self.stream_map.get(&plan).unwrap().clone() }
+        let out = match plan.clone() {
+            FULL => self.create_true_stream(),
+            EMPTY => self.create_false_stream(),
+            VarEquals(var, arg, _bin_op) => self.create_value_stream(var.clone(), arg),
+            Equals(var, arg, _bin_op) => self.create_value_stream(var.clone(), *arg),
+            LetPast(pred, pred_args, alpha, beta) => {
+                let mut scope = self.data_stream.scope();
+                let (handle, stream) = scope.feedback(TimePoint(0));
+
+                let sub_base = self.expr_to_base
+                    .iter()
+                    .map(|(expr, (x,_))| (expr.clone(), x.clone())).collect::<HashMap<Expr, Vec<SigType>>>();
+                let inferred_alpha_sig = self.type_system.infer_type(pred.clone(), pred_args.clone(), *alpha.clone(),sub_base);
+
+                let_map.insert((pred.clone(), pred_args.len()), (inferred_alpha_sig, stream));
+                let mut new_options = options.clone();
+                new_options.set_is_in_let_past(true);
+
+                let (alpha_sig, alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(*alpha, new_options.clone(), let_map);
+                let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
+                let reorder_alpha_sig = get_reordered_signature(reorder_alpha_to_pred.clone(), alpha_sig);
+                let ordered_alpha = alpha_stream.map(move |mut valuation| {
+                    reorder_attributes(&mut valuation, &reorder_alpha_to_pred);
+                    valuation
+                });
+
+                ordered_alpha.clone().connect_loop(handle);
+                let_map.insert((pred.clone(), pred_args.len()), (reorder_alpha_sig, ordered_alpha));
+
+                let (sig, beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(*beta.clone(), options.clone(), let_map);
+                (sig, beta_attrs, beta_stream)
+            }
+            LetSimple(pred, pred_args, alpha, beta) => {
+                let (sig, alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(*alpha.clone(), options.clone(), let_map);
+                let reorder_alpha_to_pred = get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
+                let reorder_alpha_sig = get_reordered_signature(reorder_alpha_to_pred.clone(), sig);
+                let ordered_alpha = alpha_stream.map(move |mut valuation| {
+                    reorder_attributes(&mut valuation, &reorder_alpha_to_pred);
+                    valuation
+                });
+                let_map.insert((pred.clone(), alpha_attrs.len()), (reorder_alpha_sig, ordered_alpha));
+                self.create_stream_from_evaluation_plan(*beta.clone(), options.clone(), let_map)
+            }
+            Fact(f_name, f_args) => {
+                if let Some((sig, let_stream)) = let_map.get(&(f_name, f_args.len())) {
+                    let (attrs, stream) = <Stream<G, Vec<TransmissionType>> as LetBase<G>>::let_base(let_stream.clone(), plan);
+                    return (sig.clone(), attrs, stream)
+                }
+
+                if let Some((sig, output)) = self.expr_to_base.get(&plan) {
+                    let mut new_attrs = Vec::new();
+                    let mut has_seen = HashSet::new();
+                    for arg in f_args {
+                        if let Var(a) = arg {
+                            if has_seen.insert(a.clone()) { new_attrs.push(a.clone()); }
+                        }
+                    }
+                    (sig.clone(), new_attrs, output.clone())
+                } else {
+                    panic!("Output stream for {:?} is missing", plan)
+                }
+            }
+            Join(e1, e2) => {
+                let (sig, at, lhs) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                let (sig1, at1, rhs) = self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+
+                let set1: HashSet<_> = at.iter().cloned().collect();
+                let set2: HashSet<_> = at1.iter().cloned().collect();
+
+                if set1.is_disjoint(&set2) {
+                    let segment_size = 25usize;
+                    let (attrs, stream) = lhs.partition_hashing(segment_size).cross_product(rhs.partition_hashing(segment_size), &at, &at1);
+                    let mut new_sig = sig;
+                    new_sig.append(&mut sig1.clone());
+                    (new_sig, attrs, stream)
+                } else if at == at1 {
+                    (sig, at.clone(), lhs.distribute(LHS, Relational, DistributeOperatorType::Other, &at, &at1)
+                        .join_equal_attrs(rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at, options.clone()).1)
+                } else {
+                    (merge_signature(at.clone(), sig.clone(), at1.clone(), sig1.clone()),
+                     merge_variables_string(at.clone(), at1.clone()),
+                     lhs.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1)
+                        .join(rhs.distribute(RHS, Relational,DistributeOperatorType::Other, &at, &at1), &at, &at1, options.clone()).1)
+                }
+            }
+            UnionJoin(e1, e2) => {
+                let (sig, at, lhs) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                let (_, at1, rhs) = self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                let (at, stream) = if at == at1 {
+                    (at.clone(), lhs.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1)
+                        .union_equal_attrs(rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at, options.clone()).1)
+                } else {
+                    (at.clone(), lhs.distribute(LHS, Relational, DistributeOperatorType::Other,&at, &at1)
+                        .union(rhs.distribute(RHS, Relational, DistributeOperatorType::Other,&at, &at1), &at, &at1, options.clone()).1)
+                };
+                (sig, at, stream)
+            }
+            Antijoin(e1, e2) => {
+                let (sig, at, lhs) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                let (_, at1, rhs) = self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                let (at, stream) = if at == at1 {
+                    lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1)
+                        .anti_join_equal_attrs(rhs.distribute(RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at, options.clone())
+                } else {
+                    lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1)
+                        .anti_join(rhs.distribute(RHS, Relational, DistributeOperatorType::AntiJoin,&at, &at1), &at, &at1, options.clone())
+                };
+                (sig, at, stream)
+            }
+            Next(e1, interval) =>{
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                (sig, at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at).
+                    next(self.time_stream.clone().broadcast(), &at, interval, options).1)
+            }
+            Prev(e1, interval) =>{
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                (sig, at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at).
+                    prev(self.time_stream.clone().broadcast(),&at, interval, options.clone()).1)
+            }
+            Once(e1, interval) => {
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                if interval.is_infinite() {
+                    (sig, at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
+                        once_infinite(self.time_stream.clone().broadcast(), &at, interval, options).1)
+                } else {
+                    (sig, at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
+                        once_finite(self.time_stream.clone().broadcast(), &at, interval, options).1)
+                }
+            }
+            Eventually(e1, interval) =>{
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                if interval.is_infinite() {
+                    (sig, at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
+                        eventually_infinite(self.time_stream.clone().broadcast(), &at, interval, options).1)
+                } else {
+                    (sig, at.clone(), stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at).
+                        eventually_finite(self.time_stream.clone().broadcast(), &at, interval, options).1)
+                }
+            }
+            Since(e1, e2, interval) => {
+                let (_, at, alpha_stream) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                let (sig1, at1, beta_stream) = self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                let (attrs, stream) = if interval.is_infinite() {
+                    alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
+                        .since_infinite( beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                                        self.time_stream.clone().broadcast(), &at, &at1, interval, options)
+                } else {
+                    alpha_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
+                        .since_finite( beta_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                                      self.time_stream.clone().broadcast(), &at, &at1, interval, options)
+                };
+                (sig1, attrs, stream)
+            }
+            Until(e1, e2, interval) => {
+                let (_, at, lhs) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                let (sig, at1, rhs) = self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                let (attrs, stream) = if interval.is_infinite() {
+                    lhs.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
+                        .until_infinite(rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                                        self.time_stream.clone().broadcast(), &at, &at1, interval, options)
+                } else {
+                    lhs.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1)
+                        .until_finite(rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                                      self.time_stream.clone().broadcast(), &at, &at1, interval, options)
+                };
+                (sig, attrs, stream)
+            }
+            NegSince(e1, e2, interval) => {
+                let (_, at, lhs) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                let (sig, at1, rhs) = self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                let (attrs, stream) = lhs.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).neg_since(
+                     rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                    self.time_stream.clone().broadcast(), &at, &at1, interval, default_options());
+                (sig, attrs, stream)
+            }
+            NegUntil(e1, e2, interval) => {
+                let (_, at, lhs) = self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
+                let (sig, at1, rhs) = self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                let (attrs, stream) = lhs.distribute(LHS, Temporal,DistributeOperatorType::Other, &at, &at1).neg_until(
+                    rhs.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                    self.time_stream.clone().broadcast(), &at, &at1, interval, options.clone());
+                (sig, attrs, stream)
+            }
+            Project(vars, expr) => {
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let new_sig = get_wanted_indices(&at, &vars).0.iter().map(|i| sig[*i].clone()).collect::<Vec<SigType>>();
+                let (at, stream) = stream.projection(&at, &vars);
+                (new_sig, at, stream)
+            }
+            ExtendVar(var1, var2, expr) => {
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let (at, stream) = stream.equality(&mut at.clone(), &var1, &var2);
+                (sig, at, stream)
+            }
+            ExtendVal(name, arg, expr) => {
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let (at, stream) = stream.extend(&mut at.clone(), &name, arg);
+                (sig, at, stream)
+            }
+            Filter(var, val, expr, bin_op) => {
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let (at, stream) = stream.stream_filter(at, var, val, bin_op);
+                (sig, at, stream)
+            }
+            NegFilter(var, val, expr) => {
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let (at, stream) = stream.stream_filter_neg(at, var, val);
+                (sig, at, stream)
+            }
+            Aggregation(result_var, agg_f, term_var, group_by, sub_f) => {
+                let (sig, attrs, stream) = self.create_stream_from_evaluation_plan(*sub_f.clone(), options.clone(), let_map);
+                let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
+                let default_type = decide_default_type(sig[term_index].clone(), agg_f.clone());
+                if group_by.is_empty() {
+                    let (new_attrs, new_stream) = stream.aggregation_special(self.time_stream.clone(), attrs.clone(), result_var, agg_f, term_var, default_type);
+                    (vec![sig[term_index].clone()], new_attrs, new_stream)
+                } else {
+                    let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                    let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                    new_sig.insert(0, sig[term_index].clone());
+                    let (new_attrs, new_stream) = stream
+                            .distribute_agg(RHS, &vec![], &attrs, &group_by)
+                            .aggregation(self.time_stream.clone().broadcast(), attrs.clone(), result_var, agg_f, term_var, group_by);
+                    (new_sig, new_attrs, new_stream)
+                }
+            }
+            OnceAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {
+                let (sig, attrs, stream) = self.create_stream_from_evaluation_plan(*lhs.clone(), options.clone(), let_map);
+                let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
+                let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                new_sig.insert(0, sig[term_index].clone());
+                if options.get_is_in_let_past() {
+                    let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg_let_past(
+                        self.time_stream.clone().broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by);
+                    (new_sig, new_attrs, new_stream)
+                } else {
+                    let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).once_agg(
+                        self.time_stream.clone().broadcast(), &attrs, interval, options, agg_f, result_var, term_var, group_by);
+                    (new_sig, new_attrs, new_stream)
+                }
+            }
+            EventuallyAgg(result_var, agg_f, term_var, group_by, lhs, interval) => {
+                let (sig, attrs, stream) = self.create_stream_from_evaluation_plan( *lhs.clone(), options.clone(), let_map);
+                let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
+                let group_by_indices = get_group_by_indices(&attrs, &group_by);
+                let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                new_sig.insert(0, sig[term_index].clone());
+                let (new_attrs, new_stream) = stream.distribute_agg(RHS, &vec![], &attrs, &group_by).eventually_agg(
+                    self.time_stream.clone().broadcast(), &attrs, interval, agg_f, result_var, term_var, group_by);
+                (new_sig, new_attrs, new_stream)
+            }
+            SinceAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
+                let (_, lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan( *lhs.clone(), options.clone(), let_map);
+                let (sig, rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan( *rhs.clone(), options.clone(), let_map);
+
+                let term_index = get_term_index(&rhs_attrs, term_var.clone()).unwrap();
+                let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
+                let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                new_sig.insert(0, sig[term_index].clone());
+
+                if options.get_is_in_let_past() {
+                    let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).since_agg_let_past(
+                        rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
+                        self.time_stream.clone().broadcast(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var,term_var, group_by);
+                    (new_sig, new_attrs, new_stream)
+                } else {
+                    let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).since_agg(
+                        rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
+                        self.time_stream.clone().broadcast(), &lhs_attrs, &rhs_attrs, interval, options, agg_f, result_var,term_var, group_by);
+                    (new_sig, new_attrs, new_stream)
+                }
+            }
+            UntilAgg(result_var, agg_f, term_var, group_by, lhs, rhs, interval) => {
+                let (_, lhs_attrs, lhs_stream) = self.create_stream_from_evaluation_plan( *lhs.clone(), options.clone(), let_map);
+                let (sig, rhs_attrs, rhs_stream) = self.create_stream_from_evaluation_plan(*rhs.clone(), options.clone(), let_map);
+
+                let term_index = get_term_index(&rhs_attrs, term_var.clone()).unwrap();
+                let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
+                let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
+                new_sig.insert(0, sig[term_index].clone());
+                let (new_attrs, new_stream) = lhs_stream.distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by).until_agg(
+                    rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
+                    self.time_stream.clone().broadcast(), &lhs_attrs, &rhs_attrs, interval, agg_f, result_var, term_var, group_by);
+                (new_sig, new_attrs, new_stream)
+            }
+            /*MultiTemporal(mut ops, inner) => {
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(*inner.clone(), options.clone(), let_map);
+                let (top_level, top_interval) = ops.remove(0);
+                let (lower_ops, lower_interval): (Vec<MergedTemporalOperator>, Vec<TimeInterval>) = ops.into_iter().unzip();
+                let (attrs, stream) =stream
+                    .distribute(RHS, Temporal, DistributeOperatorType::Other,&vec![], &at)
+                    .multi_temporal_operator(self.time_stream.broadcast(), &at, top_interval, top_level, lower_interval,  lower_ops, options);
+                (sig, attrs, stream)
+            }*/
+            TemporalConnectiveJoin(lhs_op, rhs_op, lhs, rhs) => {
+                let (sig, at, lhs_stream) = self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
+                let (sig1, at1, rhs_stream) = self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
+
+                let new_sig = merge_signature(at.clone(), sig.clone(), at1.clone(), sig1.clone());
+                let (new_attrs, new_stream) =
+                    if at == at1 {
+                        lhs_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).
+                            merged_join_operator_eq_attrs(
+                                rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                                self.time_stream.clone().broadcast(),
+                                &at, lhs_op,rhs_op,
+                                options
+                            )
+                    } else {
+                        lhs_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).
+                            merged_join_operator(
+                                rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                                self.time_stream.clone().broadcast(),
+                                &at, &at1,
+                                lhs_op,rhs_op,
+                                options
+                            )
+                    };
+                (new_sig, new_attrs, new_stream)
+            }
+            TemporalConnectiveUnion(lhs_op, rhs_op, lhs, rhs) => {
+                let (sig, at, lhs_stream) = self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
+                let (sig1, at1, rhs_stream) = self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
+
+                let new_sig = merge_signature(at.clone(), sig.clone(), at1.clone(), sig1.clone());
+                let (new_attrs, new_stream) =
+                        lhs_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).
+                            merged_union_operator(
+                                rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                                self.time_stream.clone().broadcast(),
+                                &at, &at1, lhs_op,rhs_op,
+                                options
+                            );
+                (new_sig, new_attrs, new_stream)
+            }
+            TemporalConnectiveAntiJoin(lhs_op, rhs_op, lhs, rhs) => {
+                let (sig, at, lhs_stream) = self.create_stream_from_evaluation_plan(*lhs, options.clone(), let_map);
+                let (sig1, at1, rhs_stream) = self.create_stream_from_evaluation_plan(*rhs, options.clone(), let_map);
+
+                let new_sig = merge_signature(at.clone(), sig.clone(), at1.clone(), sig1.clone());
+                let (new_attrs, new_stream) =
+                    lhs_stream.distribute(LHS, Temporal, DistributeOperatorType::Other,&at, &at1).
+                        merged_anti_join_operator(
+                            rhs_stream.distribute(RHS, Temporal, DistributeOperatorType::Other,&at, &at1),
+                            self.time_stream.clone().broadcast(),
+                            &at, &at1, lhs_op,rhs_op,
+                            options
+                        );
+                (new_sig, new_attrs, new_stream)
+            }
+            Error(m) => { panic!("{:?}", m); }
+            _ => panic!("Evaluation operator not recognised: {:?}", plan),
+        };
+
+        self.stream_map.insert(plan, out.clone());
+        out
+    }
+
+    fn stream_exists(&self, plan: Expr) -> bool { self.stream_map.contains_key(&plan) }
+
+    fn get_stream(&self, plan: Expr) -> InternalReturn<G> {
+        if !self.stream_exists(plan.clone()) {
+            panic!("Attempting to use an uninitialised stream for {:?}", plan.clone())
+        }
+        self.stream_map.get(&plan.clone()).unwrap().clone()
+    }
+}
+
+
+
+pub fn split_fact(f: &Expr) -> (String, Vec<Arg>) {
+    if let Fact(n, v) = f {
+        (n.clone(), v.clone())
+    } else {
+        (String::new(), Vec::new())
+    }
+}
+
+
+
+pub fn assign_d_vars(f_args: Vec<Arg>, d_args: Vec<Constant>) -> Option<Vec<Constant>> {
+    let mut assignment: HashMap<String, Constant> = HashMap::new();
+    let mut new_d_vars = vec![];
+    for (f_arg, d_arg) in zip(f_args.iter(), d_args.iter()) {
+        match f_arg {
+            Var(var_name) => {
+                match assignment.get(var_name) {
+                    None => {
+                        assignment.insert(var_name.to_string(), d_arg.clone());
+                        new_d_vars.push(d_arg.clone())
+                    }
+                    Some(v) => {
+                        if v!= d_arg { return None }
+                    }
+                }
+            }
+            Cst(v) => {
+                if v != d_arg { return None }
+            }
+        }
+    }
+
+    Some(new_d_vars)
+}
+
+pub fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>) -> Vec<usize> {
+    let mut indices = Vec::with_capacity(alpha_attrs.len());
+    let alpha_args: Vec<Arg> = alpha_attrs.iter().map(|attr| Var(attr.to_string())).collect();
+    for arg in alpha_args {
+        let index = pred_args.iter().position(|a| arg == *a).unwrap();
+        indices.push(index)
+    }
+    return indices
+}
+
+pub fn decide_default_type(default: SigType, agg_fn: AggFunc) -> Constant {
+    match default {
+        SigType::INT => Int(0),
+        SigType::STRING => match agg_fn {
+            AggFunc::Cnt => Int(0),
+            AggFunc::Max | AggFunc::Min => Str("".to_string()),
+            AggFunc::Sum | AggFunc::Avg | AggFunc::Med => panic!("Aggregation SUM/AVG/MED Operation undefined on Strings"),
+        }
+        SigType::FLOAT => match agg_fn {
+            AggFunc::Sum | AggFunc::Avg |
+            AggFunc::Cnt | AggFunc::Med => Flt(DecimalOrInf::Decimal(Decimal::new(0f64))),
+            AggFunc::Max => Flt(MinusInf),
+            AggFunc::Min => Flt(PlusInf)
+        }
+    }
+}

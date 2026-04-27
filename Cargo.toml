@@ -1,16 +1,41 @@
-[workspace]
-members = [
-    "DeltaDebugger",
-    "OutOfOrderStreamingMonitor",
-    "RandomizedTestingFramework"
-]
-resolver = "2"  # Better dependency resolution
-
-#[workspace.dependencies]
-#columnar = "0.8"
-#columnar_derive = "0.2.7"
+[package]
+name = "timelymon"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.84.1"
 
 [profile.release]
-opt-level = 3
 debug = true
-#lto = true
+
+[dependencies]
+timely = "0.26.1"
+
+serde = "1.0.228"
+nom = "8.0.0"
+rand = "0.10.0"
+rustyline = "18.0.0"
+itertools = "0.14.0"
+clap = { version = "4.6.0", features = ["derive"] }
+structopt = "0.3.5"
+regex = "1.12.3"
+dyn-clone = "1.0"
+
+[lib]
+name = "ooomonitor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "timelymon"
+path = "src/bin/main.rs"
+
+[[bin]]
+name = "verify"
+path = "src/bin/verify.rs"
+
+[[bin]]
+name = "count_output"
+path = "src/bin/count_output.rs"
+
+[[bin]]
+name = "compare"
+path = "src/bin/compare_results.rs"
