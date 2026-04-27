@@ -8,7 +8,7 @@ rust-version = "1.84.1"
 debug = true
 
 [dependencies]
-timely = "0.28.1"
+timely = "0.26.1"
 
 serde = "1.0.228"
 nom = "8.0.0"
