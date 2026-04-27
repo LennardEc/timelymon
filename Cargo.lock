@@ -215,9 +215,9 @@ checksum = "5b63caa9aa9397e2d9480a9b13673856c78d8ac123288526c37d7839f2a86990"
 
 [[package]]
 name = "columnar"
-version = "0.12.1"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "161f39fb04ec1e1446e76f65ee5fc19f59240d9095b0b89b9a325da608c927f1"
+checksum = "217efeea10006484b1eb3bf4ae47dec33c52f4dab296b0514f6ab6d5918a1804"
 dependencies = [
  "bytemuck",
  "columnar_derive",
@@ -226,9 +226,9 @@ dependencies = [
 
 [[package]]
 name = "columnar_derive"
-version = "0.12.1"
+version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52ce04f84a935806d52753e5deac1119605977f9aac6ab92d6daf32977659928"
+checksum = "3c9a918b5acdb624b1ff4ed64cf2d63d066c4b5105c634e768944f75f4df6e3b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -733,9 +733,9 @@ dependencies = [
 
 [[package]]
 name = "timely"
-version = "0.28.1"
+version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62d864267fb295f25c51741a3af4bf2d9d43b65d0ce24c9349b4734ae677ab1a"
+checksum = "d46321a5f1bdd49447ec08a3ccc09a68ae8dd83e7d88278c25196757e0af71e1"
 dependencies = [
  "bincode",
  "byteorder",
@@ -753,15 +753,15 @@ dependencies = [
 
 [[package]]
 name = "timely_bytes"
-version = "0.28.0"
+version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51ae21fb064a79d9010f8108429745fa91b92b694fa4df218ba84d7f3b2dbd60"
+checksum = "c8c4aca5912988627c2db96e6b025ff1a6790c00b2c959649297be27c90467b6"
 
 [[package]]
 name = "timely_communication"
-version = "0.28.0"
+version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2c086160017fb45428d907e2abfe102a75c4563ef93db5b34bd66bc85d4c140"
+checksum = "8b38fe4db7b0d33a453ee393b9d601952326b4d8ccac234c626532b6519ec25a"
 dependencies = [
  "byteorder",
  "columnar",
@@ -774,15 +774,15 @@ dependencies = [
 
 [[package]]
 name = "timely_container"
-version = "0.28.0"
+version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fb11577da6f9af245617074f52c1327ff670f940cbd44fad5c3cbd99c1b1ee1"
+checksum = "488605939ebea7c87934c7c513579014c9a143c5cbf2ac30fdd14a16f37e0abf"
 
 [[package]]
 name = "timely_logging"
-version = "0.28.0"
+version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15dae737805a73889faeff9446b18e17dbeebb3941c9d8861d4c19a14074f543"
+checksum = "8475926f1f9aa8eb59e6c4bfbd7f4db7fa0f65457ef3db4535c5645afac05839"
 dependencies = [
  "timely_container",
 ]
