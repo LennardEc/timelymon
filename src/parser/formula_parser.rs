@@ -651,7 +651,7 @@ fn interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
         if first == '[' || first == '(' {
             alt((inf_interval, fin_interval)).parse(remaining)
         } else {
-            Ok((remaining, TimeInterval::new(TS::new(0), TS::INFINITY)))
+            Ok((remaining, TimeInterval::new(0, TS::INFINITY)))
         }
     } else {
         Ok((remaining, TimeInterval::new(0, TS::INFINITY)))
