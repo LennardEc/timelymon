@@ -342,18 +342,18 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     fn _inner_new_min_tp(fst: Option<&PastSat0>, prev_min: Option<usize>) -> Option<usize> {
         if let Some(fs) = fst { min_tp(prev_min, fs.tp) } else { prev_min }
     }
-    fn _extract_ts(ii: InfinityIntervals) -> usize {
-        if let InfinityIntervals::Literal(_, ts) = ii { ts } else { panic!("Index is not literal, shouldn't happen") }
+    fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
+        if let InfinityIntervals::Literal(_, ts) = ii { Some(ts) } else { None }
     }
 
     let frontier_ind = find_index_tp(&obs_seq.observations, frontier_tp);
-    let frontier_ts = _extract_ts(obs_seq.observations[frontier_ind]);
-
-    if frontier_ts < interval.get_raw_end() {
+    let frontier_ts_opt = _extract_ts(obs_seq.observations[frontier_ind]);
+    if frontier_ts_opt.is_none() || frontier_ts_opt.unwrap() < interval.get_raw_end()  {
         state.register_nothing();
         return Keep
     }
 
+    let frontier_ts = frontier_ts_opt.unwrap();
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;
 
@@ -361,7 +361,7 @@ fn clean_up_0_b(betas: &mut BetaSatisfaction0, frontier_tp: usize, interval: Tim
     loop {
         if let Some(beta) = betas.satisfactions.get(running_index) {
             if beta.tp > frontier_tp { break }
-            let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.tp)]);
+            let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.tp)]).unwrap();
             if beta_ts + interval.get_raw_end() < frontier_ts { up_opt = Some(running_index); } else { break }
         } else { break }
         if running_index < betas.satisfactions.len() { running_index += 1 } else { break }
@@ -386,29 +386,29 @@ fn clean_up_a_b(betas: &mut BetaSatisfactionA, frontier_tp: usize, interval: Tim
     fn _inner_new_min_tp(fst: Option<&PastSatA>, prev_min: Option<usize>) -> Option<usize> {
         if let Some(fs) = fst { min_tp(prev_min, fs.lowest_tp) } else { prev_min }
     }
-    fn _extract_ts(ii: InfinityIntervals) -> usize {
-        if let InfinityIntervals::Literal(_, ts) = ii { ts } else { panic!("Index is not literal, shouldn't happen") }
+    fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
+        if let InfinityIntervals::Literal(_, ts) = ii { Some(ts) } else { None }
     }
 
     let frontier_ind = find_index_tp(&obs_seq.observations, frontier_tp);
-    let frontier_ts = _extract_ts(obs_seq.observations[frontier_ind]);
-
-    if frontier_ts < interval.get_raw_end() {
+    let frontier_ts_opt = _extract_ts(obs_seq.observations[frontier_ind]);
+    if frontier_ts_opt.is_none() || frontier_ts_opt.unwrap() < interval.get_raw_end()  {
         state.register_nothing();
         return Keep
     }
 
+    let frontier_ts = frontier_ts_opt.unwrap();
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;
     loop {
         if let Some(beta) = betas.satisfactions.get_mut(running_index) {
             if beta.lowest_tp > frontier_tp { break }
             if beta.lowest_tp == beta.highest_tp {
-                let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.lowest_tp)]);
+                let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.lowest_tp)]).unwrap();
                 if beta_ts + interval.get_raw_end() < frontier_ts { up_opt = Some(running_index); } else { break }
             } else {
-                let beta_low_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.lowest_tp)]);
-                let beta_up_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.highest_tp)]);
+                let beta_low_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.lowest_tp)]).unwrap();
+                let beta_up_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.highest_tp)]).unwrap();
 
                 let lower_out = beta_low_ts + interval.get_raw_end() < frontier_ts;
                 let upper_out = beta_up_ts + interval.get_raw_end() < frontier_ts;

@@ -119,18 +119,23 @@ pub fn clean_up_0_b(beta_alpha: &mut NegativeBetaAlphaSequence0A, frontier_tp: u
         if let Some(fs) = fst {  min_tp(prev_min, fs.tp) } else { prev_min }
     }
 
-    fn _extract_ts(ii: InfinityIntervals) -> usize {
-        if let InfinityIntervals::Literal(_, ts) = ii { ts } else { panic!("Index is not literal, shouldn't happen") }
+    fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
+        if let InfinityIntervals::Literal(_, ts) = ii { Some(ts) } else { None }
     }
 
     let has_gap_opt = beta_alpha.satisfactions.has_gap(frontier_tp);
     let has_gap = has_gap_opt.is_some();
 
     let frontier_ind = find_index_tp(&obs_seq.observations, frontier_tp);
-    let frontier_ts = _extract_ts(obs_seq.observations[frontier_ind]);
+    let frontier_ts_opt = _extract_ts(obs_seq.observations[frontier_ind]);
+
+    if frontier_ts_opt.is_none() {
+        return Keep
+    }
+
+    let frontier_ts = frontier_ts_opt.unwrap();
 
     beta_alpha.subscribers.retain(|_, subs| {
-
         let sub_length = subs.satisfactions.len();
         let mut running_index = 0usize;
         let mut up_opt: Option<usize> = None;
@@ -138,7 +143,7 @@ pub fn clean_up_0_b(beta_alpha: &mut NegativeBetaAlphaSequence0A, frontier_tp: u
             if let Some(sub) = subs.satisfactions.get(running_index) {
                 if has_gap && sub.highest_out < has_gap_opt.unwrap() { up_opt = Some(running_index); } else {
                     if sub.tp < frontier_tp {
-                        let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, sub.tp)]);
+                        let beta_ts = _extract_ts(obs_seq.observations[find_index_tp_with_upper(&obs_seq.observations, frontier_ind, sub.tp)]).unwrap();
                         if beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts { up_opt = Some(running_index); } else { break }
                     } else { break }
                 }
