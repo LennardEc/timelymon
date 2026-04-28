@@ -1,8 +1,7 @@
 use std::cmp::max;
 use std::collections::HashMap;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::Scope;
-use timely::progress::Antichain;
+use timely::progress::{Antichain, Timestamp};
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
@@ -18,21 +17,21 @@ use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
 use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use crate::types::TDataTime::{TimePoint, Top};
 
-pub trait MergedUnionOperator<G: Scope<Timestamp = TDataTime>> {
+pub trait MergedUnionOperator<'scope, T: Timestamp> {
     fn merged_union_operator(
         self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         lhs_operator: OperatorTyp,
         rhs_operator: OperatorTyp,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> MergedUnionOperator<G> for MonitorStream<G> {
-    fn merged_union_operator(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_operator: OperatorTyp, rhs_operator: OperatorTyp, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
+    fn merged_union_operator(self, rhs_stream: MonitorStream<'scope, TDataTime>, time_stream: TimeStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, lhs_operator: OperatorTyp, rhs_operator: OperatorTyp, options: OperatorOptions) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);

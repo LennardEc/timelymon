@@ -1,9 +1,8 @@
-use timely::dataflow::{Scope};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::operator::empty;
 use timely::dataflow::operators::vec::Map;
-
+use timely::progress::Timestamp;
 use crate::constants::calculate_hash;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
@@ -14,18 +13,18 @@ use crate::operators::operator_templates::general_operators_template::{unary_sin
 
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::{Multiple, Single};
-use crate::types::{OperatorOptions, TDataTime, DistributeSide, DistributeOperator, TransmissionRange, DistributeOperatorType};
+use crate::types::{OperatorOptions, DistributeSide, DistributeOperator, TransmissionRange, DistributeOperatorType, TDataTime};
 
-pub trait SupportOperators<G: Scope<Timestamp = TDataTime>> {
-    fn distribute(self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G>;
-    fn distribute_agg(self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G>;
-    fn partition_hashing(self,  bucket_size: usize) -> MonitorStream<G>;
-    fn sink_costume(self, options: OperatorOptions) -> MonitorStream<G>;
+pub trait SupportOperators<'scope, T: Timestamp> {
+    fn distribute(self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<'scope, T>;
+    fn distribute_agg(self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<'scope, T>;
+    fn partition_hashing(self,  bucket_size: usize) -> MonitorStream<'scope, T>;
+    fn sink_costume(self, options: OperatorOptions) -> MonitorStream<'scope, T>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
+impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<G> {
+    fn distribute(self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<'scope, TDataTime> {
         let peers = self.scope().peers() as u64;
         let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -62,7 +61,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         output
     }
 
-    fn distribute_agg(self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<G> {
+    fn distribute_agg(self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<'scope, TDataTime> {
         let peers = self.scope().peers() as u64;
 
         let group_by_indices = if side == LHS { get_group_by_indices(&lhs_attrs, &group_by) } else { get_group_by_indices(&rhs_attrs, &group_by) };
@@ -93,7 +92,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         output
     }
 
-    fn partition_hashing(self, bucket_size: usize) -> MonitorStream<G> {
+    fn partition_hashing(self, bucket_size: usize) -> MonitorStream<'scope, TDataTime> {
         let peers = self.scope().peers() as u64;
         let adj_bucket_size = bucket_size+1;
 
@@ -108,7 +107,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
         output
     }
 
-    fn sink_costume(self, options: OperatorOptions) -> MonitorStream<G> {
+    fn sink_costume(self, options: OperatorOptions) -> MonitorStream<'scope, TDataTime> {
         let out_stream = match options.get_output_mode() {
             0 => {
                 self.unary(Pipeline, "Propagate", |_,_| {
@@ -133,7 +132,7 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                         if !tmp_res.is_empty() { println!("{}", tmp_res.join("\n")); }
                     });
                 });
-                empty(&self.scope())
+                empty(self.scope())
             }
             2 => {
                 let mut counter = 0usize;
@@ -156,9 +155,9 @@ impl<G: Scope<Timestamp = TDataTime>> SupportOperators<G> for MonitorStream<G> {
                         }
                     });
                 });
-                empty(&self.scope())
+                empty(self.scope())
             }
-            _ => empty(&self.scope())
+            _ => empty(self.scope())
         };
 
         out_stream

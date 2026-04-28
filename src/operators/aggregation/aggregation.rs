@@ -1,8 +1,8 @@
 use std::collections::{HashMap};
 
-use timely::dataflow::{operators::Operator, Scope};
+use timely::dataflow::{operators::Operator};
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
-
+use timely::progress::Timestamp;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
@@ -12,14 +12,14 @@ use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::types::{TDataTime, TransmissionRange, Valuation};
 
 
-pub trait AggregationOperators<G: Scope<Timestamp = TDataTime>> {
-    fn aggregation(self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G>;
-    fn aggregation_special(self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, term_type: Constant) -> MonitorReturn<G>;
+pub trait AggregationOperators<'scope, T: Timestamp> {
+    fn aggregation(self, time_stream: TimeStream<'scope, T>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, T>;
+    fn aggregation_special(self, time_stream: TimeStream<'scope, T>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, term_type: Constant) -> MonitorReturn<'scope, T>;
 }
 
 
-impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<G> {
-    fn aggregation(self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
+impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
+    fn aggregation(self, time_stream: TimeStream<'scope, TDataTime>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, TDataTime> {
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term).unwrap();
 
@@ -66,7 +66,7 @@ impl<G: Scope<Timestamp = TDataTime>> AggregationOperators<G> for MonitorStream<
         (new_attrs, output)
     }
 
-    fn aggregation_special(self, time_stream: TimeStream<G>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, default: Constant) -> MonitorReturn<G> {
+    fn aggregation_special(self, time_stream: TimeStream<'scope, TDataTime>, attrs: Vec<String>, var: String, agg_f: AggFunc, term: String, default: Constant) -> MonitorReturn<'scope, TDataTime> {
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg = NoGroupAggregationSeqs::init(default, agg_f.clone());
 

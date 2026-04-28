@@ -183,7 +183,7 @@ fn execute_with_latency_markers(policy: String, options: OperatorOptions) -> (Ve
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
             let ((input, input_cap), stream) = scope.new_unordered_input();
 
-            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
+            let (_attrs, output) = create_dataflow::<TDataTime>(parse_formula(&policy), stream, time_stream, options.clone());
 
             let (probe, output) = output.probe();
             output.capture_into(send);
@@ -273,7 +273,7 @@ fn execute_from_stdin(policy: String, options: OperatorOptions) -> (Vec<(usize, 
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
             let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
 
-            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
+            let (_attrs, output) = create_dataflow::<TDataTime>(parse_formula(&policy), stream, time_stream, options.clone());
 
             let (probe, output) = output.probe();
             output.capture_into(send);
@@ -366,7 +366,7 @@ fn execute_from_file(policy: String, path_data: PathBuf, options: OperatorOption
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
             let ((input, input_cap), stream) = scope.new_unordered_input();
 
-            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options.clone());
+            let (_attrs, output) = create_dataflow::<TDataTime>(parse_formula(&policy), stream, time_stream, options.clone());
 
             let (probe, output) = output.probe();
             output.capture_into(send);

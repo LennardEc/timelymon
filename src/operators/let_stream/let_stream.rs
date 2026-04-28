@@ -1,19 +1,19 @@
 use std::collections::HashSet;
 use std::iter::zip;
-use timely::dataflow::{Scope};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{Operator};
+use timely::progress::Timestamp;
 use crate::{Expr};
 use crate::dataflow_constructor::dataflow_constructor::{assign_d_vars, MonitorStream, split_fact};
 use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::types::{TDataTime, TransmissionType};
 
-pub trait LetBase<G: Scope<Timestamp = TDataTime>> {
-    fn let_base(stream: MonitorStream<G>, blue_print: Expr) -> (Vec<String>, MonitorStream<G>);
+pub trait LetBase<'scope, T: Timestamp> {
+    fn let_base(stream: MonitorStream<'scope, T>, blue_print: Expr) -> (Vec<String>, MonitorStream<'scope, T>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> LetBase<G> for MonitorStream<G> {
-    fn let_base(stream: MonitorStream<G>, blue_print: Expr) -> (Vec<String>, MonitorStream<G>) {
+impl<'scope> LetBase<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
+    fn let_base(stream: MonitorStream<'scope, TDataTime>, blue_print: Expr) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let pred_args = split_fact(&blue_print).1;
         let mut new_attrs = Vec::new();
 

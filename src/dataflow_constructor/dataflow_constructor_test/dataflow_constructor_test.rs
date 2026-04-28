@@ -1435,7 +1435,7 @@ mod tests {
                 let (input, stream) = scope.new_input::<Vec<Formula>>();
 
                 let options = default_options();
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, options);
+                let (_attrs, output) = create_dataflow::<TDataTime>(parse_formula(&policy), stream, time_stream, options);
 
                 let (probe, output) = output.probe();
                 output.capture_into(send);
@@ -1564,7 +1564,7 @@ mod tests {
             let (mut input, cap, mut time_input, _time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
                 let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
-                let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
+                let (_attrs, output) = create_dataflow::<TDataTime>(parse_formula(&policy), stream, time_stream, default_options());
 
                 let (probe, output) = output.probe();
                 output.capture_into(send);

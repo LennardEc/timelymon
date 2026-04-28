@@ -1,22 +1,22 @@
 use timely::{Container, ContainerBuilder};
-use timely::dataflow::{Scope, Stream};
+use timely::dataflow::{Stream};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::operators::Capability;
 use timely::dataflow::operators::generic::{InputHandleCore, OperatorInfo, OutputBuilder, OutputBuilderSession};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::frontier::MutableAntichain;
-use crate::types::TDataTime;
+use timely::progress::Timestamp;
 
-pub fn unary_frontier_n_out<D, CB, B, L, G, P1>(stream : Stream<G, D>, pact: P1, name: &str, n_outs: usize, constructor: B) -> Vec<Stream<G, CB::Container>>
+pub fn unary_frontier_n_out<'scope, T, D, CB, B, L, P1>(stream : Stream<'scope, T, D>, pact: P1, name: &str, n_outs: usize, constructor: B) -> Vec<Stream<'scope, T, CB::Container>>
     where
+        T: Timestamp,
         D: Container,
         CB: ContainerBuilder,
-        G: Scope<Timestamp = TDataTime>,
-        B: FnOnce(Capability<TDataTime>, OperatorInfo) -> L,
+        B: FnOnce(Capability<T>, OperatorInfo) -> L,
         L: FnMut(
-            (&mut InputHandleCore<G::Timestamp, D, P1::Puller>, &MutableAntichain<G::Timestamp>),
-            Vec<OutputBuilderSession<'_, G::Timestamp, CB,>>)+'static,
-        P1: ParallelizationContract<TDataTime, D> {
+            (&mut InputHandleCore<T, D, P1::Puller>, &MutableAntichain<T>),
+            Vec<OutputBuilderSession<'_, T, CB,>>)+'static,
+        P1: ParallelizationContract<T, D> {
     let mut builder = OperatorBuilder::new(name.to_owned(), stream.scope());
     let operator_info = builder.operator_info();
 
@@ -48,13 +48,13 @@ pub fn unary_frontier_n_out<D, CB, B, L, G, P1>(stream : Stream<G, D>, pact: P1,
 }
 
 
-pub fn unary_sink<G, D, Constructor, Logic, DataPuller>(data_stream: Stream<G, D>, data_pact: DataPuller, name: &str, constructor: Constructor)
-where G: Scope<Timestamp = TDataTime>, D: Container,
+pub fn unary_sink<'scope, T, D, Constructor, Logic, DataPuller>(data_stream: Stream<'scope, T, D>, data_pact: DataPuller, name: &str, constructor: Constructor)
+where T: Timestamp, D: Container,
       Constructor: FnOnce(OperatorInfo) -> Logic,
       Logic: FnMut(
-          (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
+          (&mut InputHandleCore<T, D, DataPuller::Puller>, &MutableAntichain<T>),
       ) + 'static,
-      DataPuller: ParallelizationContract<TDataTime, D> {
+      DataPuller: ParallelizationContract<T, D> {
     let mut builder = OperatorBuilder::new(name.to_owned(), data_stream.scope());
     let operator_info = builder.operator_info();
 
@@ -66,15 +66,15 @@ where G: Scope<Timestamp = TDataTime>, D: Container,
 }
 
 
-pub fn binary_sink<G, D, Time, Constructor, Logic, TimePuller, DataPuller>(data_stream : Stream<G, D>, time_stream : Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor)
-    where G: Scope<Timestamp = TDataTime>, D: Container, Time: Container,
+pub fn binary_sink<'scope, T, D, Time, Constructor, Logic, TimePuller, DataPuller>(data_stream : Stream<'scope, T, D>, time_stream : Stream<T, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor)
+    where T: Timestamp, D: Container, Time: Container,
           Constructor: FnOnce(OperatorInfo) -> Logic,
           Logic: FnMut(
-              (&mut InputHandleCore<G::Timestamp, Time, TimePuller::Puller>, &MutableAntichain<G::Timestamp>),
-              (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
+              (&mut InputHandleCore<T, Time, TimePuller::Puller>, &MutableAntichain<T>),
+              (&mut InputHandleCore<T, D, DataPuller::Puller>, &MutableAntichain<T>),
           ) + 'static,
-          TimePuller: ParallelizationContract<TDataTime, Time>,
-          DataPuller: ParallelizationContract<TDataTime, D> {
+          TimePuller: ParallelizationContract<T, Time>,
+          DataPuller: ParallelizationContract<T, D> {
     let mut builder = OperatorBuilder::new(name.to_owned(), data_stream.scope());
     let operator_info = builder.operator_info();
 

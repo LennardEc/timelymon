@@ -2,10 +2,9 @@ use std::cmp::max;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use timely::dataflow::Scope;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
-use timely::progress::Antichain;
+use timely::progress::{Antichain, Timestamp};
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::progress_data_structures::minimal_capability_retainer::MinimalCapabilityRetainer;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{TemporalStateCleanerGeneral, TemporalStateCleanerSpecial};
@@ -37,43 +36,43 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 };
 use crate::operators::temporal_shared_functions::ranges_to_result;
 
-pub trait PastOperators<G: Scope<Timestamp = TDataTime>> {
-    fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
+pub trait PastOperators<'scope, T: Timestamp> {
+    fn since_finite(self, rhs_stream: MonitorStream<'scope, T>, time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, T>;
 
-    fn since_infinite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
-        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
+    fn since_infinite(self, rhs_stream: MonitorStream<'scope, T>, time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, T>;
 
-    fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+    fn since_agg(self, rhs_stream: MonitorStream<'scope, T>, time_stream: TimeStream<'scope, T>,
         lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions,
-        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G>;
+        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, T>;
 
-    fn since_agg_let_past(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>,
+    fn since_agg_let_past(self, rhs_stream: MonitorStream<'scope, T>, time_stream: TimeStream<'scope, T>,
                  lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions,
-                 agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G>;
+                 agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, T>;
 
-    fn prev(self, time_stream: TimeStream<G>, attrs: &Vec<String>,
-            interval : TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
+    fn prev(self, time_stream: TimeStream<'scope, T>, attrs: &Vec<String>,
+            interval : TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, T>;
 
-    fn once_finite(self, time_stream: TimeStream<G>, attrs: &Vec<String>,
-        interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
+    fn once_finite(self, time_stream: TimeStream<'scope, T>, attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, T>;
 
-    fn once_infinite(self, time_stream: TimeStream<G>, attrs: &Vec<String>,
-        interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
+    fn once_infinite(self, time_stream: TimeStream<'scope, T>, attrs: &Vec<String>,
+        interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, T>;
 
-    fn once_agg(self, time_stream: TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions,
-        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G>;
+    fn once_agg(self, time_stream: TimeStream<'scope, T>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions,
+        agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, T>;
 
-    fn once_agg_let_past(self, time_stream: TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions,
-                agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G>;
+    fn once_agg_let_past(self, time_stream: TimeStream<'scope, T>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions,
+                agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, T>;
 
-    fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>,
-        rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G>;
+    fn neg_since(self, rhs_stream: MonitorStream<'scope, T>, time_stream: TimeStream<'scope, T>, lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, T>;
 }
 
 
-impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
-    fn since_finite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G> {
+impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
+    fn since_finite(self, rhs_stream: MonitorStream<'scope, TDataTime>, time_stream: TimeStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, TDataTime> {
         let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
@@ -197,7 +196,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn since_infinite(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G> {
+    fn since_infinite(self, rhs_stream: MonitorStream<'scope, TDataTime>, time_stream: TimeStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, TDataTime> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -320,7 +319,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (rhs_attrs.clone(), output_stream)
     }
 
-    fn since_agg(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
+    fn since_agg(self, rhs_stream: MonitorStream<'scope, TDataTime>, time_stream: TimeStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
@@ -448,7 +447,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (new_attrs, output_stream)
     }
 
-    fn since_agg_let_past(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
+    fn since_agg_let_past(self, rhs_stream: MonitorStream<'scope, TDataTime>, time_stream: TimeStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
@@ -582,7 +581,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (new_attrs, output_stream)
     }
 
-    fn prev(self, time_stream: TimeStream<G>, attrs: &Vec<String>, interval : TimeInterval, options: OperatorOptions) -> MonitorReturn<G> {
+    fn prev(self, time_stream: TimeStream<'scope, TDataTime>, attrs: &Vec<String>, interval : TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
@@ -670,7 +669,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (attrs.clone(), output)
     }
 
-    fn once_finite(self, time_stream: TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G> {
+    fn once_finite(self, time_stream: TimeStream<'scope, TDataTime>, attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> = HashMap::with_capacity(8);
@@ -777,7 +776,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream)
     }
 
-    fn once_infinite(self, time_stream: TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<G> {
+    fn once_infinite(self, time_stream: TimeStream<'scope, TDataTime>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_start() == 0 { TimePoint(0) } else { TimePoint(1) };
@@ -860,7 +859,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (attrs.clone(), output_stream)
     }
 
-    fn once_agg(self, time_stream: TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
+    fn once_agg(self, time_stream: TimeStream<'scope, TDataTime>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
@@ -950,7 +949,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (new_attrs, output_stream)
     }
 
-    fn once_agg_let_past(self, time_stream: TimeStream<G>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<G> {
+    fn once_agg_let_past(self, time_stream: TimeStream<'scope, TDataTime>, attrs: &Vec<String>, interval: TimeInterval, _options: OperatorOptions, agg_f: AggFunc, result_var: String, term: String, group_by: Vec<String>) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
 
@@ -1057,7 +1056,7 @@ impl<G: Scope<Timestamp = TDataTime>> PastOperators<G> for MonitorStream<G> {
         (new_attrs, output_stream)
     }
 
-    fn neg_since(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<G> {
+    fn neg_since(self, rhs_stream: MonitorStream<'scope, TDataTime>, time_stream: TimeStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, interval: TimeInterval, options: OperatorOptions) -> MonitorReturn<'scope, TDataTime> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 

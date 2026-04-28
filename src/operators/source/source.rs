@@ -1,8 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::iter;
-use timely::dataflow::{Scope, Stream};
+use timely::dataflow::Stream;
 use timely::dataflow::channels::pact::{Exchange};
 use timely::dataflow::operators::{FrontierNotificator};
+use timely::progress::Timestamp;
 use crate::{Expr};
 use crate::constants::calculate_hash;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, split_fact};
@@ -16,12 +17,12 @@ use crate::types::{TDataTime};
 use crate::types::TDataTime::{TimePoint};
 use crate::types::TransmissionRange::Single;
 
-pub trait SourceBase<G: Scope<Timestamp = TDataTime>> {
-    fn source_base(self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<G>)>;
+pub trait SourceBase<'scope, T: Timestamp> {
+    fn source_base(self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, T>)>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> SourceBase<G> for Stream<G, Vec<Formula>> {
-    fn source_base(self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<G>)> {
+impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<Formula>> {
+    fn source_base(self, blue_print: Vec<(Vec<SigType>, Expr)>) -> HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, TDataTime>)> {
         let mut expr_to_output = HashMap::new();
         let exchange = Exchange::new(move |event|
             if let Formula::Fact(name,_) = event { calculate_hash(&name) } else { calculate_hash(event) }

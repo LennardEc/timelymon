@@ -1,8 +1,7 @@
 use std::cmp::max;
 use std::collections::HashMap;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::Scope;
-use timely::progress::Antichain;
+use timely::progress::{Antichain, Timestamp};
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
@@ -19,40 +18,40 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use crate::types::TDataTime::{TimePoint, Top};
 
-pub trait MergedJoinOperator<G: Scope<Timestamp = TDataTime>> {
+pub trait MergedJoinOperator<'scope, T: Timestamp> {
     fn merged_join_operator(
         self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         lhs_operator: OperatorTyp,
         rhs_operator: OperatorTyp,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 
     fn merged_join_operator_eq_attrs(
         self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
         lhs_operator: OperatorTyp,
         rhs_operator: OperatorTyp,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G> {
+impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     fn merged_join_operator(
         self,
-        rhs_stream: MonitorStream<G>,
-        time_stream: TimeStream<G>,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         lhs_operator: OperatorTyp,
         rhs_operator: OperatorTyp,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>) {
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         println!("In merged");
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -219,7 +218,7 @@ impl<G: Scope<Timestamp = TDataTime>> MergedJoinOperator<G> for MonitorStream<G>
         (new_attrs, output_stream)
     }
 
-    fn merged_join_operator_eq_attrs(self, rhs_stream: MonitorStream<G>, time_stream: TimeStream<G>, attrs: &Vec<String>, lhs_operator: OperatorTyp, rhs_operator: OperatorTyp, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn merged_join_operator_eq_attrs(self, rhs_stream: MonitorStream<'scope, TDataTime>, time_stream: TimeStream<'scope, TDataTime>, attrs: &Vec<String>, lhs_operator: OperatorTyp, rhs_operator: OperatorTyp, options: OperatorOptions) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 

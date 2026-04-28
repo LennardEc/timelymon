@@ -2,51 +2,52 @@ use timely::{Container, ContainerBuilder};
 use timely::dataflow::channels::pact::ParallelizationContract;
 use timely::dataflow::operators::Capability;
 use timely::dataflow::operators::generic::{InputHandleCore, OperatorInfo, OutputBuilder, OutputBuilderSession};
-use timely::dataflow::{Scope, Stream};
+use timely::dataflow::{Stream};
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::progress::frontier::MutableAntichain;
+use timely::progress::Timestamp;
 
-pub trait FutureOperatorTemplates<G, D> where G: Scope, D: Container {
-    fn future_binary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(self, other: Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor) -> Stream<G, CB::Container>
+pub trait FutureOperatorTemplates<'scope, T, D> where T: Timestamp, D: Container {
+    fn future_binary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(self, other: Stream<'scope, T, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor) -> Stream<'scope, T, CB::Container>
         where
             Time: Container, CB: ContainerBuilder,
-            Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+            Constructor: FnOnce(Capability<T>, OperatorInfo) -> Logic,
             Logic: FnMut(
-                (&mut InputHandleCore<G::Timestamp, Time, TimePuller::Puller>, &MutableAntichain<G::Timestamp>),
-                (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
-                &mut OutputBuilderSession<'_, G::Timestamp, CB>)+'static,
-            TimePuller: ParallelizationContract<G::Timestamp, Time>,
-            DataPuller: ParallelizationContract<G::Timestamp, D>;
+                (&mut InputHandleCore<T, Time, TimePuller::Puller>, &MutableAntichain<T>),
+                (&mut InputHandleCore<T, D, DataPuller::Puller>, &MutableAntichain<T>),
+                &mut OutputBuilderSession<'_, T, CB>)+'static,
+            TimePuller: ParallelizationContract<T, Time>,
+            DataPuller: ParallelizationContract<T, D>;
 
     fn future_ternary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(
-        self, data_stream: Stream<G, D>, time_stream: Stream<G, Time>,
+        self, data_stream: Stream<'scope, T, D>, time_stream: Stream<'scope, T, Time>,
         time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str,
-        constructor: Constructor) -> Stream<G, CB::Container>
+        constructor: Constructor) -> Stream<'scope, T, CB::Container>
         where Time: Container, CB: ContainerBuilder,
-              Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+              Constructor: FnOnce(Capability<T>, OperatorInfo) -> Logic,
               Logic: FnMut(
-                  (&mut InputHandleCore<G::Timestamp, Time, TimePuller::Puller>, &MutableAntichain<G::Timestamp>),
-                  (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
-                  (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
-                  &mut OutputBuilderSession<'_, G::Timestamp, CB>)+'static,
-              DataPuller: ParallelizationContract<G::Timestamp, D>,
-              TimePuller: ParallelizationContract<G::Timestamp, Time>;
+                  (&mut InputHandleCore<T, Time, TimePuller::Puller>, &MutableAntichain<T>),
+                  (&mut InputHandleCore<T, D, DataPuller::Puller>, &MutableAntichain<T>),
+                  (&mut InputHandleCore<T, D, DataPuller::Puller>, &MutableAntichain<T>),
+                  &mut OutputBuilderSession<'_, T, CB>)+'static,
+              DataPuller: ParallelizationContract<T, D>,
+              TimePuller: ParallelizationContract<T, Time>;
 }
 
 
 
 
 
-impl<G: Scope, D: Container> FutureOperatorTemplates<G, D> for Stream<G, D> {
-    fn future_binary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(self, other: Stream<G, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor) -> Stream<G, CB::Container>
+impl<'scope, T: Timestamp, D: Container> FutureOperatorTemplates<'scope, T, D> for Stream<'scope, T, D> {
+    fn future_binary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(self, other: Stream<'scope, T, Time>, time_pact: TimePuller, data_pact: DataPuller, name: &str, constructor: Constructor) -> Stream<'scope, T, CB::Container>
         where Time: Container, CB: ContainerBuilder,
-              Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+              Constructor: FnOnce(Capability<T>, OperatorInfo) -> Logic,
               Logic: FnMut(
-                  (&mut InputHandleCore<G::Timestamp, Time, TimePuller::Puller>, &MutableAntichain<G::Timestamp>),
-                  (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
-                  &mut OutputBuilderSession<'_, G::Timestamp, CB>) + 'static,
-              TimePuller: ParallelizationContract<G::Timestamp, Time>,
-              DataPuller: ParallelizationContract<G::Timestamp, D> {
+                  (&mut InputHandleCore<T, Time, TimePuller::Puller>, &MutableAntichain<T>),
+                  (&mut InputHandleCore<T, D, DataPuller::Puller>, &MutableAntichain<T>),
+                  &mut OutputBuilderSession<'_, T, CB>) + 'static,
+              TimePuller: ParallelizationContract<T, Time>,
+              DataPuller: ParallelizationContract<T, D> {
         let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
         let operator_info = builder.operator_info();
 
@@ -68,15 +69,15 @@ impl<G: Scope, D: Container> FutureOperatorTemplates<G, D> for Stream<G, D> {
         output_stream
     }
 
-    fn future_ternary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(self, data_stream: Stream<G, D>, time_stream: Stream<G, Time>, time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str, constructor: Constructor) -> Stream<G, CB::Container>
+    fn future_ternary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(self, data_stream: Stream<'scope, T, D>, time_stream: Stream<'scope, T, Time>, time_pact: TimePuller, lhs_pact: DataPuller, rhs_pact: DataPuller, name: &str, constructor: Constructor) -> Stream<'scope, T, CB::Container>
         where Time: Container, CB: ContainerBuilder,
-              Constructor: FnOnce(Capability<G::Timestamp>, OperatorInfo) -> Logic,
+              Constructor: FnOnce(Capability<T>, OperatorInfo) -> Logic,
               Logic: FnMut(
-                  (&mut InputHandleCore<G::Timestamp, Time, TimePuller::Puller>, &MutableAntichain<G::Timestamp>),
-                  (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
-                  (&mut InputHandleCore<G::Timestamp, D, DataPuller::Puller>, &MutableAntichain<G::Timestamp>),
-                  &mut OutputBuilderSession<'_, G::Timestamp, CB>) + 'static,
-              DataPuller: ParallelizationContract<G::Timestamp, D>, TimePuller: ParallelizationContract<G::Timestamp, Time> {
+                  (&mut InputHandleCore<T, Time, TimePuller::Puller>, &MutableAntichain<T>),
+                  (&mut InputHandleCore<T, D, DataPuller::Puller>, &MutableAntichain<T>),
+                  (&mut InputHandleCore<T, D, DataPuller::Puller>, &MutableAntichain<T>),
+                  &mut OutputBuilderSession<'_, T, CB>) + 'static,
+              DataPuller: ParallelizationContract<T, D>, TimePuller: ParallelizationContract<T, Time> {
         let mut builder = OperatorBuilder::new(name.to_owned(), self.scope());
         let operator_info = builder.operator_info();
 

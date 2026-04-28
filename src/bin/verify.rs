@@ -387,7 +387,7 @@ fn input_function(policy: String, path_data: String, path_result: String, worker
             let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
             let ((input, input_cap), stream) = scope.new_unordered_input();
 
-            let (_attrs, output) = create_dataflow(parse_formula(&policy), stream, time_stream, default_options());
+            let (_attrs, output) = create_dataflow::<TDataTime>(parse_formula(&policy), stream, time_stream, default_options());
 
             let (probe, output) = output.probe();
             output.capture_into(send);

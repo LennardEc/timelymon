@@ -11,8 +11,8 @@ use timely::dataflow::operators::vec::Map;
 use timely::dataflow::operators::ConnectLoop;
 use timely::dataflow::operators::{Operator};
 use timely::dataflow::operators::vec::Broadcast;
-use timely::dataflow::{Stream, Scope};
-
+use timely::dataflow::{Stream};
+use timely::progress::Timestamp;
 use crate::parse_formula;
 use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
 use crate::types::{default_options, DistributeOperatorType, extract_base_blue_prints, OperatorOptions, TDataTime, TransmissionType};
@@ -45,20 +45,20 @@ use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::Single;
 
-pub type MonitorStream<G> = Stream<G, Vec<TransmissionType>>;
-type DataStream<G> = Stream<G, Vec<Formula>>;
-pub type TimeStream<G> = Stream<G, Vec<usize>>;
-pub type MonitorReturn<G> = (Vec<String>, MonitorStream<G>);
+pub type MonitorStream<'scope, T> = Stream<'scope, T, Vec<TransmissionType>>;
+type DataStream<'scope, T> = Stream<'scope, T, Vec<Formula>>;
+pub type TimeStream<'scope, T> = Stream<'scope, T, Vec<usize>>;
+pub type MonitorReturn<'scope, T> = (Vec<String>, MonitorStream<'scope, T>);
 
-struct DataflowConstructor<G: Scope<Timestamp = TDataTime>> {
-    data_stream: DataStream<G>,
-    stream_map: HashMap<Expr, (Vec<SigType>, Vec<String>, MonitorStream<G>)>,
-    time_stream: Stream<G, Vec<usize>>,
-    expr_to_base: HashMap<Expr, (Vec<SigType>, MonitorStream<G>)>,
+struct DataflowConstructor<'scope> {
+    data_stream: DataStream<'scope, TDataTime>,
+    stream_map: HashMap<Expr, (Vec<SigType>, Vec<String>, MonitorStream<'scope, TDataTime>)>,
+    time_stream: Stream<'scope, TDataTime, Vec<usize>>,
+    expr_to_base: HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     type_system: TypeSystem
 }
 
-pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_stream: DataStream<G>, time_stream: TimeStream<G>, options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+pub fn create_dataflow<'scope, T: Timestamp>(policy: Formula, data_stream: DataStream<'scope, TDataTime>, time_stream: TimeStream<'scope, TDataTime>, options: OperatorOptions) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
     let plan = generate_evaluation_plan(&policy);
     let optimized_plan = optimize_evaluation_plan(plan.clone());
     //println!("EXPR: {}", print_expression_as_mfotl(optimized_plan.clone()));
@@ -89,14 +89,14 @@ pub fn create_dataflow<G: Scope<Timestamp = TDataTime>>(policy: Formula, data_st
     } else { panic!("Error - output stream missing"); }
 }
 
-type InternalReturn<G> = (Vec<SigType>, Vec<String>, MonitorStream<G>);
+type InternalReturn<'scope, T> = (Vec<SigType>, Vec<String>, MonitorStream<'scope, T>);
 
-impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
+impl<'a, 'scope> DataflowConstructor<'scope> {
     fn create_stream(&mut self, plan: Expr, options: OperatorOptions) {
         self.create_stream_from_evaluation_plan(plan, options, &mut HashMap::new());
     }
 
-    fn create_true_stream(&mut self) -> InternalReturn<G> {
+    fn create_true_stream(&mut self) -> InternalReturn<'scope, TDataTime> {
         let output = self.time_stream.clone()
             .unary(Pipeline, "True Stream", move |_cap, _info| {
                 move |input, output| {
@@ -109,7 +109,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         (vec![], vec![], output)
     }
 
-    fn create_value_stream(&mut self, f: String, value: Arg) -> InternalReturn<G> {
+    fn create_value_stream(&mut self, f: String, value: Arg) -> InternalReturn<'scope, TDataTime> {
         let val_type = constant_to_type(value.clone());
         let val = match value {
             Cst(x) => {x}
@@ -134,7 +134,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         (val_sig, f_vars, output)
     }
 
-    fn create_false_stream(&mut self) -> InternalReturn<G> {
+    fn create_false_stream(&mut self) -> InternalReturn<'scope, TDataTime> {
         let output = self.time_stream.clone()
             .unary(Pipeline, "False Stream", move |_cap, _info| {
                 move |input, output| {
@@ -147,7 +147,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
         (vec![], vec![], output)
     }
 
-    fn create_stream_from_evaluation_plan(&mut self, plan: Expr, options: OperatorOptions, let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<G>)>) -> InternalReturn<G> {
+    fn create_stream_from_evaluation_plan(&mut self, plan: Expr, options: OperatorOptions, let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>) -> InternalReturn<'scope, TDataTime> {
         if !plan.is_fact() && self.stream_map.contains_key(&plan) { return self.stream_map.get(&plan).unwrap().clone() }
         let out = match plan.clone() {
             FULL => self.create_true_stream(),
@@ -155,7 +155,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             VarEquals(var, arg, _bin_op) => self.create_value_stream(var.clone(), arg),
             Equals(var, arg, _bin_op) => self.create_value_stream(var.clone(), *arg),
             LetPast(pred, pred_args, alpha, beta) => {
-                let mut scope = self.data_stream.scope();
+                let scope = self.data_stream.scope();
                 let (handle, stream) = scope.feedback(TimePoint(0));
 
                 let sub_base = self.expr_to_base
@@ -194,7 +194,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
             }
             Fact(f_name, f_args) => {
                 if let Some((sig, let_stream)) = let_map.get(&(f_name, f_args.len())) {
-                    let (attrs, stream) = <Stream<G, Vec<TransmissionType>> as LetBase<G>>::let_base(let_stream.clone(), plan);
+                    let (attrs, stream) = <Stream<'scope, TDataTime, Vec<TransmissionType>> as LetBase<'scope, TDataTime>>::let_base(let_stream.clone(), plan);
                     return (sig.clone(), attrs, stream)
                 }
 
@@ -510,7 +510,7 @@ impl<'a, G: Scope<Timestamp = TDataTime>> DataflowConstructor<G> {
 
     fn stream_exists(&self, plan: Expr) -> bool { self.stream_map.contains_key(&plan) }
 
-    fn get_stream(&self, plan: Expr) -> InternalReturn<G> {
+    fn get_stream(&self, plan: Expr) -> InternalReturn<'scope, TDataTime> {
         if !self.stream_exists(plan.clone()) {
             panic!("Attempting to use an uninitialised stream for {:?}", plan.clone())
         }

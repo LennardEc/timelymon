@@ -1,14 +1,13 @@
 use std::cmp::min;
 use std::collections::{HashMap, HashSet};
 use std::collections::hash_map::Entry;
-use timely::dataflow::{Scope};
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use crate::types::{Valuation, TDataTime, TransmissionRange, flatten_transmission_ranges, OperatorOptions};
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::channels::pact::{Pipeline};
-use timely::progress::Antichain;
+use timely::progress::{Antichain, Timestamp};
 use crate::building_blocks::progress_data_structures::minimal_capability_retainer::MinimalCapabilityRetainer;
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
@@ -20,51 +19,51 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::types::TransmissionRange::Single;
 
-pub trait RelationalOperators<G: Scope<Timestamp = TDataTime>> {
+pub trait RelationalOperators<'scope, T: Timestamp> {
     fn join(self,
-        rhs_stream: MonitorStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 
     fn join_equal_attrs(self,
-        rhs_stream: MonitorStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
         attrs: &Vec<String>, option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 
     fn union(self,
-        rhs_stream: MonitorStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>, option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 
     fn union_equal_attrs(self,
-        rhs_stream: MonitorStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
         attrs: &Vec<String>, option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 
     fn anti_join(self,
-        rhs_stream: MonitorStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>, option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 
     fn anti_join_equal_attrs(self,
-        rhs_stream: MonitorStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
         attrs: &Vec<String>,
         option: OperatorOptions,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 
     fn cross_product(self,
-        rhs_stream: MonitorStream<G>,
+        rhs_stream: MonitorStream<'scope, T>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G> {
-    fn join(self, rhs_stream: MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
+    fn join(self, rhs_stream: MonitorStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         // data structures
         let (new_attrs, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // shared-key -> non-key -> SatisfactionSequence
@@ -119,7 +118,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (new_attrs, output_stream)
     }
 
-    fn join_equal_attrs(self, rhs_stream: MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
+    fn join_equal_attrs(self, rhs_stream: MonitorStream<'scope, TDataTime>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut lhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
         let mut rhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
@@ -160,7 +159,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (attrs.clone(), output_stream)
     }
 
-    fn union(self, rhs_stream: MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
+    fn union(self, rhs_stream: MonitorStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
@@ -194,7 +193,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (lhs_attrs.clone(), output_stream)
     }
 
-    fn union_equal_attrs(self, rhs_stream: MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<G>) {
+    fn union_equal_attrs(self, rhs_stream: MonitorStream<'scope, TDataTime>, attrs: &Vec<String>, option: OperatorOptions,) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut stash : HashMap<Valuation, Box<dyn SatisfactionSequence>> = HashMap::with_capacity(8);
 
         let output_stream = self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Equal Attributes Union", |_,_| {
@@ -226,7 +225,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (attrs.clone(), output_stream)
     }
 
-    fn anti_join(self, rhs_stream: MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn anti_join(self, rhs_stream: MonitorStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let (_, lhs_key_indices, rhs_key_indices) = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> = HashMap::new();
@@ -348,7 +347,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (lhs_attrs.clone(), output_stream)
     }
 
-    fn anti_join_equal_attrs(self, rhs_stream: MonitorStream<G>, attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+    fn anti_join_equal_attrs(self, rhs_stream: MonitorStream<'scope, TDataTime>, attrs: &Vec<String>, option: OperatorOptions) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut stash: HashMap<Valuation, (Box<dyn AntiSatisfactionSequenceAlpha>, Box<dyn AntiSatisfactionSequenceBeta>)> = HashMap::new();
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
@@ -451,7 +450,7 @@ impl<G: Scope<Timestamp = TDataTime>> RelationalOperators<G> for MonitorStream<G
         (attrs.clone(), output_stream)
     }
 
-    fn cross_product(self, rhs_stream: MonitorStream<G>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, MonitorStream<G>) {
+    fn cross_product(self, rhs_stream: MonitorStream<'scope, TDataTime>, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut new_attrs = lhs_attrs.clone();
         new_attrs.append(&mut rhs_attrs.clone());
 

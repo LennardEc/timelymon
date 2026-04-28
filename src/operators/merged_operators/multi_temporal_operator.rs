@@ -3,8 +3,7 @@ use std::collections::HashMap;
 use std::iter::zip;
 use std::ops::Range;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::Scope;
-use timely::progress::Antichain;
+use timely::progress::{Antichain, Timestamp};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::merged_operators::shared_functions::init_temporal;
@@ -16,21 +15,21 @@ use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange,
 use crate::types::TDataTime::{TimePoint, Top};
 
 #[allow(unused)]
-pub trait MultiTemporalOperator<G: Scope<Timestamp = TDataTime>> {
+pub trait MultiTemporalOperator<'scope, T: Timestamp> {
     fn multi_temporal_operator(
         self,
-        time_stream: TimeStream<G>,
+        time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
         interval: TimeInterval,
         operator: MergedTemporalOperator,
         intervals: Vec<TimeInterval>,
         operators: Vec<MergedTemporalOperator>,
         options: OperatorOptions
-    ) -> (Vec<String>, MonitorStream<G>);
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 }
 
-impl<G: Scope<Timestamp = TDataTime>> MultiTemporalOperator<G> for MonitorStream<G> {
-    fn multi_temporal_operator(self, time_stream: TimeStream<G>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, _options: OperatorOptions) -> (Vec<String>, MonitorStream<G>) {
+impl<'scope> MultiTemporalOperator<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
+    fn multi_temporal_operator(self, time_stream: TimeStream<'scope, TDataTime>, attrs: &Vec<String>, init_interval: TimeInterval, operator: MergedTemporalOperator, intervals: Vec<TimeInterval>, operators: Vec<MergedTemporalOperator>, _options: OperatorOptions) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         println!("Multi temporal");
         // todo use different data structure or store references, such that the vector is not reallocating the whole time
         let mut obs_seq = ObservationSequence::init();

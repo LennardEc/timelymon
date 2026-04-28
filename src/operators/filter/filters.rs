@@ -1,21 +1,21 @@
 use timely::dataflow::operators::vec::{Filter, Map};
-use timely::dataflow::Scope;
+use timely::progress::Timestamp;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream};
-use crate::types::TDataTime;
 use crate::parser::formula_syntax_tree::{Arg, Constant};
+use crate::types::TDataTime;
 
-pub trait FilterOperators<G: Scope<Timestamp = TDataTime>> {
-    fn stream_filter(self, attrs: Vec<String>, var: String, val: Arg, bin_op: String) -> MonitorReturn<G>;
+pub trait FilterOperators<'scope, T: Timestamp> {
+    fn stream_filter(self, attrs: Vec<String>, var: String, val: Arg, bin_op: String) -> MonitorReturn<'scope, T>;
 
-    fn stream_filter_neg(self, attrs: Vec<String>, var: String, val: Arg) -> MonitorReturn<G>;
+    fn stream_filter_neg(self, attrs: Vec<String>, var: String, val: Arg) -> MonitorReturn<'scope, T>;
 
-    fn equality(self, attrs: &Vec<String>, target: &String, new_attr: &String) -> MonitorReturn<G>;
+    fn equality(self, attrs: &Vec<String>, target: &String, new_attr: &String) -> MonitorReturn<'scope, T>;
 
-    fn extend(self, attrs: &mut Vec<String>, new_attr: &String, value: Constant) -> MonitorReturn<G>;
+    fn extend(self, attrs: &mut Vec<String>, new_attr: &String, value: Constant) -> MonitorReturn<'scope, T>;
 }
 
-impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
-    fn stream_filter(self, attrs: Vec<String>, var: String, val: Arg, bin_op: String) -> MonitorReturn<G> {
+impl<'scope> FilterOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
+    fn stream_filter(self, attrs: Vec<String>, var: String, val: Arg, bin_op: String) -> MonitorReturn<'scope, TDataTime> {
         let bin_op_fn: fn(&Constant, &Constant) -> bool = match &*bin_op {
             "="  => |a, b| a == b,
             "<"  => |a, b| a < b,
@@ -43,7 +43,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
         (attrs, output)
     }
 
-    fn stream_filter_neg(self, attrs: Vec<String>, var: String, val: Arg) -> MonitorReturn<G> {
+    fn stream_filter_neg(self, attrs: Vec<String>, var: String, val: Arg) -> MonitorReturn<'scope, TDataTime> {
         let lhs_indices = get_var_indices(&attrs, var);
         let output = match val {
             Arg::Cst(x) => {
@@ -62,7 +62,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
         (attrs, output)
     }
 
-    fn equality(self, attrs: &Vec<String>, target: &String, new_attr: &String) -> MonitorReturn<G> {
+    fn equality(self, attrs: &Vec<String>, target: &String, new_attr: &String) -> MonitorReturn<'scope, TDataTime> {
         let target_index = attrs.iter().position(|fv| fv == target).expect("target attribute must exist");
 
         // add the new index at the end and find the index from where to copy
@@ -75,7 +75,7 @@ impl<G: Scope<Timestamp = TDataTime>> FilterOperators<G> for MonitorStream<G> {
         (new_attrs, stream)
     }
 
-    fn extend(self, attrs: &mut Vec<String>, new_attr: &String, value: Constant) -> MonitorReturn<G> {
+    fn extend(self, attrs: &mut Vec<String>, new_attr: &String, value: Constant) -> MonitorReturn<'scope, TDataTime> {
         attrs.push(new_attr.clone());
         let stream = self.map(move |mut transmission_type| {
             transmission_type.0.push(value.clone());
