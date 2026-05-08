@@ -647,14 +647,9 @@ fn variable(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
 
 fn interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    if let Some(first) = remaining.chars().next() {
-        if first == '[' || first == '(' {
-            alt((inf_interval, fin_interval)).parse(remaining)
-        } else {
-            Ok((remaining, TimeInterval::new(0, TS::INFINITY)))
-        }
-    } else {
-        Ok((remaining, TimeInterval::new(0, TS::INFINITY)))
+    match alt((inf_interval, fin_interval)).parse(remaining) {
+        Ok((rem, iv)) => Ok((rem, iv)),
+        Err(_) => Ok((remaining, TimeInterval::new(0, TS::INFINITY))),
     }
 }
 
@@ -1475,6 +1470,13 @@ mod tests {
     fn find_parser_error() {
         //let s = "(delete(x,\"db3\",y,data) AND (NOT data = \"[unknown]\")) AND (NOT ONCE[0,60) EXISTS u,v. delete(u,\"db2\",v,data))";
         let s = r#"delete(x,"db3",y,data)"#;
+        let x = parse_formula(s);
+        println!("{x}");
+    }
+
+    #[test]
+    fn debug() {
+        let s = "NEXT (inform(dsid))";
         let x = parse_formula(s);
         println!("{x}");
     }
