@@ -1,19 +1,41 @@
+use crate::operators::data_structures::overlap_free_sequences::types::SatBoundsCommon;
 use std::cmp::Ordering;
-use crate::operators::data_structures::overlap_free_sequences::types::{SatBoundsCommon};
 
-pub fn range_generic<T: SatBoundsCommon>(lower: usize, upper: usize, betas: &Vec<T>, min_opt: Option<usize>, max_opt: Option<usize>) -> (Option<usize>, Option<usize>) {
-    if betas.is_empty() { return (None, None) }
+pub fn range_generic<T: SatBoundsCommon>(
+    lower: usize,
+    upper: usize,
+    betas: &Vec<T>,
+    min_opt: Option<usize>,
+    max_opt: Option<usize>,
+) -> (Option<usize>, Option<usize>) {
+    if betas.is_empty() {
+        return (None, None);
+    }
 
     if let (Some(min_val), Some(max_val)) = (min_opt, max_opt) {
-        if upper < min_val || lower > max_val { return (None, None) }
+        if upper < min_val || lower > max_val {
+            return (None, None);
+        }
     }
 
     if T::use_binary_search_range() {
-        let lower_index = match betas.binary_search_by(|x| if !x.matches_lower(lower) { Ordering::Less } else { Ordering::Greater }) {
-            Ok(idx) | Err(idx) => idx
+        let lower_index = match betas.binary_search_by(|x| {
+            if !x.matches_lower(lower) {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        }) {
+            Ok(idx) | Err(idx) => idx,
         };
-        let upper_index = match betas.binary_search_by(|x| if x.matches_upper(upper) { Ordering::Less } else { Ordering::Greater }) {
-            Ok(idx) | Err(idx) => idx
+        let upper_index = match betas.binary_search_by(|x| {
+            if x.matches_upper(upper) {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        }) {
+            Ok(idx) | Err(idx) => idx,
         };
 
         if lower_index >= betas.len() || lower_index > upper_index {
@@ -28,16 +50,16 @@ pub fn range_generic<T: SatBoundsCommon>(lower: usize, upper: usize, betas: &Vec
         let mut upper_ind_opt = None;
 
         for (index, x) in betas.iter().enumerate() {
-            if x.low_tp() >= lower || x.high_tp() >= lower  {
+            if x.low_tp() >= lower || x.high_tp() >= lower {
                 lower_ind_opt = Some(index);
-                break
+                break;
             }
         }
 
         for (index, x) in betas.iter().enumerate().rev() {
             if upper >= x.high_tp() || upper >= x.low_tp() {
                 upper_ind_opt = Some(index);
-                break
+                break;
             }
         }
 
@@ -52,7 +74,6 @@ pub fn range_generic<T: SatBoundsCommon>(lower: usize, upper: usize, betas: &Vec
                 }
             }
         }
-
     }
 }
 
@@ -62,7 +83,9 @@ pub fn find_index_generic<T: SatBoundsCommon>(v: &Vec<T>, k: usize) -> Option<us
 
     while start <= end {
         let mid = (start + end) / 2;
-        if mid < 0 { return None; }
+        if mid < 0 {
+            return None;
+        }
 
         match v[mid as usize].compare_tp(k) {
             0 => return Some(mid as usize),
@@ -73,11 +96,18 @@ pub fn find_index_generic<T: SatBoundsCommon>(v: &Vec<T>, k: usize) -> Option<us
     Some((end + 1) as usize)
 }
 
-pub fn find_neighbours_generic<T: SatBoundsCommon>(v: &Vec<T>, tp: usize) -> (Option<usize>, Option<usize>) {
+pub fn find_neighbours_generic<T: SatBoundsCommon>(
+    v: &Vec<T>,
+    tp: usize,
+) -> (Option<usize>, Option<usize>) {
     if v.is_empty() {
         (None, None)
     } else if v.len() == 1 {
-        if v[0].is_succ_of(tp) { (None, Some(0)) } else { (Some(0), None) }
+        if v[0].is_succ_of(tp) {
+            (None, Some(0))
+        } else {
+            (Some(0), None)
+        }
     } else {
         match find_index_generic(v, tp) {
             None => (Some(v.len() - 1), None),

@@ -6,9 +6,8 @@ use crate::types::TDataTime::TimePoint;
 pub struct NotificatorWithMemory {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,
-    highest_time_point: Option<usize>
+    highest_time_point: Option<usize>,
 }
-
 
 impl NotificatorWithMemory {
     pub(crate) fn init() -> Self {
@@ -54,17 +53,21 @@ impl NotificatorWithMemory {
     }*/
 
     pub(crate) fn highest_tp(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
-        if frontier.is_empty() { return None }
+        if frontier.is_empty() {
+            return None;
+        }
 
-        let new_high = if !frontier.iter().all(|x| {x.is_none()}) {
-            let mut min_tp : Option<usize> = None;
+        let new_high = if !frontier.iter().all(|x| x.is_none()) {
+            let mut min_tp: Option<usize> = None;
             for opt_t in frontier {
                 if let Some(TimePoint(frontier_tp)) = opt_t {
                     min_tp = min_opt(min_tp, *frontier_tp);
                 }
             }
 
-            if min_tp.is_none() { return None } else {
+            if min_tp.is_none() {
+                return None;
+            } else {
                 let new_min = min_tp.unwrap();
                 self.lowest_time_point = Some(new_min);
                 new_min
@@ -74,7 +77,9 @@ impl NotificatorWithMemory {
         };
 
         if let Some(old) = self.notified_until {
-            if new_high <= old { return None }
+            if new_high <= old {
+                return None;
+            }
         }
 
         self.notified_until = Some(new_high);

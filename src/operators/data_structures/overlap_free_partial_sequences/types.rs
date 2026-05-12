@@ -1,14 +1,12 @@
+use crate::operators::data_structures::overlap_free_sequences::types::FutureSatBounds;
 use std::cmp::Ordering;
-use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatBounds};
 
 #[derive(Hash, Eq, Clone, Debug)]
 pub struct PastSat0 {
     pub(crate) tp: usize,
-    pub(crate) lowest_seq: usize,
     pub(crate) lowest_out: usize,
-    pub(crate) highest_seq: usize,
+    pub(crate) seq: usize,
     pub(crate) highest_out: usize,
-    pub(crate) init: bool
 }
 
 impl PartialEq<Self> for PastSat0 {
@@ -45,22 +43,22 @@ impl Ord for PastSat0 {
     }
 }
 
-
-
 #[derive(Hash, Eq, Clone, Debug, Copy)]
 pub struct PastSatA {
     pub(crate) prev_tp: usize,
     pub(crate) current_tp: usize,
-    pub(crate) lowest_seq: usize,
     pub(crate) lowest_out: usize,
-    pub(crate) highest_seq: usize,
+    pub(crate) seq: usize,
     pub(crate) highest_out: usize,
-    pub(crate) init: bool
 }
 
 impl PartialEq<Self> for PastSatA {
     fn eq(&self, other: &Self) -> bool {
-        &self.current_tp == &other.current_tp && &self.prev_tp == &other.prev_tp && &self.lowest_seq == &other.lowest_seq && &self.lowest_out == &other.lowest_out && &self.highest_out == &other.highest_out && &self.highest_seq == &other.highest_seq && &self.init == &other.init
+        &self.current_tp == &other.current_tp
+            && &self.prev_tp == &other.prev_tp
+            && &self.lowest_out == &other.lowest_out
+            && &self.highest_out == &other.highest_out
+            && &self.seq == &other.seq
     }
 }
 
@@ -92,15 +90,12 @@ impl Ord for PastSatA {
     }
 }
 
-
 #[derive(Hash, Eq, Clone, Debug)]
 pub struct FutureSat0 {
     pub(crate) tp: usize,
-    pub(crate) lowest_seq: usize,
+    pub(crate) seq: usize,
     pub(crate) lowest_out: usize,
-    pub(crate) highest_seq: usize,
     pub(crate) highest_out: usize,
-    pub(crate) init: bool
 }
 
 impl PartialEq<Self> for FutureSat0 {
@@ -137,22 +132,22 @@ impl Ord for FutureSat0 {
     }
 }
 
-
-
 #[derive(Hash, Eq, Clone, Debug, Copy)]
 pub struct FutureSatA {
     pub(crate) prev_tp: usize,
     pub(crate) current_tp: usize,
-    pub(crate) lowest_seq: usize, // maybe
+    pub(crate) seq: usize,
     pub(crate) lowest_out: usize,
-    pub(crate) highest_seq: usize,
     pub(crate) highest_out: usize,
-    pub(crate) init: bool
 }
 
 impl PartialEq<Self> for FutureSatA {
     fn eq(&self, other: &Self) -> bool {
-        &self.current_tp == &other.current_tp && &self.prev_tp == &other.prev_tp && &self.lowest_seq == &other.lowest_seq && &self.lowest_out == &other.lowest_out && &self.highest_out == &other.highest_out && &self.highest_seq == &other.highest_seq && &self.init == &other.init
+        &self.current_tp == &other.current_tp
+            && &self.prev_tp == &other.prev_tp
+            && &self.seq == &other.seq
+            && &self.lowest_out == &other.lowest_out
+            && &self.highest_out == &other.highest_out
     }
 }
 
@@ -185,13 +180,21 @@ impl Ord for FutureSatA {
 }
 
 impl FutureSatBounds for FutureSat0 {
-    fn lowest(&self) -> usize { self.lowest_out }
+    fn lowest(&self) -> usize {
+        self.lowest_out
+    }
 
-    fn highest(&self) -> usize { self.highest_out }
+    fn highest(&self) -> usize {
+        self.highest_out
+    }
 }
 
 impl FutureSatBounds for FutureSatA {
-    fn lowest(&self) -> usize { self.lowest_out }
+    fn lowest(&self) -> usize {
+        self.lowest_out
+    }
 
-    fn highest(&self) -> usize { self.highest_out }
+    fn highest(&self) -> usize {
+        self.highest_out
+    }
 }

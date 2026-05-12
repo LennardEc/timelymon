@@ -30,12 +30,15 @@ pub fn split_keys_ref<T: Clone>(vec: &Vec<T>, key_indices: &Vec<usize>) -> Vec<T
     keys
 }
 
-pub fn get_wanted_indices<A: AsRef<[String]>, B: AsRef<[String]>>(all: A, unwanted: B) -> (Vec<usize>, Vec<String>) {
+pub fn get_wanted_indices<A: AsRef<[String]>, B: AsRef<[String]>>(
+    all: A,
+    unwanted: B,
+) -> (Vec<usize>, Vec<String>) {
     let all_slice = all.as_ref();
     let unwanted_slice = unwanted.as_ref();
 
     let mut indices = if all_slice.len() > unwanted_slice.len() {
-        Vec::with_capacity(all_slice.len()-unwanted_slice.len())
+        Vec::with_capacity(all_slice.len() - unwanted_slice.len())
     } else {
         Vec::new()
     };
@@ -83,14 +86,21 @@ pub fn split_keys_values(vec: Vec<Constant>, key_indices: Vec<usize>) -> Vec<Con
     keys
 }
 
-pub fn find_common_bound_variables(fst: Vec<String>, snd: Vec<String>, ) -> (Vec<String>, Vec<usize>, Vec<usize>) {
+pub fn find_common_bound_variables(
+    fst: Vec<String>,
+    snd: Vec<String>,
+) -> (Vec<String>, Vec<usize>, Vec<usize>) {
     let mut new_var_name_order = Vec::new();
     let mut lhs_key_indices = Vec::new();
     let mut rhs_key_indices = Vec::new();
 
-    fst.clone().into_iter().enumerate()
+    fst.clone()
+        .into_iter()
+        .enumerate()
         .for_each(|(i, var_name)| {
-            snd.clone().into_iter().enumerate()
+            snd.clone()
+                .into_iter()
+                .enumerate()
                 .for_each(|(j, var_name2)| {
                     if var_name == var_name2 {
                         // First columns will be the common ones

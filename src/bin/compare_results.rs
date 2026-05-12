@@ -1,15 +1,15 @@
+extern crate nom;
 extern crate ooomonitor;
 extern crate rand;
 extern crate structopt;
 extern crate timely;
-extern crate nom;
 
-use std::{println};
-use std::path::{Path};
+use std::path::Path;
+use std::println;
 
-use structopt::StructOpt;
 use ooomonitor::parser::csv_parser::{parse_timelymon_results, parse_verimon_results};
 use ooomonitor::tools::shared_functions::verify_results;
+use structopt::StructOpt;
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Compare", about = "Compare two result files")]
@@ -17,10 +17,10 @@ pub struct ProgArgs {
     first_file: String,
     second_file: String,
 
-    #[structopt(long, default_value="0")]
+    #[structopt(long, default_value = "0")]
     mode1: usize,
-    #[structopt(short, long, default_value="1")]
-    mode2 : usize,
+    #[structopt(short, long, default_value = "1")]
+    mode2: usize,
 }
 
 fn main() {

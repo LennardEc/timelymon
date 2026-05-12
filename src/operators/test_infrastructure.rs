@@ -1,12 +1,15 @@
-use rand::prelude::SliceRandom;
-use crate::types::Intervals;
 use crate::parser::formula_syntax_tree::Arg;
-use crate::types::{Valuation, TDataTime};
+use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
+use crate::types::{TDataTime, Valuation};
+use rand::prelude::SliceRandom;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[allow(unused)]
-pub enum StreamData { D(usize, Vec<i32>), M(usize, bool)}
+pub enum StreamData {
+    D(usize, Vec<i32>),
+    M(usize, bool),
+}
 #[allow(unused)]
 pub const NUM_WORKERS: usize = 2;
 #[allow(unused)]
@@ -28,7 +31,9 @@ pub fn new_order_shuffle(x: Vec<usize>) -> Vec<usize> {
 }
 
 #[allow(unused)]
-pub fn id(x: Vec<usize>) -> Vec<usize> { x }
+pub fn id(x: Vec<usize>) -> Vec<usize> {
+    x
+}
 
 #[allow(unused)]
 pub fn print_output_result(res: Vec<(usize, Vec<Arg>)>) {
@@ -62,7 +67,10 @@ pub fn record_eq(rec1: Vec<Arg>, rec2: Vec<Arg>) -> bool {
 }
 
 #[allow(unused)]
-pub fn ts_vec_eq(res: Vec<(usize, usize, Vec<Arg>)>, expected: Vec<(usize, usize, Vec<Arg>)>, ) -> bool {
+pub fn ts_vec_eq(
+    res: Vec<(usize, usize, Vec<Arg>)>,
+    expected: Vec<(usize, usize, Vec<Arg>)>,
+) -> bool {
     if res.len() != expected.len() {
         return false;
     }
@@ -158,7 +166,8 @@ pub fn permutations(v: &[usize]) -> Vec<Vec<usize>> {
     } else if v.len() == 1 {
         vec![v.to_vec()]
     } else {
-        permutations(&v[1..]).iter()
+        permutations(&v[1..])
+            .iter()
             .map(|p| {
                 let mut perms = vec![];
                 for i in 0..p.len() + 1 {
@@ -167,6 +176,8 @@ pub fn permutations(v: &[usize]) -> Vec<Vec<usize>> {
                     perms.push(perm);
                 }
                 perms
-            }).flatten().collect()
+            })
+            .flatten()
+            .collect()
     }
 }

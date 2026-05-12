@@ -1,30 +1,38 @@
-extern crate nom;
 extern crate itertools;
+extern crate nom;
 
+use itertools::Itertools;
+use nom::bytes::complete::tag;
+use nom::character::complete::digit1;
+use nom::multi::many0;
+use nom::{IResult, Parser};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::Command;
-use itertools::{Itertools};
-use nom::bytes::complete::{tag};
-use nom::character::complete::digit1;
-use nom::{IResult, Parser};
-use nom::multi::many0;
-use timely::dataflow::operators::{Capture, Probe};
 use timely::dataflow::operators::vec::UnorderedInput;
+use timely::dataflow::operators::{Capture, Probe};
 
-use timely::dataflow::operators::capture::{Event};
-use crate::{create_dataflow, parse_formula};
-use crate::Formula;
-use crate::parser::csv_parser::{parse_file_to_segments, parse_nested_result, parser_extended_wrapper, ParserReturn, Segment};
 use crate::parser::csv_parser::Segment::{Epoch, Seg};
+use crate::parser::csv_parser::{
+    parse_file_to_segments, parse_nested_result, parser_extended_wrapper, ParserReturn, Segment,
+};
 use crate::tools::paths::PATH_TO_VERIMON;
 use crate::tools::shared_functions::load_formula;
-use crate::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
 use crate::types::TDataTime::TimePoint;
+use crate::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
+use crate::Formula;
+use crate::{create_dataflow, parse_formula};
+use timely::dataflow::operators::capture::Event;
 
-pub fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, path_to_signature: String, policy_file: String, worker: usize) -> Option<(usize, usize, f64)> {
+pub fn count_ahead(
+    path_to_timely_file: String,
+    path_to_monpoly_file: String,
+    path_to_signature: String,
+    policy_file: String,
+    worker: usize,
+) -> Option<(usize, usize, f64)> {
     println!("Run Monpoly");
     let monpoly_res = run_monpoly(path_to_signature, policy_file.clone(), path_to_monpoly_file);
 
@@ -48,8 +56,10 @@ pub fn count_ahead(path_to_timely_file: String, path_to_monpoly_file: String, pa
     aggregate_statistics(timely_vals, monpoly_vals)
 }
 
-
-fn aggregate_statistics(timely_res: Vec<usize>, monpoly_res: Vec<usize>) -> Option<(usize, usize, f64)> {
+fn aggregate_statistics(
+    timely_res: Vec<usize>,
+    monpoly_res: Vec<usize>,
+) -> Option<(usize, usize, f64)> {
     let timely_len = timely_res.len();
     let mut diff: Vec<isize> = Vec::with_capacity(timely_len);
 
@@ -77,20 +87,29 @@ fn aggregate_statistics(timely_res: Vec<usize>, monpoly_res: Vec<usize>) -> Opti
 
         Some((minimum as usize, maximum as usize, average))
     } else {
-        println!("Incompatible Lengths timely: {:?}  monpoly: {:?}", timely_len, monpoly_res.len());
+        println!(
+            "Incompatible Lengths timely: {:?}  monpoly: {:?}",
+            timely_len,
+            monpoly_res.len()
+        );
         None
     }
-
 }
 
-fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) -> Option<Vec<usize>> {
+fn run_and_evaluate_timely(
+    policy: String,
+    data_file: String,
+    workers: usize,
+) -> Option<Vec<usize>> {
     let mut watermarks = Vec::new();
 
     let segments = parse_file_to_segments(PathBuf::from(data_file.clone()));
     let last_is_not_wm = match segments.last() {
-        Some(seg) => {
-            match seg { Epoch(_) => false, Seg(_, _, _) => true, }
-        } _ => false
+        Some(seg) => match seg {
+            Epoch(_) => false,
+            Seg(_, _, _) => true,
+        },
+        _ => false,
     };
 
     // get lines of watermarks
@@ -99,17 +118,19 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
             let mut c = 0;
             for (line_count, line) in BufReader::new(&f).lines().enumerate() {
                 if let ParserReturn::Watermark(_) = parser_extended_wrapper(&line.unwrap()) {
-                    watermarks.push(line_count+1)
+                    watermarks.push(line_count + 1)
                 }
                 c += 1;
             }
 
-            if last_is_not_wm { watermarks.push(c+1) }
+            if last_is_not_wm {
+                watermarks.push(c + 1)
+            }
         }
-        Err(_) => {return None}
+        Err(_) => return None,
     }
 
-    let mut output_results : Vec<usize> = Vec::new();
+    let mut output_results: Vec<usize> = Vec::new();
 
     for wm in watermarks {
         let pol = policy.clone();
@@ -120,13 +141,17 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
                 Epoch(w) => {
                     relevant_segs.push(Epoch(w.clone()));
                     counter += 1;
-                    if counter == wm { break }
+                    if counter == wm {
+                        break;
+                    }
                 }
                 Seg(tp, ts, v) => {
                     if !v.is_empty() {
                         relevant_segs.push(Seg(*tp, *ts, v.clone()));
                         counter += v.len();
-                        if counter == wm { break }
+                        if counter == wm {
+                            break;
+                        }
                     }
                 }
             }
@@ -138,17 +163,24 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
         timely::execute(timely::Config::process(workers), move |worker| {
             let mut threshold = 0;
             let send = send.lock().unwrap().clone();
-            let (mut input, mut cap, mut time_input, mut time_cap,_probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-                let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+            let (mut input, mut cap, mut time_input, mut time_cap, _probe) = worker
+                .dataflow::<TDataTime, _, _>(|scope| {
+                    let ((time_input, time_cap), time_stream) =
+                        scope.new_unordered_input::<usize>();
+                    let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
 
-                let (_attrs, output) = create_dataflow::<TDataTime>(parse_formula(&pol), stream, time_stream, default_options());
+                    let (_attrs, output) = create_dataflow::<TDataTime>(
+                        parse_formula(&pol),
+                        stream,
+                        time_stream,
+                        default_options(),
+                    );
 
-                let (probe, output) = output.probe();
-                output.capture_into(send);
+                    let (probe, output) = output.probe();
+                    output.capture_into(send);
 
-                (input, input_cap, time_input, time_cap, probe)
-            });
+                    (input, input_cap, time_input, time_cap, probe)
+                });
 
             // Send data and step the workers
             if worker.index() == 0 {
@@ -161,32 +193,49 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
                         }
                         Seg(tp, ts, val) => {
                             if ts.is_some() {
-                                time_input.activate().session(&time_cap.delayed(&TimePoint(*tp))).give(ts.unwrap());
+                                time_input
+                                    .activate()
+                                    .session(&time_cap.delayed(&TimePoint(*tp)))
+                                    .give(ts.unwrap());
                             }
                             threshold = threshold + val.len();
-                            input.activate().session(&cap.delayed(&TimePoint(*tp))).give_iterator(val.clone().into_iter());
+                            input
+                                .activate()
+                                .session(&cap.delayed(&TimePoint(*tp)))
+                                .give_iterator(val.clone().into_iter());
                         }
                     }
                 }
 
-                time_input.activate().session(&cap.delayed(&TDataTime::Top)).give(0);
-                input.activate().session(&cap.delayed(&TDataTime::Top)).give(Formula::VALUE);
+                time_input
+                    .activate()
+                    .session(&cap.delayed(&TDataTime::Top))
+                    .give(0);
+                input
+                    .activate()
+                    .session(&cap.delayed(&TDataTime::Top))
+                    .give(Formula::VALUE);
                 worker.step();
             }
-        }).unwrap();
+        })
+        .unwrap();
 
-        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
                 for (val, tps) in data {
                     for tp in flatten_transmission_ranges(tps) {
-                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        tmp_res
+                            .entry(tp)
+                            .or_insert_with(|| Vec::new())
+                            .push(val.clone());
                     }
                 }
             }
         }
 
-        let actual_res: Vec<(usize, Vec<Valuation>)> = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
+        let actual_res: Vec<(usize, Vec<Valuation>)> =
+            tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
 
         let mut c = 0;
         for (_, r) in actual_res.clone() {
@@ -203,17 +252,23 @@ fn run_and_evaluate_timely(policy: String, data_file: String, workers: usize) ->
 }
 
 fn run_monpoly(signature: String, formula: String, data_file: String) -> Option<String> {
-    match Command::new(PATH_TO_VERIMON).arg("-sig")
-        .arg(&format!("{signature}")).arg("-formula")
-        .arg(&format!("{formula}")).arg("-verbose").arg("-log")
-        .arg(&format!("{data_file}")).output() {
+    match Command::new(PATH_TO_VERIMON)
+        .arg("-sig")
+        .arg(&format!("{signature}"))
+        .arg("-formula")
+        .arg(&format!("{formula}"))
+        .arg("-verbose")
+        .arg("-log")
+        .arg(&format!("{data_file}"))
+        .output()
+    {
         Ok(x) => {
             println!("{}", x.status);
-            println!("{}",  String::from_utf8_lossy(&x.stderr).to_string());
+            println!("{}", String::from_utf8_lossy(&x.stderr).to_string());
             let res = String::from_utf8_lossy(&x.stdout).to_string();
             Some(res)
         }
-        _ => None
+        _ => None,
     }
 }
 fn evaluate_monpoly(output: String) -> Vec<usize> {
@@ -227,7 +282,7 @@ fn evaluate_monpoly(output: String) -> Vec<usize> {
                     result_map.insert(tp, total_counter);
                 } else {
                     if let Some(r) = result_map.remove(&tp) {
-                        result_map.insert(tp, r+total_counter);
+                        result_map.insert(tp, r + total_counter);
                     }
                 }
             }
@@ -249,9 +304,11 @@ fn parse_result_line(input: &str) -> IResult<&str, (usize, usize), nom::error::E
     let (remaining, tp) = digit1(remaining)?;
     let (remaining, _) = tag(":")(remaining)?;
     let (remaining, v) = many0(parse_nested_result).parse(remaining)?;
-    for (_,_, vc) in v {
+    for (_, _, vc) in v {
         for vcc in vc.clone() {
-            if !vcc.is_empty() { agg += 1; }
+            if !vcc.is_empty() {
+                agg += 1;
+            }
         }
     }
     Ok((remaining, (tp.parse::<usize>().unwrap(), agg)))
@@ -263,12 +320,26 @@ mod tests {
 
     #[test]
     fn t4() {
-        let path_to_timely_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/250K250TS.csv".to_string();
-        let path_to_monpoly_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/verimon_250K".to_string();
-        let path_to_signature = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/Linear.sig".to_string();
-        let policy_file = "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/Linear_Formula.txt".to_string();
+        let path_to_timely_file =
+            "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/250K250TS.csv"
+                .to_string();
+        let path_to_monpoly_file =
+            "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/verimon_250K"
+                .to_string();
+        let path_to_signature =
+            "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/Linear.sig"
+                .to_string();
+        let policy_file =
+            "/Users/krq770/CLionProjects/timelymon/mfodl_monitor/data/Linear/Linear_Formula.txt"
+                .to_string();
 
-        count_ahead(path_to_timely_file, path_to_monpoly_file, path_to_signature, policy_file, 6);
+        count_ahead(
+            path_to_timely_file,
+            path_to_monpoly_file,
+            path_to_signature,
+            policy_file,
+            6,
+        );
     }
 
     #[test]

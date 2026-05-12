@@ -1,5 +1,5 @@
-use crate::operators::data_structures::overlap_free_sequences::types::{PrevSatA};
-pub fn find_neighbours_a_b(v: &Vec<PrevSatA>, tp: usize) -> (Option<usize>, Option<usize>){
+use crate::operators::data_structures::overlap_free_sequences::types::PrevSatA;
+pub fn find_neighbours_a_b(v: &Vec<PrevSatA>, tp: usize) -> (Option<usize>, Option<usize>) {
     if v.len() == 1 {
         // only one element decide if its the pred or succ of tp
         if v[0].tp > tp {
@@ -10,21 +10,21 @@ pub fn find_neighbours_a_b(v: &Vec<PrevSatA>, tp: usize) -> (Option<usize>, Opti
     } else {
         let index = find_index_sata(v, tp);
         if index.is_none() {
-            (Some(v.len()-1), None)
+            (Some(v.len() - 1), None)
         } else {
             let ind = index.unwrap();
             if ind == 0 {
                 (None, Some(ind))
             } else if ind == v.len() {
-                (Some(ind-1), None)
+                (Some(ind - 1), None)
             } else {
-                (Some(ind-1), Some(ind))
+                (Some(ind - 1), Some(ind))
             }
         }
     }
 }
 
-fn find_index_sata(tmp : &Vec<PrevSatA>, k: usize) -> Option<usize> {
+fn find_index_sata(tmp: &Vec<PrevSatA>, k: usize) -> Option<usize> {
     let mut start = 0i64;
     let mut end = (tmp.len() - 1) as i64;
     // Traverse the search space
@@ -48,7 +48,13 @@ fn find_index_sata(tmp : &Vec<PrevSatA>, k: usize) -> Option<usize> {
     return Some((end + 1) as usize);
 }
 
-fn compare_sata(tup : &PrevSatA, time_point : usize) -> i8 {
+fn compare_sata(tup: &PrevSatA, time_point: usize) -> i8 {
     let tup_tp = tup.tp;
-    if time_point > tup_tp { 1 } else if time_point < tup_tp { -1 } else { 0 }
+    if time_point > tup_tp {
+        1
+    } else if time_point < tup_tp {
+        -1
+    } else {
+        0
+    }
 }

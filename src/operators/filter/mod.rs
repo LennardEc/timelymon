@@ -1,2 +1,2 @@
-pub mod filters;
 mod filter_test;
+pub mod filters;

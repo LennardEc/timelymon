@@ -1,15 +1,18 @@
 #[cfg(test)]
 mod test {
-    use std::collections::HashMap;
-    use timely::dataflow::operators::{Capture, Input, Probe};
-    use timely::dataflow::operators::capture::{Event};
     use crate::operators::filter::filters::FilterOperators;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{print_operator_result_t, sort_operator_result};
     use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
-    use crate::types::{default_options, flatten_transmission_ranges, TDataTime, TransmissionRange, TransmissionType, Valuation};
     use crate::types::TDataTime::TimePoint;
+    use crate::types::{
+        default_options, flatten_transmission_ranges, TDataTime, TransmissionRange,
+        TransmissionType, Valuation,
+    };
+    use std::collections::HashMap;
+    use timely::dataflow::operators::capture::Event;
+    use timely::dataflow::operators::{Capture, Input, Probe};
 
     #[test]
     fn test_equality() {
@@ -20,7 +23,7 @@ mod test {
         let data = vec![
             vec![(0, vec![0, 0]), (0, vec![2, 2])],
             vec![(1, vec![1, 1]), (1, vec![3, 3])],
-            vec![(2, vec![5, 5])]
+            vec![(2, vec![5, 5])],
         ];
 
         let exp = vec![
@@ -43,7 +46,7 @@ mod test {
         let data = vec![
             vec![(0, vec![0]), (0, vec![2])],
             vec![(1, vec![1]), (1, vec![3])],
-            vec![(2, vec![5])]
+            vec![(2, vec![5])],
         ];
 
         let exp = vec![
@@ -57,7 +60,6 @@ mod test {
         test_equal(data, schema, target, new_var, times, exp);
     }
 
-
     #[test]
     fn test_equality2() {
         let schema = vec!["a".to_string(), "b".to_string()];
@@ -67,7 +69,7 @@ mod test {
         let data = vec![
             vec![(0, vec![0, 1]), (0, vec![2, 3])],
             vec![(1, vec![1, 2]), (1, vec![3, 4])],
-            vec![(2, vec![5, 6])]
+            vec![(2, vec![5, 6])],
         ];
 
         let exp = vec![
@@ -81,8 +83,14 @@ mod test {
         test_equal(data, schema, target, new_var, times, exp);
     }
 
-
-    fn test_equal(data: Vec<Vec<(usize, Vec<i32>)>>, attrs: Vec<String>, target: String, new_attr: String, times: Vec<(usize, usize)>, expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>, ) {
+    fn test_equal(
+        data: Vec<Vec<(usize, Vec<i32>)>>,
+        attrs: Vec<String>,
+        target: String,
+        new_attr: String,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+    ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         timely::execute(timely::Config::process(1), move |worker| {
@@ -91,8 +99,10 @@ mod test {
             let (mut input, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (_time_input, _time_stream) = scope.new_input::<Vec<usize>>();
                 let (input, stream) = scope.new_input::<Vec<TransmissionType>>();
-                let output = stream.equality(&attrs, &target, &new_attr)
-                    .1.sink_costume(default_options());
+                let output = stream
+                    .equality(&attrs, &target, &new_attr)
+                    .1
+                    .sink_costume(default_options());
 
                 let (probe, output) = output.probe();
                 output.capture_into(send);
@@ -103,7 +113,8 @@ mod test {
             for (round, _ts) in times.clone() {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|(_, data)| {
-                        let event: Vec<Constant> = data.iter().cloned().map(|arg| Int(arg as i64)).collect();
+                        let event: Vec<Constant> =
+                            data.iter().cloned().map(|arg| Int(arg as i64)).collect();
                         input.send((event, vec![TransmissionRange::Single(round)]));
                     });
                 }
@@ -111,21 +122,27 @@ mod test {
                 input.advance_to(TimePoint(round));
                 worker.step();
             }
-        }).unwrap();
+        })
+        .unwrap();
 
-        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
                 for (val, tps) in data {
                     for tp in flatten_transmission_ranges(tps) {
-                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        tmp_res
+                            .entry(tp)
+                            .or_insert_with(|| Vec::new())
+                            .push(val.clone());
                     }
                 }
             }
         }
 
-        let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
-
+        let mut actual_res = tmp_res
+            .iter()
+            .map(|(tp, val)| (TimePoint(*tp), val.clone()))
+            .collect();
 
         //Vector of (timepoint, Vector of (timestamp, data))
         let mut expected_res = expected

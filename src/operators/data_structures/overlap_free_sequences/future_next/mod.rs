@@ -1,2 +1,2 @@
-pub mod variant_general;
 mod shared_functionalities;
+pub mod variant_general;

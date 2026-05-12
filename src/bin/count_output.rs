@@ -1,9 +1,8 @@
-extern crate structopt;
 extern crate ooomonitor;
-extern crate clap;
+extern crate structopt;
 
-use structopt::StructOpt;
 use ooomonitor::tools::count_ahead::count_ahead;
+use structopt::StructOpt;
 
 #[derive(Debug, StructOpt)]
 #[structopt(name = "Count ahead", about = "Compare the output for each time point")]
@@ -27,7 +26,7 @@ fn main() {
         args.monpoly_data_file,
         args.signature,
         args.policy_file,
-        args.workers
+        args.workers,
     );
 
     if let Some((min, max, avg)) = res {

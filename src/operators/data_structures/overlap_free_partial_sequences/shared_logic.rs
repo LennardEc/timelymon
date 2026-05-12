@@ -1,12 +1,18 @@
-use std::cmp::{max, min};
-use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
-use crate::operators::data_structures::types::{CompressedUpdateVariantab};
-use crate::operators::data_structures::types::CompressedUpdateVariantab::{Compressed, Uncompressed};
+use crate::operators::data_structures::types::CompressedUpdateVariantab;
+use crate::operators::data_structures::types::CompressedUpdateVariantab::{
+    Compressed, Uncompressed,
+};
+use std::cmp::{max, min};
+use std::ops::Range;
 
-pub fn collect_compressed_intervals_ab(input: Vec<(usize, usize, usize)>) -> Vec<CompressedUpdateVariantab> {
-    if input.is_empty() { return vec![]; }
+pub fn collect_compressed_intervals_ab(
+    input: Vec<(usize, usize, usize)>,
+) -> Vec<CompressedUpdateVariantab> {
+    if input.is_empty() {
+        return vec![];
+    }
     let mut compressed = Vec::new();
 
     let mut current_segment = vec![input[0].0];
@@ -14,7 +20,7 @@ pub fn collect_compressed_intervals_ab(input: Vec<(usize, usize, usize)>) -> Vec
     let mut current_end = input[0].2;
 
     for (start, start_range, end) in input.iter().skip(1) {
-        if current_end >= *start_range || current_end+1 == *start_range {
+        if current_end >= *start_range || current_end + 1 == *start_range {
             current_segment.push(*start);
             current_start = min(current_start, *start_range);
             current_end = *end;
@@ -41,7 +47,10 @@ pub fn collect_compressed_intervals_ab(input: Vec<(usize, usize, usize)>) -> Vec
     res
 }
 
-pub fn compressed_updates_past_ab(pending_updates_raw: Vec<(usize, usize, usize)>, betas: &mut PastSatsA) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>) {
+pub fn compressed_updates_past_ab(
+    pending_updates_raw: Vec<(usize, usize, usize)>,
+    betas: &mut PastSatsA,
+) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>) {
     let mut off_set_decompressed = 0usize;
     let pending_updates_decompress = collect_compressed_intervals_ab(pending_updates_raw);
     let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());
@@ -51,22 +60,24 @@ pub fn compressed_updates_past_ab(pending_updates_raw: Vec<(usize, usize, usize)
         if let Compressed(indices, new_highest) = pending_updates_decompress[ind].clone() {
             let final_ind = indices.start.saturating_sub(off_set_decompressed);
             let count = indices.end - indices.start;
-            let remove_stack: Vec<_> = betas.satisfactions.drain(final_ind..final_ind + count).collect();
+            let remove_stack: Vec<_> = betas
+                .satisfactions
+                .drain(final_ind..final_ind + count)
+                .collect();
             off_set_decompressed += count;
 
             if let Some(succ) = betas.satisfactions.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
                 for sat in remove_stack.iter().skip(1) {
-                    decompression_results.push(first.highest_out+1..sat.lowest_out);
-                    first.current_tp  = sat.current_tp;
+                    decompression_results.push(first.highest_out + 1..sat.lowest_out);
+                    first.current_tp = sat.current_tp;
                     first.highest_out = sat.highest_out;
-                    first.highest_seq = sat.highest_seq;
+                    first.seq = sat.seq;
                 }
 
-                decompression_results.push(first.highest_out+1..succ.lowest_out);
-                succ.prev_tp    = first.prev_tp;
+                decompression_results.push(first.highest_out + 1..succ.lowest_out);
+                succ.prev_tp = first.prev_tp;
                 succ.lowest_out = first.lowest_out;
-                succ.lowest_seq = first.lowest_seq;
             }
 
             pending_updates.push((final_ind, new_highest));
@@ -80,7 +91,10 @@ pub fn compressed_updates_past_ab(pending_updates_raw: Vec<(usize, usize, usize)
     (pending_updates, decompression_results)
 }
 
-pub fn compressed_updates_future_ab(pending_updates_raw: Vec<(usize, usize, usize)>, betas: &mut FutureSatsA) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>) {
+pub fn compressed_updates_future_ab(
+    pending_updates_raw: Vec<(usize, usize, usize)>,
+    betas: &mut FutureSatsA,
+) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>) {
     let mut off_set_decompressed = 0usize;
     let pending_updates_decompress = collect_compressed_intervals_ab(pending_updates_raw);
     let mut pending_updates = Vec::with_capacity(pending_updates_decompress.len());
@@ -90,22 +104,24 @@ pub fn compressed_updates_future_ab(pending_updates_raw: Vec<(usize, usize, usiz
         if let Compressed(indices, new_highest) = pending_updates_decompress[ind].clone() {
             let final_ind = indices.start.saturating_sub(off_set_decompressed);
             let count = indices.end - indices.start;
-            let remove_stack: Vec<_> = betas.satisfactions.drain(final_ind..final_ind + count).collect();
+            let remove_stack: Vec<_> = betas
+                .satisfactions
+                .drain(final_ind..final_ind + count)
+                .collect();
             off_set_decompressed += count;
 
             if let Some(succ) = betas.satisfactions.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
                 for sat in remove_stack.iter().skip(1) {
-                    decompression_results.push(first.highest_out+1..sat.lowest_out);
-                    first.current_tp  = sat.current_tp;
+                    decompression_results.push(first.highest_out + 1..sat.lowest_out);
+                    first.current_tp = sat.current_tp;
                     first.highest_out = sat.highest_out;
-                    first.highest_seq = sat.highest_seq;
                 }
 
-                decompression_results.push(first.highest_out+1..succ.lowest_out);
-                succ.prev_tp    = first.prev_tp;
+                decompression_results.push(first.highest_out + 1..succ.lowest_out);
+                succ.prev_tp = first.prev_tp;
                 succ.lowest_out = first.lowest_out;
-                succ.lowest_seq = first.lowest_seq;
+                succ.seq = first.seq;
             }
 
             pending_updates.push((final_ind, new_highest));
@@ -120,11 +136,17 @@ pub fn compressed_updates_future_ab(pending_updates_raw: Vec<(usize, usize, usiz
 }
 
 pub fn _minimum(_min: &mut Option<usize>, val: usize) {
-    let new = match _min { None => {val} Some(x) => {min(*x, val)} };
+    let new = match _min {
+        None => val,
+        Some(x) => min(*x, val),
+    };
     *_min = Some(new);
 }
 
 pub fn _maximum(_max: &mut Option<usize>, val: usize) {
-    let new = match _max { None => {val} Some(x) => {max(*x, val)} };
+    let new = match _max {
+        None => val,
+        Some(x) => max(*x, val),
+    };
     *_max = Some(new);
 }

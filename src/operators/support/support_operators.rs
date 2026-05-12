@@ -1,44 +1,80 @@
+use crate::constants::calculate_hash;
+use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
+use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::operators::{Exchange, Operator};
 use timely::dataflow::operators::generic::operator::empty;
 use timely::dataflow::operators::vec::Map;
+use timely::dataflow::operators::{Exchange, Operator};
 use timely::progress::Timestamp;
-use crate::constants::calculate_hash;
-use crate::parser::formula_syntax_tree::Constant;
-use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 
-use crate::operators::non_temporal_shared_functions::{find_common_bound_variables, split_keys_ref};
 use crate::operators::aggregation::aggregation::get_group_by_indices;
-use crate::operators::operator_templates::general_operators_template::{unary_sink};
+use crate::operators::non_temporal_shared_functions::{
+    find_common_bound_variables, split_keys_ref,
+};
+use crate::operators::operator_templates::general_operators_template::unary_sink;
 
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::{Multiple, Single};
-use crate::types::{OperatorOptions, DistributeSide, DistributeOperator, TransmissionRange, DistributeOperatorType, TDataTime};
+use crate::types::{
+    DistributeOperator, DistributeOperatorType, DistributeSide, OperatorOptions, TDataTime,
+    TransmissionRange,
+};
 
 pub trait SupportOperators<'scope, T: Timestamp> {
-    fn distribute(self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<'scope, T>;
-    fn distribute_agg(self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<'scope, T>;
-    fn partition_hashing(self,  bucket_size: usize) -> MonitorStream<'scope, T>;
+    fn distribute(
+        self,
+        side: DistributeSide,
+        operator: DistributeOperator,
+        operation_type: DistributeOperatorType,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+    ) -> MonitorStream<'scope, T>;
+    fn distribute_agg(
+        self,
+        side: DistributeSide,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        group_by: &Vec<String>,
+    ) -> MonitorStream<'scope, T>;
+    fn partition_hashing(self, bucket_size: usize) -> MonitorStream<'scope, T>;
     fn sink_costume(self, options: OperatorOptions) -> MonitorStream<'scope, T>;
 }
 
 impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     // // has to be used before temporal operators to ensure that each worker receives all necessary metadata
-    fn distribute(self, side: DistributeSide, operator: DistributeOperator, operation_type: DistributeOperatorType, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>) -> MonitorStream<'scope, TDataTime> {
+    fn distribute(
+        self,
+        side: DistributeSide,
+        operator: DistributeOperator,
+        operation_type: DistributeOperatorType,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+    ) -> MonitorStream<'scope, TDataTime> {
         let peers = self.scope().peers() as u64;
-        let (_, lhs_key_indices, rhs_key_indices) = find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        let (_, lhs_key_indices, rhs_key_indices) =
+            find_common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let key_indices = if side == LHS {
-            if lhs_key_indices.is_empty() && operator == DistributeOperator::Relational { (0..lhs_attrs.len()).collect::<Vec<usize>>() } else { lhs_key_indices }
+            if lhs_key_indices.is_empty() && operator == DistributeOperator::Relational {
+                (0..lhs_attrs.len()).collect::<Vec<usize>>()
+            } else {
+                lhs_key_indices
+            }
         } else {
-            if rhs_key_indices.is_empty() { (0..rhs_attrs.len()).collect::<Vec<usize>>() } else { rhs_key_indices }
+            if rhs_key_indices.is_empty() {
+                (0..rhs_attrs.len()).collect::<Vec<usize>>()
+            } else {
+                rhs_key_indices
+            }
         };
 
         let rational_rhs = side == RHS && operation_type == DistributeOperatorType::AntiJoin;
         let temporal_lhs = side == LHS && DistributeOperator::Temporal == operator;
         let output = self
             .flat_map(move |(tuple, ranges)| {
-                let range = if tuple.is_empty() && (temporal_lhs || rational_rhs) { 0..peers } else {
+                let range = if tuple.is_empty() && (temporal_lhs || rational_rhs) {
+                    0..peers
+                } else {
                     let hash = calculate_hash(&split_keys_ref(&tuple, &key_indices));
                     let index = hash % peers;
                     index..index + 1
@@ -61,15 +97,27 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
         output
     }
 
-    fn distribute_agg(self, side: DistributeSide, lhs_attrs: &Vec<String>, rhs_attrs: &Vec<String>, group_by: &Vec<String>) -> MonitorStream<'scope, TDataTime> {
+    fn distribute_agg(
+        self,
+        side: DistributeSide,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        group_by: &Vec<String>,
+    ) -> MonitorStream<'scope, TDataTime> {
         let peers = self.scope().peers() as u64;
 
-        let group_by_indices = if side == LHS { get_group_by_indices(&lhs_attrs, &group_by) } else { get_group_by_indices(&rhs_attrs, &group_by) };
+        let group_by_indices = if side == LHS {
+            get_group_by_indices(&lhs_attrs, &group_by)
+        } else {
+            get_group_by_indices(&rhs_attrs, &group_by)
+        };
         let is_rhs = side == RHS;
 
         let output = self
             .flat_map(move |(tuple, ranges)| {
-                let range = if tuple.is_empty() && is_rhs { 0..peers } else {
+                let range = if tuple.is_empty() && is_rhs {
+                    0..peers
+                } else {
                     let hash = calculate_hash(&split_keys_ref(&tuple, &group_by_indices));
                     let index = hash % peers;
                     index..index + 1
@@ -94,43 +142,55 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 
     fn partition_hashing(self, bucket_size: usize) -> MonitorStream<'scope, TDataTime> {
         let peers = self.scope().peers() as u64;
-        let adj_bucket_size = bucket_size+1;
+        let adj_bucket_size = bucket_size + 1;
 
-        let output = self.flat_map(move |(tuple, ranges)| {
-            let mut results = Vec::new();
-            for (index, range) in split_ranges_into_global_segments(ranges.clone(), adj_bucket_size, peers as usize).iter() {
-                results.push((*index, (tuple.clone(), range.clone())));
-            }
-            results
-        }).exchange(|ix| ix.0 as u64)
+        let output = self
+            .flat_map(move |(tuple, ranges)| {
+                let mut results = Vec::new();
+                for (index, range) in split_ranges_into_global_segments(
+                    ranges.clone(),
+                    adj_bucket_size,
+                    peers as usize,
+                )
+                .iter()
+                {
+                    results.push((*index, (tuple.clone(), range.clone())));
+                }
+                results
+            })
+            .exchange(|ix| ix.0 as u64)
             .map(|i| i.1);
         output
     }
 
     fn sink_costume(self, options: OperatorOptions) -> MonitorStream<'scope, TDataTime> {
         let out_stream = match options.get_output_mode() {
-            0 => {
-                self.unary(Pipeline, "Propagate", |_,_| {
-                    move |input, output| {
-                        input.for_each(|time, data| {
-                            output.session(&time).give_iterator(data.drain(..))
+            0 => self.unary(Pipeline, "Propagate", |_, _| {
+                move |input, output| {
+                    input
+                        .for_each(|time, data| output.session(&time).give_iterator(data.drain(..)));
+                }
+            }),
+            1 => {
+                unary_sink(self.clone(), Pipeline, "Stdout", move |_| {
+                    move |(data_input, _data_frontier)| {
+                        data_input.for_each_time(|_time, data| {
+                            let mut tmp_res = Vec::with_capacity(4);
+                            for (val, sats) in data.flat_map(|d| d.drain(..)) {
+                                let value = format_record(val.clone());
+                                for sat in sats {
+                                    tmp_res.push(format!(
+                                        "{value}: Time point(s) {}",
+                                        sat.stringify()
+                                    ));
+                                }
+                            }
+
+                            if !tmp_res.is_empty() {
+                                println!("{}", tmp_res.join("\n"));
+                            }
                         });
                     }
-                })
-            }
-            1 => {
-                unary_sink(self.clone(), Pipeline, "Stdout", move |_| move |(data_input, _data_frontier)| {
-                    data_input.for_each_time(|_time, data| {
-                        let mut tmp_res = Vec::with_capacity(4);
-                        for (val, sats) in data.flat_map(|d| d.drain(..)) {
-                            let value = format_record(val.clone());
-                            for sat in sats {
-                                tmp_res.push(format!("{value}: Time point(s) {}", sat.stringify()));
-                            }
-                        }
-
-                        if !tmp_res.is_empty() { println!("{}", tmp_res.join("\n")); }
-                    });
                 });
                 empty(self.scope())
             }
@@ -139,25 +199,27 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                 let batch_size = options.get_output_batch();
                 let mut res = Vec::with_capacity(batch_size);
 
-                unary_sink(self.clone(), Pipeline, "Stdout Batch", move |_| move |(data_input, _data_frontier)| {
-                    data_input.for_each_time(|_time, data| {
-                        for (val, sats)  in data.flat_map(|d| d.drain(..)) {
-                            let value = format_record(val.clone());
-                            for sat in sats {
-                                res.push(format!("{value}: Time point(s) {}", sat.stringify()));
+                unary_sink(self.clone(), Pipeline, "Stdout Batch", move |_| {
+                    move |(data_input, _data_frontier)| {
+                        data_input.for_each_time(|_time, data| {
+                            for (val, sats) in data.flat_map(|d| d.drain(..)) {
+                                let value = format_record(val.clone());
+                                for sat in sats {
+                                    res.push(format!("{value}: Time point(s) {}", sat.stringify()));
+                                }
                             }
-                        }
 
-                        if counter >= batch_size {
-                            print!("{}", res.join("\n"));
-                            res.clear();
-                            counter = 0;
-                        }
-                    });
+                            if counter >= batch_size {
+                                print!("{}", res.join("\n"));
+                                res.clear();
+                                counter = 0;
+                            }
+                        });
+                    }
                 });
                 empty(self.scope())
             }
-            _ => empty(self.scope())
+            _ => empty(self.scope()),
         };
 
         out_stream
@@ -165,16 +227,28 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 }
 
 pub fn format_record(rec: Vec<Constant>) -> String {
-    let str_arg = rec.into_iter().map(|arg| arg.to_string()).collect::<Vec<String>>().join(",");
+    let str_arg = rec
+        .into_iter()
+        .map(|arg| arg.to_string())
+        .collect::<Vec<String>>()
+        .join(",");
     format!("({})", str_arg)
 }
 
 pub fn format_record_ref(rec: &Vec<Constant>) -> String {
-    let str_arg = rec.into_iter().map(|arg| arg.to_string()).collect::<Vec<String>>().join(",");
+    let str_arg = rec
+        .into_iter()
+        .map(|arg| arg.to_string())
+        .collect::<Vec<String>>()
+        .join(",");
     format!("({})", str_arg)
 }
 
-fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, segment_length: usize, peers: usize) -> Vec<(usize, Vec<TransmissionRange>)> {
+fn split_ranges_into_global_segments(
+    ranges: Vec<TransmissionRange>,
+    segment_length: usize,
+    peers: usize,
+) -> Vec<(usize, Vec<TransmissionRange>)> {
     let mut buckets = vec![Vec::new(); peers];
     for range in ranges {
         let mut current_start = range.start();
@@ -186,14 +260,19 @@ fn split_ranges_into_global_segments(ranges: Vec<TransmissionRange>, segment_len
 
             let current_end = global_segment_end.min(end);
             let bucket_index = (global_segment_start / segment_length) % peers;
-            let new_range = if current_start == current_end { Single(current_start) } else { Multiple(current_start, current_end) };
+            let new_range = if current_start == current_end {
+                Single(current_start)
+            } else {
+                Multiple(current_start, current_end)
+            };
             buckets[bucket_index].push(new_range);
 
             current_start = current_end + 1;
         }
     }
 
-    buckets.into_iter()
+    buckets
+        .into_iter()
         .enumerate()
         .filter(|(_, val)| !val.is_empty())
         .collect()

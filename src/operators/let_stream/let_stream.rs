@@ -1,19 +1,25 @@
+use crate::dataflow_constructor::dataflow_constructor::{assign_d_vars, split_fact, MonitorStream};
+use crate::parser::formula_syntax_tree::{Arg, Constant};
+use crate::types::{TDataTime, TransmissionType};
+use crate::Expr;
 use std::collections::HashSet;
 use std::iter::zip;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::operators::{Operator};
+use timely::dataflow::operators::Operator;
 use timely::progress::Timestamp;
-use crate::{Expr};
-use crate::dataflow_constructor::dataflow_constructor::{assign_d_vars, MonitorStream, split_fact};
-use crate::parser::formula_syntax_tree::{Arg, Constant};
-use crate::types::{TDataTime, TransmissionType};
 
 pub trait LetBase<'scope, T: Timestamp> {
-    fn let_base(stream: MonitorStream<'scope, T>, blue_print: Expr) -> (Vec<String>, MonitorStream<'scope, T>);
+    fn let_base(
+        stream: MonitorStream<'scope, T>,
+        blue_print: Expr,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
 }
 
 impl<'scope> LetBase<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
-    fn let_base(stream: MonitorStream<'scope, TDataTime>, blue_print: Expr) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+    fn let_base(
+        stream: MonitorStream<'scope, TDataTime>,
+        blue_print: Expr,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let pred_args = split_fact(&blue_print).1;
         let mut new_attrs = Vec::new();
 
@@ -29,7 +35,7 @@ impl<'scope> LetBase<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
         let out = stream.unary_frontier(Pipeline, "Let base", |_, _| {
             move |(input, _input_frontier), output| {
                 input.for_each_time(|time, data| {
-                    let mut buf : Vec<TransmissionType> = Vec::with_capacity(8);
+                    let mut buf: Vec<TransmissionType> = Vec::with_capacity(8);
                     for (val, data) in data.flat_map(|d| d.drain(..)) {
                         if let Some(val) = assign_d_vars(pred_args.clone(), val.clone()) {
                             buf.push((val, data));
@@ -45,7 +51,7 @@ impl<'scope> LetBase<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     }
 }
 
-pub fn reorder_attributes(transmission_type: &mut TransmissionType, indices: &Vec<usize>){
+pub fn reorder_attributes(transmission_type: &mut TransmissionType, indices: &Vec<usize>) {
     let mut keys = vec![Constant::Int(0); indices.len()];
     for (elem, index) in zip(transmission_type.0.clone(), indices) {
         keys[*index] = elem.clone();

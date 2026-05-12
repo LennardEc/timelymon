@@ -1,28 +1,27 @@
-extern crate nom;
 extern crate core;
-extern crate timely;
-extern crate rand;
 extern crate itertools;
-extern crate clap;
+extern crate nom;
+extern crate rand;
+extern crate regex;
 extern crate rustyline;
 extern crate structopt;
-extern crate regex;
+extern crate timely;
 
 #[macro_use]
 mod constants;
+pub mod building_blocks;
 pub mod dataflow_constructor;
+pub mod operators;
 pub mod parser;
 pub mod timeunits;
-pub mod operators;
-pub mod types;
 pub mod tools;
-pub mod building_blocks;
+pub mod types;
 
 pub use dataflow_constructor::dataflow_constructor::create_dataflow;
 pub use dataflow_constructor::evaluation_plan_generator::generate_evaluation_plan;
 pub use dataflow_constructor::evaluation_plan_generator::Expr;
-pub use parser::formula_syntax_tree::Formula;
 pub use parser::formula_parser::parse_formula;
+pub use parser::formula_syntax_tree::Formula;
 pub use timeunits::TS;
 
 pub fn main() {}

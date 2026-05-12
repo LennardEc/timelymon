@@ -1,16 +1,17 @@
 #![allow(unused_macros)]
 #![allow(dead_code)]
 
+use crate::parser::formula_syntax_tree::build_fact_int;
+use crate::parser::formula_syntax_tree::Arg::Cst;
+use crate::parser::formula_syntax_tree::Constant::Str;
+use crate::{Formula, TS};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use crate::{Formula, TS};
 use Formula::Fact;
-use crate::parser::formula_syntax_tree::Arg::Cst;
-use crate::parser::formula_syntax_tree::{build_fact_int};
-use crate::parser::formula_syntax_tree::Constant::{Str};
 
-
-pub fn default_start_time() -> usize { 0 }
+pub fn default_start_time() -> usize {
+    0
+}
 
 pub fn default_end_time() -> TS {
     TS::INFINITY
@@ -24,10 +25,10 @@ pub fn end_time() -> TS {
     TS::new(1)
 }
 
-pub fn test_formula(input : Option<Vec<i64>>) -> Formula {
+pub fn test_formula(input: Option<Vec<i64>>) -> Formula {
     match input {
         None => Fact("p".into(), vec![Cst(Str("foo".into()))]),
-        Some(x) => build_fact_int("x", x)
+        Some(x) => build_fact_int("x", x),
     }
 }
 

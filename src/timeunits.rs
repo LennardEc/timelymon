@@ -1,6 +1,6 @@
-use std::fmt;
-use serde::{Deserialize, Serialize};
 use crate::timeunits::TS::*;
+use serde::{Deserialize, Serialize};
+use std::fmt;
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct TimeInterval {
@@ -25,7 +25,10 @@ impl TimeInterval {
                 if b >= start {
                     TimeInterval { start, end }
                 } else {
-                    panic!("Lower bound of the interval is higher than upper bound [{:?}, {:?})", start, b)
+                    panic!(
+                        "Lower bound of the interval is higher than upper bound [{:?}, {:?})",
+                        start, b
+                    )
                 }
             }
             INFINITY => TimeInterval { start, end },
@@ -36,7 +39,7 @@ impl TimeInterval {
         match self {
             TimeInterval { start: _, end } => match end {
                 FINITE(x) => Some(x),
-                INFINITY => None
+                INFINITY => None,
             },
         }
     }
@@ -49,7 +52,7 @@ impl TimeInterval {
         match self {
             TimeInterval { start: _, end } => match end {
                 FINITE(x) => x,
-                INFINITY => 0
+                INFINITY => 0,
             },
         }
     }
@@ -58,8 +61,8 @@ impl TimeInterval {
         match self {
             TimeInterval { start: _, end } => match end {
                 FINITE(_) => false,
-                INFINITY => true
-            }
+                INFINITY => true,
+            },
         }
     }
 }

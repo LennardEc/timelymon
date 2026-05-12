@@ -2,17 +2,17 @@
 #![allow(unused_doc_comments)]
 
 use nom::branch::alt;
-use nom::{IResult, Parser};
 use nom::bytes::complete::{tag, tag_no_case, take, take_until, take_while};
 use nom::character::complete::{alpha1, alphanumeric1, char, digit1, multispace0};
 use nom::combinator::{opt, peek};
+use nom::{IResult, Parser};
 
+use crate::Formula::VALUE;
 use nom::multi::{separated_list0, separated_list1};
 use nom::sequence::delimited;
-use crate::Formula::{VALUE};
 
+use crate::parser::formula_parser::Constant::{Int, Str};
 use crate::parser::formula_syntax_tree::*;
-use crate::parser::formula_parser::Constant::{Str, Int};
 use crate::timeunits::TimeInterval;
 use crate::TS;
 
@@ -38,7 +38,9 @@ use crate::TS;
 pub fn parse_formula(s: &str) -> Formula {
     match formula(s) {
         Ok((_, res)) => res,
-        Err(err) => {panic!("Parser error: {:?}", err.to_string())},
+        Err(err) => {
+            panic!("Parser error: {:?}", err.to_string())
+        }
     }
 }
 
@@ -57,7 +59,7 @@ fn iff(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 
     let x = match rhs {
         Some(f) => build_iff(lhs, f),
-        None    => lhs
+        None => lhs,
     };
 
     Ok((remaining, x))
@@ -82,7 +84,7 @@ fn implication(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 
     let x = match rhs {
         Some(f) => build_implication(lhs, f),
-        None => lhs
+        None => lhs,
     };
 
     Ok((remaining, x))
@@ -108,7 +110,7 @@ fn conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 
     let x = match rhs {
         Some(v) => build_conj(lhs, v),
-        None => lhs
+        None => lhs,
     };
 
     Ok((remaining, x))
@@ -133,7 +135,7 @@ fn disj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 
     let x = match rhs {
         Some(v) => build_disj(lhs, v),
-        None => lhs
+        None => lhs,
     };
 
     Ok((remaining, x))
@@ -156,18 +158,14 @@ fn temp_or_since(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(remaining)?;
 
     let x = match lhs.clone() {
-        Formula::Not(x) => {
-            match rhs {
-                Some((v, interval)) => build_neg_since(*x, v, interval),
-                None => lhs
-            }
-        }
-        _ => {
-            match rhs {
-                Some((v, interval)) => build_since(lhs, v, interval),
-                None => lhs
-            }
-        }
+        Formula::Not(x) => match rhs {
+            Some((v, interval)) => build_neg_since(*x, v, interval),
+            None => lhs,
+        },
+        _ => match rhs {
+            Some((v, interval)) => build_since(lhs, v, interval),
+            None => lhs,
+        },
     };
 
     Ok((remaining, x))
@@ -193,18 +191,14 @@ fn temp_or_until(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(remaining)?;
 
     let x = match lhs.clone() {
-        Formula::Not(x) => {
-            match rhs {
-                Some((v, interval)) => build_neg_until(*x, v, interval),
-                None => lhs
-            }
-        }
-        _ => {
-            match rhs {
-                Some((v, interval)) => build_until(lhs, v, interval),
-                None => lhs
-            }
-        }
+        Formula::Not(x) => match rhs {
+            Some((v, interval)) => build_neg_until(*x, v, interval),
+            None => lhs,
+        },
+        _ => match rhs {
+            Some((v, interval)) => build_until(lhs, v, interval),
+            None => lhs,
+        },
     };
 
     Ok((remaining, x))
@@ -231,9 +225,27 @@ fn formula_l1(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 //              exists | forall | fact
 fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((true_f, false_f, base_value, once,
-            eventually, bracketted_formula, prev, next, forall, exists, let_past, let_simple,
-            empty_fact, fact, equals, always, historically, aggregation)).parse(remaining)
+    alt((
+        true_f,
+        false_f,
+        base_value,
+        once,
+        eventually,
+        bracketted_formula,
+        prev,
+        next,
+        forall,
+        exists,
+        let_past,
+        let_simple,
+        empty_fact,
+        fact,
+        equals,
+        always,
+        historically,
+        aggregation,
+    ))
+    .parse(remaining)
 }
 
 fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
@@ -242,7 +254,15 @@ fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("<-")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, agg_f) = alt((tag_no_case("sum"), tag_no_case("avg"), tag_no_case("cnt"), tag_no_case("max"), tag_no_case("min"), tag_no_case("med"))).parse(remaining)?;
+    let (remaining, agg_f) = alt((
+        tag_no_case("sum"),
+        tag_no_case("avg"),
+        tag_no_case("cnt"),
+        tag_no_case("max"),
+        tag_no_case("min"),
+        tag_no_case("med"),
+    ))
+    .parse(remaining)?;
     let agg_f = match agg_f.to_lowercase().as_str() {
         "sum" => AggFunc::Sum,
         "avg" => AggFunc::Avg,
@@ -261,7 +281,8 @@ fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, group_by) = match group_clause {
         // Is it correct that grouping variable can start with a digit?
-        Some(_) => separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1).parse(remaining)?,
+        Some(_) => separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1)
+            .parse(remaining)?,
         None => (remaining, vec![]),
     };
     let (remaining, f) = formula(remaining)?;
@@ -271,13 +292,19 @@ fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     Ok((remaining, agg))
 }
 
-
 fn let_simple(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("LET")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
-    let (remaining, args) = alt((empty_args, delimited(tag("("), separated_list1(tag(","), arg), tag(")")))).parse(remaining)?;
+    let (remaining, name) = take_while(|c| {
+        let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@', '.', '+', '?', '='];
+        !forbidden_fact_name_chars.contains(&c)
+    })(remaining)?;
+    let (remaining, args) = alt((
+        empty_args,
+        delimited(tag("("), separated_list1(tag(","), arg), tag(")")),
+    ))
+    .parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -293,8 +320,15 @@ fn let_past(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("LETPAST")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
-    let (remaining, args) = alt((empty_args, delimited(tag("("), separated_list1(tag(","), arg), tag(")")))).parse(remaining)?;
+    let (remaining, name) = take_while(|c| {
+        let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@', '.', '+', '?', '='];
+        !forbidden_fact_name_chars.contains(&c)
+    })(remaining)?;
+    let (remaining, args) = alt((
+        empty_args,
+        delimited(tag("("), separated_list1(tag(","), arg), tag(")")),
+    ))
+    .parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -310,83 +344,200 @@ fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs_val) = alt((string, number, variable)).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, bin_op) = alt((tag("="), tag("<="), tag(">="), tag("<"), tag(">"))).parse(remaining)?;
+    let (remaining, bin_op) =
+        alt((tag("="), tag("<="), tag(">="), tag("<"), tag(">"))).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs_val) = alt((string, number, variable)).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
-    let lhs_val_is_data = match lhs_val { Arg::Cst(_) => true, Arg::Var(_) => false };
-    let rhs_val_is_data = match rhs_val { Arg::Cst(_) => true, Arg::Var(_) => false };
+    let lhs_val_is_data = match lhs_val {
+        Arg::Cst(_) => true,
+        Arg::Var(_) => false,
+    };
+    let rhs_val_is_data = match rhs_val {
+        Arg::Cst(_) => true,
+        Arg::Var(_) => false,
+    };
 
     let x = match (lhs_val_is_data, rhs_val_is_data) {
         (false, true) => {
-            let v = if let Arg::Var(v) = lhs_val { v } else { unreachable!() };
+            let v = if let Arg::Var(v) = lhs_val {
+                v
+            } else {
+                unreachable!()
+            };
             build_equals(&v, rhs_val, bin_op)
         }
         (true, false) => {
-            let v = if let Arg::Var(v) = rhs_val { v } else { unreachable!() };
+            let v = if let Arg::Var(v) = rhs_val {
+                v
+            } else {
+                unreachable!()
+            };
             build_equals(&v, lhs_val, bin_op)
         }
         (true, true) => {
             // data to data can be resolved to true and false directly
             match lhs_val {
-                Arg::Cst(lhs_x) => {
-                    match rhs_val {
-                        Arg::Cst(rhs_x) => {
-                            match lhs_x {
-                                Int(x) => {
-                                    if let Int(y) = rhs_x {
-                                        match bin_op {
-                                            "=" => if x == y { build_true() } else { build_false() },
-                                            "<" => if x < y { build_true() } else { build_false() },
-                                            ">" => if x > y { build_true() } else { build_false() },
-                                            "<=" => if x <= y { build_true() } else { build_false() },
-                                            ">=" => if x >= y { build_true() } else { build_false() },
-                                            _ => unreachable!()
+                Arg::Cst(lhs_x) => match rhs_val {
+                    Arg::Cst(rhs_x) => match lhs_x {
+                        Int(x) => {
+                            if let Int(y) = rhs_x {
+                                match bin_op {
+                                    "=" => {
+                                        if x == y {
+                                            build_true()
+                                        } else {
+                                            build_false()
                                         }
-                                    } else { unreachable!() }
-                                }
-                                Str(x) => {
-                                    if let Str(y) = rhs_x {
-                                        match bin_op {
-                                            "=" => if x == y { build_true() } else { build_false() },
-                                            "<" => if x < y { build_true() } else { build_false() },
-                                            ">" => if x > y { build_true() } else { build_false() },
-                                            "<=" => if x <= y { build_true() } else { build_false() },
-                                            ">=" => if x >= y { build_true() } else { build_false() },
-                                            _ => unreachable!()
+                                    }
+                                    "<" => {
+                                        if x < y {
+                                            build_true()
+                                        } else {
+                                            build_false()
                                         }
-                                    } else { unreachable!() }
-                                }
-                                Constant::Flt(DecimalOrInf::Decimal(x_)) => {
-                                    if let Constant::Flt(DecimalOrInf::Decimal(y_)) = rhs_x {
-                                        let x = x_.to_number();
-                                        let y = y_.to_number();
-                                        match bin_op {
-                                            "=" => if x == y { build_true() } else { build_false() },
-                                            "<" => if x < y { build_true() } else { build_false() },
-                                            ">" => if x > y { build_true() } else { build_false() },
-                                            "<=" => if x <= y { build_true() } else { build_false() },
-                                            ">=" => if x >= y { build_true() } else { build_false() },
-                                            _ => unreachable!()
+                                    }
+                                    ">" => {
+                                        if x > y {
+                                            build_true()
+                                        } else {
+                                            build_false()
                                         }
-                                    } else { unreachable!() }
+                                    }
+                                    "<=" => {
+                                        if x <= y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    ">=" => {
+                                        if x >= y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    _ => unreachable!(),
                                 }
-                                _ => { unreachable!() }
+                            } else {
+                                unreachable!()
                             }
                         }
-                        _ => { unreachable!() }
+                        Str(x) => {
+                            if let Str(y) = rhs_x {
+                                match bin_op {
+                                    "=" => {
+                                        if x == y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    "<" => {
+                                        if x < y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    ">" => {
+                                        if x > y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    "<=" => {
+                                        if x <= y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    ">=" => {
+                                        if x >= y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    _ => unreachable!(),
+                                }
+                            } else {
+                                unreachable!()
+                            }
+                        }
+                        Constant::Flt(DecimalOrInf::Decimal(x_)) => {
+                            if let Constant::Flt(DecimalOrInf::Decimal(y_)) = rhs_x {
+                                let x = x_.to_number();
+                                let y = y_.to_number();
+                                match bin_op {
+                                    "=" => {
+                                        if x == y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    "<" => {
+                                        if x < y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    ">" => {
+                                        if x > y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    "<=" => {
+                                        if x <= y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    ">=" => {
+                                        if x >= y {
+                                            build_true()
+                                        } else {
+                                            build_false()
+                                        }
+                                    }
+                                    _ => unreachable!(),
+                                }
+                            } else {
+                                unreachable!()
+                            }
+                        }
+                        _ => {
+                            unreachable!()
+                        }
+                    },
+                    _ => {
+                        unreachable!()
                     }
+                },
+                _ => {
+                    unreachable!()
                 }
-                _ => { unreachable!() }
             }
         }
         (false, false) => {
             if let Arg::Var(lhs_v) = lhs_val {
                 if let Arg::Var(_) = rhs_val.clone() {
                     build_equals(&lhs_v, rhs_val, bin_op)
-                } else { unreachable!() }
-            } else { unreachable!() }
+                } else {
+                    unreachable!()
+                }
+            } else {
+                unreachable!()
+            }
         }
     };
 
@@ -465,8 +616,8 @@ fn eventually(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 
 pub fn parse_formula_fact(s: &str) -> Formula {
     match fact_entry(s) {
-        Ok((_, res)) => {res}
-        _ => {VALUE}
+        Ok((_, res)) => res,
+        _ => VALUE,
     }
 }
 
@@ -479,8 +630,12 @@ fn fact_entry(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 //   fact_name(arg+)
 fn fact(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
-    let (remaining, args) = delimited(tag("("), separated_list1(tag(","), arg), tag(")")).parse(remaining)?;
+    let (remaining, name) = take_while(|c| {
+        let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@', '.', '+', '?', '='];
+        !forbidden_fact_name_chars.contains(&c)
+    })(remaining)?;
+    let (remaining, args) =
+        delimited(tag("("), separated_list1(tag(","), arg), tag(")")).parse(remaining)?;
 
     Ok((remaining, build_fact_args(name, args)))
 }
@@ -489,7 +644,10 @@ fn fact(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
 //   fact_name(arg+)
 fn empty_fact(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(input)?;
-    let (remaining, name) = take_while(|c| { let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@','.', '+', '?', '=']; !forbidden_fact_name_chars.contains(&c) })(remaining)?;
+    let (remaining, name) = take_while(|c| {
+        let forbidden_fact_name_chars = ['(', ')', '<', '|', '[', ']', '@', '.', '+', '?', '='];
+        !forbidden_fact_name_chars.contains(&c)
+    })(remaining)?;
     let (remaining, _) = tag("()")(remaining)?;
 
     Ok((remaining, build_fact_args(name, vec![])))
@@ -525,7 +683,6 @@ fn false_f(input: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     Ok((remaining, build_false()))
 }
 
-
 /// Parses a NOT formula of the form:
 ///   ~ formula_l1
 /// It parses a formula_l1, because of the precedence. The AND operator
@@ -551,7 +708,9 @@ fn exists(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("EXISTS")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, vars) = separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1).parse(remaining)?;
+    let (remaining, vars) =
+        separated_list0(delimited(multispace0, tag(","), multispace0), alphanumeric1)
+            .parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag(".")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -667,13 +826,26 @@ fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>>
     let (remaining, _) = multispace0(remaining)?;
 
     let x = if open_paran == "[" && closing_paran == "]" {
-        TimeInterval::new(start.parse::<usize>().unwrap(), TS::new(end.parse::<usize>().unwrap()))
+        TimeInterval::new(
+            start.parse::<usize>().unwrap(),
+            TS::new(end.parse::<usize>().unwrap()),
+        )
     } else if open_paran == "(" && closing_paran == ")" {
-        TimeInterval::new(start.parse::<usize>().unwrap()+1, TS::new(end.parse::<usize>().unwrap()-1))
+        TimeInterval::new(
+            start.parse::<usize>().unwrap() + 1,
+            TS::new(end.parse::<usize>().unwrap() - 1),
+        )
     } else if open_paran == "[" && closing_paran == ")" {
-        TimeInterval::new(start.parse::<usize>().unwrap(), TS::new(end.parse::<usize>().unwrap()-1))
-    } else { //if open_paran == "(" && closing_paran == "]" {
-        TimeInterval::new(start.parse::<usize>().unwrap()+1, TS::new(end.parse::<usize>().unwrap()))
+        TimeInterval::new(
+            start.parse::<usize>().unwrap(),
+            TS::new(end.parse::<usize>().unwrap() - 1),
+        )
+    } else {
+        //if open_paran == "(" && closing_paran == "]" {
+        TimeInterval::new(
+            start.parse::<usize>().unwrap() + 1,
+            TS::new(end.parse::<usize>().unwrap()),
+        )
     };
 
     Ok((remaining, x))
@@ -693,7 +865,7 @@ fn inf_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>>
     let x = if open_paran == "[" {
         TimeInterval::new(start.parse::<usize>().unwrap(), TS::INFINITY)
     } else {
-        TimeInterval::new(start.parse::<usize>().unwrap()+1, TS::INFINITY)
+        TimeInterval::new(start.parse::<usize>().unwrap() + 1, TS::INFINITY)
     };
 
     Ok((remaining, x))
@@ -701,13 +873,13 @@ fn inf_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>>
 
 #[cfg(test)]
 mod tests {
-    use crate::constants::{default_start_time, TEST_FACT, test_formula};
+    use crate::constants::{default_start_time, test_formula, TEST_FACT};
     use crate::parse_formula;
     use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
-    
-    use crate::parser::formula_syntax_tree::*;
-    use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+
     use crate::parser::formula_parser::{fin_interval, inf_interval, interval};
+    use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+    use crate::parser::formula_syntax_tree::*;
 
     use crate::timeunits::{TimeInterval, TS};
 
@@ -824,8 +996,7 @@ mod tests {
     fn once_basic() {
         let input = &format!("ONCE [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output =
-            build_once(test_formula(None), TimeInterval::new(0, TS::new(1)));
+        let expected_output = build_once(test_formula(None), TimeInterval::new(0, TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
@@ -833,13 +1004,18 @@ mod tests {
     fn variable_patterns() {
         let input = &format!("(ONCE [0,1] A(x,y) AND B(y,z)) AND NOT EVENTUALLY [0,1] C(z,x)");
         let output = parse_formula(input);
-        let expected_output =
-        build_anticonj(
+        let expected_output = build_anticonj(
             build_conj(
-                build_once(build_fact("A", vec!["x", "y"]), TimeInterval::new(0, TS::new(1))),
-                build_fact("B", vec!["y", "z"])
+                build_once(
+                    build_fact("A", vec!["x", "y"]),
+                    TimeInterval::new(0, TS::new(1)),
+                ),
+                build_fact("B", vec!["y", "z"]),
             ),
-            build_eventually(build_fact("C", vec!["z", "x"]), TimeInterval::new(0, TS::new(1)))
+            build_eventually(
+                build_fact("C", vec!["z", "x"]),
+                TimeInterval::new(0, TS::new(1)),
+            ),
         );
         assert_eq!(expected_output, output);
     }
@@ -848,8 +1024,7 @@ mod tests {
     fn next() {
         let input = &format!("NEXT [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output =
-            build_next(test_formula(None), TimeInterval::new(0, TS::new(1)));
+        let expected_output = build_next(test_formula(None), TimeInterval::new(0, TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
@@ -857,8 +1032,7 @@ mod tests {
     fn prev() {
         let input = &format!("PREVIOUS [0,1] {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output =
-            build_prev(test_formula(None), TimeInterval::new(0, TS::new(1)));
+        let expected_output = build_prev(test_formula(None), TimeInterval::new(0, TS::new(1)));
         assert_eq!(expected_output, output);
     }
 
@@ -995,7 +1169,10 @@ mod tests {
     fn disjunction_exists() {
         let input = &format!("EXISTSx.{s} OR {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_disj(build_exists(vec!["x"], test_formula(None)), test_formula(None));
+        let expected_output = build_disj(
+            build_exists(vec!["x"], test_formula(None)),
+            test_formula(None),
+        );
 
         assert_eq!(expected_output, output);
     }
@@ -1043,7 +1220,8 @@ mod tests {
         let input = &format!("NOT {s} AND NOT {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(build_not(test_formula(None)), build_not(test_formula(None)));
+        let expected_output =
+            build_conj(build_not(test_formula(None)), build_not(test_formula(None)));
 
         assert_eq!(expected_output, output);
     }
@@ -1085,7 +1263,10 @@ mod tests {
         let input = &format!("EXISTSx.{s} AND {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(build_exists(vec!["x"], test_formula(None)), test_formula(None));
+        let expected_output = build_conj(
+            build_exists(vec!["x"], test_formula(None)),
+            test_formula(None),
+        );
         assert_eq!(expected_output, output);
     }
 
@@ -1094,7 +1275,10 @@ mod tests {
         let input = &format!("EXISTSx.({s} AND {s})", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_exists(vec!["x"], build_conj(test_formula(None), test_formula(None)));
+        let expected_output = build_exists(
+            vec!["x"],
+            build_conj(test_formula(None), test_formula(None)),
+        );
         assert_eq!(expected_output, output);
     }
 
@@ -1115,7 +1299,10 @@ mod tests {
         let input = &format!("{s} AND EXISTS x.{s}", s = TEST_FACT);
 
         let output = parse_formula(input);
-        let expected_output = build_conj(test_formula(None), build_exists(vec!["x"], test_formula(None)));
+        let expected_output = build_conj(
+            test_formula(None),
+            build_exists(vec!["x"], test_formula(None)),
+        );
         assert_eq!(expected_output, output);
     }
 
@@ -1144,7 +1331,10 @@ mod tests {
 
     #[test]
     fn brackets_test() {
-        let input = &format!("NOT ({s} AND {s}) AND EXISTSx.({s} AND NOT {s} AND EXISTSy.{s})", s = TEST_FACT);
+        let input = &format!(
+            "NOT ({s} AND {s}) AND EXISTSx.({s} AND NOT {s} AND EXISTSy.{s})",
+            s = TEST_FACT
+        );
 
         let output = parse_formula(input);
         let expected_output = build_conj(
@@ -1198,7 +1388,7 @@ mod tests {
 
         let expected = build_prev(
             build_fact("p", vec![variable1]),
-            TimeInterval::new(0, TS::INFINITY)
+            TimeInterval::new(0, TS::INFINITY),
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
@@ -1224,10 +1414,7 @@ mod tests {
         let input = &format!("(P({}) AND P({})) AND {}={}", x1, x2, x1, x2);
 
         let expected = build_conj(
-            build_conj(
-                build_fact("P", vec![x1]),
-                build_fact("P", vec![x2])
-        ),
+            build_conj(build_fact("P", vec![x1]), build_fact("P", vec![x2])),
             build_equals(x1, Var(x2.to_string()), "="),
         );
         let actual = parse_formula(input);
@@ -1245,18 +1432,19 @@ mod tests {
 
     #[test]
     fn randy1() {
-        let input = &format!("(ONCE(0,177) ((NOT (ONCE[0,312] (P0() AND P1()))) SINCE[0,301) P2(x2,x1)))");
+        let input =
+            &format!("(ONCE(0,177) ((NOT (ONCE[0,312] (P0() AND P1()))) SINCE[0,301) P2(x2,x1)))");
 
         let expected = build_once(
-                build_neg_since(
-                    build_once(
-                        build_conj(
-                            build_fact("P0", vec![]),
-                            build_fact("P1", vec![])),
-                        TimeInterval::new(0, TS::new(312))),
-                    build_fact("P2", vec!["x2", "x1"]),
-                    TimeInterval::new(0, TS::new(300))
-                ), TimeInterval::new(1, TS::new(176))
+            build_neg_since(
+                build_once(
+                    build_conj(build_fact("P0", vec![]), build_fact("P1", vec![])),
+                    TimeInterval::new(0, TS::new(312)),
+                ),
+                build_fact("P2", vec!["x2", "x1"]),
+                TimeInterval::new(0, TS::new(300)),
+            ),
+            TimeInterval::new(1, TS::new(176)),
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
@@ -1342,15 +1530,32 @@ mod tests {
         println!("{:?}", actual);
     }
 
-
     #[test]
     fn nokia() {
         let input = "((ONCE [0,108000] EXISTSu.EXISTSv.insert(u,\'db2\',v,data))) OR EVENTUALLY[0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
         let lhs = "ONCE [0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
         let rhs = "EVENTUALLY[0,108000] (EXISTSu.EXISTSv.insert(u,\'db2\',v,data))".to_string();
 
-        let lhs_expected = build_once(build_exists(vec!["u"], build_exists(vec!["v"], build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(0, TS::new(108000)));
-        let rhs_expected = build_eventually(build_exists(vec!["u"], build_exists(vec!["v"], build_fact("insert", vec!["u", "'db2'", "v", "data"]))), TimeInterval::new(0, TS::new(108000)));
+        let lhs_expected = build_once(
+            build_exists(
+                vec!["u"],
+                build_exists(
+                    vec!["v"],
+                    build_fact("insert", vec!["u", "'db2'", "v", "data"]),
+                ),
+            ),
+            TimeInterval::new(0, TS::new(108000)),
+        );
+        let rhs_expected = build_eventually(
+            build_exists(
+                vec!["u"],
+                build_exists(
+                    vec!["v"],
+                    build_fact("insert", vec!["u", "'db2'", "v", "data"]),
+                ),
+            ),
+            TimeInterval::new(0, TS::new(108000)),
+        );
 
         let lhs_actual = parse_formula(&lhs);
         assert_eq!(lhs_actual, lhs_expected);
@@ -1403,7 +1608,6 @@ mod tests {
 
         let output: Formula = parse_formula("z <- Sum x; x,y A(x,y)");
 
-
         let f1 = build_fact("A", vec![g1, g2]);
 
         let expected_output: Formula = build_agg(v1, AggFunc::Sum, g1, vec![g1, g2], f1);
@@ -1438,7 +1642,6 @@ mod tests {
 
         let output: Formula = parse_formula("z <- Sum x; y A(x,y)");
 
-
         let f1 = build_fact("A", vec![g1, g2]);
 
         let expected_output: Formula = build_agg(v1, AggFunc::Sum, g1, vec![g2], f1);
@@ -1464,7 +1667,6 @@ mod tests {
         println!("expected output: {:?}", expected_output);
         assert_eq!(expected_output, output);
     }
-
 
     #[test]
     fn find_parser_error() {

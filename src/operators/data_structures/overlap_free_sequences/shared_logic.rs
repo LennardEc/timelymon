@@ -1,9 +1,15 @@
+use crate::operators::data_structures::overlap_free_sequences::types::{SatBounds0, SatBoundsA};
+use crate::operators::data_structures::types::CompressedUpdateVariant0b::{
+    Compressed as Compressed0b, Uncompressed as Uncompressed0b,
+};
+use crate::operators::data_structures::types::CompressedUpdateVariantab::{
+    Compressed as CompressedAb, Uncompressed as UncompressedAb,
+};
+use crate::operators::data_structures::types::{
+    CompressedUpdateVariant0b, CompressedUpdateVariantab,
+};
 use std::cmp::min;
 use std::ops::Range;
-use crate::operators::data_structures::types::{CompressedUpdateVariant0b, CompressedUpdateVariantab};
-use crate::operators::data_structures::types::CompressedUpdateVariant0b::{Compressed as Compressed0b, Uncompressed as Uncompressed0b};
-use crate::operators::data_structures::types::CompressedUpdateVariantab::{Compressed as CompressedAb, Uncompressed as UncompressedAb};
-use crate::operators::data_structures::overlap_free_sequences::types::{SatBounds0, SatBoundsA};
 
 pub fn compress_updates_0b<T: SatBounds0>(
     pending_updates_raw: Vec<(usize, usize)>,
@@ -78,8 +84,12 @@ pub fn compress_updates_ab<T: SatBoundsA>(
     (pending_updates, decompression_results)
 }
 
-pub fn collect_compressed_intervals_0b(input: Vec<(usize, usize)>) -> Vec<CompressedUpdateVariant0b> {
-    if input.is_empty() { return vec![]; }
+pub fn collect_compressed_intervals_0b(
+    input: Vec<(usize, usize)>,
+) -> Vec<CompressedUpdateVariant0b> {
+    if input.is_empty() {
+        return vec![];
+    }
     let mut compressed = Vec::new();
 
     let mut current_segment = vec![input[0].0];
@@ -110,8 +120,12 @@ pub fn collect_compressed_intervals_0b(input: Vec<(usize, usize)>) -> Vec<Compre
     res
 }
 
-pub fn collect_compressed_intervals_ab(input: Vec<(usize, Range<usize>)>) -> Vec<CompressedUpdateVariantab> {
-    if input.is_empty() { return vec![]; }
+pub fn collect_compressed_intervals_ab(
+    input: Vec<(usize, Range<usize>)>,
+) -> Vec<CompressedUpdateVariantab> {
+    if input.is_empty() {
+        return vec![];
+    }
     let mut compressed = Vec::new();
 
     let mut current_segment = vec![input[0].0];
@@ -119,7 +133,7 @@ pub fn collect_compressed_intervals_ab(input: Vec<(usize, Range<usize>)>) -> Vec
     let mut current_end = input[0].1.end;
 
     for (start, val_range) in input.iter().skip(1) {
-        if current_end >= val_range.start || current_end+1 == val_range.start {
+        if current_end >= val_range.start || current_end + 1 == val_range.start {
             current_segment.push(*start);
             current_start = min(current_start, val_range.start);
             current_end = val_range.end;

@@ -1,27 +1,27 @@
 #[cfg(test)]
 mod tests {
     use crate::create_dataflow;
-    use crate::types::{flatten_transmission_ranges, TDataTime};
-    use crate::types::TDataTime::TimePoint;
-    use std::collections::HashSet;
-    use crate::Formula;
     use crate::parse_formula;
-    use crate::parser::formula_syntax_tree::Arg::Var;
     use crate::parser::formula_syntax_tree::Arg::Cst;
+    use crate::parser::formula_syntax_tree::Arg::Var;
+    use crate::types::TDataTime::TimePoint;
     use crate::types::Valuation;
+    use crate::types::{flatten_transmission_ranges, TDataTime};
+    use crate::Formula;
     use std::collections::HashMap;
-    use ::{timely};
+    use std::collections::HashSet;
+    use timely::dataflow::operators::capture::Event;
+    use timely::dataflow::operators::vec::UnorderedInput;
     use timely::dataflow::operators::Capture;
     use timely::dataflow::operators::Input;
-    use timely::dataflow::operators::{Probe};
-    use timely::dataflow::operators::vec::UnorderedInput;
-    use timely::dataflow::operators::capture::Event;
+    use timely::dataflow::operators::Probe;
+    use ::timely;
 
-    use crate::{TS};
     use crate::operators::source::source::match_vars;
     use crate::parser::formula_parser::parse_formula_fact;
     use crate::parser::formula_syntax_tree::{build_conj, build_fact, build_once};
     use crate::types::default_options;
+    use crate::TS;
 
     use crate::parser::formula_syntax_tree::Constant::{Int, Str};
     use crate::timeunits::TimeInterval;
@@ -36,9 +36,9 @@ mod tests {
             vec!["P(5,2,2,20)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
         let policy = "LET P(a,b,c) = P(a,b,c,42) IN P(x,y,x)".to_string();
-        let expected = vec! [(0, vec![vec![Int(5), Int(2)]])];
+        let expected = vec![(0, vec![vec![Int(5), Int(2)]])];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -52,10 +52,10 @@ mod tests {
             vec!["P(5,2,2,20)", "Q(5,2)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "LET P(a,b,c) = P(a,b,c,42) IN P(x,y,x) AND NOT Q(x,y)".to_string();
-        let expected = vec! [(0, vec![vec![Int(5), Int(2)]])];
+        let expected = vec![(0, vec![vec![Int(5), Int(2)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
@@ -67,39 +67,33 @@ mod tests {
             vec!["P(5, 42, 5, 1)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
         let policy = "LET P(b) = EXISTS y. P(1,b,1,y) IN P(2)".to_string();
-        let expected = vec! [(0, vec![vec![]])];
+        let expected = vec![(0, vec![vec![]])];
 
         test_dataflow(policy, data, times, expected);
     }
 
     #[test]
     fn let_simple_value() {
-        let data = vec![
-            vec!["P(42, 2)", "Q(3)"],
-            vec!["P(1, 1)", "Q(0)"],
-        ];
+        let data = vec![vec!["P(42, 2)", "Q(3)"], vec!["P(1, 1)", "Q(0)"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "LET P(x) = EXISTS y. P(x,y) IN P(42)".to_string();
-        let expected = vec! [(0, vec![vec![]])];
+        let expected = vec![(0, vec![vec![]])];
 
         test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
     fn let_simple_report_example() {
-        let data = vec![
-            vec!["P(1, 2, 3, 1)"],
-            vec!["P(2, 3, 1, 2)"],
-        ];
+        let data = vec![vec!["P(1, 2, 3, 1)"], vec!["P(2, 3, 1, 2)"]];
 
-        let times = vec![(0,0), (1,1)];
+        let times = vec![(0, 0), (1, 1)];
 
         let policy = "LET S(a,b,c) = P(b,c,a,b) IN S(x,2,y)".to_string();
-        let expected = vec! [(1, vec![vec![Int(1), Int(3)]])];
+        let expected = vec![(1, vec![vec![Int(1), Int(3)]])];
 
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -107,9 +101,9 @@ mod tests {
     #[test]
     fn let_simple_report_example2() {
         let data = vec![vec!["P(4,2)"]];
-        let times = vec![(0,0)];
+        let times = vec![(0, 0)];
         let policy = "LET S(a,b) = P(b,a) IN S(2,y)".to_string();
-        let expected = vec! [(0, vec![vec![Int(4)]])];
+        let expected = vec![(0, vec![vec![Int(4)]])];
 
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -122,9 +116,9 @@ mod tests {
             vec!["P(1, 1, 4)", "Q(0)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "LET P(a,b) = EXISTS z. P(a,b,z) IN P(42, x) AND Q(x)".to_string();
-        let expected = vec! [(0, vec![vec![Int(2)]])];
+        let expected = vec![(0, vec![vec![Int(2)]])];
 
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -137,10 +131,12 @@ mod tests {
             vec!["P(42, 2)", "Q(42)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
-        let policy = "LET P(x) = EXISTS y. P(x,y) IN P(42) AND LET P(x) = Q(x) AND NOT P(x) IN P(x)".to_string();
-        let expected = vec! [(0, vec![vec![Int(3)]])];
+        let policy =
+            "LET P(x) = EXISTS y. P(x,y) IN P(42) AND LET P(x) = Q(x) AND NOT P(x) IN P(x)"
+                .to_string();
+        let expected = vec![(0, vec![vec![Int(3)]])];
 
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -151,7 +147,7 @@ mod tests {
             vec!["P(0)", "Q(1,2)", "S(1)"],
             vec!["P(1)", "Q(1,3)", "S(1)"],
         ];
-        let times = vec![(0,0), (1,1)];
+        let times = vec![(0, 0), (1, 1)];
         let policy = "LET P(x) = P(x) AND EXISTS y. Q(x,y) IN ONCE [0,2] (P(y) AND (LET P(y) = S(y) IN P(x)))".to_string();
         let expected = vec![(1, vec![vec![Int(1), Int(1)]])];
         test_dataflow_unordered(policy, data, times, expected);
@@ -167,8 +163,9 @@ mod tests {
         let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "LET S(y, z, x)=B(y,z) AND C(z,x) IN
                     LET T(a, b, c)=S(a,b,c) AND A(c,a) IN
-                    T(y,z,x)".to_string();
-        let expected = vec![(0, vec![vec![Int(20), Int(1), Int(4)]]), ];
+                    T(y,z,x)"
+            .to_string();
+        let expected = vec![(0, vec![vec![Int(20), Int(1), Int(4)]])];
 
         // Check that the result matches the expected output
         test_dataflow_unordered(policy, data, times, expected);
@@ -176,12 +173,8 @@ mod tests {
 
     #[test]
     fn let_simple_x_twice() {
-        let data = vec![
-            vec!["P(3,3,42)"],
-            vec!["P(1,3,42)"],
-            vec!["P(42,1,42)"]
-        ];
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let data = vec![vec!["P(3,3,42)"], vec!["P(1,3,42)"], vec!["P(42,1,42)"]];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
         let policy = "LET P(x) = P(x,x,42) IN P(x)".to_string();
         let expected = vec![(0, vec![vec![Int(3)]])];
         //check that both return the same result
@@ -190,24 +183,14 @@ mod tests {
 
     #[test]
     fn let_simple_alpha_used_twice() {
-        let data = vec![
-            vec!["P(5,3,2)"],
-            vec!["P(20,42,4)"],
-            vec!["P(20,4,42)"],
-        ];
-        let times = vec![(0, 0), (1, 1), (2, 2), (3,3)];
+        let data = vec![vec!["P(5,3,2)"], vec!["P(20,42,4)"], vec!["P(20,4,42)"]];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
         let policy = "LET P(a,b) = EXISTS z.P(a,b,z) IN P(x,y) AND NOT P(x,42)".to_string();
 
         let expected = vec![
-            (
-                0,
-                vec![vec![Int(5), Int(3)]],
-            ),
-            (
-                2,
-                vec![vec![Int(20), Int(4)]],
-            ),
+            (0, vec![vec![Int(5), Int(3)]]),
+            (2, vec![vec![Int(20), Int(4)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
     }
@@ -219,23 +202,19 @@ mod tests {
             vec!["P(4,5)", "Q(5)"],
             vec!["P(4,1)", "Q(4)"],
         ];
-        let times = vec![(0, 0), (1, 1), (2, 2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
         let policy = "Q(x) AND LET P(a) = P(a,5) IN P(x)".to_string();
 
-        let expected = vec![
-            (0, vec![vec![Int(4)]], ),
-        ];
+        let expected = vec![(0, vec![vec![Int(4)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
     fn conj_and_let_simple_cross_product() {
-        let data = vec![
-            vec!["P(2)", "Q(1)"],
-            vec!["P(0)", "Q(0)"]];
+        let data = vec![vec!["P(2)", "Q(1)"], vec!["P(0)", "Q(0)"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "Q(x) AND (LET P(y) = P(y) IN P(y))".to_string();
         let expected = vec![
             (0, vec![vec![Int(1), Int(2)]]),
@@ -246,53 +225,43 @@ mod tests {
 
     #[test]
     fn let_past_prev2() {
-        let data = vec![
-            vec!["a(2)"],
-            vec!["a(3)"]
-        ];
+        let data = vec![vec!["a(2)"], vec!["a(3)"]];
 
-        let times = vec![(0,0), (1,1)];
+        let times = vec![(0, 0), (1, 1)];
         let policy = "LETPAST rec(x) = PREVIOUS [1,1] (a(x) OR rec(x)) IN rec(x)".to_string();
-        let expected = vec![(1, vec![ vec![Int(2)]])];
+        let expected = vec![(1, vec![vec![Int(2)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
     fn let_past_prev() {
-        let data = vec![
-            vec!["a(2)", "b(2)"],
-            vec!["a(4)"],
-            vec!["a(3)", "b(4)"]
-        ];
+        let data = vec![vec!["a(2)", "b(2)"], vec!["a(4)"], vec!["a(3)", "b(4)"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
-        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
-        let expected = vec![(0, vec![ vec![Int(2)]]), (2, vec![vec![Int(4)]])];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
+        let policy =
+            "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
+        let expected = vec![(0, vec![vec![Int(2)]]), (2, vec![vec![Int(4)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
     fn let_past_prev_almost_same_1() {
-        let data = vec![
-            vec!["a(4)"],
-            vec!["a(3)", "b(4)"]
-        ];
+        let data = vec![vec!["a(4)"], vec!["a(3)", "b(4)"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "LETPAST rec(x) = (a(x) OR ONCE [1,10) rec(x)) IN rec(x) AND b(x)".to_string();
-        let expected = vec![(1, vec![vec![Int(4)]]), ];
+        let expected = vec![(1, vec![vec![Int(4)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
     #[test]
     fn let_past_prev_almost_same_2() {
-        let data = vec![
-            vec!["a(4)"],
-            vec!["b(4)"]
-        ];
+        let data = vec![vec!["a(4)"], vec!["b(4)"]];
 
-        let times = vec![(0,0), (1,1)];
-        let policy = "LETPAST rec(x) = EVENTUALLY [0,*) a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
-        let expected = vec![(1, vec![vec![Int(4)], ]), ];
+        let times = vec![(0, 0), (1, 1)];
+        let policy =
+            "LETPAST rec(x) = EVENTUALLY [0,*) a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)"
+                .to_string();
+        let expected = vec![(1, vec![vec![Int(4)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
@@ -306,7 +275,7 @@ mod tests {
             vec!["a(10)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
         let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x)".to_string();
         let expected = vec![
             (0, vec![vec![Int(4)]]),
@@ -320,17 +289,13 @@ mod tests {
 
     #[test]
     fn let_past_understand2() {
-        let data = vec![
-            vec!["a(10)"],
-            vec!["a(20)"],
-            vec!["b(5)"],
-        ];
+        let data = vec![vec!["a(10)"], vec!["a(20)"], vec!["b(5)"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "LETPAST rec(x) = a(x) OR PREVIOUS[0,*) rec(x) IN rec(x)".to_string();
         let expected = vec![
             (0, vec![vec![Int(10)]]),
-            (1, vec![vec![Int(10)], vec![Int(20)], ]),
+            (1, vec![vec![Int(10)], vec![Int(20)]]),
             (2, vec![vec![Int(10)], vec![Int(20)]]),
         ];
         test_dataflow_unordered(policy, data, times, expected);
@@ -338,13 +303,11 @@ mod tests {
 
     #[test]
     fn let_past_understand3() {
-        let data = vec![
-            vec!["a(10)", "b(50)"],
-            vec!["a(20)"],
-        ];
+        let data = vec![vec!["a(10)", "b(50)"], vec!["a(20)"]];
 
-        let times = vec![(0,0), (1,1)];
-        let policy = "LETPAST rec(x,y) = (a(x) AND b(y)) OR PREVIOUS[0,*) rec(x,y) IN rec(x,y)".to_string();
+        let times = vec![(0, 0), (1, 1)];
+        let policy =
+            "LETPAST rec(x,y) = (a(x) AND b(y)) OR PREVIOUS[0,*) rec(x,y) IN rec(x,y)".to_string();
         let expected = vec![
             (0, vec![vec![Int(10), Int(50)]]),
             (1, vec![vec![Int(10), Int(50)]]),
@@ -354,16 +317,11 @@ mod tests {
 
     #[test]
     fn cross_understand() {
-        let data = vec![
-            vec!["a(10)", "b(50)"],
-            vec!["a(20)"],
-        ];
+        let data = vec![vec!["a(10)", "b(50)"], vec!["a(20)"]];
 
-        let times = vec![(0,0), (1,1)];
+        let times = vec![(0, 0), (1, 1)];
         let policy = "a(x) AND b(y)".to_string();
-        let expected = vec![
-            (0, vec![vec![Int(10), Int(50)]]),
-        ];
+        let expected = vec![(0, vec![vec![Int(10), Int(50)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
@@ -372,29 +330,23 @@ mod tests {
         let data = vec![
             vec!["b(1)", "b(8)"],
             vec!["a(4)", "a(7)", "a(9)"],
-            vec!["b(4)", "b(9)"]
+            vec!["b(4)", "b(9)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2)];
-        let policy = "LETPAST rec(x) = (a(x) OR PREVIOUS [0,*) rec(x)) IN rec(x) AND b(x)".to_string();
-        let expected = vec![(2, vec![vec![Int(4)], vec![Int(9)]]), ];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
+        let policy =
+            "LETPAST rec(x) = (a(x) OR PREVIOUS [0,*) rec(x)) IN rec(x) AND b(x)".to_string();
+        let expected = vec![(2, vec![vec![Int(4)], vec![Int(9)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
     fn let_past_tainted_inspired() {
-        let data = vec![
-            vec!["a(2)"],
-            vec!["b(5)"],
-            vec!["b(2)"],
-        ];
+        let data = vec![vec!["a(2)"], vec!["b(5)"], vec!["b(2)"]];
 
-        let times = vec![
-            (0,0),
-            (1,1),
-            (2,2),
-        ];
-        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
+        let times = vec![(0, 0), (1, 1), (2, 2)];
+        let policy =
+            "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)".to_string();
 
         println!("parsed policy: {:?}", parse_formula(&policy));
         let expected = vec![(2, vec![vec![Int(2)]])];
@@ -403,41 +355,30 @@ mod tests {
 
     #[test]
     fn let_past_prev_simple() {
-        let data = vec![
-            vec!["a(3)"],
-            vec!["a(2)"],
-        ];
+        let data = vec![vec!["a(3)"], vec!["a(2)"]];
 
-        let times = vec![(0,0), (1,1)];
+        let times = vec![(0, 0), (1, 1)];
         let policy = "LETPAST rec() = a(2) OR PREVIOUS [1,1] rec() IN rec()".to_string();
         let expected = vec![(1, vec![vec![]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
-
     #[test]
     fn let_past_prev_no_data() {
-        let data = vec![
-        ];
+        let data = vec![];
 
-        let times = vec![(0,0)];
-        let policy = "LETPAST rec(x) = a(x) OR PREVIOUS [1,1] rec(x) IN rec(x) AND b(x)".to_string();
+        let times = vec![(0, 0)];
+        let policy =
+            "LETPAST rec(x) = a(x) OR PREVIOUS [1,1] rec(x) IN rec(x) AND b(x)".to_string();
         let expected = vec![];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
-
-
-
-
     #[test]
     fn let_simple_super_duper_simple() {
-        let data = vec![
-            vec!["A(4,20)", "B(20,1)"],
-            vec!["A(4,20)", "B(20,1)"],
-        ];
+        let data = vec![vec!["A(4,20)", "B(20,1)"], vec!["A(4,20)", "B(20,1)"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "LET S(y,z)=B(y,z) IN S(y,z)".to_string();
 
         let expected = vec![
@@ -449,14 +390,12 @@ mod tests {
 
     #[test]
     fn let_simple_beta_more() {
-        let data = vec![
-            vec!["A(4,20)", "B(20,1)"],
-        ];
+        let data = vec![vec!["A(4,20)", "B(20,1)"]];
 
-        let times = vec![(0,0), (1,1)];
+        let times = vec![(0, 0), (1, 1)];
         let policy = "LET S(y,z) = B(y,z) IN A(x,y) AND S(y,z)".to_string();
 
-        let expected = vec![(0, vec![vec![Int(4), Int(20), Int(1)]]), ];
+        let expected = vec![(0, vec![vec![Int(4), Int(20), Int(1)]])];
         test_dataflow(policy, data, times, expected);
     }
 
@@ -467,7 +406,7 @@ mod tests {
             vec!["A(3,20)", "B(20,8)", "C(8,9)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
 
         // this policy should actually not be allowed, since x not an argument of S
         let policy = "LET S(y,z,x)=B(y,z) AND C(z,x) IN S(y,z,x)".to_string();
@@ -485,11 +424,12 @@ mod tests {
         let data = vec![
             vec!["A(4,20)", "B(20,1)", "C(1,4)"],
             vec!["A(3,20)", "B(20,8)", "C(9,9)"],
-            vec!["A(3,20)", "B(20,8)", "C(8,3)"]
+            vec!["A(3,20)", "B(20,8)", "C(8,3)"],
         ];
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
-        let policy = "LET S(y,z) = (EXISTS x. (A(x,y) AND B(y,z))) IN C(z,x) AND S(y,z)".to_string();
+        let policy =
+            "LET S(y,z) = (EXISTS x. (A(x,y) AND B(y,z))) IN C(z,x) AND S(y,z)".to_string();
 
         let expected = vec![
             (0, vec![vec![Int(1), Int(4), Int(20)]]),
@@ -504,11 +444,12 @@ mod tests {
         let data = vec![
             vec!["A(4,20)", "B(20,1,1)", "C(1,4)"],
             vec!["A(3,20)", "B(20,8,8)", "C(9,9)"],
-            vec!["A(3,20)", "B(20,8,8)", "C(8,3)"]
+            vec!["A(3,20)", "B(20,8,8)", "C(8,3)"],
         ];
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
-        let policy = "LET S(y,z) = (EXISTS x. (A(x,y) AND B(y,z,z))) IN C(z,x) AND S(y,z)".to_string();
+        let policy =
+            "LET S(y,z) = (EXISTS x. (A(x,y) AND B(y,z,z))) IN C(z,x) AND S(y,z)".to_string();
 
         let expected = vec![
             (0, vec![vec![Int(1), Int(4), Int(20)]]),
@@ -523,10 +464,10 @@ mod tests {
         let data = vec![
             vec!["A(4,20)", "B(20,1)", "C(1,4)"],
             vec!["A(3,20)", "B(20,8)", "C(9,9)"],
-            vec!["A(3,20)", "B(20,8)", "C(8,3)"]
+            vec!["A(3,20)", "B(20,8)", "C(8,3)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
         let policy = "LET S(x,y,z) = B(y,z) AND C(z,x) IN A(x,y) AND S(x,y,z)".to_string();
         let expected = vec![
             (0, vec![vec![Int(4), Int(20), Int(1)]]),
@@ -538,77 +479,53 @@ mod tests {
 
     #[test]
     fn let_simple_simple_nested() {
-        let data = vec![
-            vec!["P(0)", "Q(1)"]
-        ];
-        let times = vec![(0,0), (1,1)];
+        let data = vec![vec!["P(0)", "Q(1)"]];
+        let times = vec![(0, 0), (1, 1)];
 
         let policy = "LET A(x) = P(x) IN LET A(x) = Q(x) IN A(x) AND A(x)".to_string();
-        let expected = vec![
-            (0, vec![vec![Int(1)]])
-        ];
+        let expected = vec![(0, vec![vec![Int(1)]])];
         test_dataflow(policy, data, times, expected);
     }
 
     #[test]
     fn let_simple_nested_alpha() {
-        let data = vec![
-            vec!["A(4)"],
-            vec!["A(3)"]
-        ];
-        let times = vec![(0,0), (1,1), (2,2)];
+        let data = vec![vec!["A(4)"], vec!["A(3)"]];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
 
         let policy = "LET P(x) = (LET Q(y) = A(y) IN Q(x)) IN P(3)".to_string();
 
-        let expected = vec![
-            (1, vec![vec![]])
-        ];
+        let expected = vec![(1, vec![vec![]])];
         test_dataflow(policy, data, times, expected);
     }
 
     #[test]
     fn let_simple_simple_nested_2() {
-        let data = vec![
-            vec!["P(0)", "Q(1)"],
-            vec!["P(1)", "Q(1)"],
-        ];
-        let times = vec![(0,0), (1,1), (2,2)];
+        let data = vec![vec!["P(0)", "Q(1)"], vec!["P(1)", "Q(1)"]];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
 
         let policy = "LET A(x) = P(x) IN LET B(x) = Q(x) IN A(x) AND B(x)".to_string();
 
-        let expected = vec![
-            (1, vec![vec![Int(1)]])
-        ];
+        let expected = vec![(1, vec![vec![Int(1)]])];
         test_dataflow(policy, data, times, expected);
     }
 
     #[test]
     fn let_simple_alpha_two_occurrences() {
-        let data = vec![
-            vec!["P(0)", "Q(1)"],
-            vec!["P(1)", "Q(1)"],
-        ];
-        let times = vec![(0,0), (1,1), (2,2)];
+        let data = vec![vec!["P(0)", "Q(1)"], vec!["P(1)", "Q(1)"]];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
 
         let policy = "LET A(x) = P(x) IN A(x) AND NOT (A(x) AND Q(x))".to_string();
 
-        let expected = vec![
-            (0, vec![vec![Int(0)]]),
-        ];
+        let expected = vec![(0, vec![vec![Int(0)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
     fn let_simple_shadowing() {
-        let data = vec![
-            vec!["P(0)", "Q(1,2)"],
-            vec!["P(1)", "Q(1,3)"],
-        ];
-        let times = vec![(0,0), (1,1), (2,2)];
+        let data = vec![vec!["P(0)", "Q(1,2)"], vec!["P(1)", "Q(1,3)"]];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "LET P(x) = P(x) AND EXISTS y. Q(x,y) IN P(y)".to_string();
-        let expected = vec![
-            (1, vec![vec![Int(1)]]),
-        ];
+        let expected = vec![(1, vec![vec![Int(1)]])];
         test_dataflow(policy, data, times, expected);
     }
 
@@ -617,12 +534,12 @@ mod tests {
         let data = vec![
             vec!["P(0)", "Q(20,1)", "S(1,4)"],
             vec!["P(1)", "Q(1,8)", "S(9,9)"],
-            vec!["P(2)", "Q(2,8)", "S(2,3)"]
+            vec!["P(2)", "Q(2,8)", "S(2,3)"],
         ];
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
         let policy = "LET P(x) = P(x) AND EXISTS y. Q(x,y) IN P(y) AND S(y,z)".to_string();
-        let expected = vec![(2, vec![vec![Int(2), Int(3)]]), ];
+        let expected = vec![(2, vec![vec![Int(2), Int(3)]])];
         test_dataflow(policy, data, times, expected);
     }
 
@@ -634,9 +551,10 @@ mod tests {
             vec!["P(2)", "Q(2,8)", "S(2,3)"],
             vec!["P(2)", "Q(2,8)", "S(2,3)"],
         ];
-        let times = vec![(0,0), (1,1), (2,3), (3,6)];
+        let times = vec![(0, 0), (1, 1), (2, 3), (3, 6)];
 
-        let policy = "LET P(x) = P(x) AND EXISTS y. Q(x,y) IN EVENTUALLY [0,2] (P(y) AND S(y,z))".to_string();
+        let policy = "LET P(x) = P(x) AND EXISTS y. Q(x,y) IN EVENTUALLY [0,2] (P(y) AND S(y,z))"
+            .to_string();
         let expected = vec![
             (1, vec![vec![Int(2), Int(3)]]),
             (2, vec![vec![Int(2), Int(3)]]),
@@ -645,16 +563,12 @@ mod tests {
         test_dataflow_unordered(policy, data, times, expected);
     }
 
-
-
     #[test]
     fn inspect_expression() {
         let policy = "(P0(x2,x1) AND (NOT ((NOT P1()) UNTIL[0,21) ((P2() AND (NOT ((33 = 13) AND (NOT P1())))) AND (NOT (25 = 0))))))".to_string();
-        let times = vec![(0, 0), (1, 1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
 
-        let data = vec![
-            vec![]
-        ];
+        let data = vec![vec![]];
 
         println!("{:?}", parse_formula(&policy));
         let expected = vec![];
@@ -663,45 +577,34 @@ mod tests {
 
     #[test]
     fn rand_formula() {
-        let times = vec![(0, 0), (1, 1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "(NOT (x2 = 24)) UNTIL(0,2) P1(x1,x2)".to_string();
 
         let data = vec![
             vec!["P3()"],
             vec!["P1(1,1)"],
-            vec!["P1(1,2)", "P1(1,24)", "P1(1,23)"]
+            vec!["P1(1,2)", "P1(1,24)", "P1(1,23)"],
         ];
 
         println!("{:?}", parse_formula(&policy));
         let expected = vec![
             (0, vec![vec![Int(1), Int(1)]]),
-            (1, vec![vec![Int(1), Int(2)], vec![Int(1), Int(23)]])
+            (1, vec![vec![Int(1), Int(2)], vec![Int(1), Int(23)]]),
         ];
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
-
     }
 
     #[test]
     fn negated_equals() {
-        let times = vec![(0, 0), (1, 1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
         let policy = "(P3() AND (NOT (15 = 32)))".to_string();
 
-        let data = vec![
-            vec!["P3()"],
-            vec!["P3()"],
-            vec!["P3()"]
-        ];
+        let data = vec![vec!["P3()"], vec!["P3()"], vec!["P3()"]];
 
         println!("{:?}", parse_formula(&policy));
-        let expected = vec![
-            (0, vec![vec![]]),
-            (1, vec![vec![]]),
-            (2, vec![vec![]])
-        ];
+        let expected = vec![(0, vec![vec![]]), (1, vec![vec![]]), (2, vec![vec![]])];
         test_dataflow(policy, data.clone(), times.clone(), expected);
-
     }
-
 
     #[test]
     fn base_stream_test() {
@@ -712,7 +615,7 @@ mod tests {
             vec!["p(5, 3)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
         let policy = "p(x, x)".to_string();
 
         println!("{:?}", parse_formula(&policy));
@@ -731,16 +634,13 @@ mod tests {
             vec!["p(5, 5)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "p(x, x)".to_string();
 
         println!("{}", parse_formula(&policy));
 
-        let expected = vec![
-            (0, vec![vec![Int(4)]]),
-            (3, vec![vec![Int(5)]]),
-        ];
+        let expected = vec![(0, vec![vec![Int(4)]]), (3, vec![vec![Int(5)]])];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
     }
@@ -760,10 +660,7 @@ mod tests {
 
         println!("{:?}", parse_formula(&policy));
 
-        let expected = vec![
-            (0, vec![vec![Int(4)]]),
-            (1, vec![vec![Int(6)]]),
-        ];
+        let expected = vec![(0, vec![vec![Int(4)]]), (1, vec![vec![Int(6)]])];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
     }
@@ -786,8 +683,23 @@ mod tests {
         let expected = vec![
             (0, vec![vec![(Int(4)), (Int(3))]]),
             (1, vec![vec![(Int(4)), (Int(3))], vec![Int(6), Int(5)]]),
-            (2, vec![vec![(Int(4)), (Int(3))], vec![Int(6), Int(5)], vec![Int(8), Int(7)]]),
-            (3, vec![vec![(Int(4)), (Int(3))], vec![Int(6), Int(5)], vec![Int(8), Int(7)], vec![Int(5), Int(3)]]),
+            (
+                2,
+                vec![
+                    vec![(Int(4)), (Int(3))],
+                    vec![Int(6), Int(5)],
+                    vec![Int(8), Int(7)],
+                ],
+            ),
+            (
+                3,
+                vec![
+                    vec![(Int(4)), (Int(3))],
+                    vec![Int(6), Int(5)],
+                    vec![Int(8), Int(7)],
+                    vec![Int(5), Int(3)],
+                ],
+            ),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -806,15 +718,28 @@ mod tests {
         println!("{}", parse_formula(&policy));
 
         let expected = vec![
-            (0, vec![vec![Int(7), Int(7)], vec![Int(5), Int(5)], vec![Int(5), Int(7)], vec![Int(3), Int(6)]]),
-            (1, vec![vec![Int(7), Int(7)], vec![Int(5), Int(5)], vec![Int(5), Int(7)]]),
+            (
+                0,
+                vec![
+                    vec![Int(7), Int(7)],
+                    vec![Int(5), Int(5)],
+                    vec![Int(5), Int(7)],
+                    vec![Int(3), Int(6)],
+                ],
+            ),
+            (
+                1,
+                vec![
+                    vec![Int(7), Int(7)],
+                    vec![Int(5), Int(5)],
+                    vec![Int(5), Int(7)],
+                ],
+            ),
             (2, vec![vec![Int(7), Int(7)], vec![Int(5), Int(5)]]),
             (3, vec![vec![Int(7), Int(7)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
-
-
 
         let data = vec![
             vec!["p(4, 3)", "q(3,6)"],
@@ -831,9 +756,15 @@ mod tests {
 
         let expected = vec![
             (0, vec![vec![Int(4), Int(3), Int(6)]]),
-            (1, vec![vec![Int(6), Int(5), Int(5)], vec![Int(6), Int(5), Int(7)]]),
-            (2, vec![vec![Int(8), Int(7), Int(7)], vec![Int(6), Int(5), Int(5)]]),
-            (3, vec![vec![Int(8), Int(7), Int(7)]])
+            (
+                1,
+                vec![vec![Int(6), Int(5), Int(5)], vec![Int(6), Int(5), Int(7)]],
+            ),
+            (
+                2,
+                vec![vec![Int(8), Int(7), Int(7)], vec![Int(6), Int(5), Int(5)]],
+            ),
+            (3, vec![vec![Int(8), Int(7), Int(7)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -848,7 +779,7 @@ mod tests {
             vec!["p(5, 3)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "p(y, x) AND (x = 3)".to_string();
 
@@ -882,7 +813,7 @@ mod tests {
             vec!["p(5, 3)", "q(5, 3)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "p(x,y) AND q(x,y)".to_string();
 
@@ -907,7 +838,7 @@ mod tests {
             vec!["p(5, 3)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "EXISTSy.p(y, x)".to_string();
 
@@ -928,7 +859,7 @@ mod tests {
             vec!["p(1, 5, 3)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "EXISTSy,x.p(z,y, x)".to_string();
 
@@ -952,7 +883,7 @@ mod tests {
             vec!["p(5, 3)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "p(x,y) AND (x=5)".to_string();
 
@@ -971,7 +902,7 @@ mod tests {
             vec!["p(5, 3)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "p(x,y) AND NOT (x=5)".to_string();
 
@@ -991,10 +922,10 @@ mod tests {
             vec!["p(4)", "q(5)"],
             vec!["p(6)", "q(8)"],
             vec!["p(8)"],
-            vec!["p(5)"]
+            vec!["p(5)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
         let policy = "NOT p(x) SINCE [0,*) q(x)".to_string();
         println!("{:?}", parse_formula(&policy.clone()));
         let expected = vec![
@@ -1007,44 +938,26 @@ mod tests {
 
     #[test]
     fn random_formula_3() {
-        let data = vec![
-            vec!["P3()"],
-            vec!["P3()"],
-            vec!["P3()"]
-        ];
+        let data = vec![vec!["P3()"], vec!["P3()"], vec!["P3()"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "(PREVIOUS(0,40) P3()) AND (NOT (15 = 30))".to_string();
-        let expected = vec![
-            (1, vec![vec![]]),
-            (2, vec![vec![]]),
-        ];
+        let expected = vec![(1, vec![vec![]]), (2, vec![vec![]])];
         test_dataflow_unordered(policy, data.clone(), times, expected);
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
         let policy = "(PREVIOUS[0,*) ((PREVIOUS(0,40) P3()) AND (NOT (15 = 30))))".to_string();
-        let expected = vec![
-            (2, vec![vec![]]),
-            (3, vec![vec![]]),
-        ];
+        let expected = vec![(2, vec![vec![]]), (3, vec![vec![]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
     fn random_formula_3_1() {
-        let data = vec![
-            vec!["P3()"],
-            vec!["P3()"],
-            vec!["P3()"]
-        ];
+        let data = vec![vec!["P3()"], vec!["P3()"], vec!["P3()"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "P3() AND NOT (15 = 30)".to_string();
-        let expected = vec![
-            (0, vec![vec![]]),
-            (1, vec![vec![]]),
-            (2, vec![vec![]]),
-        ];
+        let expected = vec![(0, vec![vec![]]), (1, vec![vec![]]), (2, vec![vec![]])];
         test_dataflow_unordered(policy, data.clone(), times, expected);
     }
 
@@ -1052,69 +965,99 @@ mod tests {
     fn random_formula_3_2() {
         let data = vec![
             vec!["P7(1,1)", "P8(1,1,1,1)", "P5(1,1,1,1)", "P6(1,1,1)"],
-            vec!["P7(1,1)", "P8(1,1,1,1)", "P5(1,1,1,1)", "P6(1,1,1)", "P7(2,2)", "P8(2,2,2,2)", "P5(2,2,1,2)", "P6(2,1,1)"],
-            vec!["P5(1,1,1,1)", "P5(2,2,2,2)", "P5(3,3,3,3)"]
+            vec![
+                "P7(1,1)",
+                "P8(1,1,1,1)",
+                "P5(1,1,1,1)",
+                "P6(1,1,1)",
+                "P7(2,2)",
+                "P8(2,2,2,2)",
+                "P5(2,2,1,2)",
+                "P6(2,1,1)",
+            ],
+            vec!["P5(1,1,1,1)", "P5(2,2,2,2)", "P5(3,3,3,3)"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
         let policy = "(P5(x1,x3,x4,x2) OR ( P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2))))".to_string();
         let expected = vec![
             (0, vec![vec![Int(1), Int(1), Int(1), Int(1)]]),
-            (1, vec![vec![Int(1), Int(1), Int(1), Int(1)],
-                     vec![Int(2), Int(2), Int(1), Int(2)],
-                     vec![Int(2), Int(2), Int(2), Int(2)]]),
-            (2, vec![vec![Int(1), Int(1), Int(1), Int(1)],
-                     vec![Int(2), Int(2), Int(2), Int(2)],
-                     vec![Int(3), Int(3), Int(3), Int(3)]]),
+            (
+                1,
+                vec![
+                    vec![Int(1), Int(1), Int(1), Int(1)],
+                    vec![Int(2), Int(2), Int(1), Int(2)],
+                    vec![Int(2), Int(2), Int(2), Int(2)],
+                ],
+            ),
+            (
+                2,
+                vec![
+                    vec![Int(1), Int(1), Int(1), Int(1)],
+                    vec![Int(2), Int(2), Int(2), Int(2)],
+                    vec![Int(3), Int(3), Int(3), Int(3)],
+                ],
+            ),
         ];
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
 
         let policy = "(NEXT[0,292) P5(x1,x3,x4,x2))".to_string();
         let expected = vec![
-            (0, vec![vec![Int(1), Int(1), Int(1), Int(1)],
-                     vec![Int(2), Int(2), Int(1), Int(2)]]),
-            (1, vec![vec![Int(1), Int(1), Int(1), Int(1)],
-                     vec![Int(2), Int(2), Int(2), Int(2)],
-                     vec![Int(3), Int(3), Int(3), Int(3)]]),
+            (
+                0,
+                vec![
+                    vec![Int(1), Int(1), Int(1), Int(1)],
+                    vec![Int(2), Int(2), Int(1), Int(2)],
+                ],
+            ),
+            (
+                1,
+                vec![
+                    vec![Int(1), Int(1), Int(1), Int(1)],
+                    vec![Int(2), Int(2), Int(2), Int(2)],
+                    vec![Int(3), Int(3), Int(3), Int(3)],
+                ],
+            ),
         ];
         test_dataflow_unordered(policy, data.clone(), times, expected);
 
-
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
         let policy = "(NEXT[0,292) (P5(x1,x3,x4,x2) OR ( P6(x4,x3,x1) SINCE[0,*) (P7(x1,x3) SINCE[0,*) P8(x4,x3,x1,x2) ))))".to_string();
         let expected = vec![
-            (0, vec![vec![Int(1), Int(1), Int(1), Int(1)],
-                     vec![Int(2), Int(2), Int(1), Int(2)],
-                     vec![Int(2), Int(2), Int(2), Int(2)]]),
-            (1, vec![vec![Int(1), Int(1), Int(1), Int(1)],
-                     vec![Int(2), Int(2), Int(2), Int(2)],
-                     vec![Int(3), Int(3), Int(3), Int(3)]]),
+            (
+                0,
+                vec![
+                    vec![Int(1), Int(1), Int(1), Int(1)],
+                    vec![Int(2), Int(2), Int(1), Int(2)],
+                    vec![Int(2), Int(2), Int(2), Int(2)],
+                ],
+            ),
+            (
+                1,
+                vec![
+                    vec![Int(1), Int(1), Int(1), Int(1)],
+                    vec![Int(2), Int(2), Int(2), Int(2)],
+                    vec![Int(3), Int(3), Int(3), Int(3)],
+                ],
+            ),
         ];
         test_dataflow_unordered(policy, data.clone(), times, expected);
     }
 
     #[test]
     fn prev_test_our() {
-        let data = vec![
-            vec!["a(2)", "b(2)"],
-            vec!["a(4)"],
-            vec!["a(3)", "b(4)"]
-        ];
+        let data = vec![vec!["a(2)", "b(2)"], vec!["a(4)"], vec!["a(3)", "b(4)"]];
 
-        let times = vec![(0,9), (1,10), (2,11)];
+        let times = vec![(0, 9), (1, 10), (2, 11)];
         let policy = "PREVIOUS [1,1] (a(x) AND b(x))".to_string();
         let expected = vec![(1, vec![vec![Int(2)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
     #[test]
     fn prev_test_our2() {
-        let data = vec![
-            vec!["a(2)", "b(2)"],
-            vec!["a(4)"],
-            vec!["a(3)", "b(4)"]
-        ];
+        let data = vec![vec!["a(2)", "b(2)"], vec!["a(4)"], vec!["a(3)", "b(4)"]];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
         let policy = "PREVIOUS [0,*) a(x) AND b(x)".to_string();
         let expected = vec![(2, vec![vec![Int(4)]])];
         test_dataflow_unordered(policy, data, times, expected);
@@ -1122,18 +1065,11 @@ mod tests {
 
     #[test]
     fn empty_join() {
-        let data = vec![
-            vec!["a()", "b()"],
-            vec!["a()"],
-            vec!["a()", "b()"]
-        ];
+        let data = vec![vec!["a()", "b()"], vec!["a()"], vec!["a()", "b()"]];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
         let policy = "a() AND b()".to_string();
-        let expected = vec![
-            (0,vec![vec![]]),
-            (2,vec![vec![]]),
-        ];
+        let expected = vec![(0, vec![vec![]]), (2, vec![vec![]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
@@ -1152,7 +1088,18 @@ mod tests {
             vec!["a()", "b()"],
         ];
 
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4), (5,5), (6,6), (7,7), (8,8), (9,9)];
+        let times = vec![
+            (0, 0),
+            (1, 1),
+            (2, 2),
+            (3, 3),
+            (4, 4),
+            (5, 5),
+            (6, 6),
+            (7, 7),
+            (8, 8),
+            (9, 9),
+        ];
         let policy = "a() AND b()".to_string();
         let expected = vec![
             (0, vec![vec![]]),
@@ -1180,12 +1127,12 @@ mod tests {
         ];
 
         let policy = "(ONCE(0,177) c(x2,x1))".to_string();
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
         let expected = vec![
-            (1,vec![vec![Int(1), Int(1)]]),
-            (2,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
-            (3,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
-            (4,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (1, vec![vec![Int(1), Int(1)]]),
+            (2, vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (3, vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (4, vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
@@ -1202,18 +1149,24 @@ mod tests {
         ];
 
         let policy = "(ONCE[0,*) c(x2,x1))".to_string();
-        let times = vec![(0,0), (1,1), (2,2), (3,3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
         let expected = vec![
-            (0,vec![vec![Int(1), Int(1)]]),
-            (1,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
-            (2,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
-            (3,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
-            (4,vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)], vec![Int(3), Int(3)]]),
+            (0, vec![vec![Int(1), Int(1)]]),
+            (1, vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (2, vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (3, vec![vec![Int(1), Int(1)], vec![Int(2), Int(2)]]),
+            (
+                4,
+                vec![
+                    vec![Int(1), Int(1)],
+                    vec![Int(2), Int(2)],
+                    vec![Int(3), Int(3)],
+                ],
+            ),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected.clone());
     }
-
 
     #[test]
     fn prev_test_our_3() {
@@ -1222,27 +1175,20 @@ mod tests {
             vec!["a(4)"],
             vec!["a(3)", "b(4)"],
             vec!["a(5)", "b(5)"],
-            vec!["a(1)", "b(7)"]
+            vec!["a(1)", "b(7)"],
         ];
 
-        let times = vec![(0,9), (1,10), (2,11), (3,12), (4,13)];
+        let times = vec![(0, 9), (1, 10), (2, 11), (3, 12), (4, 13)];
         let policy = "PREVIOUS [1,1] (a(x) AND b(x))".to_string();
-        let expected = vec![
-            (1, vec![vec![Int(2)]]),
-            (4, vec![vec![Int(5)]]),
-        ];
+        let expected = vec![(1, vec![vec![Int(2)]]), (4, vec![vec![Int(5)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
-    fn  nested_eventually() {
-        let data = vec![
-            vec!["P(1)"],
-            vec!["P(2)"],
-            vec!["P(3)"]
-        ];
+    fn nested_eventually() {
+        let data = vec![vec!["P(1)"], vec!["P(2)"], vec!["P(3)"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "EVENTUALLY [0,1] EVENTUALLY [0,1] P(x)".to_string();
         let expected = vec![
             (0, vec![vec![Int(1)], vec![Int(2)], vec![Int(3)]]),
@@ -1254,35 +1200,23 @@ mod tests {
 
     #[test]
     fn prev_test_our4() {
-        let data = vec![
-            vec!["a(2)", "b(2)"],
-            vec!["a(4)"],
-            vec!["a(3)", "b(4)"]
-        ];
+        let data = vec![vec!["a(2)", "b(2)"], vec!["a(4)"], vec!["a(3)", "b(4)"]];
 
-        let times = vec![(0,0), (1,1), (2,2)];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "PREVIOUS [0,*) a(x)".to_string();
-        let expected = vec![
-            (1, vec![vec![Int(2)]]),
-            (2, vec![vec![Int(4)]]),
-        ];
+        let expected = vec![(1, vec![vec![Int(2)]]), (2, vec![vec![Int(4)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
 
     #[test]
     fn prev_no_interval_multiple() {
-        let data = vec![vec!["b(2)"], vec!["b(5)"], vec!["a(2)"], ];
-        let times = vec![(0,0), (1,1), (2,2)];
+        let data = vec![vec!["b(2)"], vec!["b(5)"], vec!["a(2)"]];
+        let times = vec![(0, 0), (1, 1), (2, 2)];
         let policy = "PREVIOUS [0,*) b(x)".to_string();
 
-        let expected = vec![
-            (1, vec![vec![Int(2)]]),
-            (2, vec![vec![Int(5)]]),
-        ];
+        let expected = vec![(1, vec![vec![Int(2)]]), (2, vec![vec![Int(5)]])];
         test_dataflow_unordered(policy, data, times, expected);
     }
-
-
 
     #[test]
     fn filter_test_value_1() {
@@ -1293,7 +1227,7 @@ mod tests {
             vec!["p(5, 6)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "p(y, x) AND (x = 3)".to_string();
 
@@ -1326,15 +1260,13 @@ mod tests {
             vec!["p(6, 6)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "p(x, x) AND (x = 3)".to_string();
 
         println!("{}", parse_formula(&policy));
 
-        let expected = vec![
-            (1, vec![vec![Int(3)]]),
-        ];
+        let expected = vec![(1, vec![vec![Int(3)]])];
 
         test_dataflow(policy, data.clone(), times.clone(), expected);
 
@@ -1360,7 +1292,7 @@ mod tests {
             vec!["p(5, 3)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
 
         let policy = "p(x, y) AND (x = y)".to_string();
 
@@ -1389,12 +1321,18 @@ mod tests {
         //working example with constant and variable
         let ts = vec![Var("x".to_string())];
         let tuple = vec![Cst(Int(12))];
-        assert_eq!(Some(HashMap::from([(Var("x".to_string()), Cst(Int(12)))])), match_vars(ts, tuple));
+        assert_eq!(
+            Some(HashMap::from([(Var("x".to_string()), Cst(Int(12)))])),
+            match_vars(ts, tuple)
+        );
 
         // two variables that match
         let ts = vec![Var("x".to_string()), Var("x".to_string())];
         let tuple = vec![Cst(Int(12)), Cst(Int(12))];
-        assert_eq!(Some(HashMap::from([(Var("x".to_string()), Cst(Int(12)))])), match_vars(ts, tuple));
+        assert_eq!(
+            Some(HashMap::from([(Var("x".to_string()), Cst(Int(12)))])),
+            match_vars(ts, tuple)
+        );
 
         // two unmatching variables
         let ts = vec![Var("x".to_string()), Var("x".to_string())];
@@ -1404,12 +1342,33 @@ mod tests {
         // two vaiables that match
         let ts = vec![Var("x".to_string()), Var("x".to_string())];
         let tuple = vec![Cst(Str("xx".to_string())), Cst(Str("xx".to_string()))];
-        assert_eq!(Some(HashMap::from([(Var("x".to_string()), Cst(Str("xx".to_string())))])), match_vars(ts, tuple));
+        assert_eq!(
+            Some(HashMap::from([(
+                Var("x".to_string()),
+                Cst(Str("xx".to_string()))
+            )])),
+            match_vars(ts, tuple)
+        );
 
-
-        let ts = vec![Var("y".to_string()), Var("x".to_string()), Var("x".to_string()), Var("y".to_string())];
-        let tuple = vec![Cst(Str("ypsilon".to_string())), Cst(Int(12)), Cst(Int(12)), Cst(Str("ypsilon".to_string()))];
-        assert_eq!(Some(HashMap::from([(Var("y".to_string()), Cst(Str("ypsilon".to_string()))), (Var("x".to_string()), Cst(Int(12)))])), match_vars(ts, tuple));
+        let ts = vec![
+            Var("y".to_string()),
+            Var("x".to_string()),
+            Var("x".to_string()),
+            Var("y".to_string()),
+        ];
+        let tuple = vec![
+            Cst(Str("ypsilon".to_string())),
+            Cst(Int(12)),
+            Cst(Int(12)),
+            Cst(Str("ypsilon".to_string())),
+        ];
+        assert_eq!(
+            Some(HashMap::from([
+                (Var("y".to_string()), Cst(Str("ypsilon".to_string()))),
+                (Var("x".to_string()), Cst(Int(12)))
+            ])),
+            match_vars(ts, tuple)
+        );
     }
 
     fn test_dataflow(
@@ -1435,14 +1394,18 @@ mod tests {
                 let (input, stream) = scope.new_input::<Vec<Formula>>();
 
                 let options = default_options();
-                let (_attrs, output) = create_dataflow::<TDataTime>(parse_formula(&policy), stream, time_stream, options);
+                let (_attrs, output) = create_dataflow::<TDataTime>(
+                    parse_formula(&policy),
+                    stream,
+                    time_stream,
+                    options,
+                );
 
                 let (probe, output) = output.probe();
                 output.capture_into(send);
 
-                (input, time_input,  probe)
+                (input, time_input, probe)
             });
-
 
             let next_epoch = times[0].0;
             input.advance_to(TimePoint(next_epoch));
@@ -1463,22 +1426,28 @@ mod tests {
             time_input.close();
             input.close();
             worker.step();
-        }).unwrap();
+        })
+        .unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
-        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
                 for (val, tps) in data {
                     for tp in flatten_transmission_ranges(tps) {
-                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        tmp_res
+                            .entry(tp)
+                            .or_insert_with(|| Vec::new())
+                            .push(val.clone());
                     }
                 }
             }
         }
 
-        let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
-
+        let mut actual_res = tmp_res
+            .iter()
+            .map(|(tp, val)| (TimePoint(*tp), val.clone()))
+            .collect();
 
         println!("\nExpected:");
         print_operator_result_exp(&expected);
@@ -1502,13 +1471,17 @@ mod tests {
         for i in 0..res.len() {
             let (tmp_tp, tmp_res) = res[i].clone();
             let (tmp_tp1, tmp_res1) = res1[i].clone();
-            let (is_lhs, tp_lhs) = if let TimePoint(tmp) = tmp_tp1 { (true, tmp) } else { (false, 0) };
+            let (is_lhs, tp_lhs) = if let TimePoint(tmp) = tmp_tp1 {
+                (true, tmp)
+            } else {
+                (false, 0)
+            };
 
             let set1: HashSet<Valuation> = tmp_res.clone().into_iter().collect();
             let set2: HashSet<Valuation> = tmp_res1.clone().into_iter().collect();
 
             if set1 != set2 || !is_lhs || tmp_tp != tp_lhs {
-                return false
+                return false;
             }
         }
 
@@ -1525,7 +1498,7 @@ mod tests {
                 print!("    ");
                 for v in tuple {
                     print!(" {}  ", v.to_string())
-                };
+                }
                 println!();
             }
         });
@@ -1561,43 +1534,63 @@ mod tests {
 
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, _time_cap, _probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
-                let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
-                let (_attrs, output) = create_dataflow::<TDataTime>(parse_formula(&policy), stream, time_stream, default_options());
+            let (mut input, cap, mut time_input, _time_cap, _probe) = worker
+                .dataflow::<TDataTime, _, _>(|scope| {
+                    let ((time_input, time_cap), time_stream) =
+                        scope.new_unordered_input::<usize>();
+                    let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+                    let (_attrs, output) = create_dataflow::<TDataTime>(
+                        parse_formula(&policy),
+                        stream,
+                        time_stream,
+                        default_options(),
+                    );
 
-                let (probe, output) = output.probe();
-                output.capture_into(send);
+                    let (probe, output) = output.probe();
+                    output.capture_into(send);
 
-                (input, input_cap, time_input, time_cap, probe)
-            });
+                    (input, input_cap, time_input, time_cap, probe)
+                });
 
             for round in 0usize..times.len() {
                 let next_epoch = times[round].0;
 
                 if worker.index() == 0 {
-                    time_input.activate().session(&cap.delayed(&TimePoint(next_epoch))).give(times[round].1);
+                    time_input
+                        .activate()
+                        .session(&cap.delayed(&TimePoint(next_epoch)))
+                        .give(times[round].1);
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                    input.activate().session(&cap.delayed(&TimePoint(next_epoch))).give_iterator(data.into_iter());
+                    input
+                        .activate()
+                        .session(&cap.delayed(&TimePoint(next_epoch)))
+                        .give_iterator(data.into_iter());
                 }
                 worker.step();
             }
             worker.step();
-        }).unwrap();
+        })
+        .unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
-        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
-                for (val, tps)  in data {
+                for (val, tps) in data {
                     for tp in flatten_transmission_ranges(tps) {
-                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        tmp_res
+                            .entry(tp)
+                            .or_insert_with(|| Vec::new())
+                            .push(val.clone());
                     }
                 }
             }
         }
 
-        let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
+        let mut actual_res = tmp_res
+            .iter()
+            .map(|(tp, val)| (TimePoint(*tp), val.clone()))
+            .collect();
 
         // Printing results:
         /**/
@@ -1680,10 +1673,7 @@ mod tests {
 
         let policy = "p(x) AND q(x)".to_string();
 
-        let expected = vec![
-            (0, vec![vec![Int(3)]]),
-            (1, vec![vec![Int(5)]]),
-        ];
+        let expected = vec![(0, vec![vec![Int(3)]]), (1, vec![vec![Int(5)]])];
 
         test_dataflow(policy, data, times, expected);
     }
@@ -1754,7 +1744,7 @@ mod tests {
             vec!["p(7, 8)", "q(8, 8)"],
         ];
 
-        let times = vec![(0, 0), (1, 1), (2, 2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
         let policy = "x2 = 40".to_string();
 
@@ -1778,16 +1768,13 @@ mod tests {
             vec!["P0(3,3,3,3)"],
             vec!["P0(4,4,4,4)", "P0(5,5,5,5)"],
             vec!["P0(6,6,6,6)"],
-            vec!["P1(1,1,1,1,40,1,1,1)"]
+            vec!["P1(1,1,1,1,40,1,1,1)"],
         ];
-        let times = vec![(0, 0), (1, 1), (2, 2), (3,3), (4,4)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)];
         let expected = vec![];
 
         test_dataflow_unordered(policy, data, times.clone(), expected);
     }
-
-
-
 
     #[test]
     fn exists_conj_with_join_1() {
@@ -1865,8 +1852,18 @@ mod tests {
         let policy = "ONCE [0, 7] (A(a,b) AND B(b,c))".to_string();
         let expected = vec![
             (0, vec![vec![Int(1), Int(1), Int(2)]]),
-            (1, vec![vec![Int(1), Int(1), Int(2)], vec![Int(1), Int(2), Int(1)]]),
-            (2, vec![vec![Int(1), Int(1), Int(2)], vec![Int(1), Int(2), Int(1)], vec![Int(2), Int(2), Int(2)]]),
+            (
+                1,
+                vec![vec![Int(1), Int(1), Int(2)], vec![Int(1), Int(2), Int(1)]],
+            ),
+            (
+                2,
+                vec![
+                    vec![Int(1), Int(1), Int(2)],
+                    vec![Int(1), Int(2), Int(1)],
+                    vec![Int(2), Int(2), Int(2)],
+                ],
+            ),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -1892,7 +1889,10 @@ mod tests {
         let expected = vec![
             (0, vec![vec![Int(1), Int(1), Int(2)]]),
             (1, vec![vec![Int(1), Int(1), Int(2)]]),
-            (2, vec![vec![Int(1), Int(1), Int(2)], vec![Int(2), Int(2), Int(2)]]),
+            (
+                2,
+                vec![vec![Int(1), Int(1), Int(2)], vec![Int(2), Int(2), Int(2)]],
+            ),
         ];
 
         test_dataflow_unordered(policy, data1.clone(), times.clone(), expected);
@@ -1907,11 +1907,15 @@ mod tests {
             vec!["A(1, 2)", "B(2, 1)"],
             vec!["B(2, 2)", "A(2, 2)", "C(1,1)"],
         ];
-        let policy = "(ONCE[0, 7] (A(x,y) AND B(y,z))) AND NOT (EVENTUALLY[0, 7] C(z, x))".to_string();
+        let policy =
+            "(ONCE[0, 7] (A(x,y) AND B(y,z))) AND NOT (EVENTUALLY[0, 7] C(z, x))".to_string();
         let expected = vec![
             (0, vec![vec![Int(1), Int(1), Int(2)]]),
             (1, vec![vec![Int(1), Int(1), Int(2)]]),
-            (2, vec![vec![Int(1), Int(1), Int(2)], vec![Int(2), Int(2), Int(2)]]),
+            (
+                2,
+                vec![vec![Int(1), Int(1), Int(2)], vec![Int(2), Int(2), Int(2)]],
+            ),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -1919,16 +1923,19 @@ mod tests {
 
     #[test]
     fn benchmark_full1() {
-        let times = vec![(0, 0), (1, 1), (2, 2), (3,3)];
+        let times = vec![(0, 0), (1, 1), (2, 2), (3, 3)];
 
-        let data = vec![
-            vec!["A(1, 1)"],
-            vec!["A(1, 2)"],
-            vec!["A(2, 2)"],
-        ];
+        let data = vec![vec!["A(1, 1)"], vec!["A(1, 2)"], vec!["A(2, 2)"]];
         let policy = "EVENTUALLY[0, *) A(z, x)".to_string();
         let expected = vec![
-            (0, vec![vec![Int(1), Int(1)], vec![Int(1), Int(2)], vec![Int(2), Int(2)]]),
+            (
+                0,
+                vec![
+                    vec![Int(1), Int(1)],
+                    vec![Int(1), Int(2)],
+                    vec![Int(2), Int(2)],
+                ],
+            ),
             (1, vec![vec![Int(1), Int(2)], vec![Int(2), Int(2)]]),
             (2, vec![vec![Int(2), Int(2)]]),
         ];
@@ -1949,7 +1956,14 @@ mod tests {
         let expected = vec![
             (0, vec![vec![Int(1), Int(1)]]),
             (1, vec![vec![Int(1), Int(1)], vec![Int(1), Int(2)]]),
-            (2, vec![vec![Int(1), Int(1)], vec![Int(1), Int(2)], vec![Int(2), Int(2)]]),
+            (
+                2,
+                vec![
+                    vec![Int(1), Int(1)],
+                    vec![Int(1), Int(2)],
+                    vec![Int(2), Int(2)],
+                ],
+            ),
         ];
 
         test_dataflow_unordered(policy, data.clone(), times.clone(), expected);
@@ -1963,7 +1977,7 @@ mod tests {
             vec!["a(2, 2)", "b(4, 5)"],
         ];
 
-        let times = vec![(0,9), (1,10), (2,11)];
+        let times = vec![(0, 9), (1, 10), (2, 11)];
         let policy = "(a(a,b) OR b(b,a))".to_string();
         let expected = vec![
             (0, vec![vec![Int(2), Int(20)], vec![Int(10), Int(20)]]),
@@ -1981,7 +1995,7 @@ mod tests {
             vec!["a(2, 2)", "b(4, 5)"],
         ];
 
-        let times = vec![(0,9), (1,10), (2,11)];
+        let times = vec![(0, 9), (1, 10), (2, 11)];
         let policy = "(a(a,b) OR b(a,b))".to_string();
         let expected = vec![
             (0, vec![vec![Int(10), Int(20)], vec![Int(20), Int(2)]]),
@@ -2015,14 +2029,18 @@ mod tests {
     fn wikipedia_case_study() {
         let x = "edit(user,0) AND ONCE[1,3] (edit(user,0) AND ONCE[1,3] edit(user,0))".to_string();
         let graph = parse_formula(&x); //generate_evaluation_plan(&parse_formula(&x));
-        let exp = build_conj(build_fact("edit", vec!["user", "0"]),
-                             build_once(build_conj(
-                                 build_fact("edit", vec!["user", "0"]),
-                                 build_once(
-                                     build_fact("edit", vec!["user", "0"]),
-                                     TimeInterval::new(1, TS::FINITE(3)))
-                             ), TimeInterval::new(1, TS::FINITE(3))
-                             )
+        let exp = build_conj(
+            build_fact("edit", vec!["user", "0"]),
+            build_once(
+                build_conj(
+                    build_fact("edit", vec!["user", "0"]),
+                    build_once(
+                        build_fact("edit", vec!["user", "0"]),
+                        TimeInterval::new(1, TS::FINITE(3)),
+                    ),
+                ),
+                TimeInterval::new(1, TS::FINITE(3)),
+            ),
         );
         assert_eq!(graph, exp);
         println!("{}", graph)

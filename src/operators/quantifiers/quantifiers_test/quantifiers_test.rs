@@ -1,17 +1,21 @@
 #[cfg(test)]
 mod test {
-    use std::collections::HashMap;
-    use timely::dataflow::operators::{Capture, Input, Probe};
-    use timely::dataflow::operators::capture::{Event};
     use crate::operators::non_temporal_shared_functions::get_wanted_indices;
     use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
     use crate::operators::support::support_operators::SupportOperators;
-    use crate::operators::test_infrastructure::{NUM_WORKERS, print_operator_result_t, sort_operator_result};
+    use crate::operators::test_infrastructure::{
+        print_operator_result_t, sort_operator_result, NUM_WORKERS,
+    };
     use crate::parser::formula_syntax_tree::Constant;
     use crate::parser::formula_syntax_tree::Constant::Int;
-    use crate::types::{TDataTime, TransmissionType, default_options, Valuation, flatten_transmission_ranges};
     use crate::types::TDataTime::TimePoint;
     use crate::types::TransmissionRange::Single;
+    use crate::types::{
+        default_options, flatten_transmission_ranges, TDataTime, TransmissionType, Valuation,
+    };
+    use std::collections::HashMap;
+    use timely::dataflow::operators::capture::Event;
+    use timely::dataflow::operators::{Capture, Input, Probe};
 
     #[test]
     fn get_wanted_indices_test() {
@@ -71,7 +75,13 @@ mod test {
         );
     }
 
-    fn test_projection(data: Vec<Vec<(usize, Vec<i32>)>>, attrs: Vec<String>, unwanted_attrs: Vec<String>, times: Vec<(usize, usize)>, expected: Vec<(usize, Vec<Vec<i32>>)>, ) {
+    fn test_projection(
+        data: Vec<Vec<(usize, Vec<i32>)>>,
+        attrs: Vec<String>,
+        unwanted_attrs: Vec<String>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<Vec<i32>>)>,
+    ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -81,7 +91,10 @@ mod test {
             let (mut input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
                 let (_time_input, _time_stream) = scope.new_input::<Vec<usize>>();
                 let (input, stream) = scope.new_input::<Vec<TransmissionType>>();
-                let output = stream.projection(&attrs, &unwanted_attrs).1.sink_costume(default_options());
+                let output = stream
+                    .projection(&attrs, &unwanted_attrs)
+                    .1
+                    .sink_costume(default_options());
 
                 let (probe, output) = output.probe();
                 output.capture_into(send);
@@ -93,7 +106,8 @@ mod test {
                 if worker.index() == 0 {
                     data.get(round).unwrap().iter().for_each(|tuple| {
                         let (ts, tup) = tuple.clone();
-                        let event : Vec<Constant> = tup.iter().cloned().map(|arg| Int(arg as i64)).collect();
+                        let event: Vec<Constant> =
+                            tup.iter().cloned().map(|arg| Int(arg as i64)).collect();
                         input.send((event, vec![Single(ts)]));
                     });
                 }
@@ -101,33 +115,43 @@ mod test {
                 input.advance_to(TimePoint(times[round].0));
                 worker.step_while(|| probe.less_than(input.time()));
             }
-        }).unwrap();
+        })
+        .unwrap();
 
-        let mut tmp_res : HashMap<usize, Vec<Valuation>> = HashMap::new();
+        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
             if let Event::Messages(_time, data) = event {
                 for (val, tps) in data {
                     for tp in flatten_transmission_ranges(tps) {
-                        tmp_res.entry(tp).or_insert_with(|| Vec::new()).push(val.clone());
+                        tmp_res
+                            .entry(tp)
+                            .or_insert_with(|| Vec::new())
+                            .push(val.clone());
                     }
                 }
             }
         }
 
-        let mut actual_res= tmp_res.iter().map(|(tp, val)| (TimePoint(*tp), val.clone())).collect();
+        let mut actual_res = tmp_res
+            .iter()
+            .map(|(tp, val)| (TimePoint(*tp), val.clone()))
+            .collect();
 
-        let mut expected_res = expected.into_iter().map(|(timepoint, tuples)| {
-            // process tuples
-            let mut tmp_vec_in = vec![];
-            for tup in tuples.iter() {
-                let mut tmp_vec = vec![];
-                for t in tup {
-                    tmp_vec.push(Int(*t as i64))
+        let mut expected_res = expected
+            .into_iter()
+            .map(|(timepoint, tuples)| {
+                // process tuples
+                let mut tmp_vec_in = vec![];
+                for tup in tuples.iter() {
+                    let mut tmp_vec = vec![];
+                    for t in tup {
+                        tmp_vec.push(Int(*t as i64))
+                    }
+                    tmp_vec_in.push(tmp_vec);
                 }
-                tmp_vec_in.push(tmp_vec);
-            }
-            (TimePoint(timepoint), tmp_vec_in)
-        }).collect();
+                (TimePoint(timepoint), tmp_vec_in)
+            })
+            .collect();
 
         sort_operator_result(&mut actual_res);
         sort_operator_result(&mut expected_res);
@@ -140,5 +164,4 @@ mod test {
 
         assert_eq!(expected_res, actual_res);
     }
-
 }

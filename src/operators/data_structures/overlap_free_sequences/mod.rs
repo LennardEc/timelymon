@@ -1,7 +1,7 @@
-pub mod past_once;
-pub mod types;
 pub mod future_eventually;
-mod shared_logic;
-mod past_prev;
 mod future_next;
+pub mod past_once;
+mod past_prev;
+mod shared_logic;
 pub mod truncation_functions;
+pub mod types;

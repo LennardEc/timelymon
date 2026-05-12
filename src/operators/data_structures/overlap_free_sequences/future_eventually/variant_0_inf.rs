@@ -12,13 +12,15 @@ pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize) -> Vec<
         betas.lowest = 0;
         betas.highest = highest;
         betas.init = true;
-        return vec![betas.lowest..highest+1]
+        return vec![betas.lowest..highest + 1];
     }
 
-    if highest <= betas.highest { return vec![] }
+    if highest <= betas.highest {
+        return vec![];
+    }
 
     let mut result = Vec::new();
-    result.push(betas.highest+1..highest+1);
+    result.push(betas.highest + 1..highest + 1);
     betas.highest = highest;
     result
 }

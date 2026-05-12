@@ -1,9 +1,13 @@
-use std::fmt;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 #[derive(Ord, PartialOrd, Clone, Copy, PartialEq, Debug, Eq, Hash, Serialize, Deserialize)]
 pub enum InputMode {
-    InOrder, OooTuple, OooEpoch, Delay, Reverse
+    InOrder,
+    OooTuple,
+    OooEpoch,
+    Delay,
+    Reverse,
 }
 
 pub fn output_mode_to_file_suffix(mode: InputMode) -> String {
@@ -12,7 +16,7 @@ pub fn output_mode_to_file_suffix(mode: InputMode) -> String {
         InputMode::OooTuple => format!("_ooo_tuple"),
         InputMode::OooEpoch => format!("_ooo_epoch"),
         InputMode::Delay => format!("_delay"),
-        InputMode::Reverse => format!("_reverse")
+        InputMode::Reverse => format!("_reverse"),
     }
 }
 
