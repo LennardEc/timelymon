@@ -400,15 +400,15 @@ fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 // non-well-formed strings, not enclosed by a matching pair of delemiters x"yf or 'x'y, x' etc.
 
 fn single_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
-    //println!("single qoutes");
-    // todo take_while => not "," or ""
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("'")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, s) = take_while(|c| c != ',')(remaining)?; //take_until("'")(remaining)?;
     let (remaining, _) = alt((tag("'"), tag(","), tag("\n"), tag(""))).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, Str(s.to_string())))
+    let mut out = s.to_string();
+    out.pop();
+    Ok((remaining, Str(out)))
 }
 
 fn double_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
@@ -680,5 +680,25 @@ mod tests {
             )
         );
         println!("t {:?}\nRes: {:?}", t, res);
+    }
+
+    #[test]
+    fn misplaced_quotes() {
+        let input = "A, tp=0, ts=0, x0=\'x\'";
+        let (t, res) = parser_extended(input).unwrap();
+        println!("t {:?}\nRes: {:?}", t, res);
+        assert_eq!(
+            res,
+            ParserReturn::Data(
+                0,
+                Some(0),
+                Fact(
+                    "A".to_string(),
+                    vec![
+                        Cst(Str("x".to_string())),
+                    ]
+                )
+            )
+        );
     }
 }
