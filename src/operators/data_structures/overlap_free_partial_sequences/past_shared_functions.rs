@@ -1,9 +1,7 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{
     PastSats0, PastSatsA,
 };
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{
-    PastSat0, PastSatA,
-};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA, PastSeqA};
 use crate::operators::data_structures::shared_functionalities::{
     overlaps_or_adjacent, remove_loop_past_generic,
 };
@@ -124,6 +122,31 @@ fn compare_sat_a(tup: &PastSatA, time_point: usize) -> i8 {
     }
 }
 
+
+pub fn find_index_seq_a(tmp: &Vec<PastSeqA>, k: usize) -> Option<usize> {
+    let mut start = 0i64;
+    let mut end = (tmp.len() - 1) as i64;
+    while start <= end {
+        let mid = (start + end) / 2;
+        if mid < 0 {
+            return None;
+        }
+        let comp = compare_seq_a(&tmp[mid as usize], k);
+        if comp == 0 {
+            return Some(mid as usize);
+        } else if comp == 1 {
+            start = mid + 1;
+        } else {
+            end = mid - 1;
+        }
+    }
+    Some((end + 1) as usize)
+}
+
+fn compare_seq_a(tup: &PastSeqA, time_point: usize) -> i8 {
+    if time_point > tup.tp { 1 } else if time_point < tup.tp { -1 } else { 0 }
+}
+
 pub fn insert_into_satisfactions(betas: &mut PastSats0, sat: PastSat0) -> Vec<Range<usize>> {
     let (opt_pred, opt_succ) = find_neighbours_sat_0(&betas.satisfactions, sat.tp);
 
@@ -222,12 +245,12 @@ fn insert_handle_pred_succ(
     res
 }
 
-pub fn insert_into_park(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<usize>> {
+pub fn insert_into_park(sats: &mut PastSatsA, sat: PastSeqA) -> Vec<Range<usize>> {
     if sats.parked.is_empty() {
         sats.parked.push(sat);
     } else {
         sats.parked
-            .insert(find_index_sat_a(&sats.parked, sat.current_tp).unwrap(), sat);
+            .insert(find_index_seq_a(&sats.parked, sat.tp).unwrap(), sat);
     }
     vec![]
 }

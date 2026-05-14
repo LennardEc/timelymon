@@ -7,7 +7,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_ne
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{insert_into_park};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::insert_into_satisfactions_a;
-use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, remove_loop_future_generic};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -34,13 +34,7 @@ pub fn insert_beta_variant_a_inf(
         beta.max_tp = max_tp(beta.max_tp, tp);
         let res = insert_into_park(
             beta,
-            FutureSatA {
-                prev_tp: tp,
-                current_tp: tp,
-                seq: tp,
-                lowest_out: tp,
-                highest_out: tp,
-            },
+            FutureSeqA { tp: tp, seq: tp },
         );
         let (new_min, new_max, new_len) = (
             beta.min_tp.unwrap_or(0),
@@ -61,13 +55,7 @@ pub fn insert_beta_variant_a_inf(
             satisfactions: vec![],
             min_tp: Some(tp),
             max_tp: Some(tp),
-            parked: vec![FutureSatA {
-                prev_tp: tp,
-                current_tp: tp,
-                seq: tp,
-                lowest_out: tp,
-                highest_out: tp,
-            }],
+            parked: vec![FutureSeqA { tp: tp, seq: tp }],
         };
         betas.subscribers.insert(tuple.clone(), p);
         (tuple, vec![])
@@ -89,10 +77,10 @@ pub fn compute_beta(
         );
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
-            if let Some(intervals) = betas.satisfactions.future_from_to(b.current_tp) {
-                if b.current_tp < alpha_frontier {
+            if let Some(intervals) = betas.satisfactions.future_from_to(b.tp) {
+                if b.tp < alpha_frontier {
                     if let Some((new_low, new_up)) =
-                        compute_sats(obs_seq, betas.interval, b.current_tp, intervals)
+                        compute_sats(obs_seq, betas.interval, b.tp, intervals)
                     {
                         remove.push((index, new_low, new_up))
                     }
@@ -102,9 +90,14 @@ pub fn compute_beta(
 
         let mut offset = 0;
         for (index, new_low, new_high) in remove {
-            let mut sat = beta.parked.remove(index - offset);
-            sat.lowest_out = new_low;
-            sat.highest_out = new_high;
+            let seq = beta.parked.remove(index - offset);
+            let sat = FutureSatA {
+                prev_tp: seq.tp,
+                current_tp: seq.tp,
+                seq: seq.seq,
+                lowest_out: new_low,
+                highest_out: new_high,
+            };
 
             result.push((tuple.clone(), insert_into_satisfactions_a(beta, sat)));
             offset += 1;

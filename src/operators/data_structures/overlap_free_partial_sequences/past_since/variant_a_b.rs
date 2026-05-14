@@ -4,11 +4,11 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{insert_into_park, insert_into_satisfactions_a};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{relevant_sats_a, PastSatsA};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{relevant_sats_a, relevant_seqs_a, PastSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_a, insert_beta_relevant_sequence, overlap_a, perform_alpha_updates_a, perform_time_updates_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_past_ab};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSatA};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSatA, PastSeqA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -79,7 +79,7 @@ fn insert_into_sats(
         let res = if init {
             insert_into_satisfactions_a(sats, sat)
         } else {
-            insert_into_park(sats, sat)
+            insert_into_park(sats, PastSeqA { tp: sat.current_tp, seq: sat.seq })
         };
         let (new_min, new_max, new_len) = (
             sats.min_tp.unwrap_or(0),
@@ -111,7 +111,7 @@ fn insert_into_sats(
                 satisfactions: vec![],
                 min_tp: Some(sat.current_tp),
                 max_tp: Some(sat.current_tp),
-                parked: vec![sat],
+                parked: vec![PastSeqA { tp: sat.current_tp, seq: sat.seq }],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
             (valuation, vec![])
@@ -169,7 +169,7 @@ fn insert_alpha_sats_update(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<Range<usize>> {
-    let park_a_op = relevant_sats_a(&sats.parked, new_interval);
+    let park_a_op = relevant_seqs_a(&sats.parked, new_interval);
     let mut res = Vec::new();
     if park_a_op.is_some() {
         let (lower_ind, upper_ind) = park_a_op.unwrap();
@@ -319,7 +319,7 @@ fn update_time_sats(
     let new_interval = new_interval_op.unwrap();
     let relevant_interval = Interval(relevant_range.start, relevant_range.end);
     let range_opt = relevant_sats_a(&sats.satisfactions, relevant_interval);
-    let parked_opt = relevant_sats_a(&sats.parked, relevant_interval);
+    let parked_opt = relevant_seqs_a(&sats.parked, relevant_interval);
 
     if range_opt.is_none() && parked_opt.is_none() {
         return vec![];
@@ -431,44 +431,38 @@ fn unpark_sats(
 ) -> Vec<PastSatA> {
     let (lower, upper) = new_interval.flatten();
     let mut to_remove = Vec::new();
+    let mut new_sats = Vec::new();
 
     for index in lower_ind..=upper_ind {
-        let Some(sat) = sats.parked.get_mut(index) else {
-            continue;
-        };
+        let Some(sat) = sats.parked.get_mut(index) else { continue; };
 
         let not_connect = (sat.seq < lower && sat.seq + 1 != lower) || sat.seq > upper;
-        let not_relevant = lower >= sat.lowest_out && sat.highest_out >= upper;
+        let not_relevant = lower >= sat.tp && sat.tp >= upper;
         if not_relevant || not_connect {
             continue;
         }
 
         sat.seq = max(upper, sat.seq);
-        let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp)
-        else {
-            continue;
-        };
-        let adj_new_low = max(new_low, sat.prev_tp);
+        let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) else { continue; };
+
+        let adj_new_low = max(new_low, sat.tp);
         let adj_new_up = min(new_up, sat.seq);
         let to_high = adj_new_low > new_up || adj_new_up > new_up;
         let to_low = adj_new_low < new_low || adj_new_up < new_low;
-        if to_high || to_low {
-            continue;
-        }
+        if to_high || to_low { continue; }
 
-        sat.lowest_out = adj_new_low;
-        sat.highest_out = adj_new_up;
+        new_sats.push(PastSatA {
+            prev_tp: sat.tp,
+            current_tp: sat.tp,
+            lowest_out: adj_new_low,
+            seq: sat.seq,
+            highest_out: adj_new_up,
+        });
         to_remove.push(index);
     }
 
-    to_remove
-        .iter()
-        .rev()
-        .map(|&i| sats.parked.remove(i))
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect()
+    for i in to_remove { sats.parked.remove(i); }
+    new_sats
 }
 
 pub fn clean_up(

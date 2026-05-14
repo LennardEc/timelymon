@@ -43,6 +43,51 @@ impl Ord for PastSat0 {
     }
 }
 
+
+
+#[derive(Hash, Eq, Clone, Debug, Copy)]
+pub struct PastSeqA {
+    pub(crate) tp: usize,
+    pub(crate) seq: usize
+}
+
+impl PartialEq<Self> for PastSeqA {
+    fn eq(&self, other: &Self) -> bool {
+        &self.tp == &other.tp && &self.seq == &other.seq
+    }
+}
+
+impl PartialOrd<Self> for PastSeqA {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Some(Ordering::Greater)
+        } else if self_tp < other_tp {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+}
+
+impl Ord for PastSeqA {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Ordering::Greater
+        } else if self_tp < other_tp {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+
+
+
 #[derive(Hash, Eq, Clone, Debug, Copy)]
 pub struct PastSatA {
     pub(crate) prev_tp: usize,
@@ -131,6 +176,51 @@ impl Ord for FutureSat0 {
         }
     }
 }
+
+
+
+
+#[derive(Hash, Eq, Clone, Debug, Copy)]
+pub struct FutureSeqA {
+    pub(crate) tp: usize,
+    pub(crate) seq: usize,
+}
+
+impl PartialEq<Self> for FutureSeqA {
+    fn eq(&self, other: &Self) -> bool {
+        &self.tp == &other.tp && &self.seq == &other.seq
+    }
+}
+
+impl PartialOrd<Self> for FutureSeqA {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Some(Ordering::Greater)
+        } else if self_tp < other_tp {
+            Some(Ordering::Less)
+        } else {
+            Some(Ordering::Equal)
+        }
+    }
+}
+
+impl Ord for FutureSeqA {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let self_tp = &self.tp;
+        let other_tp = &other.tp;
+        if self_tp > other_tp {
+            Ordering::Greater
+        } else if self_tp < other_tp {
+            Ordering::Less
+        } else {
+            Ordering::Equal
+        }
+    }
+}
+
+
 
 #[derive(Hash, Eq, Clone, Debug, Copy)]
 pub struct FutureSatA {

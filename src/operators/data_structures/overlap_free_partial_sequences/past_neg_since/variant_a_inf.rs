@@ -6,7 +6,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::anti_part
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequenceAInf};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{insert_into_park, insert_into_satisfactions_a, update_loop_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
-use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSatA;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSatA, PastSeqA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -31,13 +31,7 @@ pub fn insert_beta_variant_a_inf(
         );
         beta.min_tp = min_tp(beta.min_tp, tp);
         beta.max_tp = max_tp(beta.max_tp, tp);
-        let sat = PastSatA {
-            prev_tp: tp,
-            current_tp: tp,
-            lowest_out: tp,
-            seq: 0,
-            highest_out: tp,
-        };
+        let sat = PastSeqA { tp, seq: 0, };
         let res = insert_into_park(beta, sat);
         let (new_min, new_max, new_len) = (
             beta.min_tp.unwrap_or(0),
@@ -58,13 +52,7 @@ pub fn insert_beta_variant_a_inf(
             satisfactions: vec![],
             min_tp: Some(tp),
             max_tp: Some(tp),
-            parked: vec![PastSatA {
-                prev_tp: tp,
-                current_tp: tp,
-                lowest_out: tp,
-                seq: 0,
-                highest_out: tp,
-            }],
+            parked: vec![PastSeqA { tp, seq: 0, }],
         };
         betas.subscribers.insert(tuple.clone(), p);
         (tuple, vec![])
@@ -88,15 +76,15 @@ pub fn compute_beta(
         for (index, b) in beta.parked.iter().enumerate() {
             let Some(intervals) = betas
                 .satisfactions
-                .past_from_to(b.current_tp + 1, alpha_frontier)
+                .past_from_to(b.tp + 1, alpha_frontier)
             else {
                 continue;
             };
-            if b.current_tp >= alpha_frontier {
+            if b.tp >= alpha_frontier {
                 continue;
             };
             let Some((new_low, new_up)) =
-                compute_sats(obs_seq, betas.interval, b.current_tp, intervals)
+                compute_sats(obs_seq, betas.interval, b.tp, intervals)
             else {
                 continue;
             };
@@ -105,9 +93,12 @@ pub fn compute_beta(
 
         let mut offset = 0;
         for (index, new_low, new_high) in remove {
-            let mut sat = beta.parked.remove(index - offset);
-            sat.lowest_out = new_low;
-            sat.highest_out = new_high;
+            let seq = beta.parked.remove(index - offset);
+            let sat = PastSatA {
+                prev_tp: seq.tp, current_tp: seq.tp,
+                lowest_out: new_low, highest_out: new_high,
+                seq: seq.seq,
+            };
             result.push((tuple.clone(), insert_into_satisfactions_a(beta, sat)));
             offset += 1;
         }

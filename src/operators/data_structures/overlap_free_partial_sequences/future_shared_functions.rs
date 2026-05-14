@@ -2,9 +2,7 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
     FutureSats0, FutureSatsA,
 };
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{
-    FutureSat0, FutureSatA,
-};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA, FutureSeqA};
 use crate::operators::data_structures::shared_functionalities::{
     overlaps_or_adjacent, remove_loop_future_generic,
 };
@@ -133,6 +131,40 @@ fn compare_sat_a(tup: &FutureSatA, time_point: usize) -> i8 {
     }
 }
 
+pub fn find_index_seq_a(tmp: &Vec<FutureSeqA>, k: usize) -> Option<usize> {
+    let mut start = 0i64;
+    let mut end = (tmp.len() - 1) as i64;
+    // Traverse the search space
+    while start <= end {
+        let mid = (start + end) / 2;
+        // If k is found
+        if mid < 0 {
+            return None;
+        }
+
+        let comp = compare_seq_a(&tmp[mid as usize], k);
+
+        if comp == 0 {
+            return Some(mid as usize);
+        } else if comp == 1 {
+            start = mid + 1;
+        } else {
+            end = mid - 1;
+        }
+    }
+    Some((end + 1) as usize)
+}
+
+fn compare_seq_a(tup: &FutureSeqA, time_point: usize) -> i8 {
+    if time_point > tup.tp {
+        1
+    } else if time_point < tup.tp {
+        -1
+    } else {
+        0
+    }
+}
+
 pub fn insert_into_satisfactions(betas: &mut FutureSats0, sat: FutureSat0) -> Vec<Range<usize>> {
     let (opt_pred, opt_succ) = find_neighbours_sat_0(&betas.satisfactions, sat.tp);
 
@@ -236,12 +268,12 @@ fn insert_handle_pred_succ(
     res
 }
 
-pub fn insert_into_park(sats: &mut FutureSatsA, sat: FutureSatA) -> Vec<Range<usize>> {
+pub fn insert_into_park(sats: &mut FutureSatsA, sat: FutureSeqA) -> Vec<Range<usize>> {
     if sats.parked.is_empty() {
         sats.parked.push(sat);
     } else {
         sats.parked
-            .insert(find_index_sat_a(&sats.parked, sat.current_tp).unwrap(), sat);
+            .insert(find_index_seq_a(&sats.parked, sat.tp).unwrap(), sat);
     }
     vec![]
 }
@@ -542,46 +574,44 @@ where
 {
     let (lower, upper) = new_interval.flatten();
     let mut to_remove: Vec<usize> = Vec::new();
+    let mut new_sats = Vec::new();
 
     for index in lower_ind..=upper_ind {
         let Some(sat) = sats.parked.get_mut(index) else {
             continue;
         };
 
-        let connect = sat.current_tp <= upper
-            || sat.current_tp == upper + 1
+        let connect = sat.tp <= upper
+            || sat.tp == upper + 1
             || upper >= sat.seq
             || upper + 1 == sat.seq;
-        let relevant = lower <= sat.seq || sat.current_tp < upper;
-        if !(relevant && connect) {
-            continue;
-        }
+        let relevant = lower <= sat.seq || sat.tp < upper;
+        if !(relevant && connect) { continue; }
 
-        sat.seq = min(sat.lowest_out, lower);
-        let Some((new_low, new_up)) = compute_sat(obs_seq, interval, sat.current_tp) else {
+        sat.seq = min(sat.tp, lower);
+        let Some((new_low, new_up)) = compute_sat(obs_seq, interval, sat.tp) else {
             continue;
         };
         let adj_new_low = max(new_low, sat.seq);
-        let adj_new_up = min(new_up, sat.current_tp);
+        let adj_new_up = min(new_up, sat.tp);
         let to_high = adj_new_low > new_up || adj_new_up > new_up;
         let to_low = adj_new_low < new_low || adj_new_up < new_low;
         if to_high || to_low {
             continue;
         }
 
-        sat.lowest_out = adj_new_low;
-        sat.highest_out = adj_new_up;
+        new_sats.push(FutureSatA {
+            prev_tp: sat.tp,
+            current_tp: sat.tp,
+            seq: sat.seq,
+            lowest_out: adj_new_low,
+            highest_out: adj_new_up,
+        });
         to_remove.push(index);
     }
 
-    to_remove
-        .iter()
-        .rev()
-        .map(|&i| sats.parked.remove(i))
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect()
+    for i in to_remove { sats.parked.remove(i); }
+    new_sats
 }
 
 pub fn generic_insert_alpha_sats_update_sat_a<F>(

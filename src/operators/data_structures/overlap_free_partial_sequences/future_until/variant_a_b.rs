@@ -3,12 +3,12 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::{Future};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{generic_insert_alpha_sats_update_sat_a, generic_time_update_sats, insert_into_satisfactions_a, overlap_a, perform_alpha_updates_a, perform_time_updates_a, generic_unpark_sats};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_a, FutureSatsA};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_a, relevant_seqs_a, FutureSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequenceA};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_a, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::insert_into_park;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_future_ab};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -98,7 +98,7 @@ fn insert_into_sats(
                 satisfactions: vec![],
                 min_tp: Some(sat.current_tp),
                 max_tp: Some(sat.current_tp),
-                parked: vec![sat],
+                parked: vec![FutureSeqA { tp: sat.current_tp, seq: sat.seq }],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
             (valuation, vec![])
@@ -115,7 +115,7 @@ fn insert_into_sats(
     let res = if init {
         insert_into_satisfactions_a(sats, sat)
     } else {
-        insert_into_park(sats, sat)
+        insert_into_park(sats, FutureSeqA { tp: sat.current_tp, seq: sat.seq })
     };
     let (new_min, new_max, new_len) = (
         sats.min_tp.unwrap_or(0),
@@ -183,7 +183,7 @@ fn insert_alpha_sats_update(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<Range<usize>> {
-    let park_a_op = relevant_sats_a(&sats.parked, new_interval);
+    let park_a_op = relevant_seqs_a(&sats.parked, new_interval);
     let mut res = Vec::new();
     if park_a_op.is_some() {
         let (lower_ind, upper_ind) = park_a_op.unwrap();
@@ -316,7 +316,7 @@ fn update_time_sats(
     let new_interval = new_interval_op.unwrap();
     let relevant_interval = Interval(relevant_range.start, relevant_range.end);
     let range_opt = relevant_sats_a(&sats.satisfactions, relevant_interval);
-    let parked_opt = relevant_sats_a(&sats.parked, relevant_interval);
+    let parked_opt = relevant_seqs_a(&sats.parked, relevant_interval);
     if range_opt.is_none() && parked_opt.is_none() {
         return vec![];
     }
