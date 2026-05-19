@@ -383,36 +383,38 @@ fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     alt((single_quotes, double_quotes, no_quotes)).parse(remaining)
 }
 
-/*fn string(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, initial_delimiter) = alt((tag(""), tag("'"), tag(r#"""#)))(remaining)?;
-    let (remaining, res) = take_while(|c| c != ',')(remaining)?;
-    if res.ends_with(initial_delimiter) {
-        let mut s = s.to_string();
-        let _ = s.pop();
-        Ok((remaining, Str(s)))
-    } else {
-        Ok((remaining, Str(format!("{}{}", initial_delimiter, s.to_string()))))
-    }
-}*/
-
-// well formed strings: enclosed by a pair of equal delimiters ("xyz" or "xy"z" or 'xyz' or 'x'yz') vs
-// non-well-formed strings, not enclosed by a matching pair of delemiters x"yf or 'x'y, x' etc.
-
 fn single_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("'")(remaining)?;
+
+    let mut end_idx = 0;
+    let mut found = false;
+    for (i, c) in remaining.char_indices() {
+        if c == '\'' {
+            let after_quote = &remaining[i + 1..];
+            let after_spaces = after_quote.trim_start();
+            if after_spaces.is_empty() || after_spaces.starts_with(',') || after_spaces.starts_with(')') || after_spaces.starts_with('\n') {
+                end_idx = i;
+                found = true;
+                break;
+            }
+        }
+    }
+
+    if !found {
+        return Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Tag)));
+    }
+
+    let string_content = &remaining[..end_idx];
+    let remaining = &remaining[end_idx..];
+
+    let (remaining, _) = tag("'")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, s) = take_while(|c| c != ',')(remaining)?; //take_until("'")(remaining)?;
-    let (remaining, _) = alt((tag("'"), tag(","), tag("\n"), tag(""))).parse(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let mut out = s.to_string();
-    out.pop();
-    Ok((remaining, Str(out)))
+
+    Ok((remaining, Str(string_content.to_string())))
 }
 
 fn double_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
-    //println!("double qoutes");
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("\"")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -696,6 +698,48 @@ mod tests {
                     "A".to_string(),
                     vec![
                         Cst(Str("x".to_string())),
+                    ]
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn misplaced_quotes1() {
+        let input = "A, tp=0, ts=0, user=\"Well, Well, Bot!\", bot=True";
+        let (t, res) = parser_extended(input).unwrap();
+        println!("t {:?}\nRes: {:?}", t, res);
+        assert_eq!(
+            res,
+            ParserReturn::Data(
+                0,
+                Some(0),
+                Fact(
+                    "A".to_string(),
+                    vec![
+                        Cst(Str("Well, Well, Bot!".to_string())),
+                        Cst(Str("True".to_string()))
+                    ]
+                )
+            )
+        );
+    }
+
+    #[test]
+    fn misplaced_quotes2() {
+        let input = "A, tp=0, ts=0, user=\'Well, Well, Bot!\', bot=True";
+        let (t, res) = parser_extended(input).unwrap();
+        println!("t {:?}\nRes: {:?}", t, res);
+        assert_eq!(
+            res,
+            ParserReturn::Data(
+                0,
+                Some(0),
+                Fact(
+                    "A".to_string(),
+                    vec![
+                        Cst(Str("Well, Well, Bot!".to_string())),
+                        Cst(Str("True".to_string()))
                     ]
                 )
             )
