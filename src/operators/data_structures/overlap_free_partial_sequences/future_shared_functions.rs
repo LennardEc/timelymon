@@ -610,7 +610,7 @@ where
         to_remove.push(index);
     }
 
-    for i in to_remove { sats.parked.remove(i); }
+    for i in to_remove.into_iter().rev() { sats.parked.remove(i); }
     new_sats
 }
 
