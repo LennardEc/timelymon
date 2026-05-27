@@ -224,6 +224,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     lhs_input.for_each_time(|time, data| {
                         for (key, sats) in data.flat_map(|d| d.drain(..)) {
+                            //println!("\n\nLHS key {key:?}");
                             let tmp_res = lhs_stash
                                 .entry(key.clone())
                                 .or_insert_with(|| init_satisfaction_sequence())
@@ -249,6 +250,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     rhs_input.for_each_time(|time, data| {
                         for (key, sats) in data.flat_map(|d| d.drain(..)) {
+                            //println!("\n\nRHS key {key:?}");
                             let tmp_res = rhs_stash
                                 .entry(key.clone())
                                 .or_insert_with(|| init_satisfaction_sequence())

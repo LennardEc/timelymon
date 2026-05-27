@@ -119,22 +119,10 @@ pub fn insert_inner(
     }
     let mut new_elems = Vec::new();
     let range_iter = if satisfactions.is_empty() {
-        if let Some(new_min) = ranges.first() {
-            *min = new_min.start();
-        }
-        if let Some(new_max) = ranges.last() {
-            *max = new_max.end()
-        }
         satisfactions.push(transmission_range_to_interval(&ranges[0]));
         new_elems.push(ranges[0].clone());
         ranges.iter().skip(1)
     } else {
-        if let Some(new_min) = ranges.first() {
-            *min = std::cmp::min(*min, new_min.start())
-        };
-        if let Some(new_max) = ranges.last() {
-            *max = std::cmp::max(*max, new_max.end())
-        }
         ranges.iter().skip(0)
     };
 
@@ -179,6 +167,14 @@ pub fn insert_inner(
             }
             Ignore => {}
         }
+    }
+    // Derive min/max from the sorted, merged satisfactions so that unsorted
+    // input does not corrupt the bounds used by join's pre-filter.
+    if let Some(first) = satisfactions.first() {
+        *min = first.minimum_of();
+    }
+    if let Some(last) = satisfactions.last() {
+        *max = last.maximum_of();
     }
     new_elems
 }

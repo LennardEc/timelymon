@@ -80,7 +80,8 @@ fn linear(interval: String, interval1: String) -> String {
     //format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
     //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND (NOT ((ONCE legal_grounds(dsid, data)) OR ((NOT ds_revoke(dsid, data)) SINCE ds_consent(dsid, data)))))")
     //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND NOT ((ONCE legal_grounds(dsid, data)) OR (NOT ds_revoke(dsid, data) SINCE ds_consent(dsid, data))))")
-    format!("(EXISTS a. (ONCE [0, 5) B(b,a)) UNTIL {} A(a,b))", interval)
+    //format!("(EXISTS a. (ONCE [0, 5) B(b,a)) UNTIL {} A(a,b))", interval)
+    format!("A(a,b) AND (EVENTUALLY [0, 100] A(a,b))")
     //format!("((EXISTS a. A(b,a))) SINCE {} (((EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
     //format!("(NOT (EXISTS a. A(b,a))) UNTIL {} ((NOT (EXISTS a. A(b,a))) UNTIL {} B(a,b))", interval, interval1)
 }

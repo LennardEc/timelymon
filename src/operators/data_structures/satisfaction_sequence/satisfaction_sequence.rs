@@ -22,11 +22,10 @@ pub fn join_left(
                 if pred.maximum_of() < lowest {
                     break;
                 } else {
-                    if pred.minimum_of() >= lowest {
-                        results.push(overlap(new, pred.clone()));
+                    results.push(overlap(new, pred.clone()));
+                    if pred.minimum_of() < lowest {
+                        // pred crosses new's left edge; no predecessor can overlap new
                         break;
-                    } else {
-                        results.push(pred.intervals_to_transmission_ranges());
                     }
                 }
             } else {
@@ -143,9 +142,13 @@ pub fn compare_join_adj(existing_interval: &Intervals, new_interval: Intervals) 
                 } else if !(max(*low, a)..min(*up, b) + 1).is_empty() {
                     if a < *low && b < *up {
                         JoinAdjOrdering::LeftOverlapping
-                    } else if b > *up && *low > a {
+                    } else if a >= *low && b > *up {
+                        // new starts inside old and extends right; no left neighbours
+                        // can overlap since new.start >= old.start
                         JoinAdjOrdering::RightOverlapping
                     } else {
+                        // new fully contains old (a < *low && b >= *up) or new is
+                        // fully inside old — both directions must be checked
                         JoinAdjOrdering::FullOverlapping
                     }
                 } else if b < *low {
@@ -250,31 +253,6 @@ pub trait SatisfactionSequence {
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
-#[test]
-fn ttt() {
-    /*
-
-        X  [Interval(0, 6), Interval(12, 31), Interval(38, 49)]
-    Outputs [([], [Multiple(0, 6)])]
-    Sats [Int(866691591)]  Transmission Type: [Single(32)]
-    New valuation []
-    X  [Interval(0, 6), Interval(12, 32), Interval(38, 49)]
-    Outputs [([], [Single(32)])]
-    Sats [Int(190549076)]  Transmission Type: [Multiple(5, 14)]
-    New valuation []
-    X  [Interval(0, 32), Interval(38, 49)]
-    Outputs [([], [Multiple(5, 11)])]
-
-         */
-    let mut x = SatisfactionSequenceData {
-        satisfactions: vec![Interval(0, 6), Interval(12, 31), Interval(38, 49)],
-        min: 0,
-        max: 0,
-    };
-    let y1 = x.insert(vec![TransmissionRange::Multiple(5, 14)]);
-    println!("Y1 {:?}", y1);
-}
-
 impl SatisfactionSequence for SatisfactionSequenceData {
     fn insert(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         if ranges.is_empty() {
@@ -335,6 +313,7 @@ impl SatisfactionSequence for SatisfactionSequenceData {
         }
 
         let mut opt_up: Option<usize> = None;
+        let mut trimmed = false;
         let mut index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
@@ -352,14 +331,11 @@ impl SatisfactionSequence for SatisfactionSequenceData {
                                 break;
                             } else {
                                 if inclusive_cut_off + 1 <= elem.maximum_of() {
-                                    state.register_modified();
+                                    // Only mutate; state reporting happens after
+                                    // the loop so that any pending drain is applied
+                                    // first, giving correct min/len values.
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off + 1);
-                                    self.min = self.satisfactions[0].minimum_of();
-                                    state.insert_range(
-                                        self.min,
-                                        self.max,
-                                        self.satisfactions.len(),
-                                    );
+                                    trimmed = true;
                                 } else {
                                     opt_up = Some(index);
                                 }
@@ -389,6 +365,13 @@ impl SatisfactionSequence for SatisfactionSequenceData {
                 state.insert_range(self.min, self.max, self.satisfactions.len());
                 Keep
             }
+        } else if trimmed {
+            // Trim-only: no drain, so satisfactions[0] is already the trimmed
+            // element whose new minimum is inclusive_cut_off + 1.
+            self.min = inclusive_cut_off + 1;
+            state.register_modified();
+            state.insert_range(self.min, self.max, self.satisfactions.len());
+            Keep
         } else {
             state.register_nothing();
             Keep
@@ -405,7 +388,15 @@ pub fn overlap(join: Intervals, existing: Intervals) -> TransmissionRange {
         Literal(a) => TransmissionRange::Single(a),
         Interval(low, up) => match existing {
             Literal(a) => TransmissionRange::Single(a),
-            Interval(a, b) => TransmissionRange::Multiple(max(low, a), min(up, b)),
+            Interval(a, b) => {
+                let overlap_low = max(low, a);
+                let overlap_up = min(up, b);
+                if overlap_low == overlap_up {
+                    TransmissionRange::Single(overlap_low)
+                } else {
+                    TransmissionRange::Multiple(overlap_low, overlap_up)
+                }
+            },
         },
     }
 }
@@ -792,5 +783,126 @@ mod test {
 
         println!("Val {:?}", val);
         println!("Std {:?}", x.satisfactions);
+    }
+
+    fn resolve_reference_join(
+        input1: &[Range<usize>],
+        input2: &[Range<usize>],
+    ) -> Vec<usize> {
+        use std::collections::HashSet;
+        let mut set1 = HashSet::new();
+        for r in input1 {
+            for i in r.clone() {
+                set1.insert(i);
+            }
+        }
+        let mut set2 = HashSet::new();
+        for r in input2 {
+            for i in r.clone() {
+                set2.insert(i);
+            }
+        }
+        let mut intersection: Vec<_> = set1.intersection(&set2).cloned().collect();
+        intersection.sort();
+        intersection
+    }
+
+    fn test_join_permutations(max_range: usize, intervals1: Vec<Range<usize>>, intervals2: Vec<Range<usize>>) {
+        let expected = resolve_reference_join(&intervals1, &intervals2);
+
+        use itertools::Itertools;
+        for p1 in intervals1.clone().into_iter().permutations(intervals1.len()) {
+            for p2 in intervals2.clone().into_iter().permutations(intervals2.len()) {
+                let mut seq1 = SatisfactionSequenceData {
+                    satisfactions: vec![],
+                    min: usize::MAX,
+                    max: usize::MIN,
+                };
+                let mut seq2 = SatisfactionSequenceData {
+                    satisfactions: vec![],
+                    min: usize::MAX,
+                    max: usize::MIN,
+                };
+
+                for r in &p1 {
+                    seq1.insert(range_to_tr(vec![r.clone()]));
+                }
+
+                for r in &p2 {
+                    seq2.insert(range_to_tr(vec![r.clone()]));
+                }
+
+                let mut seq2_as_tr: Vec<TransmissionRange> = Vec::new();
+                for x in &seq2.satisfactions {
+                    seq2_as_tr.push(x.intervals_to_transmission_ranges());
+                }
+
+                let joined = seq1.join(&seq2_as_tr);
+
+                let mut result_points = Vec::new();
+                for tr in joined {
+                    match tr {
+                        TransmissionRange::Single(p) => result_points.push(p),
+                        TransmissionRange::Multiple(start, end) => {
+                            for pt in start..=end {
+                                result_points.push(pt);
+                            }
+                        }
+                    }
+                }
+                result_points.sort();
+                result_points.dedup(); // Ensure uniqueness for equivalence check
+
+                if result_points != expected {
+                    panic!(
+                        "Merge failed!\nRange Limit: {}\nPermutation 1: {:?}\nPermutation 2: {:?}\nSeq1 State: {:?}\nSeq2 State: {:?}\nExpected Joined Points: {:?}\nGot Points: {:?}",
+                        max_range, p1, p2, seq1.satisfactions, seq2.satisfactions, expected, result_points
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn comprehensive_join_test_range_10() {
+        test_join_permutations(10, vec![0..5, 6..8], vec![2..7, 8..10]);
+    }
+
+    #[test]
+    fn comprehensive_join_test_range_20() {
+        test_join_permutations(20, vec![0..2, 5..10, 15..20], vec![1..3, 10..15]);
+    }
+
+    #[test]
+    fn comprehensive_join_test_range_15() {
+        test_join_permutations(15, vec![0..15], vec![2..4, 6..8, 12..14]);
+    }
+
+    #[test]
+    fn ttt() {
+        /*
+        JOIN [Multiple(0, 15)]
+ WITH [Interval(0, 2), Interval(4, 5), Interval(7, 8), Interval(10, 13), Literal(15)]
+Result [Multiple(4, 5), Multiple(7, 8), Multiple(10, 13), Single(15)]
+         */
+        let mut x = SatisfactionSequenceData {
+            satisfactions: vec![],
+            min: usize::MAX,
+            max: usize::MIN,
+        };
+        x.insert(vec![TransmissionRange::Multiple(0, 15)]);
+
+        let res = x.join(&vec![TransmissionRange::Multiple(0, 2), TransmissionRange::Multiple(4,5), TransmissionRange::Multiple(7,8), TransmissionRange::Multiple(10,13), TransmissionRange::Single(15)]);
+        println!("{:?}", res);
+
+        let mut x = SatisfactionSequenceData {
+            satisfactions: vec![],
+            min: usize::MAX,
+            max: usize::MIN,
+        };
+        x.insert(vec![TransmissionRange::Multiple(0, 2), TransmissionRange::Multiple(4,5), TransmissionRange::Multiple(7,8), TransmissionRange::Multiple(10,13), TransmissionRange::Single(15)]);
+
+        let res = x.join(&vec![TransmissionRange::Multiple(0, 15)]);
+        println!("{:?}", res);
     }
 }
