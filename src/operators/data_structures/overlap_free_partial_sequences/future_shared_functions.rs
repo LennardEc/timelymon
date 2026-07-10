@@ -1,15 +1,61 @@
+use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
-    FutureSats0, FutureSatsA,
-};
+use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
+use crate::operators::data_structures::types::CleanUp;
+use crate::parser::formula_syntax_tree::Constant;
+use std::collections::HashMap;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
+use crate::types::{Intervals, Valuation};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA, FutureSeqA};
-use crate::operators::data_structures::shared_functionalities::{
-    overlaps_or_adjacent, remove_loop_future_generic,
-};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_future_generic};
 use crate::timeunits::TimeInterval;
-use crate::types::Intervals;
 use std::cmp::{max, min};
 use std::ops::Range;
+
+#[inline]
+pub fn perform_alpha_merge_updates_0(
+    sats: &mut FutureSats0,
+    pending_updates: Vec<(usize, usize)>,
+) -> Vec<Range<usize>> {
+    if pending_updates.is_empty() {
+        return vec![];
+    }
+
+    let number_of_updates = pending_updates.len() - 1;
+    let mut update_counter = 0;
+
+    // pending updates are consecutive
+    let mut off_set = 0usize;
+    let mut results = Vec::new();
+
+    while number_of_updates >= update_counter {
+        let (beta_index, new_lowest) = pending_updates[update_counter];
+        let adjusted_beta_index = beta_index.saturating_sub(off_set);
+
+        let (remove_stack, new_off_set, new_update_counter) =
+            remove_loop_future_generic(&mut sats.satisfactions, adjusted_beta_index, new_lowest);
+        off_set += new_off_set;
+        update_counter += new_update_counter;
+
+        let new_ind = beta_index.saturating_sub(off_set);
+        let new_beta = &mut sats.satisfactions[new_ind];
+
+        for next_pred in remove_stack {
+            results.push(next_pred.highest_out + 1..new_beta.lowest_out);
+            new_beta.lowest_out = next_pred.lowest_out;
+            new_beta.tp = min(next_pred.tp, new_beta.tp);
+            new_beta.seq = next_pred.seq;
+        }
+
+        if new_lowest < new_beta.lowest_out {
+            results.push(new_lowest..new_beta.lowest_out);
+            new_beta.lowest_out = new_lowest;
+        }
+    }
+
+    results
+}
 
 pub fn find_neighbours_sat_0(v: &Vec<FutureSat0>, tp: usize) -> (Option<usize>, Option<usize>) {
     if v.is_empty() {
@@ -266,6 +312,113 @@ fn insert_handle_pred_succ(
         .min(betas.satisfactions.len());
     betas.satisfactions.insert(insert_idx, new_elem);
     res
+}
+
+/// Shared insert-beta for the negative-Until 0-shape variants (0_b, 0_inf).
+///
+/// `stats_old_after_minmax = true` preserves the historical stats bracketing of
+/// the 0_b variant, which reads the "old" min/max AFTER updating min_tp/max_tp;
+/// `false` preserves the 0_inf bracketing (old read before the update).
+#[inline]
+pub fn insert_beta_neg_0(
+    subscribers: &mut HashMap<Valuation, FutureSats0>,
+    tuple: &Valuation,
+    tp: usize,
+    stats: &mut RangeStats,
+    stats_old_after_minmax: bool,
+) -> Vec<Range<usize>> {
+    let Some(beta) = subscribers.get_mut(tuple) else {
+        let p = FutureSats0 {
+            satisfactions: vec![FutureSat0 {
+                tp,
+                seq: 0,
+                lowest_out: tp,
+                highest_out: tp,
+            }],
+            min_tp: Some(tp),
+            max_tp: Some(tp),
+        };
+        subscribers.insert(tuple.clone(), p);
+        return vec![tp..tp + 1];
+    };
+
+    let (pre_min, pre_max) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0));
+    let old_len = beta.satisfactions.len();
+    beta.min_tp = min_tp(beta.min_tp, tp);
+    beta.max_tp = max_tp(beta.max_tp, tp);
+    let (old_min, old_max) = if stats_old_after_minmax {
+        (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0))
+    } else {
+        (pre_min, pre_max)
+    };
+    let res = insert_into_satisfactions(
+        beta,
+        FutureSat0 {
+            tp,
+            seq: 0,
+            lowest_out: tp,
+            highest_out: tp,
+        },
+    );
+    let (new_min, new_max, new_len) = (
+        beta.min_tp.unwrap_or(0),
+        beta.max_tp.unwrap_or(0),
+        beta.satisfactions.len(),
+    );
+    stats.update_range_general(
+        old_min as f64,
+        old_max as f64,
+        new_min as f64,
+        new_max as f64,
+        old_len,
+        new_len,
+    );
+    res
+}
+
+/// Shared insert-beta for the negative-Until a-shape variants (a_b, a_inf).
+/// `seq` is the FutureSeqA seq initializer: 0 for the a_b shape, tp for a_inf.
+#[inline]
+pub fn insert_beta_neg_a(
+    subscribers: &mut HashMap<Valuation, FutureSatsA>,
+    tuple: &Valuation,
+    tp: usize,
+    seq: usize,
+    stats: &mut RangeStats,
+) -> Vec<Range<usize>> {
+    if let Some(beta) = subscribers.get_mut(tuple) {
+        let (old_min, old_max, old_len) = (
+            beta.min_tp.unwrap_or(0),
+            beta.max_tp.unwrap_or(0),
+            beta.satisfactions.len(),
+        );
+        beta.min_tp = min_tp(beta.min_tp, tp);
+        beta.max_tp = max_tp(beta.max_tp, tp);
+        let res = insert_into_park(beta, FutureSeqA { tp, seq });
+        let (new_min, new_max, new_len) = (
+            beta.min_tp.unwrap_or(0),
+            beta.max_tp.unwrap_or(0),
+            beta.satisfactions.len(),
+        );
+        stats.update_range_general(
+            old_min as f64,
+            old_max as f64,
+            new_min as f64,
+            new_max as f64,
+            old_len,
+            new_len,
+        );
+        res
+    } else {
+        let p = FutureSatsA {
+            satisfactions: vec![],
+            min_tp: Some(tp),
+            max_tp: Some(tp),
+            parked: vec![FutureSeqA { tp, seq }],
+        };
+        subscribers.insert(tuple.clone(), p);
+        vec![]
+    }
 }
 
 pub fn insert_into_park(sats: &mut FutureSatsA, sat: FutureSeqA) -> Vec<Range<usize>> {
@@ -654,4 +807,213 @@ where
         (None, Some(x)) | (Some(x), None) => Some((x, x)),
         (None, None) => None,
     }
+}
+
+#[inline]
+pub fn clean_up_neg_future_0(
+    satisfactions: &mut AntiPartialSequence,
+    subscribers: &mut HashMap<Vec<Constant>, FutureSats0>,
+    frontier_tp: usize,
+    stats: &mut RangeStats,
+) -> CleanUp {
+    if let Some(gap_tp) = satisfactions.has_gap(frontier_tp) {
+        subscribers.retain(|_, subs| {
+            drain_expired_sats_prefix(
+                &mut subs.satisfactions,
+                &mut subs.min_tp,
+                subs.max_tp,
+                stats,
+                |beta| beta.tp < gap_tp,
+                |fs| fs.tp,
+            );
+            !subs.satisfactions.is_empty()
+        });
+
+        satisfactions.clean_up(gap_tp);
+        if subscribers.is_empty() && satisfactions.satisfactions.is_empty() {
+            CleanUp::CleanUp
+        } else {
+            CleanUp::Keep
+        }
+    } else {
+        CleanUp::Keep
+    }
+}
+
+#[inline]
+pub fn clean_up_neg_future_a(
+    satisfactions: &mut AntiPartialSequence,
+    subscribers: &mut HashMap<Vec<Constant>, FutureSatsA>,
+    frontier_tp: usize,
+    stats: &mut RangeStats,
+) -> CleanUp {
+    if let Some(gap_tp) = satisfactions.has_gap(frontier_tp) {
+        subscribers.retain(|_, subs| {
+            drain_expired_sats_prefix(
+                &mut subs.satisfactions,
+                &mut subs.min_tp,
+                subs.max_tp,
+                stats,
+                |beta| beta.current_tp < gap_tp,
+                |fs| fs.prev_tp,
+            );
+            !subs.satisfactions.is_empty() || !subs.parked.is_empty()
+        });
+
+        satisfactions.clean_up(gap_tp);
+        if subscribers.is_empty() && satisfactions.satisfactions.is_empty() {
+            CleanUp::CleanUp
+        } else {
+            CleanUp::Keep
+        }
+    } else {
+        CleanUp::Keep
+    }
+}
+
+/// Shared negative-Until compute_beta for the 0-lower-bound variants (0_b / 0_inf).
+/// `make_update` maps (beta tp, alpha anti-interval) to the variant's update
+/// payload (0_b: time-window-capped new lowest; 0_inf: the raw anti-interval);
+/// `extract` reduces that payload to the new lowest output tp inside the
+/// update loop, at exactly the point the old per-variant update_loop did.
+pub(crate) fn compute_beta_neg_0<T, F>(
+    subscribers: &mut HashMap<Vec<Constant>, FutureSats0>,
+    alpha_sats: &mut AntiPartialSequence,
+    alpha_frontier: usize,
+    stats: &mut RangeStats,
+    mut make_update: F,
+    mut extract: impl FnMut(T) -> usize,
+) -> Vec<(Valuation, Vec<Range<usize>>)>
+where
+    T: Clone,
+    F: FnMut(usize, AntiIntervals) -> Option<T>,
+{
+    let mut result = Vec::new();
+    for (tuple, beta) in subscribers.iter_mut() {
+        let (old_min, old_max, old_len) = (
+            beta.min_tp.unwrap_or(0),
+            beta.max_tp.unwrap_or(0),
+            beta.satisfactions.len(),
+        );
+        let mut updates = Vec::new();
+        for (index, b) in beta.satisfactions.iter().enumerate() {
+            if b.tp < alpha_frontier {
+                if let Some(intervals) = alpha_sats.future_from_to(b.tp) {
+                    if let Some(update) = make_update(b.tp, intervals) {
+                        updates.push((index, update));
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        let res = update_loop_neg_0(beta, updates, &mut extract);
+        if !res.is_empty() {
+            result.push((tuple.clone(), res));
+        }
+        let (new_min, new_max, new_len) = (
+            beta.min_tp.unwrap_or(0),
+            beta.max_tp.unwrap_or(0),
+            beta.satisfactions.len(),
+        );
+        stats.update_range_general(
+            old_min as f64,
+            old_max as f64,
+            new_min as f64,
+            new_max as f64,
+            old_len,
+            new_len,
+        );
+    }
+    result
+}
+
+fn update_loop_neg_0<T: Clone>(
+    sats: &mut FutureSats0,
+    updates: Vec<(usize, T)>,
+    extract: &mut impl FnMut(T) -> usize,
+) -> Vec<Range<usize>> {
+    if updates.is_empty() {
+        return vec![];
+    }
+
+    let number_of_updates = updates.len() - 1;
+    let mut update_counter = 0;
+
+    let mut off_set = 0usize;
+    let mut results = Vec::new();
+
+    while number_of_updates >= update_counter {
+        let (beta_index, payload) = updates[update_counter].clone();
+        let new_lowest = extract(payload);
+
+        let adjusted_beta_index = beta_index.saturating_sub(off_set);
+        let (remove_stack, new_off_set, new_update_counter) =
+            remove_loop_future_generic(&mut sats.satisfactions, adjusted_beta_index, new_lowest);
+        off_set += new_off_set;
+        update_counter += new_update_counter;
+
+        let new_ind = beta_index.saturating_sub(off_set);
+        let new_beta = &mut sats.satisfactions[new_ind];
+
+        for next_pred in remove_stack {
+            results.push(next_pred.highest_out + 1..new_beta.lowest_out);
+            new_beta.lowest_out = next_pred.lowest_out;
+            new_beta.tp = min(next_pred.tp, new_beta.tp);
+        }
+
+        if new_lowest < new_beta.lowest_out {
+            results.push(new_lowest..new_beta.lowest_out);
+            new_beta.lowest_out = new_lowest;
+        }
+    }
+    results
+}
+
+/// Shared negative-Until update loop for the a-lower-bound variants (a_b / a_inf);
+/// the two per-variant local copies were byte-identical.
+pub(crate) fn update_loop_neg_a(
+    sats: &mut FutureSatsA,
+    pending_updates: Vec<(usize, usize, usize)>,
+) -> Vec<Range<usize>> {
+    if pending_updates.is_empty() {
+        return vec![];
+    }
+
+    let number_of_updates = pending_updates.len() - 1;
+    let mut update_counter = 0;
+
+    // pending updates are consecutive
+    let mut off_set = 0usize;
+    let mut results = Vec::new();
+
+    while number_of_updates >= update_counter {
+        let (beta_index, new_lowest, new_highest) = pending_updates[update_counter].clone();
+        let adjusted_beta_index = beta_index.saturating_sub(off_set);
+
+        let (remove_stack, new_off_set, new_update_counter) =
+            remove_loop_future_generic(&mut sats.satisfactions, adjusted_beta_index, new_lowest);
+        off_set += new_off_set;
+        update_counter += new_update_counter;
+
+        let new_ind = beta_index.saturating_sub(off_set);
+        let new_beta = &mut sats.satisfactions[new_ind];
+
+        if new_beta.highest_out < new_highest {
+            results.push(new_beta.highest_out + 1..new_highest + 1);
+            new_beta.highest_out = new_highest;
+        }
+
+        for next_pred in remove_stack {
+            results.push(next_pred.highest_out + 1..new_beta.lowest_out);
+            new_beta.lowest_out = next_pred.lowest_out;
+            new_beta.prev_tp = min(next_pred.prev_tp, new_beta.prev_tp);
+        }
+
+        if new_lowest < new_beta.lowest_out {
+            results.push(new_lowest..new_beta.lowest_out);
+            new_beta.lowest_out = new_lowest;
+        }
+    }
+    results
 }
