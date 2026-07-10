@@ -61,7 +61,9 @@ pub fn remove_loop_future_generic<T: FutureSatBounds>(
     }
 
     let remove_stack: Vec<_> = satisfactions.drain(start_index..pred_index).collect();
-    (remove_stack, count, count)
+    // Removed PREDECESSORS were already processed by the ascending update loop, so
+    // the pending-update cursor always advances by exactly one entry.
+    (remove_stack, count, 1)
 }
 
 pub fn max_tp(opt: Option<usize>, tp: usize) -> Option<usize> {

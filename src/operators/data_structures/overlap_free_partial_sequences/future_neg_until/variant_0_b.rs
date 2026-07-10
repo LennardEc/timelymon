@@ -20,11 +20,11 @@ pub fn insert_alpha_variant_0_b(betas: &mut NegativeBetaAlphaSequence0A, alpha_t
 
 pub fn insert_beta_variant_0_b(
     betas: &mut NegativeBetaAlphaSequence0A,
-    tuple: Valuation,
+    tuple: &Valuation,
     tp: usize,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
-    let Some(beta) = betas.subscribers.get_mut(&tuple) else {
+) -> Vec<Range<usize>> {
+    let Some(beta) = betas.subscribers.get_mut(tuple) else {
         let p = FutureSats0 {
             satisfactions: vec![FutureSat0 {
                 tp,
@@ -36,7 +36,7 @@ pub fn insert_beta_variant_0_b(
             max_tp: Some(tp),
         };
         betas.subscribers.insert(tuple.clone(), p);
-        return (tuple, vec![tp..tp + 1]);
+        return vec![tp..tp + 1];
     };
 
     beta.min_tp = min_tp(beta.min_tp, tp);
@@ -69,7 +69,7 @@ pub fn insert_beta_variant_0_b(
         old_len,
         new_len,
     );
-    (tuple, res)
+    res
 }
 
 pub fn compute_beta(
@@ -97,7 +97,10 @@ pub fn compute_beta(
                 break;
             }
         }
-        result.push((tuple.clone(), update_loop(beta, updates)));
+        let res = update_loop(beta, updates);
+        if !res.is_empty() {
+            result.push((tuple.clone(), res));
+        }
         let (new_min, new_max, new_len) = (
             beta.min_tp.unwrap_or(0),
             beta.max_tp.unwrap_or(0),
@@ -209,6 +212,8 @@ pub fn clean_up_0_b(
 
             if let Some(up) = up_opt {
                 if up + 1 == subs.satisfactions.len() {
+                    subs.satisfactions.clear();
+                    subs.min_tp = None;
                     stats.register_remove();
                 } else {
                     let _ = subs.satisfactions.drain(..=up);

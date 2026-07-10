@@ -91,6 +91,9 @@ pub struct ProgArgs {
 
     #[structopt(short = "B", long)]
     batch_delimiter: Option<String>,
+
+    #[structopt(short = "ts-samples", long)]
+    tssamples: Option<usize>,
 }
 
 fn main() {
@@ -106,6 +109,7 @@ fn main() {
     options.set_output_file(args.output_file);
     options.set_step(args.step);
     options.set_output_batch(args.batch_output);
+    options.set_samples(args.tssamples);
 
     match args.batch_delimiter {
         None => options.set_batch_delimiter("#".to_string()),
@@ -238,7 +242,7 @@ fn execute_with_latency_markers(
                     if let Ok(lines) = line_res {
                         // split lines separated by # here and then call a step after
                         for line in lines.split(&batch_delimiter) {
-                            match parser_extended_wrapper(&line.to_string()) {
+                            match parser_extended_wrapper(line) {
                                 ParserReturn::Data(tp, ts, val) => {
                                     if ts.is_some() {
                                         if !tp_to_ts.contains_key(&tp) {
@@ -302,7 +306,7 @@ fn execute_with_latency_markers(
             }
         }
 
-        let res = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
+        let res = tmp_res.into_iter().collect();
         return (res, tp_to_ts.clone());
     }
 
@@ -421,7 +425,7 @@ fn execute_from_stdin(
             }
         }
 
-        let res = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
+        let res = tmp_res.into_iter().collect();
         return (res, tp_to_ts.clone());
     }
 
@@ -471,7 +475,7 @@ fn execute_from_file(
                 let segments = parse_file_to_segments(path_data.clone());
                 let total_length = segments.len();
 
-                let n = 1000; // Specify the number of random indices you want
+                let n = options.get_samples().min(total_length); // Specify the number of random indices you want
                 let random_indices: Vec<usize> = {
                     let mut rng = rand::rng();
                     (0..n).map(|_| rng.random_range(0..total_length)).collect()
@@ -556,7 +560,7 @@ fn execute_from_file(
             }
         }
 
-        let res = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
+        let res = tmp_res.into_iter().collect();
         return (res, tp_to_ts.clone());
     }
 

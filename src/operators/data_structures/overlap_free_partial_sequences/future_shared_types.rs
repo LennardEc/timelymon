@@ -75,11 +75,17 @@ pub fn relevant_seqs_a(sats: &[FutureSeqA], intervals: Intervals) -> Option<(usi
         return None;
     }
     let (lower, upper) = intervals.flatten();
+    let upper_succ = upper + 1;
+
+    // `parked` is inserted solely via `insert_into_park` (sorted by `tp`) and every
+    // entry keeps `seq <= tp`, so entries with `tp < lower` can never trigger the
+    // `upper + 1 < seq` break: skip the leading prefix with a binary search.
+    let first = sats.partition_point(|sat| sat.tp < lower);
 
     let mut start: Option<usize> = None;
     let mut end: Option<usize> = None;
-    for (ind, sat) in sats.iter().enumerate() {
-        if upper + 1 < sat.seq {
+    for (ind, sat) in sats.iter().enumerate().skip(first) {
+        if upper_succ < sat.seq {
             break;
         }
         if sat.tp < lower {

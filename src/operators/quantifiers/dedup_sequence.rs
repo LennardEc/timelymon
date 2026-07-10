@@ -27,13 +27,16 @@ impl DedupSequence {
             let int_min = interval.minimum_of();
             let int_max = interval.maximum_of();
 
-            for (i, &existing) in self.sats.iter().enumerate() {
-                let ex_min = existing.minimum_of();
-                let ex_max = existing.maximum_of();
-
-                // Check if intervals actually overlap or are adjacent
-                if int_max + 1 >= ex_min && ex_max + 1 >= int_min {
+            // sats is sorted and overlap-free, so the overlapping-or-adjacent block
+            // is a contiguous run: binary-search its start, walk to its end.
+            let first_overlap = self
+                .sats
+                .partition_point(|existing| existing.maximum_of() + 1 < int_min);
+            for (i, existing) in self.sats.iter().enumerate().skip(first_overlap) {
+                if int_max + 1 >= existing.minimum_of() {
                     overlapping_indices.push(i);
+                } else {
+                    break;
                 }
             }
 
@@ -85,9 +88,7 @@ impl DedupSequence {
                     novel_parts.push(last_max + 1..interval.maximum_of() + 1);
                 }
 
-                for _ in (first_idx..=last_idx).rev() {
-                    self.sats.remove(first_idx);
-                }
+                self.sats.drain(first_idx..=last_idx);
                 self.sats
                     .insert(first_idx, Interval(merged_min, merged_max));
 

@@ -6,6 +6,7 @@ use timely::dataflow::operators::generic::{
 use timely::dataflow::operators::Capability;
 use timely::dataflow::Stream;
 use timely::progress::frontier::MutableAntichain;
+use timely::progress::operate::FrontierInterest;
 use timely::progress::Timestamp;
 use timely::{Container, ContainerBuilder};
 
@@ -55,6 +56,47 @@ where
         }
     });
     streams
+}
+
+/// A single-input, single-output operator (like `Stream::unary`) that additionally lets the
+/// caller declare its `FrontierInterest`. Use `FrontierInterest::Never` for stateless operators
+/// that hold no capability and never react to the frontier (they emit via the input's capability).
+pub fn unary_with_notify<'scope, T, D, CB, B, L, P1>(
+    stream: Stream<'scope, T, D>,
+    pact: P1,
+    name: &str,
+    notify: FrontierInterest,
+    constructor: B,
+) -> Stream<'scope, T, CB::Container>
+where
+    T: Timestamp,
+    D: Container,
+    CB: ContainerBuilder,
+    B: FnOnce(Capability<T>, OperatorInfo) -> L,
+    L: FnMut(
+            (&mut InputHandleCore<T, D, P1::Puller>, &MutableAntichain<T>),
+            &mut OutputBuilderSession<'_, T, CB>,
+        ) + 'static,
+    P1: ParallelizationContract<T, D>,
+{
+    let mut builder = OperatorBuilder::new(name.to_owned(), stream.scope());
+    let operator_info = builder.operator_info();
+
+    let mut data_input = builder.new_input(stream, pact);
+    let (output, output_stream) = builder.new_output();
+    let mut output = OutputBuilder::from(output);
+    builder.set_notify_for(0, notify);
+
+    builder.build(move |mut capability| {
+        let capability = capability.pop().unwrap();
+        let mut logic = constructor(capability, operator_info);
+        move |frontiers| {
+            let mut output_handle = output.activate();
+            logic((&mut data_input, &frontiers[0]), &mut output_handle);
+        }
+    });
+
+    output_stream
 }
 
 pub fn unary_sink<'scope, T, D, Constructor, Logic, DataPuller>(

@@ -7,6 +7,7 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorSt
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
 use crate::operators::data_structures::shared_functionalities::max_tp;
+use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::types::{TDataTime, TransmissionRange, Valuation};
@@ -88,9 +89,9 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
                 if let Some(cap) = min_cap {
                     if let Some(tp) = highest_tp {
                         let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
-                        for (tup, agg) in aggreg.iter_mut() {
-                            agg.release(tp, tup.clone(), &mut res);
-                        }
+                        aggreg.retain(|tup, agg| {
+                            CleanUp::Keep == agg.release(tp, tup.clone(), &mut res)
+                        });
                         let mut send_result = res
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();

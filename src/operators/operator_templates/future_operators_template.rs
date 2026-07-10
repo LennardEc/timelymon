@@ -6,6 +6,7 @@ use timely::dataflow::operators::generic::{
 use timely::dataflow::operators::Capability;
 use timely::dataflow::Stream;
 use timely::progress::frontier::MutableAntichain;
+use timely::progress::operate::FrontierInterest;
 use timely::progress::Timestamp;
 use timely::{Container, ContainerBuilder};
 
@@ -109,6 +110,7 @@ impl<'scope, T: Timestamp, D: Container> FutureOperatorTemplates<'scope, T, D>
         let mut output = OutputBuilder::from(output);
         let mut input1 = builder.new_input(other, time_pact);
         let mut input2 = builder.new_input(self, data_pact);
+        builder.set_notify_for(0, FrontierInterest::IfCapability);
 
         builder.build(move |mut capabilities| {
             // capabilities should be a single-element vector.
@@ -167,6 +169,7 @@ impl<'scope, T: Timestamp, D: Container> FutureOperatorTemplates<'scope, T, D>
         let mut rhs_input = builder.new_input(data_stream, rhs_pact);
         let (output, output_stream) = builder.new_output();
         let mut output = OutputBuilder::from(output);
+        builder.set_notify_for(0, FrontierInterest::IfCapability);
 
         builder.build(move |mut capability| {
             let capability_1 = capability.pop().unwrap();

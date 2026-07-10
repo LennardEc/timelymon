@@ -18,14 +18,14 @@ use crate::types::Intervals::{Interval};
 
 pub fn insert_beta_variant(
     beta_alpha: &mut BetaAlphaSequenceA,
-    valuation: Valuation,
+    valuation: &Valuation,
     tp: usize,
     obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
+) -> Vec<Range<usize>> {
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let (sat, init) = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-    insert_into_sats(beta_alpha, valuation.clone(), sat, init, stats)
+    insert_into_sats(beta_alpha, valuation, sat, init, stats)
 }
 
 fn insert_beta_compute_sat(
@@ -63,12 +63,12 @@ fn insert_beta_compute_sat(
 
 fn insert_into_sats(
     beta_alpha: &mut BetaAlphaSequenceA,
-    valuation: Valuation,
+    valuation: &Valuation,
     sat: PastSatA,
     init: bool,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
-    if let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) {
+) -> Vec<Range<usize>> {
+    if let Some(sats) = beta_alpha.subscribers.get_mut(valuation) {
         let (old_min, old_max, old_len) = (
             sats.min_tp.unwrap_or(0),
             sats.max_tp.unwrap_or(0),
@@ -94,7 +94,7 @@ fn insert_into_sats(
             old_len,
             new_len,
         );
-        (valuation, res)
+        res
     } else {
         if init {
             let res = sat.lowest_out..sat.highest_out + 1;
@@ -105,7 +105,7 @@ fn insert_into_sats(
                 satisfactions: vec![sat],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
-            (valuation, vec![res])
+            vec![res]
         } else {
             let new_sats = PastSatsA {
                 satisfactions: vec![],
@@ -114,7 +114,7 @@ fn insert_into_sats(
                 parked: vec![PastSeqA { tp: sat.current_tp, seq: sat.seq }],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
-            (valuation, vec![])
+            vec![]
         }
     }
 }
@@ -287,7 +287,9 @@ pub fn update_time_variant(
             &relevant_range,
             tp,
         );
-        result.push((valuation.clone(), res));
+        if !res.is_empty() {
+            result.push((valuation.clone(), res));
+        }
         let (new_min, new_max, new_len) = (
             sats.min_tp.unwrap_or(0),
             sats.max_tp.unwrap_or(0),
@@ -539,6 +541,8 @@ pub fn clean_up(
 
         if let Some(up) = up_opt {
             if up + 1 == subs.satisfactions.len() {
+                subs.satisfactions.clear();
+                subs.min_tp = None;
                 stats.register_remove();
             } else {
                 let _ = subs.satisfactions.drain(..=up);
@@ -554,7 +558,22 @@ pub fn clean_up(
         } else {
             stats.register_nothing();
         }
-        !subs.satisfactions.is_empty()
+        subs.parked.retain(|p| {
+            if p.tp >= frontier_tp {
+                return true;
+            }
+            match _extract_ts(
+                obs_seq.observations[find_index_tp_with_upper(
+                    &obs_seq.observations,
+                    frontier_ind,
+                    p.tp,
+                )],
+            ) {
+                Some(p_ts) => p_ts + beta_alpha.interval.get_raw_end() >= frontier_ts,
+                None => true,
+            }
+        });
+        !subs.satisfactions.is_empty() || !subs.parked.is_empty()
     });
     let verdict = if beta_alpha.subscribers.is_empty() {
         CleanUp::CleanUp
@@ -564,12 +583,14 @@ pub fn clean_up(
 
     let min_tps = beta_alpha
         .subscribers
-        .iter()
-        .map(|(_, beta)| beta.satisfactions.first())
-        .filter(|opt| opt.is_some())
-        .map(|opt| opt.unwrap().prev_tp)
-        .collect::<Vec<usize>>()
-        .into_iter()
+        .values()
+        .flat_map(|subs| {
+            subs.satisfactions
+                .first()
+                .map(|s| s.prev_tp)
+                .into_iter()
+                .chain(subs.parked.iter().map(|p| p.tp.min(p.seq)).min())
+        })
         .min()
         .unwrap_or(usize::MAX);
 

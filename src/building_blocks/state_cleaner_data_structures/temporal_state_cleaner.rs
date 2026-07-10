@@ -259,6 +259,10 @@ impl TemporalStateCleanerGeneral {
         }
     }
 
+    pub fn remove_data(&mut self, valuation: &Valuation) {
+        let _ = self.state_aggregators.remove(valuation);
+    }
+
     pub fn dynamic_adapting(&mut self, key: Valuation) {
         println!("Dynamic adapting");
         let state_aggregator = self.state_aggregators.get_mut(&key).unwrap();
@@ -378,24 +382,18 @@ impl TemporalStateCleanerGeneral {
             }
         }
 
-        if frontier.is_empty() {
-            return None;
-        }
-        let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point)
-        {
-            val
-        } else {
-            return None;
-        };
+        if frontier.is_empty() { return None; }
+        let new_high = if let Some(val) =
+            get_new_highest_special(frontier, self.highest_time_point) { val } else { return None; };
 
         if _inner(self.notified_until, new_high) {
             None
         } else {
             if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
                 self.notified_until = Some(safe_tp);
-                if let Some(to_reset) = verdict_general(self, new_high) {
+                if let Some(to_reset) = verdict_general(self, safe_tp) {
                     reset_general(self, to_reset.clone());
-                    Some((new_high, to_reset))
+                    Some((safe_tp, to_reset))
                 } else {
                     None
                 }
@@ -417,13 +415,8 @@ fn verdict_general(
         }
     }
 
-    if tsc.state_aggregators.len() > 0
-        && (to_remove.len() / tsc.state_aggregators.len()) as f64 > tsc.clean_up_threshold
-    {
-        Some(to_remove)
-    } else {
-        None
-    }
+    if tsc.state_aggregators.len() > 0 && to_remove.len() as f64 / tsc.state_aggregators.len() as f64 > tsc.clean_up_threshold
+    { Some(to_remove) } else { None }
 }
 
 fn reset_general(tsc: &mut TemporalStateCleanerGeneral, to_reset: Vec<Valuation>) {

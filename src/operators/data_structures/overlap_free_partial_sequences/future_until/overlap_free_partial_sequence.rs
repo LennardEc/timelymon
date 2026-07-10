@@ -23,11 +23,11 @@ pub trait OverlapFreePartialSequencesFuture {
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>);
+    ) -> Vec<Range<usize>>;
     fn insert_time(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
@@ -150,11 +150,11 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
 
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>) {
+    ) -> Vec<Range<usize>> {
         variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq, stats)
     }
 
@@ -197,11 +197,11 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
 
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>) {
+    ) -> Vec<Range<usize>> {
         variant_0_inf::insert_beta_variant(self, tuple, tp, stats)
     }
 
@@ -256,11 +256,11 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
 
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>) {
+    ) -> Vec<Range<usize>> {
         variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq, stats)
     }
 
@@ -303,11 +303,11 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
 
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>) {
+    ) -> Vec<Range<usize>> {
         variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq, stats)
     }
 

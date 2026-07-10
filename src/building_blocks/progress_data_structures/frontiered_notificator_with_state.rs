@@ -65,12 +65,16 @@ impl NotificatorWithMemory {
                 }
             }
 
-            if min_tp.is_none() {
-                return None;
-            } else {
-                let new_min = min_tp.unwrap();
-                self.lowest_time_point = Some(new_min);
-                new_min
+            match min_tp {
+                // No TimePoint frontier left (inputs at Top): nothing safe to report yet.
+                None => return None,
+                // Data at exactly the frontier tp can still arrive; tp 0 has no
+                // completed predecessor.
+                Some(0) => return None,
+                Some(new_min) => {
+                    self.lowest_time_point = Some(new_min);
+                    new_min - 1
+                }
             }
         } else {
             self.highest_time_point.unwrap_or(0)

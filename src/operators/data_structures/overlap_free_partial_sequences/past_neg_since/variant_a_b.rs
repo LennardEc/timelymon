@@ -20,11 +20,11 @@ pub fn insert_alpha_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, alpha_t
 
 pub fn insert_beta_variant_a_b(
     betas: &mut NegativeBetaAlphaSequenceAB,
-    tuple: Valuation,
+    tuple: &Valuation,
     tp: usize,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
-    if let Some(beta) = betas.subscribers.get_mut(&tuple) {
+) -> Vec<Range<usize>> {
+    if let Some(beta) = betas.subscribers.get_mut(tuple) {
         let (old_min, old_max, old_len) = (
             beta.min_tp.unwrap_or(0),
             beta.max_tp.unwrap_or(0),
@@ -47,7 +47,7 @@ pub fn insert_beta_variant_a_b(
             old_len,
             new_len,
         );
-        (tuple, res)
+        res
     } else {
         let p = PastSatsA {
             satisfactions: vec![],
@@ -56,7 +56,7 @@ pub fn insert_beta_variant_a_b(
             parked: vec![PastSeqA { tp, seq: 0, }],
         };
         betas.subscribers.insert(tuple.clone(), p);
-        (tuple, vec![])
+        vec![]
     }
 }
 
@@ -114,7 +114,10 @@ pub fn compute_beta(
             updates.push((index, new_low, new_high));
         }
 
-        result.push((tuple.clone(), update_loop_a(beta, updates)));
+        let res = update_loop_a(beta, updates);
+        if !res.is_empty() {
+            result.push((tuple.clone(), res));
+        }
         let (new_min, new_max, new_len) = (
             beta.min_tp.unwrap_or(0),
             beta.max_tp.unwrap_or(0),
@@ -261,6 +264,8 @@ pub fn clean_up_a_b(
 
         if let Some(up) = up_opt {
             if up + 1 == subs.satisfactions.len() {
+                subs.satisfactions.clear();
+                subs.min_tp = None;
                 stats.register_remove();
             } else {
                 let _ = subs.satisfactions.drain(..=up);
@@ -276,7 +281,7 @@ pub fn clean_up_a_b(
         } else {
             stats.register_nothing();
         }
-        !subs.satisfactions.is_empty()
+        !subs.satisfactions.is_empty() || !subs.parked.is_empty()
     });
     let verdict = if beta_alpha.subscribers.is_empty() {
         CleanUp::CleanUp
@@ -286,12 +291,14 @@ pub fn clean_up_a_b(
 
     let min_tps = beta_alpha
         .subscribers
-        .iter()
-        .map(|(_, beta)| beta.satisfactions.first())
-        .filter(|opt| opt.is_some())
-        .map(|opt| opt.unwrap().prev_tp)
-        .collect::<Vec<usize>>()
-        .into_iter()
+        .values()
+        .flat_map(|subs| {
+            subs.satisfactions
+                .first()
+                .map(|s| s.prev_tp)
+                .into_iter()
+                .chain(subs.parked.iter().map(|p| p.tp.min(p.seq)).min())
+        })
         .min()
         .unwrap_or(usize::MAX);
 

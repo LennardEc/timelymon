@@ -118,7 +118,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                                         key,
                                         non_key,
                                         vals,
-                                        rhs_key_indices.clone(),
+                                        lhs_key_indices.clone(),
                                         Lhs,
                                         &mut rhs_state,
                                     )
@@ -513,7 +513,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     ]) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
-                                capability.downgrade(&TimePoint(tp + 1));
+                                capability.downgrade(&TimePoint(tp));
                             }
                         }
                     }
@@ -557,7 +557,7 @@ fn join_with_ohs(
                 } else {
                     (ohs_non_key, non_key)
                 };
-                let key = join_matching_tuples(&key, v1, key_indices.clone(), v2);
+                let key = join_matching_tuples(&key, v1, &key_indices, v2);
                 Some((key, sub_res))
             }
         })

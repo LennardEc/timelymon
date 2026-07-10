@@ -4,14 +4,15 @@ use crate::parser::formula_syntax_tree::Constant;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::generic::operator::empty;
 use timely::dataflow::operators::vec::Map;
-use timely::dataflow::operators::{Exchange, Operator};
+use timely::dataflow::operators::Exchange;
 use timely::progress::Timestamp;
 
 use crate::operators::aggregation::aggregation::get_group_by_indices;
 use crate::operators::non_temporal_shared_functions::{
     find_common_bound_variables, split_keys_ref,
 };
-use crate::operators::operator_templates::general_operators_template::unary_sink;
+use crate::operators::operator_templates::general_operators_template::{unary_sink, unary_with_notify};
+use timely::progress::operate::FrontierInterest;
 
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::{Multiple, Single};
@@ -81,13 +82,15 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                 };
 
                 let length = (range.end - range.start) as usize;
-                if length == 0 {
+                if length <= 1 {
+                    // single destination: move instead of cloning
                     vec![(range.start, (tuple, ranges))]
                 } else {
                     let mut res = Vec::with_capacity(length);
-                    for i in range {
+                    for i in range.start..range.end - 1 {
                         res.push((i, (tuple.clone(), ranges.clone())));
                     }
+                    res.push((range.end - 1, (tuple, ranges)));
                     res
                 }
             })
@@ -124,13 +127,15 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                 };
 
                 let length = (range.end - range.start) as usize;
-                if length == 0 {
+                if length <= 1 {
+                    // single destination: move instead of cloning
                     vec![(range.start, (tuple, ranges))]
                 } else {
                     let mut res = Vec::with_capacity(length);
-                    for i in range {
+                    for i in range.start..range.end - 1 {
                         res.push((i, (tuple.clone(), ranges.clone())));
                     }
+                    res.push((range.end - 1, (tuple, ranges)));
                     res
                 }
             })
@@ -165,12 +170,19 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 
     fn sink_costume(self, options: OperatorOptions) -> MonitorStream<'scope, TDataTime> {
         let out_stream = match options.get_output_mode() {
-            0 => self.unary(Pipeline, "Propagate", |_, _| {
-                move |input, output| {
-                    input
-                        .for_each(|time, data| output.session(&time).give_iterator(data.drain(..)));
-                }
-            }),
+            0 => unary_with_notify(
+                self,
+                Pipeline,
+                "Propagate",
+                FrontierInterest::Never,
+                |_, _| {
+                    move |(input, _frontier), output| {
+                        input.for_each(|time, data| {
+                            output.session(&time).give_iterator(data.drain(..))
+                        });
+                    }
+                },
+            ),
             1 => {
                 unary_sink(self.clone(), Pipeline, "Stdout", move |_| {
                     move |(data_input, _data_frontier)| {
@@ -195,7 +207,6 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                 empty(self.scope())
             }
             2 => {
-                let mut counter = 0usize;
                 let batch_size = options.get_output_batch();
                 let mut res = Vec::with_capacity(batch_size);
 
@@ -209,10 +220,9 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                                 }
                             }
 
-                            if counter >= batch_size {
-                                print!("{}", res.join("\n"));
+                            if res.len() >= batch_size {
+                                println!("{}", res.join("\n"));
                                 res.clear();
-                                counter = 0;
                             }
                         });
                     }
@@ -258,7 +268,7 @@ fn split_ranges_into_global_segments(
             let global_segment_start = (current_start / segment_length) * segment_length;
             let global_segment_end = global_segment_start + segment_length;
 
-            let current_end = global_segment_end.min(end);
+            let current_end = (global_segment_end - 1).min(end);
             let bucket_index = (global_segment_start / segment_length) % peers;
             let new_range = if current_start == current_end {
                 Single(current_start)

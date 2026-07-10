@@ -13,10 +13,10 @@ use crate::types::{Intervals, TransmissionRange, Valuation};
 
 pub fn insert_beta_variant(
     beta_alpha: &mut BetaAlphaSequence0Inf,
-    valuation: Valuation,
+    valuation: &Valuation,
     tp: usize,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
+) -> Vec<Range<usize>> {
     let seq_low = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp).minimum_of();
     let sat = init_sat_0(tp, seq_low, seq_low, tp);
     insert_into_sats(beta_alpha, valuation, sat, stats)
@@ -24,11 +24,11 @@ pub fn insert_beta_variant(
 
 fn insert_into_sats(
     beta_alpha: &mut BetaAlphaSequence0Inf,
-    valuation: Valuation,
+    valuation: &Valuation,
     sat: FutureSat0,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
-    let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) else {
+) -> Vec<Range<usize>> {
+    let Some(sats) = beta_alpha.subscribers.get_mut(valuation) else {
         let res = sat.lowest_out..sat.highest_out + 1;
         let new_sats = FutureSats0 {
             min_tp: Some(sat.tp),
@@ -36,7 +36,7 @@ fn insert_into_sats(
             satisfactions: vec![sat],
         };
         beta_alpha.subscribers.insert(valuation.clone(), new_sats);
-        return (valuation, vec![res]);
+        return vec![res];
     };
     let (old_min, old_max, old_len) = (
         sats.min_tp.unwrap_or(0),
@@ -59,7 +59,7 @@ fn insert_into_sats(
         old_len,
         new_len,
     );
-    (valuation, res)
+    res
 }
 
 pub fn insert_alpha_variant(
@@ -207,6 +207,8 @@ pub fn clean_up(
 
             if let Some(up) = up_opt {
                 if up + 1 == subs.satisfactions.len() {
+                    subs.satisfactions.clear();
+                    subs.min_tp = None;
                     stats.register_remove();
                 } else {
                     let _ = subs.satisfactions.drain(..=up);

@@ -38,8 +38,11 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                             current_segment.push(val)
                         } else {
                             if !current_segment.is_empty() {
-                                result.push(Seg(current_tp, current_ts, current_segment.clone()));
-                                current_segment.clear();
+                                result.push(Seg(
+                                    current_tp,
+                                    current_ts,
+                                    std::mem::take(&mut current_segment),
+                                ));
                             }
                             current_tp = tp;
                             current_ts = ts;
@@ -54,9 +57,12 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                     last_is_wm = false;
                 }
                 Watermark(wm) => {
-                    result.push(Seg(current_tp, current_ts, current_segment.clone()));
+                    result.push(Seg(
+                        current_tp,
+                        current_ts,
+                        std::mem::take(&mut current_segment),
+                    ));
                     result.push(Epoch(wm));
-                    current_segment.clear();
                     last_is_wm = true;
                 }
                 _ => {}
@@ -70,7 +76,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
     result
 }
 
-pub fn parser_extended_wrapper(line: &String) -> ParserReturn {
+pub fn parser_extended_wrapper(line: &str) -> ParserReturn {
     if let Ok((_, p)) = parser_extended(line) {
         p
     } else {

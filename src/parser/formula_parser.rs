@@ -374,7 +374,10 @@ fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
             } else {
                 unreachable!()
             };
-            build_equals(&v, lhs_val, bin_op)
+            let mirrored_op = match bin_op {
+                "<" => ">", "<=" => ">=", ">" => "<", ">=" => "<=", op => op,
+            };
+            build_equals(&v, lhs_val, mirrored_op)
         }
         (true, true) => {
             // data to data can be resolved to true and false directly

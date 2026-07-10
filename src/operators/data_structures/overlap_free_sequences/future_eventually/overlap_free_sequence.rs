@@ -550,7 +550,7 @@ fn clean_up_a_b(
 
                 if upper_out {
                     opt_up = Some(running_index);
-                } else if !lower_out {
+                } else if lower_out {
                     state.register_modified();
                     beta.lowest_tp = beta.highest_tp;
                     break;

@@ -83,12 +83,8 @@ fn compute_satisfaction(
 }
 
 fn insert_into_park(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Range<usize>> {
-    if betas.parked.is_empty() {
-        betas.parked.push(tp)
-    } else {
-        betas.parked.push(tp);
-        betas.parked.sort()
-    }
+    let pos = betas.parked.binary_search(&tp).unwrap_or_else(|e| e);
+    betas.parked.insert(pos, tp);
     vec![]
 }
 
@@ -127,17 +123,17 @@ fn insert_into_sats(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Rang
             .insert(index, NextSat::new((tp, lowest)));
         vec![lowest..tp]
     } else if pred_overlap && !succ_overlap {
-        let pred = betas.satisfactions.get_mut(opt_pred.unwrap()).unwrap();
+        let pred = &mut betas.satisfactions[opt_pred.unwrap()];
         let range = pred.tp..tp;
-        pred.lowest = tp;
+        pred.tp = tp;
         vec![range]
     } else if !pred_overlap && succ_overlap {
-        let succ = betas.satisfactions.get_mut(opt_succ.unwrap()).unwrap();
+        let succ = &mut betas.satisfactions[opt_succ.unwrap()];
         succ.lowest = lowest;
         vec![lowest..tp]
     } else {
         let succ = betas.satisfactions.remove(opt_succ.unwrap());
-        let pred = betas.satisfactions.get_mut(opt_pred.unwrap()).unwrap();
+        let pred = &mut betas.satisfactions[opt_pred.unwrap()];
         pred.tp = succ.tp;
         vec![lowest..tp]
     }
@@ -162,30 +158,25 @@ fn unpark_sats(
     obs_seq: &mut ObservationSequence,
     relevant_tp: Range<usize>,
 ) -> Vec<usize> {
-    let mut remove_indices = Vec::new();
-    for tp in relevant_tp.start..relevant_tp.end + 1 {
-        if let Ok(index) = betas.parked.binary_search(&tp) {
-            if let Some(tp) = betas.parked.get(index) {
-                if let Some(init) = compute_satisfaction(*tp, time_interval, obs_seq) {
-                    if init {
-                        remove_indices.push((index, true));
-                    }
-                } else {
-                    remove_indices.push((index, false))
+    // Only the parked slice inside the relevant range needs probing, not every
+    // timepoint of the range.
+    let lo = betas.parked.partition_point(|p| *p < relevant_tp.start);
+    let hi = betas.parked.partition_point(|p| *p <= relevant_tp.end);
+
+    let mut results: Vec<usize> = Vec::new();
+    let mut keep_back = Vec::new();
+    for tp in betas.parked.drain(lo..hi) {
+        match compute_satisfaction(tp, time_interval, obs_seq) {
+            Some(true) => {
+                if results.last() != Some(&tp) {
+                    results.push(tp);
                 }
             }
+            Some(false) => keep_back.push(tp),
+            None => {}
         }
     }
-
-    let mut off_set = 0;
-    let mut results = Vec::new();
-    for (index, keep) in remove_indices {
-        let tp = betas.parked.remove(index - off_set);
-        if keep {
-            results.push(tp)
-        }
-        off_set += 1usize;
-    }
+    betas.parked.splice(lo..lo, keep_back);
 
     results
 }
@@ -195,7 +186,7 @@ pub fn clean_up(betas: &mut NextSatisfactionsGeneral, frontier_tp: usize) -> Cle
     let mut opt_up: Option<usize> = None;
 
     loop {
-        if let Some(prev) = betas.satisfactions.get(0) {
+        if let Some(prev) = betas.satisfactions.get(running_index) {
             if prev.lowest <= frontier_tp {
                 opt_up = Some(running_index);
             } else {

@@ -342,7 +342,7 @@ mod test {
 
         let (_actual, order) = get_common_variables(vs1, vs2);
 
-        let split_key_res = split_keys_values(data2, order);
+        let split_key_res = split_keys_values(data2, &order);
 
         assert_eq!(
             vec![(Str("a".parse().unwrap())), (Str("b".parse().unwrap()))],
@@ -361,7 +361,7 @@ mod test {
 
         let (_actual, order) = get_common_variables(vs1, vs2);
 
-        let split_key_res = split_keys_values(data2, order);
+        let split_key_res = split_keys_values(data2, &order);
 
         assert_eq!(
             vec![(Str("w".parse().unwrap())), (Str("c".parse().unwrap()))],

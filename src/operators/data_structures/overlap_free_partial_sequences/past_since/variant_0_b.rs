@@ -17,14 +17,14 @@ use crate::types::Intervals::{Interval};
 
 pub fn insert_beta_variant(
     beta_alpha: &mut BetaAlphaSequence0,
-    valuation: Valuation,
+    valuation: &Valuation,
     tp: usize,
     obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
+) -> Vec<Range<usize>> {
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-    insert_into_sats(beta_alpha, valuation.clone(), sat, stats)
+    insert_into_sats(beta_alpha, valuation, sat, stats)
 }
 
 fn overlap(seq_low: usize, seq_high: usize, out_low: usize, out_high: usize) -> Range<usize> {
@@ -70,11 +70,11 @@ fn insert_beta_compute_sat(
 
 fn insert_into_sats(
     beta_alpha: &mut BetaAlphaSequence0,
-    valuation: Valuation,
+    valuation: &Valuation,
     sat: PastSat0,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
-    let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) else {
+) -> Vec<Range<usize>> {
+    let Some(sats) = beta_alpha.subscribers.get_mut(valuation) else {
         let res = sat.lowest_out..sat.highest_out + 1;
         let new_sats = PastSats0 {
             min_tp: Some(sat.tp),
@@ -82,7 +82,7 @@ fn insert_into_sats(
             satisfactions: vec![sat],
         };
         beta_alpha.subscribers.insert(valuation.clone(), new_sats);
-        return (valuation, vec![res]);
+        return vec![res];
     };
 
     sats.min_tp = min_tp(sats.min_tp, sat.tp);
@@ -107,7 +107,7 @@ fn insert_into_sats(
         old_len,
         new_len,
     );
-    (valuation, res)
+    res
 }
 
 pub fn insert_alpha_variant(
@@ -199,13 +199,22 @@ fn insert_alpha_sats_update(
             new_highest,
         );
         off_set += new_off_set;
-        update_counter += new_update_counter;
+
+        // Advance past the current entry plus any pending entries that belonged to
+        // the successors just merged away; entries do not exist for every element,
+        // so match them by their (pre-removal) index.
+        let removed_up_to = beta_index + new_update_counter;
+        update_counter += 1;
+        while update_counter <= number_of_updates {
+            let pending_index = pending_updates[update_counter].0;
+            if pending_index > beta_index && pending_index <= removed_up_to {
+                update_counter += 1;
+            } else {
+                break;
+            }
+        }
 
         let new_beta = &mut sats.satisfactions[adjusted_beta_index];
-
-        if remove_stack.is_empty() {
-            update_counter += 1
-        }
 
         for next_succ in remove_stack {
             results.push(new_beta.highest_out + 1..next_succ.lowest_out);
@@ -276,7 +285,9 @@ pub fn update_time_variant(
             sats.satisfactions.len(),
         );
         let res = update_time_sats(sats, beta_alpha.interval, obs_seq, &relevant_range);
-        result.push((valuation.clone(), res));
+        if !res.is_empty() {
+            result.push((valuation.clone(), res));
+        }
         let (new_min, new_max, new_len) = (
             sats.min_tp.unwrap_or(0),
             sats.max_tp.unwrap_or(0),
@@ -334,10 +345,19 @@ fn update_time_sats(
             new_highest,
         );
         off_set += new_off_set;
-        update_counter += new_update_counter;
 
-        if remove_stack.is_empty() {
-            update_counter += 1
+        // Advance past the current entry plus any pending entries that belonged to
+        // the successors just merged away; entries do not exist for every element,
+        // so match them by their (pre-removal) index.
+        let removed_up_to = beta_index + new_update_counter;
+        update_counter += 1;
+        while update_counter <= number_of_updates {
+            let pending_index = pending_updates[update_counter].0;
+            if pending_index > beta_index && pending_index <= removed_up_to {
+                update_counter += 1;
+            } else {
+                break;
+            }
         }
 
         let new_beta = &mut sats.satisfactions[adjusted_beta_index];
@@ -445,6 +465,8 @@ pub fn clean_up(
 
         if let Some(up) = up_opt {
             if up + 1 == subs.satisfactions.len() {
+                subs.satisfactions.clear();
+                subs.min_tp = None;
                 stats.register_remove();
             } else {
                 let _ = subs.satisfactions.drain(..=up);

@@ -234,7 +234,13 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
         for alpha in alphas {
             let mut current = alpha;
             let mut add_to_result = true;
-            for sat in &self.satisfactions {
+            // satisfactions is sorted, disjoint and non-adjacent (insert_inner), so the
+            // betas the scan would `continue` over form a prefix; skip it in O(log n).
+            // The min <= end conjunct keeps a break-triggering (min > end) element in scan.
+            let first_candidate = self.satisfactions.partition_point(|sat| {
+                sat.maximum_of() < current.start() && sat.minimum_of() <= current.end()
+            });
+            for sat in &self.satisfactions[first_candidate..] {
                 if current.end() < sat.minimum_of() {
                     break;
                 }
@@ -362,33 +368,20 @@ fn insert_into_alpha_stashed(
 }
 
 fn split_stash_at(sats: &mut Vec<Intervals>, inclusive_cut_off: usize) -> Vec<Intervals> {
-    // todo exploits worst case vector behaviour, multiple removes at front
-    let mut below = Vec::new();
-    loop {
-        if let Some(sats_interval) = sats.get(0usize) {
-            if inclusive_cut_off < sats_interval.minimum_of() {
-                break;
-            } else if sats_interval.maximum_of() < inclusive_cut_off {
-                below.push(sats.remove(0));
+    // Whole elements at or below the cut-off come off in one drain.
+    let split = sats.partition_point(|interval| interval.maximum_of() <= inclusive_cut_off);
+    let mut below: Vec<Intervals> = sats.drain(..split).collect();
+
+    // The next element may straddle the cut-off (min <= cut-off < max) and is split.
+    if let Some(first) = sats.first_mut() {
+        let prev_low = first.minimum_of();
+        if prev_low <= inclusive_cut_off {
+            if prev_low == inclusive_cut_off {
+                below.push(Literal(inclusive_cut_off))
             } else {
-                // inside
-                if sats_interval.is_literal() {
-                    below.push(sats.remove(0));
-                } else if inclusive_cut_off == sats_interval.maximum_of() {
-                    below.push(sats.remove(0));
-                } else {
-                    let prev_low = sats_interval.minimum_of();
-                    if prev_low == inclusive_cut_off {
-                        below.push(Literal(inclusive_cut_off))
-                    } else {
-                        below.push(Interval(prev_low, inclusive_cut_off))
-                    }
-                    sats[0] = sats_interval.set_low(inclusive_cut_off + 1);
-                }
-                break;
+                below.push(Interval(prev_low, inclusive_cut_off))
             }
-        } else {
-            break;
+            *first = first.set_low(inclusive_cut_off + 1);
         }
     }
 
@@ -400,37 +393,26 @@ fn split_ranges_at(
     inclusive_cut_off: usize,
 ) -> (Vec<TransmissionRange>, Vec<TransmissionRange>) {
     let mut ranges = ranges;
-    let mut below = Vec::new();
-    loop {
-        if let Some(range) = ranges.get(0usize) {
-            if inclusive_cut_off < range.start() {
-                break;
-            } else if range.end() <= inclusive_cut_off {
-                below.push(ranges.remove(0));
+    // Whole ranges at or below the cut-off come off in one drain.
+    let split = ranges.partition_point(|range| range.end() <= inclusive_cut_off);
+    let mut below: Vec<TransmissionRange> = ranges.drain(..split).collect();
+
+    // The next range may straddle the cut-off (start <= cut-off < end) and is split.
+    if let Some(first) = ranges.first_mut() {
+        let prev_low = first.start();
+        if prev_low <= inclusive_cut_off {
+            if prev_low == inclusive_cut_off {
+                below.push(Single(inclusive_cut_off));
             } else {
-                // inside
-                if range.clone().is_single() {
-                    below.push(ranges.remove(0));
-                } else {
-                    let prev_low = range.start();
-                    if prev_low == inclusive_cut_off {
-                        below.push(Single(inclusive_cut_off));
-                    } else {
-                        below.push(Multiple(prev_low, inclusive_cut_off));
-                    }
-                    let new_low = inclusive_cut_off + 1;
-                    let new_up = range.end();
-                    let res = if new_low == new_up {
-                        Single(new_low)
-                    } else {
-                        Multiple(new_low, new_up)
-                    };
-                    ranges[0] = res;
-                }
-                break;
+                below.push(Multiple(prev_low, inclusive_cut_off));
             }
-        } else {
-            break;
+            let new_low = inclusive_cut_off + 1;
+            let new_up = first.end();
+            *first = if new_low == new_up {
+                Single(new_low)
+            } else {
+                Multiple(new_low, new_up)
+            };
         }
     }
 

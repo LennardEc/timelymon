@@ -327,11 +327,19 @@ fn merge_multiple(
                 } else {
                     res.push(Interval(start, a - 1, new));
                 }
+                agg.add_cst(cst.clone());
+                res.push(Interval(a, b, agg));
             } else if a < start {
                 if a + 1 == start {
                     res.push(Point(a, agg.clone()));
                 } else {
                     res.push(Interval(a, start - 1, agg.clone()));
+                }
+                agg.add_cst(cst.clone());
+                if start == b {
+                    res.push(Point(start, agg));
+                } else {
+                    res.push(Interval(start, b, agg));
                 }
             } else {
                 // a == start
@@ -408,39 +416,46 @@ fn merge_multiple(
             let next_first = next.lower();
             if !(elem_last + 1 == next_first) {
                 let new = init_aggregation_logic_term(agg_f, cst.clone());
-                //println!("Elem last {:?}\nElem first {:?}", elem_last, next_first);
-                if (elem_last + 1) - next_first == 1 {
-                    res.push(Point(elem_last + 1, new));
+                if next_first - (elem_last + 1) == 1 {
+                    mid.push(Point(elem_last + 1, new));
                 } else {
-                    res.push(Interval(elem_last + 1, next_first - 1, new));
+                    mid.push(Interval(elem_last + 1, next_first - 1, new));
                 }
             }
         }
     }
 
     if let Some(first_elem) = mid.first() {
+        // fill the hole between the first element and the first middle element
         let elem_first = first_elem.lower();
-        //println!("last    {}    ====    {}", first, elem_first);
-        if elem_first < first {
+        if first + 1 < elem_first {
             let new = init_aggregation_logic_term(agg_f, cst.clone());
-            if elem_first + 1 == first {
-                res.push(Point(elem_first, new));
+            if first + 2 == elem_first {
+                res.push(Point(first + 1, new));
             } else {
-                res.push(Interval(elem_first, first - 1, new));
+                res.push(Interval(first + 1, elem_first - 1, new));
             }
         }
     }
 
     if let Some(last_elem) = mid.last() {
-        let elem_last = last_elem.lower();
-        //println!("Last   {}    ==    {}", last, elem_last);
-        if last < elem_last {
+        // fill the hole between the last middle element and the last element
+        let elem_last = last_elem.upper();
+        if elem_last + 1 < last {
             let new = init_aggregation_logic_term(agg_f, cst.clone());
-            if last + 1 == elem_last {
-                mid.push(Point(elem_last, new));
+            if elem_last + 2 == last {
+                mid.push(Point(elem_last + 1, new));
             } else {
-                mid.push(Interval(last + 1, elem_last, new))
+                mid.push(Interval(elem_last + 1, last - 1, new));
             }
+        }
+    } else if first + 1 < last {
+        // no middle elements: fill the hole between the first and last elements
+        let new = init_aggregation_logic_term(agg_f, cst.clone());
+        if first + 2 == last {
+            res.push(Point(first + 1, new));
+        } else {
+            res.push(Interval(first + 1, last - 1, new));
         }
     }
 
@@ -520,77 +535,25 @@ fn merge_one(
         Multiple(start, end) => {
             match elem {
                 Point(a, mut agg) => {
-                    //println!("    Interval Point");
-                    if start + 1 == end {
-                        //println!("   1");
-                        let old = agg.clone();
-                        agg.add_cst(cst.clone());
-                        if old.eq(&agg) {
-                            res.push(Interval(a, end, agg));
+                    // Timepoints in [start, end] other than `a` had no data before this
+                    // insert, so they get a fresh aggregate from `cst`; adjacent equal
+                    // aggregates are merged by combine_adjacent_aggr_intervals afterwards.
+                    agg.add_cst(cst.clone());
+                    if start < a {
+                        let new = init_aggregation_logic_term(agg_f, cst.clone());
+                        if start + 1 == a {
+                            res.push(Point(start, new));
                         } else {
-                            if start == a {
-                                res.push(Point(a, agg));
-                                res.push(Point(end, old));
-                            } else {
-                                res.push(Point(a, old));
-                                res.push(Point(end, agg));
-                            }
+                            res.push(Interval(start, a - 1, new));
                         }
-                    } else {
-                        //println!("   2");
-                        let old = agg.clone();
-                        agg.add_cst(cst.clone());
-                        if old.eq(&agg) {
-                            if start == a {
-                                res.push(Interval(a, end, agg));
-                            } else if end == a {
-                                res.push(Interval(start, end, agg));
-                            } else {
-                                if start + 1 == a || a + 1 == end {
-                                    res.push(Interval(start, end, agg));
-                                } else {
-                                    //println!("   2.4");
-                                    let new = init_aggregation_logic_term(agg_f, cst);
-                                    if new.eq(&agg) {
-                                        res.push(Interval(start, end, new));
-                                    } else {
-                                        res.push(Interval(start, a - 1, new.clone()));
-                                        res.push(Point(a, agg));
-                                        res.push(Interval(a + 1, end, new));
-                                    }
-                                }
-                            }
+                    }
+                    res.push(Point(a, agg));
+                    if a < end {
+                        let new = init_aggregation_logic_term(agg_f, cst.clone());
+                        if a + 1 == end {
+                            res.push(Point(end, new));
                         } else {
-                            if start == a {
-                                res.push(Point(a, agg));
-                                res.push(Interval(a + 1, end, old));
-                            } else if end == a {
-                                res.push(Interval(start, end - 1, old));
-                                res.push(Point(end, agg));
-                            } else {
-                                if start + 1 == a && a + 1 == end {
-                                    //println!("   2.1");
-                                    res.push(Point(start, old.clone()));
-                                    res.push(Point(a, agg));
-                                    res.push(Point(end, old));
-                                } else if a + 1 == end {
-                                    //println!("   2.2");
-                                    res.push(Interval(start, a - 1, old.clone()));
-                                    res.push(Point(a, agg));
-                                    res.push(Point(end, old));
-                                } else if start + 1 == a {
-                                    //println!("   2.3");
-                                    res.push(Point(start, old.clone()));
-                                    res.push(Point(a, agg));
-                                    res.push(Interval(a + 1, end, old));
-                                } else {
-                                    //println!("   2.4");
-                                    let new = init_aggregation_logic_term(agg_f, cst);
-                                    res.push(Interval(start, a - 1, new.clone()));
-                                    res.push(Point(a, agg));
-                                    res.push(Interval(a + 1, end, new));
-                                }
-                            }
+                            res.push(Interval(a + 1, end, new));
                         }
                     }
                 }
@@ -612,7 +575,6 @@ fn merge_one(
                             };
                             res.push(prefix);
 
-                            agg.add_cst(cst.clone());
                             res.push(Interval(a, b, agg));
 
                             let post_fix = if b + 1 == end {
@@ -635,7 +597,6 @@ fn merge_one(
                             };
                             res.push(prefix);
 
-                            agg.add_cst(cst.clone());
                             res.push(Interval(start, end, agg));
 
                             let post_fix = if end + 1 == b {
@@ -662,7 +623,7 @@ fn merge_one(
                     } else if start == a && end < b {
                         let old = agg.clone();
                         agg.add_cst(cst.clone());
-                        if old.eq(&old) {
+                        if old.eq(&agg) {
                             res.push(Interval(start, b, agg));
                         } else {
                             res.push(Interval(start, end, agg));
@@ -1065,5 +1026,116 @@ mod test {
             assert_eq!(correct, debug_result(&mut aggreg.sats));
             i += 1;
         }
+    }
+
+    #[test]
+    fn merge_multiple_misaligned_first_and_gap() {
+        // Reg: merge_multiple used to drop the covered part of a misaligned first
+        // element and never filled the hole between two overlapped elements.
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+        aggreg.insert(Int(1), vec![0..6usize]);
+        aggreg.insert(Int(1), vec![8..9]);
+        aggreg.insert(Int(2), vec![3..9]);
+
+        let correct = vec![
+            (vec![Int(1)], vec![Multiple(0, 2)]),
+            (vec![Int(3)], vec![Multiple(3, 5)]),
+            (vec![Int(2)], vec![Multiple(6, 7)]),
+            (vec![Int(3)], vec![Single(8)]),
+        ];
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
+    }
+
+    #[test]
+    fn merge_multiple_gaps_around_middle_elements() {
+        // Reg: gap fills between/around middle elements underflowed, were emitted out
+        // of order, and the gaps next to the first/last element were never filled.
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+        aggreg.insert(Int(1), vec![0..1usize]);
+        aggreg.insert(Int(1), vec![3..4]);
+        aggreg.insert(Int(1), vec![6..7]);
+        aggreg.insert(Int(1), vec![9..10]);
+        aggreg.insert(Int(2), vec![0..10]);
+
+        let correct = vec![
+            (vec![Int(3)], vec![Single(0)]),
+            (vec![Int(2)], vec![Multiple(1, 2)]),
+            (vec![Int(3)], vec![Single(3)]),
+            (vec![Int(2)], vec![Multiple(4, 5)]),
+            (vec![Int(3)], vec![Single(6)]),
+            (vec![Int(2)], vec![Multiple(7, 8)]),
+            (vec![Int(3)], vec![Single(9)]),
+        ];
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
+    }
+
+    #[test]
+    fn merge_one_point_inside_range() {
+        // Reg: fresh timepoints around an overlapped Point used to inherit the
+        // point's old aggregate instead of a fresh one from the inserted value.
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+        aggreg.insert(Int(20), vec![5..6usize]);
+        aggreg.insert(Int(7), vec![5..7]);
+
+        let correct = vec![
+            (vec![Int(27)], vec![Single(5)]),
+            (vec![Int(7)], vec![Single(6)]),
+        ];
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
+
+        // Mirrored: the point sits at the end of the inserted range.
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+        aggreg.insert(Int(20), vec![6..7usize]);
+        aggreg.insert(Int(7), vec![5..7]);
+
+        let correct = vec![
+            (vec![Int(7)], vec![Single(5)]),
+            (vec![Int(27)], vec![Single(6)]),
+        ];
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
+    }
+
+    #[test]
+    fn merge_one_contained_element_counts_once() {
+        // Reg: an element strictly inside the inserted range got add_cst twice.
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+        aggreg.insert(Int(5), vec![3..5usize]);
+        aggreg.insert(Int(2), vec![1..7]);
+
+        let correct = vec![
+            (vec![Int(2)], vec![Multiple(1, 2)]),
+            (vec![Int(7)], vec![Multiple(3, 4)]),
+            (vec![Int(2)], vec![Multiple(5, 6)]),
+        ];
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
+    }
+
+    #[test]
+    fn merge_one_prefix_of_interval() {
+        // Reg: `old.eq(&old)` (always true) spread the updated aggregate over the
+        // uncovered suffix of the element.
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+        aggreg.insert(Int(1), vec![2..7usize]);
+        aggreg.insert(Int(3), vec![2..5]);
+
+        let correct = vec![
+            (vec![Int(4)], vec![Multiple(2, 4)]),
+            (vec![Int(1)], vec![Multiple(5, 6)]),
+        ];
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
+    }
+
+    #[test]
+    fn med_is_a_multiset() {
+        use crate::parser::formula_syntax_tree::{Constant, Decimal, DecimalOrInf};
+        // Reg: MED stored values in a set, collapsing duplicates: MED{1,1,3} is 1, not 2.
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Med);
+        aggreg.insert(Int(1), vec![0..1usize]);
+        aggreg.insert(Int(1), vec![0..1]);
+        aggreg.insert(Int(3), vec![0..1]);
+
+        let expected_med = Constant::Flt(DecimalOrInf::Decimal(Decimal::new(1.0)));
+        let correct = vec![(vec![expected_med], vec![Single(0)])];
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
     }
 }

@@ -69,7 +69,7 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 });
 
                 notificator.for_each(|time, _, _| {
-                    stash.retain(|_, seq| { seq.clean_up(time.time().unwrap()) != CleanUp::Keep });
+                    stash.retain(|_, seq| { seq.clean_up(time.time().unwrap()) == CleanUp::Keep });
                 });
             },
         );

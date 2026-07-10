@@ -5,6 +5,7 @@ use nom::character::complete::multispace0;
 use nom::combinator::opt;
 use nom::{IResult, Parser};
 use std::fs;
+use crate::parser::formula_syntax_tree::Constant;
 
 #[derive(Debug, PartialEq, Eq, Clone, Hash)]
 pub enum SigType {
@@ -19,6 +20,14 @@ pub fn parse_signature(path: String) -> Option<Vec<PredSig>> {
         Some(parse(&*raw_str))
     } else {
         None
+    }
+}
+
+pub fn constant_to_sig_type(cst: Constant) -> SigType {
+    match cst {
+        Constant::Int(_) => INT,
+        Constant::Str(_) => STRING,
+        Constant::Flt(_) => FLOAT
     }
 }
 

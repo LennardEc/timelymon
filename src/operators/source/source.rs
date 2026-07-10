@@ -30,13 +30,11 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
         blue_print: Vec<(Vec<SigType>, Expr)>,
     ) -> HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, TDataTime>)> {
         let mut expr_to_output = HashMap::new();
-        let exchange = Exchange::new(move |event| {
-            if let Formula::Fact(name, _) = event {
-                calculate_hash(&name)
-            } else {
-                calculate_hash(event)
-            }
-        });
+        // Hash the full fact (name + argument constants) so tuples of one
+        // predicate spread across workers; identical duplicates still co-locate,
+        // which is all the per-worker dedup below relies on. Keyed consumers
+        // re-partition via distribute/distribute_agg or their own Exchange.
+        let exchange = Exchange::new(move |event: &Formula| calculate_hash(event));
 
         if blue_print.is_empty() {
             return HashMap::new();
@@ -103,6 +101,30 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
             }
         }
 
+        // Flatten the planning map into per-record runtime data: simple blueprints
+        // only need their output ids, complex ones their (loop-invariant) argument
+        // lists, so the hot loop below neither re-splits facts nor clones exprs.
+        let runtime_blue_prints: HashMap<
+            String,
+            HashMap<usize, (Vec<usize>, Vec<(Vec<Arg>, usize)>)>,
+        > = new_blue_prints
+            .into_iter()
+            .map(|(name, inner_map)| {
+                let inner_map = inner_map
+                    .into_iter()
+                    .map(|(arity, (simple, complex))| {
+                        let simple = simple.into_iter().map(|(_, id)| id).collect();
+                        let complex = complex
+                            .into_iter()
+                            .map(|(expr, id)| (split_fact(&expr).1, id))
+                            .collect();
+                        (arity, (simple, complex))
+                    })
+                    .collect();
+                (name, inner_map)
+            })
+            .collect();
+
         // create blue print to output handle
         let outputs = unary_frontier_n_out(
             self,
@@ -124,15 +146,15 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                         };
 
                         for d in data.flat_map(|d| d.drain(..)) {
-                            if let Formula::Fact(name, vec) = d.clone() {
-                                if let Some(inner_map) = new_blue_prints.get(&name) {
+                            if let Formula::Fact(name, vec) = &d {
+                                if let Some(inner_map) = runtime_blue_prints.get(name) {
                                     if let Some((simple, complex)) = inner_map.get(&vec.len()) {
-                                        for (_, output_id) in simple {
+                                        for output_id in simple {
                                             if let Some(tp) = tp_opt {
                                                 let mut tmp = Vec::with_capacity(vec.len());
-                                                for v in vec.clone() {
+                                                for v in vec {
                                                     if let Cst(x) = v {
-                                                        tmp.push(x)
+                                                        tmp.push(x.clone())
                                                     }
                                                 }
 
@@ -158,21 +180,20 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                                             }
                                         }
 
-                                        for (expr, output_id) in complex {
-                                            let args = split_fact(expr).1;
+                                        for (args, output_id) in complex {
                                             if let Some(mapping) =
                                                 match_vars(args.clone(), vec.clone())
                                             {
-                                                let mut duplicates: HashSet<Arg> = HashSet::new();
+                                                let mut duplicates: HashSet<&Arg> = HashSet::new();
                                                 let mut new_vars: Vec<Constant> =
                                                     Vec::with_capacity(vec.len());
-                                                for arg in &args {
+                                                for arg in args {
                                                     if let Var(_) = arg {
                                                         if let Some(res) = mapping.get(arg) {
                                                             if let Cst(x) = res {
                                                                 if !duplicates.contains(arg) {
                                                                     new_vars.push(x.clone());
-                                                                    duplicates.insert(arg.clone());
+                                                                    duplicates.insert(arg);
                                                                 }
                                                             }
                                                         }

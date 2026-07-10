@@ -438,6 +438,22 @@ pub struct ObservationSequence {
     pub(crate) observations: Vec<InfinityIntervals>,
     received_tps: HashSet<usize>,
     cleaned_up: bool,
+    // all tps < cleaned_below are cleaned up; received_tps only tracks tps >= cleaned_below
+    cleaned_below: usize,
+}
+
+impl ObservationSequence {
+    /// Highest timepoint whose timestamp is already resolved. The sequence keeps a
+    /// trailing unresolved sentinel, so the last `Literal` sits at (or next to) the end.
+    pub(crate) fn highest_resolved_tp(&self) -> Option<usize> {
+        self.observations.iter().rev().find_map(|obs| {
+            if let Literal(tp, _) = obs {
+                Some(*tp)
+            } else {
+                None
+            }
+        })
+    }
 }
 
 impl TimeSeq for ObservationSequence {
@@ -448,11 +464,14 @@ impl TimeSeq for ObservationSequence {
             observations: obs,
             received_tps: HashSet::new(),
             cleaned_up: false,
+            cleaned_below: 0,
         }
     }
 
     fn insert(self: &mut Self, time_point: usize, time_stamp: usize) {
-        if self.received_tps.contains(&time_point) {
+        // tps below cleaned_below were drained by clean_up_tp/clean_up_ts and their
+        // received_tps entries pruned; reject them like the set-membership check did
+        if time_point < self.cleaned_below || self.received_tps.contains(&time_point) {
             return;
         }
         self.received_tps.insert(time_point);
@@ -518,8 +537,7 @@ impl TimeSeq for ObservationSequence {
                         let right_tp = Interval(time_point + 1, b_tp, time_stamp, b_ts);
 
                         self.observations[0] = left_tp;
-                        self.observations.insert(1, middle_tp);
-                        self.observations.insert(2, right_tp);
+                        self.observations.splice(1..1, [middle_tp, right_tp]);
                     }
                 }
                 _ => {}
@@ -557,8 +575,7 @@ impl TimeSeq for ObservationSequence {
                     let right_tp = Interval(time_point + 1, b_tp, time_stamp, b_ts);
 
                     self.observations[index] = left_tp;
-                    self.observations.insert(index + 1, middle_tp);
-                    self.observations.insert(index + 2, right_tp);
+                    self.observations.splice(index + 1..index + 1, [middle_tp, right_tp]);
                 }
             }
             _ => {}
@@ -761,6 +778,13 @@ impl TimeSeq for ObservationSequence {
         if let Literal(_, _) = self.observations[ind].clone() {
             let x = self.observations.drain(..ind);
             self.cleaned_up = x.len() > 0 || self.cleaned_up;
+            // Prune the set only when the bound advances; entries below the old
+            // bound were already removed when it was set.
+            if frontier_tp > self.cleaned_below {
+                self.cleaned_below = frontier_tp;
+                let bound = self.cleaned_below;
+                self.received_tps.retain(|&tp| tp >= bound);
+            }
         };
 
         self.observations
@@ -789,6 +813,15 @@ impl TimeSeq for ObservationSequence {
         }
 
         if let Some(up) = index {
+            // observations[up] is the highest drained Literal; the drained prefix is a run
+            // of Literals with consecutive tps, so every tp below its successor is cleaned
+            if let Literal(last_tp, _) = self.observations[up] {
+                if last_tp + 1 > self.cleaned_below {
+                    self.cleaned_below = last_tp + 1;
+                }
+                let bound = self.cleaned_below;
+                self.received_tps.retain(|&tp| tp >= bound);
+            }
             let _ = self.observations.drain(..=up);
             self.cleaned_up = true;
         }

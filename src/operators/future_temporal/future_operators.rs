@@ -6,7 +6,6 @@ use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::{Antichain, Timestamp};
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{TemporalStateCleanerGeneral, TemporalStateCleanerSpecial};
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
@@ -21,7 +20,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
-use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, safe_cut_off};
+use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, safe_cut_off};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
@@ -54,6 +53,7 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -89,6 +89,7 @@ pub trait FutureOperators<'scope, T: Timestamp> {
         time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
         interval: TimeInterval,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -212,7 +213,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
-                                    split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    split_keys_values(tuple.clone(), &rhs_index_location);
                                 if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
@@ -223,11 +224,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let range = state_cleaner.get_mut(&key_assignments);
-                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let (tup, vals) =
-                                        pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq, range);
-                                    ranges_to_result(tup, vals, &mut results);
-                                });
+                                let vals = flatten_transmission_ranges(sats)
+                                    .into_iter()
+                                    .flat_map(|tp| {
+                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, range)
+                                    })
+                                    .collect::<Vec<Range<usize>>>();
+                                ranges_to_result(tuple, vals, &mut results);
                             }
                         }
                     });
@@ -268,6 +271,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                         for key in to_remove {
                             let _ = alphas.remove(&key);
+                            state_cleaner.remove_data(&key);
                         }
                     }
 
@@ -279,7 +283,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     obs_seq.associated_interval_ts_exact(*tp, *tp, Future)
                                 {
                                     let upper_bound = interval.get_raw_end();
-                                    if upper_bound <= current_ts {
+                                    if !interval.is_infinite() && upper_bound <= current_ts {
                                         let cut_off = current_ts - upper_bound;
                                         match obs_seq
                                             .associated_interval_ts_exact(cut_off, cut_off, Future)
@@ -328,11 +332,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
 
         let top_chain = Antichain::from_elem(Top);
-        let relevant_range = if interval.get_start() == 0 {
-            eventually_relevant_range_0_b
-        } else {
-            eventually_relevant_range_a_b
-        };
 
         let output_stream = self.future_ternary_frontier(
             rhs_stream,
@@ -363,9 +362,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             obs_seq.insert(tp, ts);
 
                             if interval.get_start() != 0 {
-                                if let Some(relevant_range) = relevant_range(
+                                if let Some(relevant_range) = eventually_relevant_range_a_inf(
                                     ts + interval.get_start(),
-                                    ts + interval.get_raw_end(),
                                     &mut obs_seq,
                                     tp,
                                 ) {
@@ -418,7 +416,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
-                                    split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    split_keys_values(tuple.clone(), &rhs_index_location);
                                 if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
@@ -429,11 +427,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let range = state_cleaner.get_mut(&key_assignments);
-                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let (tup, vals) =
-                                        pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq, range);
-                                    ranges_to_result(tup, vals, &mut results);
-                                });
+                                let vals = flatten_transmission_ranges(sats)
+                                    .into_iter()
+                                    .flat_map(|tp| {
+                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, range)
+                                    })
+                                    .collect::<Vec<Range<usize>>>();
+                                ranges_to_result(tuple, vals, &mut results);
                             }
                         }
                     });
@@ -474,6 +474,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                         for key in to_remove {
                             let _ = alphas.remove(&key);
+                            state_cleaner.remove_data(&key);
                         }
                     }
 
@@ -503,14 +504,24 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                     }
                                                 });
 
-                                                let max_gap = if !no_gap && !gaps.is_empty() {
-                                                    gaps.iter().max()
-                                                } else {
+                                                // A key with a smaller gap can still produce
+                                                // verdicts above it, so only the minimum gap
+                                                // is safe. With no keyed state at all, nothing
+                                                // below the notified tp can be satisfied
+                                                // anymore. A later key can report a lower gap,
+                                                // so never move the capability backwards.
+                                                let min_gap = if no_gap {
                                                     None
+                                                } else {
+                                                    gaps.iter().min().copied().or(Some(*tp))
                                                 };
-                                                if let Some(max_gaps) = max_gap {
+                                                if let Some(min_gap) = min_gap {
                                                     if let Some(cap) = cap.as_mut() {
-                                                        cap.downgrade(&TimePoint(*max_gaps));
+                                                        if let TimePoint(cap_tp) = cap.time() {
+                                                            if *cap_tp < min_gap {
+                                                                cap.downgrade(&TimePoint(min_gap));
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -542,6 +553,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -581,32 +593,51 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let mut notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
                 let mut notifier = NotificatorWithMemory::init();
+                let mut state_cleaner = TemporalStateCleanerGeneral::init(
+                    options.get_future_temporal_clean_up(),
+                    options.get_clean_up_step(),
+                    options.get_clean_up_threshold(),
+                );
                 let mut cap = Some(capability);
+                // Highest position released by the [a,∞) gap-based release; a later key can
+                // report a numerically lower gap, so the bound must never move backwards.
+                let mut agg_released_until: Option<usize> = None;
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
                       output| {
                     time_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
                             highest_tp = max(highest_tp, tp);
 
-                            if let Some(relevant_range) = relevant_range(
-                                ts + interval.get_start(),
-                                ts + interval.get_raw_end(),
-                                &mut obs_seq,
-                                tp,
-                            ) {
-                                alphas.iter_mut().for_each(|(_, alpha)| {
+                            let relevant_range_opt = if interval.is_infinite() {
+                                eventually_relevant_range_a_inf(
+                                    ts + interval.get_start(),
+                                    &mut obs_seq,
+                                    tp,
+                                )
+                            } else {
+                                relevant_range(
+                                    ts + interval.get_start(),
+                                    ts + interval.get_raw_end(),
+                                    &mut obs_seq,
+                                    tp,
+                                )
+                            };
+                            if let Some(relevant_range) = relevant_range_opt {
+                                alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                    let range = state_cleaner.get_mut(&tuple);
                                     alpha
                                         .insert_time(
                                             &mut obs_seq,
                                             relevant_range.clone(),
                                             tp,
-                                            &mut RangeStats::init(0.0, 0.0),
+                                            range,
                                         )
                                         .into_iter()
                                         .for_each(|(tup, vals)| {
@@ -626,24 +657,21 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     lhs_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !alphas.contains_key(&tuple) {
+                                    state_cleaner.register_data(tuple.clone());
                                     alphas.insert(
                                         tuple.clone(),
                                         init_overlap_free_partial_future(interval),
                                     );
                                 }
 
-                                alphas
-                                    .get_mut(&tuple)
-                                    .unwrap()
-                                    .insert_alpha(
-                                        sats,
-                                        &mut obs_seq,
-                                        &mut RangeStats::init(0.0, 0.0),
-                                    )
+                                let pseq = alphas.get_mut(&tuple).unwrap();
+                                let range = state_cleaner.get_mut(&tuple);
+                                pseq.insert_alpha(sats, &mut obs_seq, range)
                                     .into_iter()
                                     .for_each(|(tup, vals)| {
                                         if !vals.is_empty() {
@@ -661,12 +689,14 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     rhs_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
-                                    split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    split_keys_values(tuple.clone(), &rhs_index_location);
                                 if !alphas.contains_key(&key_assignments) {
+                                    state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
                                         key_assignments.clone(),
                                         init_overlap_free_partial_future(interval),
@@ -674,16 +704,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
+                                let range = state_cleaner.get_mut(&key_assignments);
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let (tup, vals) = pseq.insert_beta(
-                                        tuple.clone(),
-                                        *tp,
-                                        &mut obs_seq,
-                                        &mut RangeStats::init(0.0, 0.0),
-                                    );
+                                    let vals =
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, range);
                                     if !vals.is_empty() {
                                         let val_key =
-                                            reorder_agg_attributes(&tup, &group_by_indices);
+                                            reorder_agg_attributes(&tuple, &group_by_indices);
                                         let cst = tuple[term_index].clone();
                                         aggreg
                                             .entry(val_key)
@@ -700,7 +727,62 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         lhs_frontier.frontier().as_option(),
                         rhs_frontier.frontier().as_option(),
                     ]) {
-                        if let Literal(current_ts) =
+                        if interval.is_infinite() {
+                            // [a,∞): a position is final once every key's alpha sequence has a
+                            // confirmed gap above it — alpha continuity to any future beta is
+                            // broken, so no new contribution can reach it. A key that has not
+                            // appeared below the frontier can never reach back either.
+                            let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
+                            let mut no_gap = false;
+                            alphas.iter_mut().for_each(|(_, pseq)| {
+                                if let Some(gap) = pseq.has_gap(tp) {
+                                    gaps.push(gap)
+                                } else {
+                                    no_gap = true
+                                }
+                            });
+
+                            let bound_opt = if no_gap {
+                                None
+                            } else {
+                                gaps.iter().min().copied().or(Some(tp))
+                            };
+
+                            if let Some(bound) = bound_opt {
+                                let advance = match agg_released_until {
+                                    None => true,
+                                    Some(prev) => bound > prev,
+                                };
+                                if advance {
+                                    agg_released_until = Some(bound);
+                                    aggreg.retain(|tup, agg| {
+                                        CleanUp::Keep
+                                            == agg.release(bound, tup.clone(), &mut results)
+                                    });
+
+                                    if let Some(cap) = cap.as_mut() {
+                                        if !results.is_empty() {
+                                            let lowest_tp = results
+                                                .iter()
+                                                .map(|(_, vec)| vec[0].start())
+                                                .min()
+                                                .unwrap();
+                                            let mut send_result =
+                                                results.drain().collect::<Vec<(
+                                                    Valuation,
+                                                    Vec<TransmissionRange>,
+                                                )>>(
+                                                );
+                                            output
+                                                .session(&cap.delayed(&TimePoint(lowest_tp)))
+                                                .give_container(&mut send_result);
+                                        }
+
+                                        cap.downgrade(&TimePoint(bound));
+                                    }
+                                }
+                            }
+                        } else if let Literal(current_ts) =
                             obs_seq.associated_interval_ts_exact(tp, tp, Future)
                         {
                             let upper_bound = interval.get_raw_end();
@@ -708,10 +790,16 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let cut_off = current_ts - upper_bound;
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future)
                                 {
-                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                    // `a` is the first position with ts == cut_off: a later
+                                    // beta with a tied timestamp still reaches its window
+                                    // edge, so release only strictly below it.
+                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _)
+                                        if a > 0 =>
+                                    {
+                                        let bound = a - 1;
                                         aggreg.retain(|tup, agg| {
                                             CleanUp::Keep
-                                                == agg.release(a, tup.clone(), &mut results)
+                                                == agg.release(bound, tup.clone(), &mut results)
                                         });
 
                                         if let Some(cap) = cap.as_mut() {
@@ -739,6 +827,45 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
+                    // Runs after the release block: the release bound is computed over
+                    // the pre-GC alphas map, pending aggregates live in `aggreg` (which
+                    // GC never touches), and the variant clean_up is gap-gated
+                    // internally, so it only drains state that can no longer emit
+                    // values for any unreleased position.
+                    // [a,∞) must NOT run GC: the gap-based release above needs
+                    // has_gap on every key's alpha sequence, and cleanup can empty a
+                    // surviving key's sequence, after which has_gap returns None and
+                    // the release is withheld forever.
+                    if !interval.is_infinite() {
+                        if let Some((frontier_tp, to_clean)) = state_cleaner
+                            .highest_tp_to_clean_up_future(
+                                vec![
+                                    lhs_frontier.frontier().as_option(),
+                                    rhs_frontier.frontier().as_option(),
+                                    time_frontier.frontier().as_option(),
+                                ],
+                                interval.get_raw_end(),
+                                &mut obs_seq,
+                            )
+                        {
+                            let mut to_remove = Vec::new();
+                            for a_key in to_clean.iter() {
+                                if let Some(inner_map) = alphas.get_mut(a_key) {
+                                    if CleanUp::CleanUp
+                                        == inner_map
+                                            .clean_up(frontier_tp, state_cleaner.get_mut(a_key))
+                                    {
+                                        to_remove.push(a_key.clone());
+                                    }
+                                }
+                            }
+                            for key in to_remove {
+                                let _ = alphas.remove(&key);
+                                state_cleaner.remove_data(&key);
+                            }
+                        }
+                    }
+
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
@@ -747,7 +874,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     obs_seq.associated_interval_ts_exact(*tp, *tp, Future)
                                 {
                                     let upper_bound = interval.get_raw_end();
-                                    if upper_bound <= current_ts {
+                                    if !interval.is_infinite() && upper_bound <= current_ts {
                                         let cut_off = current_ts - upper_bound;
                                         match obs_seq
                                             .associated_interval_ts_exact(cut_off, cut_off, Future)
@@ -915,7 +1042,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     notificator.for_each(&[&data_frontier, &time_frontier], |time, _| {
                         if let TimePoint(tp) = time.time() {
-                            if !interval.is_infinite() && *tp > 0 {
+                            // Next's verdict horizon is one step regardless of the interval.
+                            if *tp > 0 {
                                 let cut_off = *tp - 1;
                                 if let Some(cap) = cap.as_mut() {
                                     if let TimePoint(tp) = cap.time().clone() {
@@ -1066,7 +1194,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             &mut obs_seq,
                         ) {
                             if let Some(cap) = cap.as_mut() {
-                                cap.downgrade(&TimePoint(elapsed_tp + 1));
+                                cap.downgrade(&TimePoint(elapsed_tp));
                             }
                         }
                     });
@@ -1161,25 +1289,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
-                    notifier.for_each(&[&time_frontier, &data_frontier], |time, _| {
-                        if let TimePoint(tp) = time.time() {
-                            if let Literal(current_ts) =
-                                obs_seq.associated_interval_ts_exact(*tp, *tp, Future)
-                            {
-                                let upper_bound = interval.get_start();
-
-                                if upper_bound <= current_ts {
-                                    let cut_off = current_ts - upper_bound;
-                                    match obs_seq
-                                        .associated_interval_ts_exact(cut_off, cut_off, Future)
-                                    {
-                                        Literal(_a) | InfinityIntervalsReturn::Interval(_a, _) => {}
-                                        _ => {}
-                                    };
-                                }
-                            }
-                        }
-                    });
+                    // Drain pending notifications; eventually [a,∞) cannot downgrade
+                    // its capability mid-stream (a beta at any later timestamp can
+                    // still satisfy any earlier position).
+                    notifier.for_each(&[&time_frontier, &data_frontier], |_, _| {});
 
                     if [&data_frontier, &time_frontier]
                         .iter()
@@ -1199,6 +1312,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         interval: TimeInterval,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -1236,24 +1350,43 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             "Eventually finite",
             move |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
+                let mut state_cleaner = TemporalStateCleanerSpecial::init(
+                    options.get_future_temporal_clean_up(),
+                    options.get_clean_up_step(),
+                );
                 let mut cap = Some(capability);
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notifier.register_time_point(tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
 
-                            if let Some(relevant_range) = eventually_relevant_range(
-                                ts + interval.get_start(),
-                                ts + interval.get_raw_end(),
-                                &mut obs_seq,
-                                tp,
-                            ) {
+                            let relevant_range_opt = if interval.is_infinite() {
+                                eventually_relevant_range_a_inf(
+                                    ts + interval.get_start(),
+                                    &mut obs_seq,
+                                    tp,
+                                )
+                            } else {
+                                eventually_relevant_range(
+                                    ts + interval.get_start(),
+                                    ts + interval.get_raw_end(),
+                                    &mut obs_seq,
+                                    tp,
+                                )
+                            };
+                            if let Some(relevant_range) = relevant_range_opt {
                                 betas.iter_mut().for_each(|(tup, beta_sats)| {
+                                    let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                     let vals =
                                         beta_sats.update(&mut obs_seq, relevant_range.clone());
+                                    let (new_min, new_max, new_n) = beta_sats.min_max_len();
+                                    state_cleaner.update_range(
+                                        old_min, old_max, new_min, new_max, old_n, new_n,
+                                    );
                                     if !vals.is_empty() {
                                         let val_key =
                                             reorder_agg_attributes(tup, &group_by_indices);
@@ -1269,6 +1402,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     data_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(_) = time.time().clone() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !betas.contains_key(&tuple) {
@@ -1279,10 +1413,14 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
+                                let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                 let vals = truncation_fn(sats)
                                     .into_iter()
                                     .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
                                     .collect::<Vec<Range<usize>>>();
+                                let (new_min, new_max, new_n) = beta_sats.min_max_len();
+                                state_cleaner
+                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
                                 if !vals.is_empty() {
                                     let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
@@ -1304,14 +1442,20 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             obs_seq.associated_interval_ts_exact(tp, tp, Future)
                         {
                             let upper_bound = interval.get_raw_end();
-                            if upper_bound <= current_ts {
+                            if !interval.is_infinite() && upper_bound <= current_ts {
                                 let cut_off = current_ts - upper_bound;
                                 match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future)
                                 {
-                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+                                    // `a` is the first position with ts == cut_off: a later
+                                    // beta with a tied timestamp still reaches its window
+                                    // edge, so release only strictly below it.
+                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _)
+                                        if a > 0 =>
+                                    {
+                                        let bound = a - 1;
                                         aggreg.retain(|tup, agg| {
                                             CleanUp::Keep
-                                                == agg.release(a, tup.clone(), &mut results)
+                                                == agg.release(bound, tup.clone(), &mut results)
                                         });
 
                                         if let Some(cap) = cap.as_mut() {
@@ -1332,12 +1476,33 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                     .give_container(&mut send_result);
                                             }
 
-                                            cap.downgrade(&TimePoint(a + 1));
+                                            cap.downgrade(&TimePoint(a));
                                         }
                                     }
                                     _ => {}
                                 };
                             }
+                        }
+                    }
+
+                    // GC is gated to finite intervals: for [a,∞) a later beta can
+                    // still satisfy any earlier position (eventually_infinite has no
+                    // GC and the infinite variants' clean_up is a no-op), and the
+                    // observation sequence must be kept in full.
+                    if !interval.is_infinite() {
+                        if let Some(tp) = state_cleaner.highest_tp_to_clean_up_future(
+                            vec![
+                                time_frontier.frontier().as_option(),
+                                data_frontier.frontier().as_option(),
+                            ],
+                            interval.get_raw_end(),
+                            &mut obs_seq,
+                        ) {
+                            betas.retain(|_, beta| {
+                                CleanUp::Keep == beta.clean_up(tp, &mut state_cleaner)
+                            });
+                            obs_seq.clean_up_tp(tp);
+                            state_cleaner.dynamic_adapting();
                         }
                     }
 
@@ -1461,7 +1626,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
-                                    split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    split_keys_values(tuple.clone(), &rhs_index_location);
                                 if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
@@ -1472,17 +1637,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let range = state_cleaner.get_mut(&key_assignments);
-                                flatten_transmission_ranges(sats)
+                                let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
-                                    .for_each(|tp| {
-                                        let (tup, vals) = pseq.insert_beta(
-                                            tuple.clone(),
-                                            tp,
-                                            &mut obs_seq,
-                                            range,
-                                        );
-                                        ranges_to_result(tup, vals, &mut results);
-                                    });
+                                    .flat_map(|tp| {
+                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, range)
+                                    })
+                                    .collect::<Vec<Range<usize>>>();
+                                ranges_to_result(tuple, vals, &mut results);
                             }
                         }
                     });
@@ -1499,9 +1660,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         let min_relevant_tp = betas.min_tp().unwrap_or(0);
                         if !(min_relevant_tp..max_relevant_tp + 1).is_empty() && max_relevant_tp > 0
                         {
-                            let key_assignment =
-                                split_keys_values(tuple.clone(), rhs_index_location.clone());
-                            let range = state_cleaner.get_mut(&key_assignment);
+                            // `tuple` is the alphas-map key and already projected.
+                            let range = state_cleaner.get_mut(tuple);
                             for (tup, vals) in
                                 betas.compute_sats(max_relevant_tp, &mut obs_seq, range)
                             {
@@ -1542,6 +1702,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                         for key in to_remove {
                             let _ = alphas.remove(&key);
+                            state_cleaner.remove_data(&key);
                         }
                     }
 
@@ -1578,14 +1739,25 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                     }
                                                 });
 
-                                                let max_gap = if !no_gap && !gaps.is_empty() {
-                                                    gaps.iter().max()
+                                                // Only the minimum gap across keys is safe, and
+                                                // a later key can report a lower gap, so never
+                                                // move the capability backwards. No fallback for
+                                                // an empty key map: with no alpha state at all,
+                                                // future betas can still emit at old positions.
+                                                let min_gap = if !no_gap && !gaps.is_empty() {
+                                                    gaps.iter().min()
                                                 } else {
                                                     None
                                                 };
-                                                if let Some(max_gaps) = max_gap {
+                                                if let Some(min_gap) = min_gap {
                                                     if let Some(cap) = cap.as_mut() {
-                                                        cap.downgrade(&TimePoint(*max_gaps));
+                                                        if let TimePoint(cap_tp) = cap.time() {
+                                                            if cap_tp < min_gap {
+                                                                cap.downgrade(&TimePoint(
+                                                                    *min_gap,
+                                                                ));
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             } else {

@@ -421,6 +421,7 @@ pub struct OperatorOptions {
     relational_clean_up: f64,
     clean_up_threshold: f64,
     clean_up_step: f64,
+    samples: Option<usize>,
 }
 
 impl OperatorOptions {
@@ -442,6 +443,7 @@ impl OperatorOptions {
             relational_clean_up: 0.1,
             clean_up_threshold: 0.1,
             clean_up_step: 0.025,
+            samples: None
         }
     }
 
@@ -462,6 +464,7 @@ impl OperatorOptions {
             relational_clean_up: self.relational_clean_up.clone(),
             clean_up_threshold: self.clean_up_threshold.clone(),
             clean_up_step: self.clean_up_step.clone(),
+            samples: self.samples.clone()
         }
     }
 
@@ -481,6 +484,7 @@ impl OperatorOptions {
     pub fn get_check(&self) -> bool {
         self.check
     }
+    pub fn get_samples(&self) -> usize { self.samples.unwrap_or(0) }
     pub fn get_batch_delimiter(&self) -> String {
         self.batch_delimiter.clone()
     }
@@ -503,7 +507,7 @@ impl OperatorOptions {
         self.past_temporal_clean_up
     }
     pub fn get_relational_clean_up(&self) -> f64 {
-        self.future_temporal_clean_up
+        self.relational_clean_up
     }
     pub fn get_clean_up_step(&self) -> f64 {
         self.clean_up_step
@@ -526,8 +530,9 @@ impl OperatorOptions {
         self.step = step;
     }
     pub fn set_check(&mut self, check: bool) {
-        self.check = check
+        self.check = check;
     }
+    pub fn set_samples(&mut self, samples: Option<usize>) { self.samples = samples; }
     pub fn set_batch_delimiter(&mut self, batch_delimiter: String) {
         self.batch_delimiter = batch_delimiter
     }
@@ -553,7 +558,7 @@ impl OperatorOptions {
         self.past_temporal_clean_up = val;
     }
     pub fn set_relational_clean_up(&mut self, val: f64) {
-        self.future_temporal_clean_up = val;
+        self.relational_clean_up = val;
     }
     pub fn set_clean_up_step(&mut self, val: f64) {
         self.clean_up_step = val;

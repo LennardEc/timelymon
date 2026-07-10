@@ -116,19 +116,31 @@ impl RelationalStateCleaner {
         if frontier.is_empty() {
             return None;
         }
-        let new_high = if frontier.iter().all(|x| x.is_some()) {
-            let tps = frontier
-                .iter()
-                .map(|front| front.unwrap().unwrap())
-                .collect::<Vec<usize>>();
-            let new_min = *tps.iter().min().unwrap();
-            self.lowest_time_point = Some(new_min);
-            new_min
-        } else {
+        let new_high = if frontier.iter().all(|x| x.is_none()) {
+            // All inputs closed: everything observed is final.
             if self.highest_time_point.is_none() {
                 return None;
             }
             self.highest_time_point.unwrap()
+        } else {
+            // Only frontiers still holding a TimePoint bound future data; closed
+            // inputs (and inputs at Top) can no longer deliver TimePoint data.
+            let new_min = frontier
+                .iter()
+                .filter_map(|front| match front {
+                    Some(TimePoint(tp)) => Some(*tp),
+                    _ => None,
+                })
+                .min();
+            let Some(new_min) = new_min else {
+                return None;
+            };
+            if new_min == 0 {
+                return None;
+            }
+            self.lowest_time_point = Some(new_min);
+            // Data at exactly the frontier tp can still arrive; only tps below it are final.
+            new_min - 1
         };
 
         if _inner(self.notified_until, new_high) {

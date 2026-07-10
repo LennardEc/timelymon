@@ -42,6 +42,23 @@ pub(crate) fn eventually_relevant_range_a_b(
     }
 }
 
+pub(crate) fn eventually_relevant_range_a_inf(
+    lower: usize,
+    obs_seq: &mut ObservationSequence,
+    tp: usize,
+) -> Option<Range<usize>> {
+    // [a,∞): every timepoint whose (already resolved) timestamp is >= `lower` is in
+    // the window; timepoints with unresolved timestamps are repaired when theirs arrives.
+    match obs_seq.associated_lower_bound_ts(lower) {
+        Literal(a) => {
+            let end = obs_seq.highest_resolved_tp().unwrap_or(a);
+            Some(build_range(a..end + 1, tp))
+        }
+        InfinityIntervalsReturn::Interval(a, b) => Some(build_range(a..b + 1, tp)),
+        _ => Some(tp..tp),
+    }
+}
+
 pub(crate) fn eventually_relevant_range_0_b_special(
     ts: usize,
     interval: TimeInterval,

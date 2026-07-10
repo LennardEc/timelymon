@@ -127,7 +127,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             key,
                             non_key,
                             tmp_res,
-                            lhs_key_indices.clone(),
+                            &lhs_key_indices,
                             Lhs,
                             &mut rhs_stash,
                         );
@@ -168,7 +168,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             key,
                             non_key,
                             tmp_res,
-                            lhs_key_indices.clone(),
+                            &lhs_key_indices,
                             Rhs,
                             &mut lhs_stash,
                         );
@@ -882,12 +882,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 pub fn join_matching_tuples<D: Eq + Clone>(
     lhs_keys: &Vec<D>,
     lhs_non_keys: &Vec<D>,
-    key_indices: Vec<usize>,
+    key_indices: &[usize],
     rhs_non_keys: &Vec<D>,
 ) -> Vec<D> {
     let mut tup = Vec::with_capacity(lhs_keys.len() + lhs_non_keys.len() + rhs_non_keys.len());
     tup.extend_from_slice(lhs_non_keys);
-    for (val, index) in lhs_keys.iter().zip(key_indices) {
+    for (val, &index) in lhs_keys.iter().zip(key_indices) {
         tup.insert(index, val.clone())
     }
     tup.extend_from_slice(rhs_non_keys);
@@ -1026,7 +1026,7 @@ fn join_with_stash(
     key: Vec<Constant>,
     non_key: Vec<Constant>,
     input_ranges: Vec<TransmissionRange>,
-    key_indices: Vec<usize>,
+    key_indices: &[usize],
     join_with: JoinWithSide,
     stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>,
 ) -> Vec<(Valuation, Vec<TransmissionRange>)> {
@@ -1040,7 +1040,7 @@ fn join_with_stash(
                 } else {
                     (ohs_non_key, &non_key)
                 };
-                let key = join_matching_tuples(&key, v1, key_indices.clone(), v2);
+                let key = join_matching_tuples(&key, v1, key_indices, v2);
                 res.push((key, sub_res))
             }
         }

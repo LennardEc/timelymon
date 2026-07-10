@@ -203,10 +203,6 @@ fn process_time_eventually_0_b(
         off_set += tmp_off_set;
         update_counter += tmp_update_counter;
 
-        if remove_stack.is_empty() {
-            update_counter += 1
-        }
-
         let new_ind = beta_index.saturating_sub(off_set);
         let new_beta = &mut betas.satisfactions[new_ind];
 

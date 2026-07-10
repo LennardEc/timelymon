@@ -20,11 +20,11 @@ pub fn insert_alpha_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, alpha_t
 
 pub fn insert_beta_variant_a_b(
     betas: &mut NegativeBetaAlphaSequenceAB,
-    tuple: Valuation,
+    tuple: &Valuation,
     tp: usize,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
-    if let Some(beta) = betas.subscribers.get_mut(&tuple) {
+) -> Vec<Range<usize>> {
+    if let Some(beta) = betas.subscribers.get_mut(tuple) {
         let (old_min, old_max, old_len) = (
             beta.min_tp.unwrap_or(0),
             beta.max_tp.unwrap_or(0),
@@ -49,7 +49,7 @@ pub fn insert_beta_variant_a_b(
             old_len,
             new_len,
         );
-        (tuple, res)
+        res
     } else {
         let p = FutureSatsA {
             satisfactions: vec![],
@@ -58,7 +58,7 @@ pub fn insert_beta_variant_a_b(
             parked: vec![FutureSeqA { tp, seq: 0, }],
         };
         betas.subscribers.insert(tuple.clone(), p);
-        (tuple, vec![])
+        vec![]
     }
 }
 
@@ -118,7 +118,10 @@ pub fn compute_beta(
             }
         }
 
-        result.push((tuple.clone(), update_loop(beta, updates)));
+        let res = update_loop(beta, updates);
+        if !res.is_empty() {
+            result.push((tuple.clone(), res));
+        }
         let (new_min, new_max, new_len) = (
             beta.min_tp.unwrap_or(0),
             beta.max_tp.unwrap_or(0),
@@ -265,6 +268,8 @@ pub fn clean_up_a_b(
 
             if let Some(up) = up_opt {
                 if up + 1 == subs.satisfactions.len() {
+                    subs.satisfactions.clear();
+                    subs.min_tp = None;
                     stats.register_remove();
                 } else {
                     let _ = subs.satisfactions.drain(..=up);
@@ -281,7 +286,7 @@ pub fn clean_up_a_b(
                 stats.register_nothing();
             }
 
-            !subs.satisfactions.is_empty()
+            !subs.satisfactions.is_empty() || !subs.parked.is_empty()
         });
 
         beta_alpha.satisfactions.clean_up(gap_tp);

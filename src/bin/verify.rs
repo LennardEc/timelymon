@@ -192,11 +192,7 @@ fn main() {
     let num_runs = ProgArgs::from_args().n_runs;
     let num_workers = ProgArgs::from_args().worker;
     let data_specs = vec![50]; //, 100];//, 250];
-    let is_since = false;
-    match ProgArgs::from_args().since {
-        0 => false,
-        _ => true,
-    };
+    let is_since = ProgArgs::from_args().since != 0;
     let formulas = vec!["Linear"]; //, "Star", "Triangle"];
     let intervals = vec![
         ("[1,*)", "[3,*)"),
@@ -796,7 +792,7 @@ fn input_function(
         }
     }
 
-    let actual_res = tmp_res.iter().map(|(tp, val)| (*tp, val.clone())).collect();
+    let actual_res = tmp_res.into_iter().collect();
     let expected = parse_verimon_results(path_result, (false, 0));
 
     let tree = build_btree(actual_res);

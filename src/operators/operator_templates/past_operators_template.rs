@@ -6,6 +6,7 @@ use timely::dataflow::operators::generic::{
 use timely::dataflow::operators::Capability;
 use timely::dataflow::Stream;
 use timely::progress::frontier::MutableAntichain;
+use timely::progress::operate::FrontierInterest;
 use timely::progress::{Antichain, Timestamp};
 use timely::{Container, ContainerBuilder};
 
@@ -116,6 +117,7 @@ impl<'scope, T: Timestamp, D: Container> PastOperatorsTemplate<'scope, T, D>
             data_pact,
             [(0usize, Antichain::from_elem(summary_data.clone()))],
         );
+        builder.set_notify_for(0, FrontierInterest::IfCapability);
 
         builder.build(move |mut capabilities| {
             let mut logic = constructor(capabilities.pop().unwrap(), operator_info);
@@ -186,6 +188,7 @@ impl<'scope, T: Timestamp, D: Container> PastOperatorsTemplate<'scope, T, D>
             rhs_pact,
             [(0usize, Antichain::from_elem(summary_data.clone()))],
         );
+        builder.set_notify_for(0, FrontierInterest::IfCapability);
 
         builder.build(move |mut capability| {
             let capability_1 = capability.pop().unwrap();

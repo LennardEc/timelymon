@@ -31,11 +31,11 @@ pub trait OverlapFreePartialSequencesFuture {
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>);
+    ) -> Vec<Range<usize>>;
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp;
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
@@ -185,11 +185,11 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
 
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>) {
+    ) -> Vec<Range<usize>> {
         variant_0_b::insert_beta_variant_0_b(self, tuple, tp, stats)
     }
 
@@ -235,11 +235,11 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
 
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>) {
+    ) -> Vec<Range<usize>> {
         variant_0_inf::insert_beta_variant_0_inf(self, tuple, tp, stats)
     }
 
@@ -292,11 +292,11 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
 
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>) {
+    ) -> Vec<Range<usize>> {
         variant_a_inf::insert_beta_variant_a_inf(self, tuple, tp, stats)
     }
 
@@ -342,11 +342,11 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
 
     fn insert_beta(
         self: &mut Self,
-        tuple: Valuation,
+        tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
-    ) -> (Valuation, Vec<Range<usize>>) {
+    ) -> Vec<Range<usize>> {
         variant_a_b::insert_beta_variant_a_b(self, tuple, tp, stats)
     }
 

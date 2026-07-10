@@ -2,25 +2,69 @@ use crate::operators::data_structures::aggregations::aggregation::AggregationLog
 use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant, Decimal, DecimalOrInf};
 use std::any::Any;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub struct AggrCnt {
     count: usize,
 }
+// SUM/AVG accumulate integers in i128 so that summing i64 inputs cannot
+// realistically overflow; mixed Int/Flt input promotes the accumulator to f64.
+#[derive(Clone, PartialEq)]
+enum SumAcc {
+    Int(i128),
+    Flt(f64),
+}
+
+impl SumAcc {
+    fn from_cst(cst: &Constant) -> SumAcc {
+        match cst {
+            Int(x) => SumAcc::Int(*x as i128),
+            Constant::Flt(DecimalOrInf::Decimal(d)) => SumAcc::Flt(d.clone().reverse()),
+            _ => panic!("SUM/AVG undefined on this constant"),
+        }
+    }
+
+    fn add(&mut self, cst: &Constant) {
+        let promoted = match (&mut *self, cst) {
+            (SumAcc::Int(acc), Int(x)) => {
+                *acc += *x as i128;
+                None
+            }
+            (SumAcc::Flt(acc), Int(x)) => {
+                *acc += *x as f64;
+                None
+            }
+            (SumAcc::Flt(acc), Constant::Flt(DecimalOrInf::Decimal(d))) => {
+                *acc += d.clone().reverse();
+                None
+            }
+            (SumAcc::Int(acc), Constant::Flt(DecimalOrInf::Decimal(d))) => {
+                Some(*acc as f64 + d.clone().reverse())
+            }
+            _ => panic!("SUM/AVG undefined on this constant"),
+        };
+        if let Some(f) = promoted {
+            *self = SumAcc::Flt(f);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AggrSum {
-    sum: Constant,
+    sum: SumAcc,
 }
 
 #[derive(Clone)]
 pub struct AggrAvg {
     count: usize,
-    sum: Constant,
+    sum: SumAcc,
 }
+// MED aggregates a multiset: the map value is the multiplicity of each constant.
 #[derive(Clone)]
 pub struct AggrMed {
-    meds: BTreeSet<Constant>,
+    meds: BTreeMap<Constant, usize>,
+    count: usize,
 }
 
 #[derive(Clone)]
@@ -82,15 +126,20 @@ impl AggregationLogic for AggrSum {
     where
         Self: Sized,
     {
-        AggrSum { sum: cst }
+        AggrSum {
+            sum: SumAcc::from_cst(&cst),
+        }
     }
 
     fn extract(&mut self) -> Constant {
-        self.sum.clone()
+        match &self.sum {
+            SumAcc::Int(i) => Int(i64::try_from(*i).expect("SUM exceeds the i64 range")),
+            SumAcc::Flt(f) => Constant::Flt(DecimalOrInf::Decimal(Decimal::new(*f))),
+        }
     }
 
     fn add_cst(&mut self, cst: Constant) {
-        self.sum += cst
+        self.sum.add(&cst)
     }
 
     fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
@@ -111,21 +160,28 @@ impl AggregationLogic for AggrAvg {
     where
         Self: Sized,
     {
-        AggrAvg { sum: cst, count: 1 }
+        AggrAvg {
+            sum: SumAcc::from_cst(&cst),
+            count: 1,
+        }
     }
 
     fn extract(&mut self) -> Constant {
-        self.sum.clone() / Int(self.count as i64)
+        let sum = match &self.sum {
+            SumAcc::Int(i) => *i as f64,
+            SumAcc::Flt(f) => *f,
+        };
+        Constant::Flt(DecimalOrInf::Decimal(Decimal::new(sum / self.count as f64)))
     }
 
     fn add_cst(&mut self, cst: Constant) {
-        self.sum += cst;
+        self.sum.add(&cst);
         self.count += 1;
     }
 
     fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
         if let Some(other) = other.as_any().downcast_ref::<Self>() {
-            self.sum == other.sum && self.count == self.count // Compare fields
+            self.sum == other.sum && self.count == other.count
         } else {
             false // Different types
         }
@@ -136,47 +192,55 @@ impl AggregationLogic for AggrAvg {
     }
 }
 
+impl AggrMed {
+    /// n-th smallest value of the multiset (0-indexed, respecting multiplicities).
+    fn nth(&self, n: usize) -> Constant {
+        let mut seen = 0usize;
+        for (cst, mult) in self.meds.iter() {
+            seen += *mult;
+            if n < seen {
+                return cst.clone();
+            }
+        }
+        unreachable!("median index beyond multiset size")
+    }
+}
+
 impl AggregationLogic for AggrMed {
     fn lift(cst: Constant) -> Self
     where
         Self: Sized,
     {
         AggrMed {
-            meds: BTreeSet::from([cst]),
+            meds: BTreeMap::from([(cst, 1)]),
+            count: 1,
         }
     }
 
     fn extract(&mut self) -> Constant {
-        let length = self.meds.len();
+        let length = self.count;
         if length % 2 == 0 && length >= 2 {
-            let mid_l = self.meds.iter().nth(length / 2 - 1).unwrap().clone();
-            let mid_r = self.meds.iter().nth(length / 2).unwrap().clone();
+            let mid_l = self.nth(length / 2 - 1);
+            let mid_r = self.nth(length / 2);
             (mid_l + mid_r) / Int(2)
         } else {
-            let mid = self.meds.iter().nth(length / 2).unwrap().clone();
-            mid + Constant::Flt(DecimalOrInf::Decimal(Decimal::new(0.0)))
+            // Coerce the median to a float so MED's output type is uniform;
+            // `Int + Flt` is not a supported Constant operation.
+            match self.nth(length / 2) {
+                Int(x) => Constant::Flt(DecimalOrInf::Decimal(Decimal::new(x as f64))),
+                other => other,
+            }
         }
     }
 
     fn add_cst(&mut self, cst: Constant) {
-        self.meds.insert(cst);
+        *self.meds.entry(cst).or_insert(0) += 1;
+        self.count += 1;
     }
 
     fn eq_dyn(&self, other: &dyn AggregationLogic) -> bool {
-        fn static_extract(meds: &AggrMed) -> (Constant, Constant, usize) {
-            let length = meds.meds.len();
-            if length % 2 == 0 && length >= 2 {
-                let mid_l = meds.meds.iter().nth(length / 2 - 1).unwrap().clone();
-                let mid_r = meds.meds.iter().nth(length / 2).unwrap().clone();
-                (mid_l, mid_r, length)
-            } else {
-                let mid = meds.meds.iter().nth(length / 2).unwrap().clone();
-                (mid, Int(0), length)
-            }
-        }
-
         if let Some(other) = other.as_any().downcast_ref::<Self>() {
-            static_extract(&self) == static_extract(other)
+            self.meds == other.meds
         } else {
             false
         }

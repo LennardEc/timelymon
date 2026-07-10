@@ -18,9 +18,11 @@ use crate::types::{
 };
 use timely::dataflow::operators::vec::Broadcast;
 use timely::dataflow::operators::ConnectLoop;
-use timely::dataflow::operators::Operator;
 use timely::dataflow::Stream;
+use timely::progress::operate::FrontierInterest;
 use timely::progress::Timestamp;
+
+use crate::operators::operator_templates::general_operators_template::unary_with_notify;
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
@@ -48,7 +50,7 @@ use crate::operators::source::source::SourceBase;
 use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
 use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
-use crate::parser::signature_parser::SigType;
+use crate::parser::signature_parser::{constant_to_sig_type, SigType};
 use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TDataTime::{TimePoint, Top};
@@ -63,6 +65,7 @@ struct DataflowConstructor<'scope> {
     data_stream: DataStream<'scope, TDataTime>,
     stream_map: HashMap<Expr, (Vec<SigType>, Vec<String>, MonitorStream<'scope, TDataTime>)>,
     time_stream: Stream<'scope, TDataTime, Vec<usize>>,
+    broadcast_time_stream: Option<Stream<'scope, TDataTime, Vec<usize>>>,
     expr_to_base: HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     type_system: TypeSystem,
 }
@@ -75,6 +78,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
 ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
     let plan = generate_evaluation_plan(&policy);
     let optimized_plan = optimize_evaluation_plan(plan.clone());
+    //println!("Optimized plan: {:?}", optimized_plan);
     //println!("EXPR: {}", print_expression_as_mfotl(optimized_plan.clone()));
 
     // verify formula
@@ -92,6 +96,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
         data_stream,
         stream_map: HashMap::new(),
         time_stream,
+        broadcast_time_stream: None,
         expr_to_base: mapping,
         type_system,
     };
@@ -112,17 +117,29 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         self.create_stream_from_evaluation_plan(plan, options, &mut HashMap::new());
     }
 
+    // Broadcast the time stream across the worker mesh once; every consumer
+    // clones the shared broadcast output and still sees the full record multiset.
+    fn broadcast_time_stream(&mut self) -> Stream<'scope, TDataTime, Vec<usize>> {
+        if self.broadcast_time_stream.is_none() {
+            self.broadcast_time_stream = Some(self.time_stream.clone().broadcast());
+        }
+        self.broadcast_time_stream.clone().unwrap()
+    }
+
     fn create_true_stream(&mut self) -> InternalReturn<'scope, TDataTime> {
-        let output = self
-            .time_stream
-            .clone()
-            .unary(Pipeline, "True Stream", move |_cap, _info| {
-                move |input, output| {
+        let output = unary_with_notify(
+            self.time_stream.clone(),
+            Pipeline,
+            "True Stream",
+            FrontierInterest::Never,
+            move |_cap, _info| {
+                move |(input, _frontier), output| {
                     input.for_each_time(|time, _| {
                         output.session(&time).give((Vec::new(), Vec::new()));
                     })
                 }
-            });
+            },
+        );
         self.stream_map
             .insert(FULL, (vec![], vec![], output.clone()));
         (vec![], vec![], output)
@@ -135,20 +152,23 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             Var(x) => Str(x),
         };
 
-        let output =
-            self.time_stream
-                .clone()
-                .unary(Pipeline, "Fixed Value Stream", move |_cap, _info| {
-                    move |input, output| {
-                        input.for_each_time(|time, _| {
-                            if let TimePoint(tp) = time.time() {
-                                output
-                                    .session(&time)
-                                    .give((vec![val.clone()], vec![Single(*tp)]));
-                            }
-                        })
-                    }
-                });
+        let output = unary_with_notify(
+            self.time_stream.clone(),
+            Pipeline,
+            "Fixed Value Stream",
+            FrontierInterest::Never,
+            move |_cap, _info| {
+                move |(input, _frontier), output| {
+                    input.for_each_time(|time, _| {
+                        if let TimePoint(tp) = time.time() {
+                            output
+                                .session(&time)
+                                .give((vec![val.clone()], vec![Single(*tp)]));
+                        }
+                    })
+                }
+            },
+        );
 
         let plan = generate_evaluation_plan(&parse_formula("VALUE"));
         let f_vars = vec![f.clone()];
@@ -159,18 +179,21 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
     }
 
     fn create_false_stream(&mut self) -> InternalReturn<'scope, TDataTime> {
-        let output =
-            self.time_stream
-                .clone()
-                .unary(Pipeline, "False Stream", move |_cap, _info| {
-                    move |input, output| {
-                        input.for_each_time(|time, _| {
-                            if let Top = time.time() {
-                                output.session(&time).give((Vec::new(), Vec::new()));
-                            }
-                        })
-                    }
-                });
+        let output = unary_with_notify(
+            self.time_stream.clone(),
+            Pipeline,
+            "False Stream",
+            FrontierInterest::Never,
+            move |_cap, _info| {
+                move |(input, _frontier), output| {
+                    input.for_each_time(|time, _| {
+                        if let Top = time.time() {
+                            output.session(&time).give((Vec::new(), Vec::new()));
+                        }
+                    })
+                }
+            },
+        );
         self.stream_map
             .insert(EMPTY, (vec![], vec![], output.clone()));
         (vec![], vec![], output)
@@ -425,7 +448,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     at.clone(),
                     stream
                         .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
-                        .next(self.time_stream.clone().broadcast(), &at, interval, options)
+                        .next(self.broadcast_time_stream(), &at, interval, options)
                         .1,
                 )
             }
@@ -438,7 +461,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     stream
                         .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
                         .prev(
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &at,
                             interval,
                             options.clone(),
@@ -456,7 +479,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         stream
                             .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
                             .once_infinite(
-                                self.time_stream.clone().broadcast(),
+                                self.broadcast_time_stream(),
                                 &at,
                                 interval,
                                 options,
@@ -470,7 +493,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         stream
                             .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
                             .once_finite(
-                                self.time_stream.clone().broadcast(),
+                                self.broadcast_time_stream(),
                                 &at,
                                 interval,
                                 options,
@@ -489,7 +512,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         stream
                             .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
                             .eventually_infinite(
-                                self.time_stream.clone().broadcast(),
+                                self.broadcast_time_stream(),
                                 &at,
                                 interval,
                                 options,
@@ -503,7 +526,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         stream
                             .distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &at)
                             .eventually_finite(
-                                self.time_stream.clone().broadcast(),
+                                self.broadcast_time_stream(),
                                 &at,
                                 interval,
                                 options,
@@ -528,7 +551,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 &at,
                                 &at1,
                             ),
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &at,
                             &at1,
                             interval,
@@ -545,7 +568,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 &at,
                                 &at1,
                             ),
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &at,
                             &at1,
                             interval,
@@ -563,7 +586,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     lhs.distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
                         .until_infinite(
                             rhs.distribute(RHS, Temporal, DistributeOperatorType::Other, &at, &at1),
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &at,
                             &at1,
                             interval,
@@ -573,7 +596,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     lhs.distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
                         .until_finite(
                             rhs.distribute(RHS, Temporal, DistributeOperatorType::Other, &at, &at1),
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &at,
                             &at1,
                             interval,
@@ -591,7 +614,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
                     .neg_since(
                         rhs.distribute(RHS, Temporal, DistributeOperatorType::Other, &at, &at1),
-                        self.time_stream.clone().broadcast(),
+                        self.broadcast_time_stream(),
                         &at,
                         &at1,
                         interval,
@@ -608,7 +631,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     .distribute(LHS, Temporal, DistributeOperatorType::Other, &at, &at1)
                     .neg_until(
                         rhs.distribute(RHS, Temporal, DistributeOperatorType::Other, &at, &at1),
-                        self.time_stream.clone().broadcast(),
+                        self.broadcast_time_stream(),
                         &at,
                         &at1,
                         interval,
@@ -628,15 +651,21 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 (new_sig, at, stream)
             }
             ExtendVar(var1, var2, expr) => {
-                let (sig, at, stream) =
+                let (mut sig, at, stream) =
                     self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let target_index = at
+                    .iter()
+                    .position(|fv| fv == &var1)
+                    .expect("target attribute must exist");
                 let (at, stream) = stream.equality(&mut at.clone(), &var1, &var2);
+                sig.push(sig[target_index].clone());
                 (sig, at, stream)
             }
             ExtendVal(name, arg, expr) => {
-                let (sig, at, stream) =
+                let (mut sig, at, stream) =
                     self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
-                let (at, stream) = stream.extend(&mut at.clone(), &name, arg);
+                let (at, stream) = stream.extend(&mut at.clone(), &name, arg.clone());
+                sig.push(constant_to_sig_type(arg));
                 (sig, at, stream)
             }
             Filter(var, val, expr, bin_op) => {
@@ -676,7 +705,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     let (new_attrs, new_stream) = stream
                         .distribute_agg(RHS, &vec![], &attrs, &group_by)
                         .aggregation(
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             attrs.clone(),
                             result_var,
                             agg_f,
@@ -697,7 +726,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     let (new_attrs, new_stream) = stream
                         .distribute_agg(RHS, &vec![], &attrs, &group_by)
                         .once_agg_let_past(
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &attrs,
                             interval,
                             options,
@@ -711,7 +740,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     let (new_attrs, new_stream) = stream
                         .distribute_agg(RHS, &vec![], &attrs, &group_by)
                         .once_agg(
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &attrs,
                             interval,
                             options,
@@ -733,9 +762,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let (new_attrs, new_stream) = stream
                     .distribute_agg(RHS, &vec![], &attrs, &group_by)
                     .eventually_agg(
-                        self.time_stream.clone().broadcast(),
+                        self.broadcast_time_stream(),
                         &attrs,
                         interval,
+                        options,
                         agg_f,
                         result_var,
                         term_var,
@@ -759,7 +789,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         .distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by)
                         .since_agg_let_past(
                             rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &lhs_attrs,
                             &rhs_attrs,
                             interval,
@@ -775,7 +805,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         .distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by)
                         .since_agg(
                             rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &lhs_attrs,
                             &rhs_attrs,
                             interval,
@@ -802,10 +832,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     .distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by)
                     .until_agg(
                         rhs_stream.distribute_agg(RHS, &lhs_attrs, &rhs_attrs, &group_by),
-                        self.time_stream.clone().broadcast(),
+                        self.broadcast_time_stream(),
                         &lhs_attrs,
                         &rhs_attrs,
                         interval,
+                        options,
                         agg_f,
                         result_var,
                         term_var,
@@ -840,7 +871,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 &at,
                                 &at1,
                             ),
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &at,
                             lhs_op,
                             rhs_op,
@@ -857,7 +888,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 &at,
                                 &at1,
                             ),
-                            self.time_stream.clone().broadcast(),
+                            self.broadcast_time_stream(),
                             &at,
                             &at1,
                             lhs_op,
@@ -884,7 +915,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                             &at,
                             &at1,
                         ),
-                        self.time_stream.clone().broadcast(),
+                        self.broadcast_time_stream(),
                         &at,
                         &at1,
                         lhs_op,
@@ -910,7 +941,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                             &at,
                             &at1,
                         ),
-                        self.time_stream.clone().broadcast(),
+                        self.broadcast_time_stream(),
                         &at,
                         &at1,
                         lhs_op,
@@ -952,7 +983,7 @@ pub fn split_fact(f: &Expr) -> (String, Vec<Arg>) {
     }
 }
 
-pub fn assign_d_vars(f_args: Vec<Arg>, d_args: Vec<Constant>) -> Option<Vec<Constant>> {
+pub fn assign_d_vars(f_args: &[Arg], d_args: Vec<Constant>) -> Option<Vec<Constant>> {
     let mut assignment: HashMap<String, Constant> = HashMap::new();
     let mut new_d_vars = vec![];
     for (f_arg, d_arg) in zip(f_args.iter(), d_args.iter()) {

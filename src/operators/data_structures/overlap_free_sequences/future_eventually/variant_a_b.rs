@@ -368,7 +368,6 @@ fn process_time_eventually_a_b(
                     results.push(new_beta.highest + 1..new_highest + 1);
                     new_beta.highest = new_highest;
                 }
-                update_counter += 1;
             } else {
                 let new_ind = beta_index.saturating_sub(off_set);
                 let beta = &betas.satisfactions[new_ind];
@@ -392,7 +391,7 @@ fn process_time_eventually_a_b(
                     pred.lowest = new_lowest;
                 }
                 pred.highest_tp = beta.highest_tp;
-                betas.satisfactions[adjusted_beta_index - off_set] = pred;
+                betas.satisfactions[new_ind] = pred;
             }
         }
     }

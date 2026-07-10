@@ -83,8 +83,8 @@ fn compute_satisfaction(
 }
 
 fn insert_into_park(betas: &mut PrevSatisfactionsGeneral, tp: usize) -> Vec<Range<usize>> {
-    betas.parked.push(tp);
-    betas.parked.sort();
+    let pos = betas.parked.binary_search(&tp).unwrap_or_else(|e| e);
+    betas.parked.insert(pos, tp);
     vec![]
 }
 
@@ -157,30 +157,25 @@ fn unpark_sats(
     obs_seq: &mut ObservationSequence,
     relevant_tp: Range<usize>,
 ) -> Vec<usize> {
-    let mut remove_indices = Vec::new();
-    for tp in relevant_tp.start..relevant_tp.end + 1 {
-        if let Ok(index) = betas.parked.binary_search(&tp) {
-            if let Some(tp) = betas.parked.get(index) {
-                if let Some(init) = compute_satisfaction(*tp, time_interval, obs_seq) {
-                    if init {
-                        remove_indices.push((index, true));
-                    }
-                } else {
-                    remove_indices.push((index, false))
+    // Only the parked slice inside the relevant range needs probing, not every
+    // timepoint of the range.
+    let lo = betas.parked.partition_point(|p| *p < relevant_tp.start);
+    let hi = betas.parked.partition_point(|p| *p <= relevant_tp.end);
+
+    let mut results: Vec<usize> = Vec::new();
+    let mut keep_back = Vec::new();
+    for tp in betas.parked.drain(lo..hi) {
+        match compute_satisfaction(tp, time_interval, obs_seq) {
+            Some(true) => {
+                if results.last() != Some(&tp) {
+                    results.push(tp);
                 }
             }
+            Some(false) => keep_back.push(tp),
+            None => {}
         }
     }
-
-    let mut off_set = 0;
-    let mut results = Vec::new();
-    for (index, keep) in remove_indices {
-        let tp = betas.parked.remove(index - off_set);
-        if keep {
-            results.push(tp)
-        }
-        off_set += 1usize;
-    }
+    betas.parked.splice(lo..lo, keep_back);
 
     results
 }

@@ -20,11 +20,11 @@ pub fn insert_alpha_variant_0_b(betas: &mut NegativeBetaAlphaSequence0A, alpha_t
 
 pub fn insert_beta_variant_0_b(
     betas: &mut NegativeBetaAlphaSequence0A,
-    tuple: Valuation,
+    tuple: &Valuation,
     tp: usize,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
-    let Some(beta) = betas.subscribers.get_mut(&tuple) else {
+) -> Vec<Range<usize>> {
+    let Some(beta) = betas.subscribers.get_mut(tuple) else {
         let p = PastSats0 {
             satisfactions: vec![PastSat0 {
                 tp,
@@ -36,7 +36,7 @@ pub fn insert_beta_variant_0_b(
             max_tp: Some(tp),
         };
         betas.subscribers.insert(tuple.clone(), p);
-        return (tuple, vec![tp..tp + 1]);
+        return vec![tp..tp + 1];
     };
 
     beta.min_tp = min_tp(beta.min_tp, tp);
@@ -69,7 +69,7 @@ pub fn insert_beta_variant_0_b(
         old_len,
         new_len,
     );
-    (tuple, res)
+    res
 }
 
 pub fn compute_beta(
@@ -101,7 +101,10 @@ pub fn compute_beta(
             };
             updates.push((index, new_high));
         }
-        result.push((tuple.clone(), update_loop(beta, updates)));
+        let res = update_loop(beta, updates);
+        if !res.is_empty() {
+            result.push((tuple.clone(), res));
+        }
         let (new_min, new_max, new_len) = (
             beta.min_tp.unwrap_or(0),
             beta.max_tp.unwrap_or(0),
@@ -167,13 +170,22 @@ fn update_loop(sats: &mut PastSats0, updates: Vec<(usize, usize)>) -> Vec<Range<
             new_highest,
         );
         off_set += new_off_set;
-        update_counter += new_update_counter;
+
+        // Advance past the current entry plus any pending entries that belonged to
+        // the successors just merged away; entries do not exist for every element,
+        // so match them by their (pre-removal) index.
+        let removed_up_to = beta_index + new_update_counter;
+        update_counter += 1;
+        while update_counter <= number_of_updates {
+            let pending_index = updates[update_counter].0;
+            if pending_index > beta_index && pending_index <= removed_up_to {
+                update_counter += 1;
+            } else {
+                break;
+            }
+        }
 
         let new_beta = &mut sats.satisfactions[adjusted_beta_index];
-
-        if remove_stack.is_empty() {
-            update_counter += 1
-        }
 
         for next_succ in remove_stack {
             results.push(new_beta.highest_out + 1..next_succ.lowest_out);
@@ -262,6 +274,8 @@ pub fn clean_up_0_b(
 
         if let Some(up) = up_opt {
             if up + 1 == subs.satisfactions.len() {
+                subs.satisfactions.clear();
+                subs.min_tp = None;
                 stats.register_remove();
             } else {
                 let _ = subs.satisfactions.drain(..=up);

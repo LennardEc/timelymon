@@ -391,17 +391,26 @@ pub fn update_loop_a(
             new_highest,
         );
         off_set += new_off_set;
-        update_counter += new_update_counter;
+
+        // Advance past the current entry plus any pending entries that belonged to
+        // the successors just merged away; entries do not exist for every element,
+        // so match them by their (pre-removal) index.
+        let removed_up_to = beta_index + new_update_counter;
+        update_counter += 1;
+        while update_counter <= number_of_updates {
+            let pending_index = pending_updates[update_counter].0;
+            if pending_index > beta_index && pending_index <= removed_up_to {
+                update_counter += 1;
+            } else {
+                break;
+            }
+        }
 
         let new_beta = &mut sats.satisfactions[adjusted_beta_index];
 
         if new_lowest < new_beta.lowest_out {
             results.push(new_lowest..new_beta.lowest_out);
             new_beta.lowest_out = new_lowest;
-        }
-
-        if remove_stack.is_empty() {
-            update_counter += 1;
         }
 
         for next_succ in remove_stack {

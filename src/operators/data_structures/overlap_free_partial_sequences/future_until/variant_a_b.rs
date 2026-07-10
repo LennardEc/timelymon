@@ -18,21 +18,21 @@ use crate::types::Intervals::{Interval};
 
 pub fn insert_beta_variant(
     beta_alpha: &mut BetaAlphaSequenceA,
-    valuation: Valuation,
+    valuation: &Valuation,
     tp: usize,
     obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
+) -> Vec<Range<usize>> {
     if tp == 0 {
-        return (valuation, vec![]);
+        return vec![];
     };
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     if let Some((sat, init)) =
         insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp)
     {
-        insert_into_sats(beta_alpha, valuation.clone(), sat, init, stats)
+        insert_into_sats(beta_alpha, valuation, sat, init, stats)
     } else {
-        (valuation.clone(), vec![])
+        vec![]
     }
 }
 
@@ -77,12 +77,12 @@ fn insert_beta_compute_sat(
 
 fn insert_into_sats(
     beta_alpha: &mut BetaAlphaSequenceA,
-    valuation: Valuation,
+    valuation: &Valuation,
     sat: FutureSatA,
     init: bool,
     stats: &mut RangeStats,
-) -> (Valuation, Vec<Range<usize>>) {
-    let Some(sats) = beta_alpha.subscribers.get_mut(&valuation) else {
+) -> Vec<Range<usize>> {
+    let Some(sats) = beta_alpha.subscribers.get_mut(valuation) else {
         return if init {
             let res = sat.lowest_out..sat.highest_out + 1;
             let new_sats = FutureSatsA {
@@ -92,7 +92,7 @@ fn insert_into_sats(
                 satisfactions: vec![sat],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
-            (valuation, vec![res])
+            vec![res]
         } else {
             let new_sats = FutureSatsA {
                 satisfactions: vec![],
@@ -101,7 +101,7 @@ fn insert_into_sats(
                 parked: vec![FutureSeqA { tp: sat.current_tp, seq: sat.seq }],
             };
             beta_alpha.subscribers.insert(valuation.clone(), new_sats);
-            (valuation, vec![])
+            vec![]
         };
     };
 
@@ -130,7 +130,7 @@ fn insert_into_sats(
         old_len,
         new_len,
     );
-    (valuation, res)
+    res
 }
 
 pub fn insert_alpha_variant(
@@ -283,7 +283,9 @@ pub fn update_time_variant(
             &relevant_range,
             tp,
         );
-        result.push((valuation.clone(), res));
+        if !res.is_empty() {
+            result.push((valuation.clone(), res));
+        }
         let (new_min, new_max, new_len) = (
             sats.min_tp.unwrap_or(0),
             sats.max_tp.unwrap_or(0),
@@ -423,6 +425,8 @@ pub fn clean_up(
 
         if let Some(up) = up_opt {
             if up + 1 == subs.satisfactions.len() {
+                subs.satisfactions.clear();
+                subs.min_tp = None;
                 stats.register_remove();
             } else {
                 let _ = subs.satisfactions.drain(..=up);
@@ -438,7 +442,8 @@ pub fn clean_up(
         } else {
             stats.register_nothing();
         }
-        !subs.satisfactions.is_empty()
+        subs.parked.retain(|p| p.tp >= frontier_tp);
+        !subs.satisfactions.is_empty() || !subs.parked.is_empty()
     });
 
     let verdict = if beta_alpha.subscribers.is_empty() {

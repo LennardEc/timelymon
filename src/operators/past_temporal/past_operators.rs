@@ -7,7 +7,6 @@ use crate::building_blocks::progress_data_structures::minimal_capability_retaine
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     TemporalStateCleanerGeneral, TemporalStateCleanerSpecial,
 };
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
@@ -218,7 +217,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let a = interval.get_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
-                            let upper = if b > ts { None } else { Some(ts - b) };
+                            let upper = if interval.is_infinite() || b > ts {
+                                None
+                            } else {
+                                Some(ts - b)
+                            };
 
                             // upon a new update give alpha frontier and probe
                             if let Some(relevant_range) =
@@ -274,7 +277,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
-                                    split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    split_keys_values(tuple.clone(), &rhs_index_location);
                                 if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
@@ -285,11 +288,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let range = state_cleaner.get_mut(&key_assignments);
-                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let (tup, vals) =
-                                        pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq, range);
-                                    ranges_to_result(tup, vals, &mut results);
-                                });
+                                let vals = flatten_transmission_ranges(sats)
+                                    .iter()
+                                    .flat_map(|tp| {
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, range)
+                                    })
+                                    .collect::<Vec<Range<usize>>>();
+                                ranges_to_result(tuple, vals, &mut results);
                             }
                         }
                     });
@@ -343,6 +348,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                         for key in to_remove {
                             let _ = alphas.remove(&key);
+                            state_cleaner.remove_data(&key);
                         }
                     }
 
@@ -438,7 +444,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let a = interval.get_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
-                            let upper = if b > ts { None } else { Some(ts - b) };
+                            let upper = if interval.is_infinite() || b > ts {
+                                None
+                            } else {
+                                Some(ts - b)
+                            };
 
                             if interval.get_start() != 0 {
                                 if let Some(relevant_range) =
@@ -495,7 +505,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
-                                    split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    split_keys_values(tuple.clone(), &rhs_index_location);
                                 if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
@@ -505,12 +515,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let range = state_cleaner.get_mut(&tuple);
-                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let (tup, vals) =
-                                        pseq.insert_beta(tuple.clone(), *tp, &mut obs_seq, range);
-                                    ranges_to_result(tup, vals, &mut results);
-                                });
+                                let range = state_cleaner.get_mut(&key_assignments);
+                                let vals = flatten_transmission_ranges(sats)
+                                    .iter()
+                                    .flat_map(|tp| {
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, range)
+                                    })
+                                    .collect::<Vec<Range<usize>>>();
+                                ranges_to_result(tuple, vals, &mut results);
                             }
                         }
                     });
@@ -565,6 +577,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                         for key in to_remove {
                             let _ = alphas.remove(&key);
+                            state_cleaner.remove_data(&key);
                         }
                     }
 
@@ -594,7 +607,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -643,6 +656,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
                 let mut notifier = NotificatorWithMemory::init();
+                let mut state_cleaner = TemporalStateCleanerGeneral::init(
+                    options.get_past_temporal_clean_up(),
+                    options.get_clean_up_step(),
+                    options.get_clean_up_threshold(),
+                );
                 let mut cap = Some(capability);
 
                 move |(time_input, time_frontier),
@@ -650,6 +668,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       (rhs_input, rhs_frontier),
                       output| {
                     time_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
@@ -657,18 +676,23 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let a = interval.get_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
-                            let upper = if b > ts { None } else { Some(ts - b) };
+                            let upper = if interval.is_infinite() || b > ts {
+                                None
+                            } else {
+                                Some(ts - b)
+                            };
 
                             if let Some(relevant_range) =
                                 relevant_range(lower, upper, &mut obs_seq, tp)
                             {
-                                alphas.iter_mut().for_each(|(_, alpha)| {
+                                alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                    let range = state_cleaner.get_mut(tuple);
                                     alpha
                                         .insert_time(
                                             &mut obs_seq,
                                             relevant_range.clone(),
                                             tp,
-                                            &mut RangeStats::init(0.0, 0.0),
+                                            range,
                                         )
                                         .into_iter()
                                         .for_each(|(tup, vals)| {
@@ -688,10 +712,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     lhs_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !alphas.contains_key(&tuple) {
+                                    state_cleaner.register_data(tuple.clone());
                                     alphas.insert(
                                         tuple.clone(),
                                         init_overlap_free_partial_since(interval),
@@ -699,34 +725,33 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
-                                pseq.insert_alpha(
-                                    sats,
-                                    &mut obs_seq,
-                                    &mut RangeStats::init(0.0, 0.0),
-                                )
-                                .into_iter()
-                                .for_each(|(tup, vals)| {
-                                    if !vals.is_empty() {
-                                        let val_key =
-                                            reorder_agg_attributes(&tup, &group_by_indices);
-                                        let cst = tuple[term_index].clone();
-                                        aggreg
-                                            .entry(val_key)
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(cst, vals);
-                                    }
-                                });
+                                let range = state_cleaner.get_mut(&tuple);
+                                pseq.insert_alpha(sats, &mut obs_seq, range)
+                                    .into_iter()
+                                    .for_each(|(tup, vals)| {
+                                        if !vals.is_empty() {
+                                            let val_key =
+                                                reorder_agg_attributes(&tup, &group_by_indices);
+                                            let cst = tuple[term_index].clone();
+                                            aggreg
+                                                .entry(val_key)
+                                                .or_insert(GroupAggregationSeqs::init(agg_f))
+                                                .insert(cst, vals);
+                                        }
+                                    });
                             }
                         }
                     });
 
                     rhs_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
-                                    split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    split_keys_values(tuple.clone(), &rhs_index_location);
                                 if !alphas.contains_key(&key_assignments) {
+                                    state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
                                         key_assignments.clone(),
                                         init_overlap_free_partial_since(interval),
@@ -734,16 +759,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
+                                let range = state_cleaner.get_mut(&key_assignments);
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let (tup, vals) = pseq.insert_beta(
-                                        tuple.clone(),
-                                        *tp,
-                                        &mut obs_seq,
-                                        &mut RangeStats::init(0.0, 0.0),
-                                    );
+                                    let vals =
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, range);
                                     if !vals.is_empty() {
                                         let val_key =
-                                            reorder_agg_attributes(&tup, &group_by_indices);
+                                            reorder_agg_attributes(&tuple, &group_by_indices);
                                         let cst = tuple[term_index].clone();
                                         aggreg
                                             .entry(val_key)
@@ -779,13 +801,43 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    notificator.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
-                        if let Some(capas) = cap.as_mut() {
-                            if let TimePoint(tp) = time.time().clone() {
-                                capas.downgrade(&TimePoint(tp));
+                    if let Some((frontier_tp, to_clean)) = state_cleaner
+                        .highest_tp_to_clean_up_past(vec![
+                            lhs_frontier.frontier().as_option(),
+                            rhs_frontier.frontier().as_option(),
+                            time_frontier.frontier().as_option(),
+                        ])
+                    {
+                        let mut to_remove = Vec::new();
+                        for a_key in to_clean.iter() {
+                            if let Some(inner_map) = alphas.get_mut(a_key) {
+                                if CleanUp::CleanUp
+                                    == inner_map.clean_up(
+                                        frontier_tp,
+                                        &mut obs_seq,
+                                        state_cleaner.get_mut(a_key),
+                                    )
+                                {
+                                    to_remove.push(a_key.clone());
+                                }
                             }
                         }
-                    });
+                        for key in to_remove {
+                            let _ = alphas.remove(&key);
+                            state_cleaner.remove_data(&key);
+                        }
+                    }
+
+                    notificator.for_each(
+                        &[&time_frontier, &lhs_frontier, &rhs_frontier],
+                        |time, _| {
+                            if let Some(capas) = cap.as_mut() {
+                                if let TimePoint(tp) = time.time().clone() {
+                                    capas.downgrade(&TimePoint(tp));
+                                }
+                            }
+                        },
+                    );
 
                     if [&time_frontier, &lhs_frontier]
                         .iter()
@@ -807,7 +859,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -858,6 +910,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut time_notifier: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
                 let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
+                let mut state_cleaner = TemporalStateCleanerGeneral::init(
+                    options.get_past_temporal_clean_up(),
+                    options.get_clean_up_step(),
+                    options.get_clean_up_threshold(),
+                );
                 let mut cap = Some(if interval.get_start() == 0 {
                     capability
                 } else {
@@ -869,6 +926,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       (rhs_input, rhs_frontier),
                       output| {
                     time_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             time_notifier.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             minimal_beta_cap
@@ -879,18 +937,23 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let a = interval.get_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
-                            let upper = if b > ts { None } else { Some(ts - b) };
+                            let upper = if interval.is_infinite() || b > ts {
+                                None
+                            } else {
+                                Some(ts - b)
+                            };
 
                             if let Some(relevant_range) =
                                 relevant_range(lower, upper, &mut obs_seq, tp)
                             {
-                                alphas.iter_mut().for_each(|(_, alpha)| {
+                                alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                    let range = state_cleaner.get_mut(tuple);
                                     alpha
                                         .insert_time(
                                             &mut obs_seq,
                                             relevant_range.clone(),
                                             tp,
-                                            &mut RangeStats::init(0.0, 0.0),
+                                            range,
                                         )
                                         .into_iter()
                                         .for_each(|(tup, vals)| {
@@ -911,12 +974,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     lhs_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             time_notifier.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             minimal_beta_cap
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !alphas.contains_key(&tuple) {
+                                    state_cleaner.register_data(tuple.clone());
                                     alphas.insert(
                                         tuple.clone(),
                                         init_overlap_free_partial_since(interval),
@@ -924,33 +989,35 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
-                                pseq.insert_alpha(
-                                    sats,
-                                    &mut obs_seq,
-                                    &mut RangeStats::init(0.0, 0.0),
-                                )
-                                .into_iter()
-                                .for_each(|(tup, vals)| {
-                                    if !vals.is_empty() {
-                                        let cst = tuple[term_index].clone();
-                                        aggreg
-                                            .entry(reorder_agg_attributes(&tup, &group_by_indices))
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(cst, vals);
-                                    }
-                                });
+                                let range = state_cleaner.get_mut(&tuple);
+                                pseq.insert_alpha(sats, &mut obs_seq, range)
+                                    .into_iter()
+                                    .for_each(|(tup, vals)| {
+                                        if !vals.is_empty() {
+                                            let cst = tuple[term_index].clone();
+                                            aggreg
+                                                .entry(reorder_agg_attributes(
+                                                    &tup,
+                                                    &group_by_indices,
+                                                ))
+                                                .or_insert(GroupAggregationSeqs::init(agg_f))
+                                                .insert(cst, vals);
+                                        }
+                                    });
                             }
                         }
                     });
 
                     rhs_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
-                                    split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    split_keys_values(tuple.clone(), &rhs_index_location);
                                 if !alphas.contains_key(&key_assignments) {
+                                    state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
                                         key_assignments.clone(),
                                         init_overlap_free_partial_since(interval),
@@ -958,17 +1025,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
+                                let range = state_cleaner.get_mut(&key_assignments);
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let (tup, vals) = pseq.insert_beta(
-                                        tuple.clone(),
-                                        *tp,
-                                        &mut obs_seq,
-                                        &mut RangeStats::init(0.0, 0.0),
-                                    );
+                                    let vals =
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, range);
                                     if !vals.is_empty() {
                                         let cst = tuple[term_index].clone();
                                         aggreg
-                                            .entry(reorder_agg_attributes(&tup, &group_by_indices))
+                                            .entry(reorder_agg_attributes(
+                                                &tuple,
+                                                &group_by_indices,
+                                            ))
                                             .or_insert(GroupAggregationSeqs::init(agg_f))
                                             .insert(cst, vals);
                                     }
@@ -1014,10 +1081,37 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         minimal_beta_cap.reset_if(tp);
                     }
 
+                    if let Some((frontier_tp, to_clean)) = state_cleaner
+                        .highest_tp_to_clean_up_past(vec![
+                            lhs_frontier.frontier().as_option(),
+                            rhs_frontier.frontier().as_option(),
+                            time_frontier.frontier().as_option(),
+                        ])
+                    {
+                        let mut to_remove = Vec::new();
+                        for a_key in to_clean.iter() {
+                            if let Some(inner_map) = alphas.get_mut(a_key) {
+                                if CleanUp::CleanUp
+                                    == inner_map.clean_up(
+                                        frontier_tp,
+                                        &mut obs_seq,
+                                        state_cleaner.get_mut(a_key),
+                                    )
+                                {
+                                    to_remove.push(a_key.clone());
+                                }
+                            }
+                        }
+                        for key in to_remove {
+                            let _ = alphas.remove(&key);
+                            state_cleaner.remove_data(&key);
+                        }
+                    }
+
                     time_notifier.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
                         if let Some(capas) = cap.as_mut() {
                             if let TimePoint(tp) = time.time().clone() {
-                                capas.downgrade(&TimePoint(tp + off_set));
+                                capas.downgrade(&TimePoint(tp));
                             }
                         }
                     });
@@ -1236,7 +1330,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let a = interval.get_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
-                            let upper = if b > ts { None } else { Some(ts - b) };
+                            let upper = if interval.is_infinite() || b > ts {
+                                None
+                            } else {
+                                Some(ts - b)
+                            };
 
                             if let Some(relevant_range) =
                                 once_relevant_range(lower, upper, &mut obs_seq, tp)
@@ -1497,7 +1595,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -1539,11 +1637,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             "Once infinite",
             move |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
+                let mut state_cleaner = TemporalStateCleanerSpecial::init(
+                    options.get_past_temporal_clean_up(),
+                    options.get_clean_up_step(),
+                );
                 let mut cap = Some(capability);
                 let mut highest_tp = 0;
 
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
                     time_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notifier.register_time_point(tp);
                             highest_tp = max(highest_tp, tp);
@@ -1554,7 +1657,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp)
                             {
                                 betas.iter_mut().for_each(|(tuple, beta)| {
+                                    let (old_min, old_max, old_n) = beta.min_max_len();
                                     let vals = beta.update(&mut obs_seq, relevant_range.clone());
+                                    let (new_min, new_max, new_n) = beta.min_max_len();
+                                    state_cleaner.update_range(
+                                        old_min, old_max, new_min, new_max, old_n, new_n,
+                                    );
                                     if !vals.is_empty() {
                                         aggreg
                                             .entry(reorder_agg_attributes(tuple, &group_by_indices))
@@ -1567,6 +1675,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     data_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(_) = time.time().clone() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !betas.contains_key(&tuple) {
@@ -1578,10 +1687,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let beta = betas.get_mut(&tuple).unwrap();
                                 beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
+                                let (old_min, old_max, old_n) = beta.min_max_len();
                                 let vals = truncation_fn(sats)
                                     .into_iter()
                                     .flat_map(|tp| beta.insert_beta(tp, &mut obs_seq))
                                     .collect::<Vec<Range<usize>>>();
+
+                                let (new_min, new_max, new_n) = beta.min_max_len();
+                                state_cleaner
+                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
                                 if !vals.is_empty() {
                                     aggreg
@@ -1612,9 +1726,33 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 output
                                     .session(&capa.delayed(&TimePoint(lowest_tp)))
                                     .give_container(&mut send_result);
-
-                                capa.downgrade(&TimePoint(tp));
                             }
+                        }
+
+                        if let Some(capa) = cap.as_mut() {
+                            capa.downgrade(&TimePoint(tp));
+                        }
+                    }
+
+                    // GC only for finite intervals: an infinite Once must keep its earliest
+                    // satisfactions and their obs_seq entries live forever (mirrors
+                    // once_infinite, which runs no state cleaner).
+                    if !interval.is_infinite() {
+                        if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
+                            time_frontier.frontier().as_option(),
+                            data_frontier.frontier().as_option(),
+                        ]) {
+                            betas.retain(|_, beta| {
+                                CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
+                            });
+                            if let InfinityIntervalsReturn::Literal(frontier_ts) =
+                                obs_seq.associated_interval_tp(tp)
+                            {
+                                if frontier_ts > interval.get_raw_end() {
+                                    obs_seq.clean_up_ts(frontier_ts - (interval.get_raw_end() + 1));
+                                }
+                            }
+                            state_cleaner.dynamic_adapting();
                         }
                     }
 
@@ -1636,7 +1774,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -1692,6 +1830,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut time_notifier: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
                 let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
+                let mut state_cleaner = TemporalStateCleanerSpecial::init(
+                    options.get_past_temporal_clean_up(),
+                    options.get_clean_up_step(),
+                );
                 let mut cap = Some(if interval.get_start() == 0 {
                     capability
                 } else {
@@ -1701,6 +1843,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             minimal_beta_cap
@@ -1714,7 +1857,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp)
                             {
                                 betas.iter_mut().for_each(|(tuple, beta)| {
+                                    let (old_min, old_max, old_n) = beta.min_max_len();
                                     let vals = beta.update(&mut obs_seq, relevant_range.clone());
+                                    let (new_min, new_max, new_n) = beta.min_max_len();
+                                    state_cleaner.update_range(
+                                        old_min, old_max, new_min, new_max, old_n, new_n,
+                                    );
                                     if !vals.is_empty() {
                                         aggreg
                                             .entry(reorder_agg_attributes(tuple, &group_by_indices))
@@ -1727,6 +1875,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     data_input.for_each_time(|time, data| {
+                        state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
@@ -1740,10 +1889,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let beta = betas.get_mut(&tuple).unwrap();
                                 beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
+                                let (old_min, old_max, old_n) = beta.min_max_len();
                                 let vals = truncation_fn(sats)
                                     .into_iter()
                                     .flat_map(|tp| beta.insert_beta(tp, &mut obs_seq))
                                     .collect::<Vec<Range<usize>>>();
+
+                                let (new_min, new_max, new_n) = beta.min_max_len();
+                                state_cleaner
+                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
                                 if !vals.is_empty() {
                                     aggreg
@@ -1789,6 +1943,28 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
 
                         minimal_beta_cap.reset_if(tp);
+                    }
+
+                    // GC only for finite intervals: an infinite Once must keep its earliest
+                    // satisfactions and their obs_seq entries live forever (mirrors
+                    // once_infinite, which runs no state cleaner).
+                    if !interval.is_infinite() {
+                        if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
+                            time_frontier.frontier().as_option(),
+                            data_frontier.frontier().as_option(),
+                        ]) {
+                            betas.retain(|_, beta| {
+                                CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
+                            });
+                            if let InfinityIntervalsReturn::Literal(frontier_ts) =
+                                obs_seq.associated_interval_tp(tp)
+                            {
+                                if frontier_ts > interval.get_raw_end() {
+                                    obs_seq.clean_up_ts(frontier_ts - (interval.get_raw_end() + 1));
+                                }
+                            }
+                            state_cleaner.dynamic_adapting();
+                        }
                     }
 
                     time_notifier.for_each(&[&time_frontier], |time, _| {
@@ -1928,7 +2104,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
-                                    split_keys_values(tuple.clone(), rhs_index_location.clone());
+                                    split_keys_values(tuple.clone(), &rhs_index_location);
                                 if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
@@ -1939,19 +2115,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let range = state_cleaner.get_mut(&key_assignments);
-                                flatten_transmission_ranges(sats)
+                                let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
-                                    .for_each(|tp| {
-                                        let (tup, vals) = pseq.insert_beta(
-                                            tuple.clone(),
-                                            tp,
-                                            &mut obs_seq,
-                                            range,
-                                        );
-                                        if !vals.is_empty() {
-                                            ranges_to_result(tup, vals, &mut results);
-                                        }
-                                    });
+                                    .flat_map(|tp| {
+                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, range)
+                                    })
+                                    .collect::<Vec<Range<usize>>>();
+                                if !vals.is_empty() {
+                                    ranges_to_result(tuple, vals, &mut results);
+                                }
                             }
                         }
                     });
@@ -1969,9 +2141,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         let min_relevant_tp = betas.min_tp().unwrap_or(0);
                         if !(min_relevant_tp..max_relevant_tp + 1).is_empty() && max_relevant_tp > 0
                         {
-                            let key_assignment =
-                                split_keys_values(tuple.clone(), rhs_index_location.clone());
-                            let range = state_cleaner.get_mut(&key_assignment);
+                            // `tuple` is the alphas-map key and already projected.
+                            let range = state_cleaner.get_mut(tuple);
                             for (tup, vals) in
                                 betas.compute_sats(max_relevant_tp, &mut obs_seq, range)
                             {
@@ -2032,6 +2203,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                         for key in to_remove {
                             let _ = alphas.remove(&key);
+                            state_cleaner.remove_data(&key);
                         }
                     }
 

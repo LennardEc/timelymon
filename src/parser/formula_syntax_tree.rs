@@ -72,120 +72,48 @@ pub enum Constant {
 
 impl PartialOrd for Constant {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        match self {
-            Int(x) => {
-                if let Int(y) = other {
-                    Some(if x < y {
-                        Less
-                    } else if x == y {
-                        Equal
-                    } else {
-                        Greater
-                    })
-                } else {
-                    None
-                }
-            }
-            Str(x) => {
-                if let Str(y) = other {
-                    Some(if x < y {
-                        Less
-                    } else if x == y {
-                        Equal
-                    } else {
-                        Greater
-                    })
-                } else {
-                    None
-                }
-            }
-            Flt(dec) => match dec {
-                DecimalOrInf::Decimal(x) => {
-                    if let Flt(dec_y) = other {
-                        match dec_y {
-                            DecimalOrInf::Decimal(y) => {
-                                let x_f = x.clone().to_number();
-                                let y_f = y.clone().to_number();
-                                Some(if x_f < y_f {
-                                    Less
-                                } else if x_f == y_f {
-                                    Equal
-                                } else {
-                                    Greater
-                                })
-                            }
-                            DecimalOrInf::MinusInf => Some(Greater),
-                            DecimalOrInf::PlusInf => Some(Less),
-                        }
-                    } else {
-                        None
-                    }
-                }
-                DecimalOrInf::MinusInf => {
-                    if let Flt(DecimalOrInf::MinusInf) = other {
-                        Some(Equal)
-                    } else {
-                        Some(Greater)
-                    }
-                }
-                DecimalOrInf::PlusInf => {
-                    if let Flt(DecimalOrInf::PlusInf) = other {
-                        Some(Equal)
-                    } else {
-                        Some(Less)
-                    }
-                }
-            },
-        }
+        Some(self.cmp(other))
     }
 }
 
 impl Ord for Constant {
+    // Total order across variants: numbers compare numerically (Int with Flt via
+    // f64), equal numerics tie-break on the variant and then structurally so Ord
+    // stays consistent with the derived Eq; numbers sort before strings, strings
+    // compare lexicographically. Int/Int keeps exact i64 comparison because the
+    // f64 view collapses distinct integers above 2^53.
     fn cmp(&self, other: &Self) -> Ordering {
-        match self {
-            Int(l) => {
-                if let Int(r) = other {
-                    l.cmp(r)
-                } else {
-                    panic!("Only supports equality on two Constant::Int")
-                }
+        fn rank(c: &Constant) -> u8 {
+            match c {
+                Int(_) => 0,
+                Flt(_) => 1,
+                Str(_) => 2,
             }
-            Str(s) => {
-                if let Str(s1) = other {
-                    s.cmp(s1)
-                } else {
-                    panic!("Only supports equality on two Constant::Str")
-                }
+        }
+        fn numeric(c: &Constant) -> Option<f64> {
+            match c {
+                Int(x) => Some(*x as f64),
+                Flt(DecimalOrInf::Decimal(d)) => Some(d.clone().to_number()),
+                Flt(DecimalOrInf::MinusInf) => Some(f64::NEG_INFINITY),
+                Flt(DecimalOrInf::PlusInf) => Some(f64::INFINITY),
+                Str(_) => None,
             }
-            Flt(f) => {
-                if let Flt(f1) = other {
-                    match f {
-                        DecimalOrInf::Decimal(f_f) => match f1 {
-                            DecimalOrInf::Decimal(y_f) => {
-                                f_f.clone().reverse().total_cmp(&y_f.clone().reverse())
-                            }
-                            DecimalOrInf::MinusInf => Greater,
-                            DecimalOrInf::PlusInf => Less,
-                        },
-                        DecimalOrInf::MinusInf => {
-                            if let DecimalOrInf::MinusInf = f1 {
-                                Equal
-                            } else {
-                                Greater
-                            }
-                        }
-                        DecimalOrInf::PlusInf => {
-                            if let DecimalOrInf::PlusInf = f1 {
-                                Equal
-                            } else {
-                                Less
-                            }
-                        }
-                    }
-                } else {
-                    panic!("Only supports equality on two Constant::Flt")
-                }
-            }
+        }
+        match (self, other) {
+            (Int(x), Int(y)) => x.cmp(y),
+            (Str(x), Str(y)) => x.cmp(y),
+            _ => match (numeric(self), numeric(other)) {
+                (Some(a), Some(b)) => a
+                    .total_cmp(&b)
+                    .then_with(|| rank(self).cmp(&rank(other)))
+                    .then_with(|| match (self, other) {
+                        (Flt(x), Flt(y)) => x.cmp(y),
+                        _ => Equal,
+                    }),
+                (Some(_), None) => Less,
+                (None, Some(_)) => Greater,
+                (None, None) => Equal,
+            },
         }
     }
 }
@@ -926,7 +854,7 @@ pub fn build_disj(lhs: Formula, rhs: Formula) -> Formula {
 }
 
 pub fn build_implication(lhs: Formula, rhs: Formula) -> Formula {
-    build_not(build_conj(build_not(lhs), rhs))
+    build_not(build_conj(lhs, build_not(rhs)))
 }
 
 pub fn build_iff(lhs: Formula, rhs: Formula) -> Formula {

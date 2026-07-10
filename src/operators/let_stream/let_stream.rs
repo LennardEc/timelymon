@@ -4,8 +4,9 @@ use crate::types::{TDataTime, TransmissionType};
 use crate::Expr;
 use std::collections::HashSet;
 use std::iter::zip;
+use crate::operators::operator_templates::general_operators_template::unary_with_notify;
 use timely::dataflow::channels::pact::Pipeline;
-use timely::dataflow::operators::Operator;
+use timely::progress::operate::FrontierInterest;
 use timely::progress::Timestamp;
 
 pub trait LetBase<'scope, T: Timestamp> {
@@ -32,20 +33,25 @@ impl<'scope> LetBase<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
             }
         }
 
-        let out = stream.unary_frontier(Pipeline, "Let base", |_, _| {
-            move |(input, _input_frontier), output| {
-                input.for_each_time(|time, data| {
-                    let mut buf: Vec<TransmissionType> = Vec::with_capacity(8);
-                    for (val, data) in data.flat_map(|d| d.drain(..)) {
-                        if let Some(val) = assign_d_vars(pred_args.clone(), val.clone()) {
-                            buf.push((val, data));
+        let out = unary_with_notify(
+            stream,
+            Pipeline,
+            "Let base",
+            FrontierInterest::Never,
+            |_, _| {
+                move |(input, _input_frontier), output| {
+                    input.for_each_time(|time, data| {
+                        let mut buf: Vec<TransmissionType> = Vec::with_capacity(8);
+                        for (val, data) in data.flat_map(|d| d.drain(..)) {
+                            if let Some(val) = assign_d_vars(&pred_args, val) {
+                                buf.push((val, data));
+                            }
                         }
-                    }
-                    output.session(&time).give_container(&mut buf.clone());
-                    buf.clear();
-                });
-            }
-        });
+                        output.session(&time).give_container(&mut buf);
+                    });
+                }
+            },
+        );
 
         (new_attrs, out)
     }

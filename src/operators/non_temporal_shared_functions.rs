@@ -75,7 +75,7 @@ pub fn get_common_variables(lhs: Vec<String>, rhs: Vec<String>) -> (Vec<String>,
     (common, index)
 }
 
-pub fn split_keys_values(vec: Vec<Constant>, key_indices: Vec<usize>) -> Vec<Constant> {
+pub fn split_keys_values(vec: Vec<Constant>, key_indices: &[usize]) -> Vec<Constant> {
     let mut keys = Vec::with_capacity(key_indices.len());
     key_indices.iter().for_each(|i| {
         if let Some(elem) = vec.get(*i) {

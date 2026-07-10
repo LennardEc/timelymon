@@ -185,7 +185,7 @@ fn process_pipe(
     let (state, interval, seq_constructor, relevant_range_fn, truncate_fn) = op;
 
     // add ts
-    for (tp, ts) in ts_stack {
+    for (ts, tp) in ts_stack {
         if let Some(relevant_range) = relevant_range_fn(*ts, interval.clone(), obs_seq, *tp) {
             state.iter_mut().for_each(|(tup, beta_sats)| {
                 let vals = beta_sats.wrapper_update(obs_seq, relevant_range.clone());

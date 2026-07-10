@@ -1716,6 +1716,88 @@ mod tests {
     }
 
     #[test]
+    fn anti_join_beta_with_same_step_watermark() {
+        // Review finding R6 probe: the anti-join reads the beta frontier before
+        // draining the same activation's beta input. Timely's progress tracking
+        // must keep the frontier behind an undrained beta message, so a beta
+        // delivered together with the watermark that completes its timepoint has
+        // to suppress the alpha. If alphas were released against the stale beta
+        // stash, p(3, 4) would wrongly surface at timepoint 0.
+        let policy = "p(x, y) AND NOT q(y)".to_string();
+
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+
+        timely::execute(timely::Config::process(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let (mut input, mut cap, mut time_input, mut time_cap, _probe) = worker
+                .dataflow::<TDataTime, _, _>(|scope| {
+                    let ((time_input, time_cap), time_stream) =
+                        scope.new_unordered_input::<usize>();
+                    let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+                    let (_attrs, output) = create_dataflow::<TDataTime>(
+                        parse_formula(&policy),
+                        stream,
+                        time_stream,
+                        default_options(),
+                    );
+
+                    let (probe, output) = output.probe();
+                    output.capture_into(send);
+
+                    (input, input_cap, time_input, time_cap, probe)
+                });
+
+            // Timepoint 0: the timestamp and the alphas arrive first.
+            time_input
+                .activate()
+                .session(&time_cap.delayed(&TimePoint(0)))
+                .give(0);
+            input
+                .activate()
+                .session(&cap.delayed(&TimePoint(0)))
+                .give_iterator(
+                    vec![parse_formula_fact("p(3, 4)"), parse_formula_fact("p(5, 6)")]
+                        .into_iter(),
+                );
+            worker.step();
+
+            // The beta for timepoint 0 arrives in the SAME step as the watermark
+            // that completes timepoint 0 on every input.
+            input
+                .activate()
+                .session(&cap.delayed(&TimePoint(0)))
+                .give(parse_formula_fact("q(4)"));
+            time_input
+                .activate()
+                .session(&time_cap.delayed(&TimePoint(1)))
+                .give(1);
+            cap.downgrade(&TimePoint(1));
+            time_cap.downgrade(&TimePoint(1));
+            worker.step();
+            worker.step();
+        })
+        .unwrap();
+
+        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        tmp_res
+                            .entry(tp)
+                            .or_insert_with(|| Vec::new())
+                            .push(val.clone());
+                    }
+                }
+            }
+        }
+
+        assert_eq!(tmp_res.get(&0), Some(&vec![vec![Int(5), Int(6)]]));
+        assert_eq!(1, tmp_res.len());
+    }
+
+    #[test]
     fn exists_conj_with_join() {
         let data = vec![
             vec!["p(3, 4)", "q(3, 5)"],
