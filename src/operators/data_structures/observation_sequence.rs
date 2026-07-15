@@ -83,39 +83,25 @@ pub fn inside_ts(interval: &InfinityIntervals, time_stamp: usize) -> bool {
 }
 
 fn search_lower_bound(tmp: &Vec<InfinityIntervals>, k: usize, lower_ts: usize) -> Option<usize> {
-    let mut last_literal_set = false;
-    let mut last_literal = 0;
-    return if k > 0 {
-        for i in k..tmp.len() {
-            if compare_ts(&tmp[i], lower_ts) <= 0 {
-                if let Literal(_, tmp_ts) = tmp[i] {
-                    if tmp_ts >= lower_ts {
-                        last_literal_set = true;
-                        last_literal = i;
-                        break;
-                    }
+    // `k` is the binary-search landing/insertion point: every segment before it
+    // is strictly below `lower_ts`. Scan forward for the first resolved Literal
+    // with ts >= `lower_ts` (the successor when `lower_ts` itself is a ts-hole,
+    // symmetric to the upper bound's predecessor fallback). The old `k == 0` arm
+    // demanded an exact-ts Literal at index 0 and returned None otherwise, which
+    // dropped the successor whenever the landing point was 0 (leading unresolved
+    // gap, or query below the first resolved ts).
+    for i in k..tmp.len() {
+        if compare_ts(&tmp[i], lower_ts) <= 0 {
+            if let Literal(_, tmp_ts) = tmp[i] {
+                if tmp_ts >= lower_ts {
+                    return Some(i);
                 }
-            } else {
-                break;
-            }
-        }
-
-        if last_literal_set {
-            Some(last_literal)
-        } else {
-            None
-        }
-    } else {
-        if let Literal(a, b) = tmp[0] {
-            if compare_ts(&Literal(a, b), lower_ts) == 0 {
-                Some(0)
-            } else {
-                None
             }
         } else {
-            None
+            break;
         }
-    };
+    }
+    None
 }
 
 fn search_upper_bound(tmp: &Vec<InfinityIntervals>, k: usize, lower_ts: usize) -> Option<usize> {
@@ -725,39 +711,25 @@ fn find_index_ts_g(view: &GlobalView, k: usize) -> Option<usize> {
 
 /// Verbatim copy of `search_lower_bound` over the global view.
 fn search_lower_bound_g(view: &GlobalView, k: usize, lower_ts: usize) -> Option<usize> {
-    let mut last_literal_set = false;
-    let mut last_literal = 0;
-    return if k > 0 {
-        for i in k..view.len() {
-            if compare_ts(view.get(i), lower_ts) <= 0 {
-                if let Literal(_, tmp_ts) = *view.get(i) {
-                    if tmp_ts >= lower_ts {
-                        last_literal_set = true;
-                        last_literal = i;
-                        break;
-                    }
+    // `k` is the binary-search landing/insertion point: every segment before it
+    // is strictly below `lower_ts`. Scan forward for the first resolved Literal
+    // with ts >= `lower_ts` (the successor when `lower_ts` itself is a ts-hole,
+    // symmetric to the upper bound's predecessor fallback). The old `k == 0` arm
+    // demanded an exact-ts Literal at index 0 and returned None otherwise, which
+    // dropped the successor whenever the landing point was 0 (leading unresolved
+    // gap, or query below the first resolved ts).
+    for i in k..view.len() {
+        if compare_ts(view.get(i), lower_ts) <= 0 {
+            if let Literal(_, tmp_ts) = *view.get(i) {
+                if tmp_ts >= lower_ts {
+                    return Some(i);
                 }
-            } else {
-                break;
-            }
-        }
-
-        if last_literal_set {
-            Some(last_literal)
-        } else {
-            None
-        }
-    } else {
-        if let Literal(a, b) = *view.get(0) {
-            if compare_ts(&Literal(a, b), lower_ts) == 0 {
-                Some(0)
-            } else {
-                None
             }
         } else {
-            None
+            break;
         }
-    };
+    }
+    None
 }
 
 /// Verbatim copy of `search_lowest_past` over the global view.
@@ -1137,12 +1109,42 @@ impl TimeSeq for ObservationSequence {
         match *view.get(ind) {
             Literal(tp, a) => {
                 if a == ts {
-                    return InfinityIntervalsReturn::Literal(tp);
+                    // Exact hit: the binary search may land on any Literal of a
+                    // run of equal timestamps; the lower bound is the smallest
+                    // resolved tp with ts(tp) >= ts, so retreat over the run.
+                    let mut best = tp;
+                    let mut i = ind;
+                    while i > 0 {
+                        if let Literal(a2, b2) = *view.get(i - 1) {
+                            if b2 == ts {
+                                best = a2;
+                                i -= 1;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                    return InfinityIntervalsReturn::Literal(best);
                 }
             }
             Interval(tp, _, a, _) => {
                 if ind > 0 && a > 0 && a == ts && tp > 0 {
-                    return InfinityIntervalsReturn::Literal(tp - 1);
+                    // The gap's low_ts ties with the query, so the Literal run
+                    // ending at tp-1 (index ind-1) sits exactly at `ts`; retreat
+                    // over it to the run's smallest tp, mirroring the Literal arm.
+                    let mut best = tp - 1;
+                    let mut i = ind;
+                    while i > 0 {
+                        if let Literal(a2, b2) = *view.get(i - 1) {
+                            if b2 == ts {
+                                best = a2;
+                                i -= 1;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                    return InfinityIntervalsReturn::Literal(best);
                 }
             }
             _ => {}
@@ -1171,7 +1173,35 @@ impl TimeSeq for ObservationSequence {
         return match *view.get(ind) {
             Literal(a, b) => {
                 if ts >= b {
-                    InfinityIntervalsReturn::Literal(a)
+                    // Exact hit: the binary search may land on any Literal of a
+                    // run of equal timestamps; the upper bound is the greatest
+                    // resolved tp with ts(tp) <= ts, so advance over the run.
+                    let mut best = a;
+                    let mut i = ind + 1;
+                    while i < view.len() {
+                        if let Literal(a2, b2) = *view.get(i) {
+                            if b2 <= ts {
+                                best = a2;
+                                i += 1;
+                                continue;
+                            }
+                        }
+                        break;
+                    }
+                    InfinityIntervalsReturn::Literal(best)
+                } else if ind > 0 {
+                    // `ts` absent from the trace (tie/jump hole): the insertion
+                    // point is the first Literal above `ts`; fall back to the
+                    // predecessor, mirroring the Interval/InfInterval arms.
+                    if let Literal(a2, b2) = *view.get(ind - 1) {
+                        if ts >= b2 {
+                            InfinityIntervalsReturn::Literal(a2)
+                        } else {
+                            Empty
+                        }
+                    } else {
+                        Empty
+                    }
                 } else {
                     Empty
                 }
@@ -1559,12 +1589,40 @@ pub(crate) mod flat_oracle {
             match self.observations[ind] {
                 Literal(tp, a) => {
                     if a == ts {
-                        return InfinityIntervalsReturn::Literal(tp);
+                        // Exact hit: retreat over a run of equal timestamps to the
+                        // smallest resolved tp with ts(tp) >= ts (mirrors chunked impl).
+                        let mut best = tp;
+                        let mut i = ind;
+                        while i > 0 {
+                            if let Literal(a2, b2) = self.observations[i - 1] {
+                                if b2 == ts {
+                                    best = a2;
+                                    i -= 1;
+                                    continue;
+                                }
+                            }
+                            break;
+                        }
+                        return InfinityIntervalsReturn::Literal(best);
                     }
                 }
                 Interval(tp, _, a, _) => {
                     if ind > 0 && a > 0 && a == ts && tp > 0 {
-                        return InfinityIntervalsReturn::Literal(tp - 1);
+                        // Gap low_ts ties with the query: retreat over the tied
+                        // Literal run ending at tp-1 (mirrors chunked impl).
+                        let mut best = tp - 1;
+                        let mut i = ind;
+                        while i > 0 {
+                            if let Literal(a2, b2) = self.observations[i - 1] {
+                                if b2 == ts {
+                                    best = a2;
+                                    i -= 1;
+                                    continue;
+                                }
+                            }
+                            break;
+                        }
+                        return InfinityIntervalsReturn::Literal(best);
                     }
                 }
                 _ => {}
@@ -1592,7 +1650,32 @@ pub(crate) mod flat_oracle {
             return match self.observations[ind] {
                 Literal(a, b) => {
                     if ts >= b {
-                        InfinityIntervalsReturn::Literal(a)
+                        // Exact hit: advance over a run of equal timestamps to the
+                        // greatest resolved tp with ts(tp) <= ts (mirrors chunked impl).
+                        let mut best = a;
+                        let mut i = ind + 1;
+                        while i < self.observations.len() {
+                            if let Literal(a2, b2) = self.observations[i] {
+                                if b2 <= ts {
+                                    best = a2;
+                                    i += 1;
+                                    continue;
+                                }
+                            }
+                            break;
+                        }
+                        InfinityIntervalsReturn::Literal(best)
+                    } else if ind > 0 {
+                        // ts-hole: fall back to the predecessor Literal (mirrors chunked impl).
+                        if let Literal(a2, b2) = self.observations[ind - 1] {
+                            if ts >= b2 {
+                                InfinityIntervalsReturn::Literal(a2)
+                            } else {
+                                Empty
+                            }
+                        } else {
+                            Empty
+                        }
                     } else {
                         Empty
                     }

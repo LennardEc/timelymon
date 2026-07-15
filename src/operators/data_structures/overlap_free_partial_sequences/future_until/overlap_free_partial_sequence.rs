@@ -35,6 +35,16 @@ pub trait OverlapFreePartialSequencesFuture {
         tp: usize,
         stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    /// End-of-stream pass: convert parked betas whose anchor windows are
+    /// resolvable against the now-final ObservationSequence and return their
+    /// verdict ranges. Called by the operator exactly once, when every input
+    /// frontier is empty, right before the capability is dropped. Must be a
+    /// no-op for state without parked entries and must never re-emit ranges.
+    fn flush_parked(
+        self: &mut Self,
+        obs_seq: &mut ObservationSequence,
+        stats: &mut RangeStats,
+    ) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
@@ -168,6 +178,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
         variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp, stats)
     }
 
+    fn flush_parked(
+        self: &mut Self,
+        _obs_seq: &mut ObservationSequence,
+        _stats: &mut RangeStats,
+    ) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        vec![] // the 0-variants have no parked state
+    }
+
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
         variant_0_b::clean_up(self, frontier_tp, state)
     }
@@ -213,6 +231,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
         _stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         vec![]
+    }
+
+    fn flush_parked(
+        self: &mut Self,
+        _obs_seq: &mut ObservationSequence,
+        _stats: &mut RangeStats,
+    ) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        vec![] // the 0-variants have no parked state
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
@@ -274,6 +300,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp, stats)
     }
 
+    fn flush_parked(
+        self: &mut Self,
+        obs_seq: &mut ObservationSequence,
+        stats: &mut RangeStats,
+    ) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_b::flush_parked(self, obs_seq, stats)
+    }
+
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
         variant_a_b::clean_up(self, frontier_tp, state)
     }
@@ -319,6 +353,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
         stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp, stats)
+    }
+
+    fn flush_parked(
+        self: &mut Self,
+        obs_seq: &mut ObservationSequence,
+        stats: &mut RangeStats,
+    ) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        variant_a_inf::flush_parked(self, obs_seq, stats)
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {

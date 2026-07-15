@@ -1,601 +1,563 @@
-#![allow(dead_code)]
+//! verify — TimelyMon's differential verification harness (developer tool).
+//!
+//! Runs a formula over a log through TimelyMon under several input orderings
+//! (in-order, reversed, shuffled at segment or tuple granularity, pre-delayed)
+//! and compares every verdict against a VeriMon oracle. Mismatches produce a
+//! per-timepoint missing/spurious diff and a machine-readable JSON report; the
+//! shuffle order of every run is recorded so any failure can be replayed
+//! exactly with `--replay-order`.
+//!
+//! Typical uses:
+//!   verify --preset Triangle                          # canonical family, bundled data
+//!   verify --formula '(ONCE[0,7] A(a,b)) AND B(b,c)' \
+//!          --sig data/Triangle/sig.sig --log data/Triangle/50K50TS.csv
+//!   verify --formula @my_formula.mfotl --log my.csv --sig my.sig \
+//!          --modes ooo-tuple --runs 20 --seed 42
+//!   verify ... --replay-order verify_reports/<run>.order   # reproduce a failure
 extern crate ooomonitor;
 extern crate rand;
 extern crate structopt;
 extern crate timely;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::fs::File;
-use std::io::{Read, Write};
-use std::num::ParseIntError;
-use std::time::Instant;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ooomonitor::parser::csv_parser::Segment::Epoch;
 use ooomonitor::parser::csv_parser::{parse_file_to_segments, parse_verimon_results, Segment};
+use ooomonitor::parser::formula_syntax_tree::{Arg, Constant, Formula};
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
-use ooomonitor::tools::shared_functions::{build_btree, verify_results, write_data_file};
+use ooomonitor::tools::shared_functions::write_data_file;
 use ooomonitor::tools::shared_types::InputMode;
 use ooomonitor::tools::shared_types::InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
 use ooomonitor::types::TDataTime::TimePoint;
-use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime, Valuation};
+use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime};
 use ooomonitor::{create_dataflow, parse_formula};
 use rand::prelude::SliceRandom;
-use std::path::PathBuf;
-use std::process::Command;
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 use structopt::StructOpt;
 use timely::dataflow::operators::capture::Event;
 use timely::dataflow::operators::vec::UnorderedInput;
 use timely::dataflow::operators::{Capture, Probe};
 
-// todo deprecate or integrate into other cli
 #[derive(Debug, StructOpt)]
-#[structopt(name = "Verify")]
+#[structopt(
+    name = "verify",
+    about = "Differential verification of TimelyMon against a VeriMon oracle under out-of-order input"
+)]
 pub struct ProgArgs {
-    ///Number of workers
-    #[structopt(short, long, default_value = "1")]
-    n_runs: usize,
+    /// Formula in TimelyMon MFOTL syntax; `@path` reads it from a file.
+    /// Mutually exclusive with --preset.
+    #[structopt(short, long)]
+    formula: Option<String>,
 
+    /// Formula in MonPoly/VeriMon syntax for the oracle when it must differ
+    /// from --formula (e.g. TimelyMon monitors an unbounded-future interval
+    /// VeriMon cannot). `@path` reads a file. Defaults to --formula.
+    #[structopt(long)]
+    monpoly_formula: Option<String>,
+
+    /// Canonical formula family over the bundled data/ sets:
+    /// Linear | Star | Triangle | Negated_Triangle (see --since, --interval*).
+    #[structopt(short, long)]
+    preset: Option<String>,
+
+    /// First interval for --preset formulas.
+    #[structopt(long, default_value = "[0,10)")]
+    interval: String,
+
+    /// Second interval for --preset formulas.
+    #[structopt(long, default_value = "[0,10)")]
+    interval1: String,
+
+    /// Use the SINCE variant of the --preset family.
+    #[structopt(long)]
+    since: bool,
+
+    /// Signature file. Defaults to data/<preset>/sig.sig for presets.
+    #[structopt(short, long)]
+    sig: Option<PathBuf>,
+
+    /// Event log (CSV). Defaults to data/<preset>/100K100TS.csv for presets.
+    #[structopt(short, long)]
+    log: Option<PathBuf>,
+
+    /// Pre-computed oracle output file. When absent the oracle is generated
+    /// with VeriMon and cached in --report-dir keyed by formula+sig+log.
+    #[structopt(long)]
+    oracle: Option<PathBuf>,
+
+    /// Force oracle regeneration even if a cached one exists.
+    #[structopt(long)]
+    gen_oracle: bool,
+
+    /// MonPoly-format twin of --log, used only to generate the oracle with
+    /// VeriMon (VeriMon cannot read the TimelyMon CSV). Derived by naming
+    /// convention (<n>K<m>TS.csv -> verimon_<n>K) when omitted.
+    #[structopt(long)]
+    verimon_log: Option<PathBuf>,
+
+    /// Comma-separated input modes to run: in-order, reverse, ooo-epoch,
+    /// ooo-tuple, delay (per-tuple N(--delay-mean, --delay-std) arrival delays
+    /// synthesized from the log), as-is (feed the file's own order; for
+    /// pre-delayed logs).
+    #[structopt(short, long, default_value = "in-order,reverse,ooo-epoch,ooo-tuple")]
+    modes: String,
+
+    /// Timely worker threads.
     #[structopt(short, long, default_value = "6")]
     worker: usize,
 
-    #[structopt(short, long, default_value = "0")]
-    since: usize,
+    /// Repetitions per mode (shuffled modes get a fresh derived seed each run).
+    #[structopt(short = "n", long, default_value = "1")]
+    runs: usize,
+
+    /// Base RNG seed for the shuffled modes. Random (and printed) when absent.
+    #[structopt(long)]
+    seed: Option<u64>,
+
+    /// Replay an exact shuffle order from a `.order` file recorded by a
+    /// previous run (applies to the first shuffled run; forces runs = 1).
+    #[structopt(long)]
+    replay_order: Option<PathBuf>,
+
+    /// Directory for reports, recorded orders, and the oracle cache.
+    #[structopt(long, default_value = "verify_reports")]
+    report_dir: PathBuf,
+
+    /// Max mismatching timepoints shown per failed run (full diff in JSON).
+    #[structopt(long, default_value = "10")]
+    max_diff_tps: usize,
+
+    /// Max missing/spurious valuations shown per timepoint (full diff in JSON).
+    #[structopt(long, default_value = "10")]
+    max_diff_vals: usize,
+
+    /// Keep running the remaining matrix after a failure (exit code still 1).
+    #[structopt(short, long)]
+    keep_going: bool,
+
+    /// Mean tuple delay (in timepoints) for the synthesized `delay` mode.
+    #[structopt(long, default_value = "2.0")]
+    delay_mean: f64,
+
+    /// Std deviation of the tuple delay for the synthesized `delay` mode.
+    #[structopt(long, default_value = "5.0")]
+    delay_std: f64,
+
+    /// Performance-only: skip the oracle and verdict comparison entirely,
+    /// report timings (VeriMon not needed).
+    #[structopt(long)]
+    perf_only: bool,
+
+    /// Translate unbounded future intervals ([a,*)) to a finite bound in the
+    /// ORACLE formula only: `auto` derives a bound exceeding the log's
+    /// timestamp span (sound on a finite trace), or pass an explicit integer.
+    #[structopt(long)]
+    unbounded_as: Option<String>,
+
+    /// Step the worker once per N fed tuples instead of the mode default
+    /// (default: every segment for in-order/reverse/ooo-epoch, every 500
+    /// tuples for ooo-tuple/delay).
+    #[structopt(long)]
+    step_batch: Option<usize>,
 }
 
-fn eventually(interval: String, interval1: String) -> String {
-    //format!("EVENTUALLY {} (EVENTUALLY {} (EVENTUALLY {} (B(b,c))))", &interval, &interval1, interval1)
-    //format!("(EXISTS b. (EVENTUALLY {} B(a,b))) UNTIL {} B(a,b)", &interval, interval1)
-    //format!("TRUE UNTIL {} (TRUE UNTIL {} B(a,b))", &interval, interval1)
-    //format!("ONCE {} (EVENTUALLY {} B(a,b))", &interval, interval1)
-    //format!("PREVIOUS {} (PREVIOUS {} B(a,b))", &interval, &interval1)
-    //format!("(A(x,y) AND B(y,z))")
-    //format!("A(x, y, z) AND NOT C(z, x)")
-    //format!("(ONCE {} A(4,y)) AND (ONCE {} B(y,1))", &interval, &interval1)
-    //format!("NEXT {} (NEXT {} B(a,b))", &interval, interval1)
-    //format!("TRUE SINCE {} (TRUE SINCE {} B(a,b))", &interval, interval1)
-    //format!("(EXISTS b. A(a,b) UNTIL {} B(a,b))", &interval)
-    //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
-    //format!("TRUE UNTIL {} ((EXISTS a. A(b,a)) UNTIL {} B(a,b))", &interval, interval1)
-    //format!("(EXISTS a. A(b,a)) UNTIL {} B(a,b)",interval1)
-    //format!("TRUE UNTIL {} B(a,b)", interval)
-    format!(
-        "(NOT (EXISTS a. ONCE A(b,a))) UNTIL {} ((NOT (EXISTS a. ONCE A(b,a))) UNTIL {} B(a,b))",
-        interval, interval1
-    )
-    //format!("(NOT (EXISTS a. A(b,a))) UNTIL {} ((NOT (EXISTS a. A(b,a))) UNTIL {} B(a,b))", interval, interval1)
-    //format!("((ONCE {} B(a,b)) AND (NOT (EVENTUALLY {} B(a,b))))", interval, interval1)
-    //format!("((ONCE {} B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval, interval1) fails for normal
-    //format!("((B(a,b)) OR ( (EVENTUALLY {} B(a,b))))", interval1)
-    //format!("((ONCE {} B(a,b)) AND (NOT (EXISTS b. (EVENTUALLY {} B(a,b)))))", interval, interval1)
-}
+// ---------------------------------------------------------------------------
+// Presets: the canonical formula families over the bundled data/ layout.
+// ---------------------------------------------------------------------------
 
-fn linear(interval: String, interval1: String) -> String {
-    //format!("((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,d))", &interval, &interval1)
-    //format!("EVENTUALLY {} (EVENTUALLY {} (B(a,b) OR C(a,b)))", &interval, &interval1)
-    //format!("(EVENTUALLY [0, 20) (EXISTS a. B(b,a))) UNTIL {} ((EVENTUALLY [0, 20) (EXISTS a. C(b,a))) UNTIL {} B(a,b))", interval, interval1)
-    //format!("((EXISTS a. B(b,a))) UNTIL {} ((EXISTS a. B(b,a)) UNTIL {} A(a,b))", interval, interval1)
-    //format!("(EXISTS a. (ONCE [0, 10) BB(b,a))) UNTIL {} A(183275,b)", interval)
-    //format!("(EVENTUALLY {} A(a,b)) AND (NOT (B(b,a)))", interval)
-    //format!("(EXISTS a. A(b,a)) SINCE {} B(a,b)", interval)
-    //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND (NOT ((ONCE legal_grounds(dsid, data)) OR ((NOT ds_revoke(dsid, data)) SINCE ds_consent(dsid, data)))))")
-    //format!("EXISTS data, dataid, dsid. (use(data, dataid, dsid) AND NOT ((ONCE legal_grounds(dsid, data)) OR (NOT ds_revoke(dsid, data) SINCE ds_consent(dsid, data))))")
-    //format!("(EXISTS a. (ONCE [0, 5) B(b,a)) UNTIL {} A(a,b))", interval)
-    format!("A(a,b) AND (EVENTUALLY [0, 100] A(a,b))")
-    //format!("((EXISTS a. A(b,a))) SINCE {} (((EXISTS a. A(b,a))) SINCE {} B(a,b))", interval, interval1)
-    //format!("(NOT (EXISTS a. A(b,a))) UNTIL {} ((NOT (EXISTS a. A(b,a))) UNTIL {} B(a,b))", interval, interval1)
-}
-
-fn neg_triangle(interval: String, interval1: String) -> String {
-    format!(
-        "((ONCE {} A(a,b)) AND B(b,c)) AND (NOT ONCE {} C(c,a))",
-        &interval, &interval1
-    )
-}
-
-fn triangle(interval: String, interval1: String) -> String {
-    format!(
-        "((ONCE {} A(a,b)) AND B(b,c)) AND (ONCE {} C(c,a))",
-        &interval, &interval1
-    )
-}
-
-fn star(interval: String, interval1: String) -> String {
-    format!(
-        "((ONCE {} A(a,b)) AND B(a,c)) AND ONCE {} C(a,d)",
-        &interval, &interval1
-    )
-}
-
-fn since_linear(interval: String, interval1: String) -> String {
-    format!(
-        "EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,d)",
-        &interval, &interval1
-    )
-}
-
-fn since_neg_triangle(interval: String, interval1: String) -> String {
-    format!(
-        "EXISTS b. (EXISTS a. A(a,b) SINCE {} B(b,c)) SINCE {} C(c,a)",
-        &interval, &interval1
-    )
-}
-
-fn since_triangle(interval: String, interval1: String) -> String {
-    format!(
-        "EXISTS b. ((EXISTS a. EXISTS b. A(a,b)) SINCE {} B(b,c)) SINCE {} C(c,a)",
-        &interval, &interval1
-    )
-}
-
-fn since_star(interval: String, interval1: String) -> String {
-    format!(
-        "(EXISTS b. ((EXISTS a. A(a,b)) SINCE {} B(b,c))) SINCE {} C(c,d)",
-        &interval, &interval1
-    )
-}
-
-fn get_formula(name: &str, interval: String, interval1: String, is_since: bool) -> String {
-    if is_since {
-        match name {
-            "Linear" => since_linear(interval, interval1),
-            "Star" => since_star(interval, interval1),
-            "Negated_Triangle" => since_neg_triangle(interval, interval1),
-            "Triangle" => since_triangle(interval, interval1),
-            _ => since_linear(interval, interval1),
+fn preset_formula(name: &str, i0: &str, i1: &str, since: bool) -> Option<String> {
+    let f = match (name, since) {
+        ("Linear", false) => format!("((ONCE {i0} A(a,b)) AND B(b,c)) AND (ONCE {i1} C(c,d))"),
+        ("Star", false) => format!("((ONCE {i0} A(a,b)) AND B(a,c)) AND ONCE {i1} C(a,d)"),
+        ("Triangle", false) => format!("((ONCE {i0} A(a,b)) AND B(b,c)) AND (ONCE {i1} C(c,a))"),
+        ("Negated_Triangle", false) => {
+            format!("((ONCE {i0} A(a,b)) AND B(b,c)) AND (NOT ONCE {i1} C(c,a))")
         }
+        ("Linear", true) => {
+            format!("EXISTS b. (EXISTS a. A(a,b) SINCE {i0} B(b,c)) SINCE {i1} C(c,d)")
+        }
+        ("Star", true) => {
+            format!("(EXISTS b. ((EXISTS a. A(a,b)) SINCE {i0} B(b,c))) SINCE {i1} C(c,d)")
+        }
+        ("Triangle", true) => {
+            format!("EXISTS b. ((EXISTS a. EXISTS b. A(a,b)) SINCE {i0} B(b,c)) SINCE {i1} C(c,a)")
+        }
+        ("Negated_Triangle", true) => {
+            format!("EXISTS b. (EXISTS a. A(a,b) SINCE {i0} B(b,c)) SINCE {i1} C(c,a)")
+        }
+        _ => return None,
+    };
+    Some(f)
+}
+
+/// `@path` indirection for formula-valued flags.
+fn load_formula_arg(raw: &str) -> String {
+    if let Some(path) = raw.strip_prefix('@') {
+        fs::read_to_string(path)
+            .unwrap_or_else(|e| die(&format!("cannot read formula file {path}: {e}")))
+            .trim()
+            .to_string()
     } else {
-        match name {
-            "Linear" => linear(interval, interval1),
-            "Star" => star(interval, interval1),
-            "Negated_Triangle" => eventually(interval, interval1), //neg_triangle(interval, interval1),
-            "Triangle" => triangle(interval, interval1),
-            _ => linear(interval, interval1),
-        }
+        raw.to_string()
     }
 }
 
-fn prepare_formula(file_path: String, str: String) {
-    println!("Path {:?}\n Formula {:?}", file_path, str);
-    println!("str {:?}", str);
+fn die(msg: &str) -> ! {
+    eprintln!("error: {msg}");
+    std::process::exit(2);
+}
 
-    let mon_file = format!("{}Formula.mon.mfotl", file_path);
-    let tim_file = format!("{}Formula.mfotl", file_path);
+// ---------------------------------------------------------------------------
+// Resolved configuration
+// ---------------------------------------------------------------------------
 
-    /*let (tim_form, mon_form) = if str.contains("EVENTUALLY") && str.contains("*") {
-        (str, format!("EVENTUALLY [0,51) (EVENTUALLY [0,51) A(a,b))"))
-    } else { (str.clone(), str) };*/
+struct Config {
+    formula: String,
+    monpoly_formula: String,
+    sig: PathBuf,
+    log: PathBuf,
+    modes: Vec<(String, InputMode)>,
+    workers: usize,
+    runs: usize,
+    seed: u64,
+    replay_order: Option<PathBuf>,
+    report_dir: PathBuf,
+    max_diff_tps: usize,
+    max_diff_vals: usize,
+    keep_going: bool,
+    step_batch: Option<usize>,
+    oracle: Option<PathBuf>,
+    gen_oracle: bool,
+    verimon_log: Option<PathBuf>,
+    delay_mean: f64,
+    delay_std: f64,
+    perf_only: bool,
+    unbounded_as: Option<String>,
+}
 
-    let (tim_form, mon_form) = if str.contains("UNTIL") && str.contains("*") {
-        //(str, format!("TRUE UNTIL [0,51) ((EXISTS a. A(b,a)) UNTIL [0,51) B(a,b))"))
-        //(str, format!("TRUE UNTIL [1,51) B(a,b)"))
-        //(str, format!("EVENTUALLY [1,51) ((EXISTS a. A(b,a)) UNTIL [3,51) B(a,b))"))
-        (str.clone(), str.replace("*", "51"))
-    } else {
-        (str.clone(), str)
+fn parse_mode(s: &str) -> Option<InputMode> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "in-order" | "inorder" => Some(InOrder),
+        "reverse" => Some(Reverse),
+        "ooo-epoch" | "oooepoch" => Some(OooEpoch),
+        "ooo-tuple" | "oootuple" => Some(OooTuple),
+        "delay" => Some(Delay),
+        "as-is" | "asis" => Some(Delay),
+        _ => None,
+    }
+}
+
+fn resolve_config(args: ProgArgs) -> Config {
+    let (formula, default_dir) = match (&args.formula, &args.preset) {
+        (Some(_), Some(_)) => die("--formula and --preset are mutually exclusive"),
+        (Some(f), None) => (load_formula_arg(f), None),
+        (None, Some(p)) => {
+            let f = preset_formula(p, &args.interval, &args.interval1, args.since)
+                .unwrap_or_else(|| {
+                    die(&format!(
+                        "unknown preset {p}; available: Linear, Star, Triangle, Negated_Triangle"
+                    ))
+                });
+            (f, Some(format!("./data/{p}")))
+        }
+        (None, None) => die("one of --formula or --preset is required"),
     };
 
-    if let Ok(mut wf) = File::create(tim_file) {
-        let _ = wf.write_all(tim_form.as_ref());
-    } else {
-        println!("timely file error");
+    let monpoly_formula = match &args.monpoly_formula {
+        Some(m) => load_formula_arg(m),
+        None => {
+            if formula.contains('*') && (formula.contains("UNTIL") || formula.contains("EVENTUALLY"))
+            {
+                if args.unbounded_as.is_none() {
+                    die(
+                        "the formula has an unbounded future interval, which VeriMon cannot \
+                         monitor. On a finite trace [a,*) == [a,B) for any B exceeding the \
+                         trace's timestamp span: pass --unbounded-as auto (derives B from the \
+                         log) or --unbounded-as <N>, or give an explicit --monpoly-formula.",
+                    )
+                }
+            }
+            formula.clone()
+        }
+    };
+
+    let sig = args.sig.clone().unwrap_or_else(|| {
+        default_dir
+            .as_ref()
+            .map(|d| PathBuf::from(format!("{d}/sig.sig")))
+            .unwrap_or_else(|| die("--sig is required without --preset"))
+    });
+    let log = args.log.clone().unwrap_or_else(|| {
+        default_dir
+            .as_ref()
+            .map(|d| PathBuf::from(format!("{d}/100K100TS.csv")))
+            .unwrap_or_else(|| die("--log is required without --preset"))
+    });
+    for (what, p) in [("sig", &sig), ("log", &log)] {
+        if !p.exists() {
+            die(&format!("{what} file {} does not exist", p.display()));
+        }
     }
 
-    if let Ok(mut wf) = File::create(mon_file) {
-        let _ = wf.write_all(mon_form.as_ref());
-    } else {
-        println!("monpoly file error");
+    let modes: Vec<(String, InputMode)> = args
+        .modes
+        .split(',')
+        .map(|s| {
+            let m = parse_mode(s)
+                .unwrap_or_else(|| die(&format!("unknown mode {s}; see --help for the list")));
+            (s.trim().to_string(), m)
+        })
+        .collect();
+
+    let seed = args.seed.unwrap_or_else(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as u64
+    });
+    let runs = if args.replay_order.is_some() { 1 } else { args.runs };
+
+    // The oracle needs VeriMon's own log format; derive the conventional
+    // sibling (<n>K<m>TS.csv -> verimon_<n>K) when not given explicitly.
+    let verimon_log = args.verimon_log.clone().or_else(|| {
+        let name = log.file_name()?.to_string_lossy().to_string();
+        let k = name.find('K')?;
+        if !name.ends_with("TS.csv") {
+            return None;
+        }
+        let candidate = log.with_file_name(format!("verimon_{}K", &name[..k]));
+        candidate.exists().then_some(candidate)
+    });
+
+    Config {
+        formula,
+        monpoly_formula,
+        sig,
+        log,
+        modes,
+        workers: args.worker,
+        runs,
+        seed,
+        replay_order: args.replay_order,
+        report_dir: args.report_dir,
+        max_diff_tps: args.max_diff_tps,
+        max_diff_vals: args.max_diff_vals,
+        keep_going: args.keep_going,
+        step_batch: args.step_batch,
+        oracle: args.oracle,
+        gen_oracle: args.gen_oracle,
+        verimon_log,
+        delay_mean: args.delay_mean,
+        delay_std: args.delay_std,
+        perf_only: args.perf_only,
+        unbounded_as: args.unbounded_as,
     }
 }
 
-fn main() {
-    let num_runs = ProgArgs::from_args().n_runs;
-    let num_workers = ProgArgs::from_args().worker;
-    let data_specs = vec![50]; //, 100];//, 250];
-    let is_since = ProgArgs::from_args().since != 0;
-    let formulas = vec!["Linear"]; //, "Star", "Triangle"];
-    let intervals = vec![
-        ("[1,*)", "[3,*)"),
-        ("[12,*)", "[15,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-        ("[1,*)", "[44,*)"),
-    ];
-    vec![
-        ("[1,10)", "[3,*)"),
-        ("[12,20)", "[15,*)"),
-        ("[11,30)", "[11,*)"),
-        ("[33,49)", "[33,*)"),
-        ("[1,16)", "[44,*)"),
-    ];
+// ---------------------------------------------------------------------------
+// Oracle: run VeriMon once per (monpoly formula, sig, log), cached on disk.
+// ---------------------------------------------------------------------------
 
-    //, ("[12,*)", "[0,7)"), ("[10,*)", "[0,*)")];
-    vec![("[0,*)", "[0,*)")];
-    vec![
-        ("[0,10)", "[0,12)"),
-        ("[0,15)", "[0,25)"),
-        ("[0,12)", "[0,7)"),
-        ("[0,4]", "[0,5]"),
-    ];
-    vec![
-        ("[1,*)", "[3,*)"),
-        ("[12,*)", "[15,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-        ("[1,*)", "[44,*)"),
-    ];
-    vec![
-        ("[1,10)", "[3,*)"),
-        ("[12,20)", "[15,*)"),
-        ("[11,30)", "[11,*)"),
-        ("[33,49)", "[33,*)"),
-        ("[1,16)", "[44,*)"),
-    ]; //, ("[12,*)", "[0,7)"), ("[10,*)", "[0,*)")];
-    vec![("[2,30)", "[3,30)")];
-    vec![
-        ("[0,2)", "[0,12)"),
-        ("[2,30)", "[3,30)"),
-        ("[10, 300)", "[0,300)"),
-        ("[5,*)", "[0,1)"),
-        ("[0,*)", "[0,2]"),
-    ];
-    vec![
-        ("[1,*)", "[3,*)"),
-        ("[12,*)", "[15,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-        ("[1,*)", "[44,*)"),
-        ("[0,3)", "[0,25)"),
-        ("[0,12)", "[0,7)"),
-        ("[0,*)", "[0,*)"),
-        ("[1,1]", "[3,3]"),
-        ("[9,11]", "[3,8]"),
-        ("[16,18)", "[23,45)"),
-        ("[6,8]", "[10,11]"),
-    ];
-
-    vec![("[1,1]", "[3,3]")];
-    vec![
-        ("[0,10)", "[0,12)"),
-        ("[0,15)", "[0,25)"),
-        ("[0,12)", "[0,7)"),
-        ("[0,4]", "[0,5]"),
-    ];
-    vec![
-        ("[0,999)", "[0,999)"),
-        ("[12,*)", "[15,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-        ("[1,*)", "[44,*)"),
-    ];
-    vec![
-        ("[1,1]", "[0,3]"),
-        ("[0,11]", "[3,8]"),
-        ("[16,18)", "[0,12)"),
-        ("[6,13)", "[0,11]"),
-        ("[33,43)", "[33,50)"),
-    ];
-    vec![
-        ("[1,1]", "[0,3]"),
-        ("[0,11]", "[3,8]"),
-        ("[16,18)", "[0,*)"),
-        ("[6,*)", "[0,11]"),
-        ("[33,*)", "[33,50)"),
-    ];
-    vec![
-        ("[1,1]", "[3,3]"),
-        ("[9,11]", "[3,8]"),
-        ("[16,18)", "[23,45)"),
-        ("[6,8]", "[10,11]"),
-        ("[33,34)", "[33,50)"),
-    ];
-    vec![
-        ("[0,12)", "[0,7)"),
-        ("[0,4]", "[0,5]"),
-        ("[0,0]", "[0,33]"),
-        ("[0, 12]", "[0,50]"),
-    ];
-    vec![
-        ("[0,*)", "[5,20]"),
-        ("[1,1]", "[0,3]"),
-        ("[0,11]", "[3,8]"),
-        ("[16,18)", "[0,*)"),
-    ];
-    vec![
-        ("[1,1]", "[0,3]"),
-        ("[0,11]", "[3,8]"),
-        ("[16,18)", "[0,*)"),
-        ("[6,*)", "[0,11]"),
-        ("[33,*)", "[33,50)"),
-    ];
-    vec![
-        ("[1,1]", "[3,3]"),
-        ("[9,11]", "[3,8]"),
-        ("[16,18)", "[23,45)"),
-        ("[6,8]", "[10,11]"),
-        ("[33,34)", "[33,50)"),
-    ];
-    vec![
-        ("[0,12)", "[0,7)"),
-        ("[0,4]", "[0,5]"),
-        ("[0,0]", "[0,33]"),
-        ("[0, 12]", "[0,50]"),
-    ];
-    vec![
-        ("[9,11]", "[3,8]"),
-        ("[16,18)", "[23,45)"),
-        ("[6,8]", "[10,11]"),
-        ("[33,34)", "[33,50)"),
-    ];
-    vec![
-        ("[0,12)", "[0,7)"),
-        ("[0,4]", "[0,5]"),
-        ("[0,0]", "[0,33]"),
-        ("[0, 12]", "[0,50]"),
-        ("[1,1]", "[3,3]"),
-        ("[9,11]", "[3,8]"),
-        ("[16,18)", "[23,45)"),
-        ("[6,8]", "[10,11]"),
-        ("[33,34)", "[33,50)"),
-    ];
-    vec![
-        ("[1,1]", "[3,3]"),
-        ("[9,11]", "[3,8]"),
-        ("[16,18)", "[23,45)"),
-        ("[6,8]", "[10,11]"),
-        ("[33,34)", "[33,50)"),
-    ];
-    vec![
-        ("[1,*)", "[3,*)"),
-        ("[12,*)", "[15,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-        ("[1,*)", "[44,*)"),
-    ];
-    vec![
-        ("[1,1]", "[0,3]"),
-        ("[0,11]", "[3,8]"),
-        ("[16,18)", "[0,*)"),
-        ("[6,*)", "[0,11]"),
-        ("[33,*)", "[33,50)"),
-    ];
-    vec![
-        ("[0,10)", "[0,7)"),
-        ("[0,4]", "[0,5]"),
-        ("[0,0]", "[0,0]"),
-        ("[0, 25]", "[0,50]"),
-    ];
-    vec![
-        ("[1,1]", "[3,3]"),
-        ("[9,11]", "[3,8]"),
-        ("[16,18)", "[23,45)"),
-        ("[6,8]", "[10,11]"),
-        ("[33,34)", "[33,50)"),
-    ];
-    vec![
-        ("[9,11]", "[1,8]"),
-        ("[11,12)", "[11,12)"),
-        ("[6,8]", "[9,11]"),
-        ("[33,34)", "[33,50)"),
-    ];
-    vec![
-        ("[0,10)", "[0,7)"),
-        ("[0,4]", "[0,5]"),
-        ("[0,0]", "[0,0]"),
-        ("[0, 25]", "[0,50]"),
-    ];
-    vec![
-        ("[0,*)", "[0,*)"),
-        ("[3,*)", "[4,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-    ];
-    vec![
-        ("[0,4]", "[0,5]"),
-        ("[0,10)", "[0,7)"),
-        ("[0,0]", "[0,0]"),
-        ("[0, 25]", "[0,50]"),
-    ];
-    vec![
-        ("[9,11]", "[1,8]"),
-        ("[11,12)", "[11,12)"),
-        ("[0,0]", "[0,0]"),
-        ("[0, 25]", "[0,50]"),
-    ];
-    vec![
-        ("[0,*)", "[0,*)"),
-        ("[3,*)", "[4,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-    ];
-    vec![
-        ("[0,7]", "[0,7]"),
-        ("[0,4]", "[0,5]"),
-        ("[0,10)", "[0,7)"),
-        ("[0,0]", "[0,0]"),
-        ("[0, 25]", "[0,50]"),
-    ];
-    vec![
-        ("[0,10]", "[0,10]"),
-        ("[0,7)", "[0,7)"),
-        ("[0,0]", "[0,0]"),
-        ("[0, 50]", "[0,50]"),
-    ];
-    vec![
-        ("[9,11]", "[1,8]"),
-        ("[11,12)", "[11,12)"),
-        ("[1,8]", "[9,11]"),
-        ("[33,34)", "[33,50)"),
-    ];
-    vec![
-        ("[0,*)", "[0,*)"),
-        ("[3,*)", "[4,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-    ];
-    vec![
-        ("[1,*)", "[1,*)"),
-        ("[2,*)", "[4,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-    ];
-    vec![
-        ("[1,8]", "[9,11]"),
-        ("[11,12)", "[11,12)"),
-        ("[33,34)", "[33,50)"),
-    ];
-    vec![
-        ("[0,10]", "[0,10]"),
-        ("[0,7)", "[0,7)"),
-        ("[0,0]", "[0,0]"),
-        ("[0, 50]", "[0,50]"),
-    ];
-    vec![
-        ("[1,5)", "[1,*)"),
-        ("[11,12)", "[11,*)"),
-        ("[2,10)", "[2,*)"),
-        ("[3,13)", "[4,*)"),
-        ("[33,34)", "[33,*)"),
-    ];
-    vec![
-        ("[1,*)", "[1,*)"),
-        ("[2,*)", "[2,*)"),
-        ("[3,*)", "[4,*)"),
-        ("[11,*)", "[11,*)"),
-        ("[33,*)", "[33,*)"),
-    ];
-    vec![
-        ("[0,10]", "[0,10]"),
-        ("[0,7)", "[0,7)"),
-        ("[0,0]", "[0,0]"),
-        ("[0, 50]", "[0,50]"),
-    ];
-
-    // create verification sets with verimon
-    for formula in formulas.clone() {
-        for interval in intervals.clone() {
-            let form = get_formula(
-                formula,
-                interval.0.to_string(),
-                interval.1.to_string(),
-                is_since,
-            );
-            let path_data = format!("./data/{}/", formula.to_string());
-            let sig = format!("./data/{}/sig.sig", formula);
-            let form_name = format!("./data/{}/Formula.mon.mfotl", formula);
-            let _ = prepare_formula(path_data, form.clone());
-            for data in data_specs.clone() {
-                println!(
-                    " Generate Verify Set:\n  Size {:?} Formula {:?}",
-                    data, form
-                );
-                match Command::new(PATH_TO_VERIMON)
-                    .arg("-sig")
-                    .arg(sig.clone())
-                    .arg("-formula")
-                    .arg(form_name.clone())
-                    .arg("-verified")
-                    .arg("-log")
-                    .arg(&format!("./data/{formula}/verimon_{data}K"))
-                    .output()
-                {
-                    Ok(x) => {
-                        println!("{}", String::from_utf8_lossy(&x.stderr));
-                        let data_file = format!(
-                            "./data/{formula}/result_{data}K{}{}",
-                            interval.0, interval.1
-                        );
-                        write_data_file(x, data_file, "".to_string(), false);
-                    }
-                    Err(_) => {}
-                }
-            }
+fn cache_key(cfg: &Config) -> u64 {
+    // FNV-1a over the identifying inputs; stable across runs, no extra deps.
+    let mut h: u64 = 0xcbf29ce484222325;
+    for bytes in [
+        cfg.monpoly_formula.as_bytes(),
+        cfg.sig.to_string_lossy().as_bytes(),
+        cfg.log.to_string_lossy().as_bytes(),
+        cfg.verimon_log
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default()
+            .as_bytes(),
+    ] {
+        for b in bytes {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
         }
     }
+    h
+}
 
-    for formula_name in formulas.clone() {
-        for interval in intervals.clone() {
-            let formula = get_formula(
-                formula_name,
-                interval.0.to_string(),
-                interval.1.to_string(),
-                is_since,
-            );
-            println!("{}", formula);
-            let functions = vec![
-                ("".to_string(), InOrder),
-                ("reverse_".to_string(), Reverse),
-                ("reorder_epoch_".to_string(), OooEpoch),
-                ("reorder_tuple_".to_string(), OooTuple),
-                ("delay_input".to_string(), Delay),
-            ];
-            for i in 0..num_runs {
-                for (name, mode) in functions.clone() {
-                    for num in data_specs.clone() {
-                        if name == "delay_input" {
-                            for md in vec![2, 5] {
-                                for sd in vec![5, 25] {
-                                    //vec![5, 15, 25] {
-                                    let path_data = format!(
-                                        "./data/{}/{}K{}md{}sd_out_of_order.csv",
-                                        formula_name, num, md, sd
-                                    );
-                                    println!("{}    run {:?}/{num_runs}", path_data, i + 1);
-                                    let path_result = format!(
-                                        "./data/{}/result_{}K{}{}",
-                                        formula_name, num, interval.0, interval.1
-                                    );
-                                    input_function(
-                                        formula.clone(),
-                                        path_data.clone(),
-                                        path_result.clone(),
-                                        num_workers,
-                                        mode,
-                                    );
-                                }
-                            }
-                        } else {
-                            let path_data =
-                                format!("./data/{}/{}{}K{}TS.csv", formula_name, name, num, num);
-                            println!("{}    run {:?}/{num_runs}", path_data, i + 1);
-                            let path_result = format!(
-                                "./data/{}/result_{}K{}{}",
-                                formula_name, num, interval.0, interval.1
-                            );
-                            input_function(
-                                formula.clone(),
-                                path_data.clone(),
-                                path_result.clone(),
-                                num_workers,
-                                mode,
-                            );
-                        }
-                    }
-                }
-            }
+/// Render a data fact for a MonPoly log. Data facts only carry constants.
+fn monpoly_tuple(fact: &Formula) -> (String, String) {
+    fn cst(c: &Constant) -> String {
+        match c {
+            Constant::Int(i) => i.to_string(),
+            Constant::Str(s) => format!("\"{}\"", s),
+            Constant::Flt(d) => format!("{:?}", d),
         }
     }
-
-    for formula in formulas.clone() {
-        let path = format!("./data/{}", formula);
-        if let Ok(x) = fs::read_dir(path) {
-            for entry in x {
-                if let Ok(entry) = entry {
-                    let file_name = entry.file_name();
-                    let file_name_str = file_name.to_string_lossy();
-
-                    if file_name_str.starts_with("result_") {
-                        let file_path = entry.path();
-                        if file_path.is_file() {
-                            let _ = fs::remove_file(file_path);
-                            println!("Removed file: {}", file_name_str);
-                        }
-                    }
-                }
-            }
+    match fact {
+        Formula::Fact(name, args) => {
+            let rendered: Vec<String> = args
+                .iter()
+                .map(|a| match a {
+                    Arg::Cst(c) => cst(c),
+                    Arg::Var(v) => die(&format!(
+                        "data fact {name} carries variable {v}; cannot convert to a MonPoly log"
+                    )),
+                })
+                .collect();
+            (name.clone(), format!("({})", rendered.join(",")))
         }
+        Formula::CstFact(name, args) => {
+            let rendered: Vec<String> = args.iter().map(cst).collect();
+            (name.clone(), format!("({})", rendered.join(",")))
+        }
+        other => die(&format!("unexpected non-fact segment entry {other:?}")),
     }
 }
+
+/// Convert a TimelyMon CSV log into MonPoly log format so VeriMon can read
+/// it: one `@ts` line per timepoint (MonPoly numbers timepoints by line
+/// position, so tp indices in the oracle line up with TimelyMon's), tuples
+/// grouped per predicate. Gap timepoints are emitted as bare `@ts` lines to
+/// keep the numbering aligned.
+fn csv_to_monpoly_log(csv: &PathBuf, out: &PathBuf) {
+    let segments = parse_file_to_segments(csv.clone());
+    let mut per_tp: BTreeMap<usize, (usize, Vec<(String, String)>)> = BTreeMap::new();
+    let mut last_ts = 0usize;
+    for seg in &segments {
+        if let Segment::Seg(tp, ts, vals) = seg {
+            let ts = ts.unwrap_or(last_ts);
+            last_ts = ts;
+            let entry = per_tp.entry(*tp).or_insert_with(|| (ts, Vec::new()));
+            for v in vals {
+                entry.1.push(monpoly_tuple(v));
+            }
+        }
+    }
+    if per_tp.is_empty() {
+        die(&format!("log {} parsed to zero data segments", csv.display()));
+    }
+
+    let max_tp = *per_tp.keys().last().unwrap();
+    let mut lines = String::new();
+    let mut gap_filled = 0usize;
+    let mut next_known_ts = 0usize;
+    for tp in 0..=max_tp {
+        match per_tp.get(&tp) {
+            Some((ts, facts)) => {
+                next_known_ts = *ts;
+                // group tuples per predicate, first-appearance order
+                let mut order: Vec<String> = Vec::new();
+                let mut grouped: HashMap<String, String> = HashMap::new();
+                for (name, tuple) in facts {
+                    if !grouped.contains_key(name) {
+                        order.push(name.clone());
+                    }
+                    grouped.entry(name.clone()).or_default().push_str(tuple);
+                }
+                let body: Vec<String> = order
+                    .into_iter()
+                    .map(|n| format!("{n}{}", grouped[&n]))
+                    .collect();
+                lines.push_str(&format!("@{ts} {}\n", body.join(" ")));
+            }
+            None => {
+                gap_filled += 1;
+                lines.push_str(&format!("@{next_known_ts}\n"));
+            }
+        }
+    }
+    if gap_filled > 0 {
+        println!(
+            "  note: {gap_filled} timepoint gap(s) in the log were emitted as empty \
+             MonPoly timepoints to keep tp numbering aligned"
+        );
+    }
+    fs::write(out, lines)
+        .unwrap_or_else(|e| die(&format!("cannot write converted log {}: {e}", out.display())));
+}
+
+fn ensure_oracle(cfg: &Config) -> PathBuf {
+    if let Some(p) = &cfg.oracle {
+        if !p.exists() {
+            die(&format!("--oracle file {} does not exist", p.display()));
+        }
+        return p.clone();
+    }
+    let cache = cfg.report_dir.join(format!("oracle_{:016x}.txt", cache_key(cfg)));
+    if cache.exists() && !cfg.gen_oracle {
+        println!("oracle: cached {}", cache.display());
+        return cache;
+    }
+
+    let vlog = match cfg.verimon_log.clone() {
+        Some(v) => {
+            if !v.exists() {
+                die(&format!("--verimon-log file {} does not exist", v.display()));
+            }
+            v
+        }
+        None => {
+            // No MonPoly-format twin: convert the TimelyMon CSV ourselves.
+            let converted = cfg
+                .report_dir
+                .join(format!("converted_{:016x}.mlog", cache_key(cfg)));
+            if !converted.exists() || cfg.gen_oracle {
+                println!("oracle: converting {} to MonPoly log format...", cfg.log.display());
+                csv_to_monpoly_log(&cfg.log, &converted);
+            }
+            converted
+        }
+    };
+
+    let formula_file = cfg.report_dir.join(format!("formula_{:016x}.mfotl", cache_key(cfg)));
+    fs::write(&formula_file, &cfg.monpoly_formula)
+        .unwrap_or_else(|e| die(&format!("cannot write {}: {e}", formula_file.display())));
+
+    println!("oracle: running VeriMon ({PATH_TO_VERIMON})...");
+    let out = Command::new(PATH_TO_VERIMON)
+        .arg("-sig")
+        .arg(&cfg.sig)
+        .arg("-formula")
+        .arg(&formula_file)
+        .arg("-verified")
+        .arg("-log")
+        .arg(&vlog)
+        .output()
+        .unwrap_or_else(|e| {
+            die(&format!(
+                "cannot run VeriMon at {PATH_TO_VERIMON}: {e}\n\
+                 (adjust src/tools/paths.rs or pass a pre-computed --oracle file)"
+            ))
+        });
+    let err = String::from_utf8_lossy(&out.stderr);
+    if !err.trim().is_empty() {
+        eprintln!("verimon stderr: {}", err.trim());
+    }
+    write_data_file(out, cache.to_string_lossy().to_string(), "".to_string(), false);
+    if !cache.exists() {
+        die("VeriMon produced no oracle output");
+    }
+    println!("oracle: generated {}", cache.display());
+    cache
+}
+
+/// An empty oracle makes every comparison vacuous — historically several
+/// bundled configurations "passed" this way for years. Make it unmissable.
+fn warn_if_vacuous(expected: &HashMap<usize, Vec<Vec<Constant>>>) {
+    if expected.is_empty() {
+        println!(
+            "\n  ⚠ WARNING: the oracle contains ZERO verdicts — every run below passes\n\
+             vacuously. Widen the intervals, change the log, or check the formula\n\
+             if you expected satisfactions.\n"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Input preparation: identical semantics to the historical harness, but the
+// shuffle is seeded (reproducible) and the order is returned to the caller so
+// it can be recorded next to the report.
+// ---------------------------------------------------------------------------
 
 fn interleave_watermarks(events: &mut Vec<Segment>, watermarks: Vec<usize>) {
     if watermarks.is_empty() {
@@ -625,17 +587,44 @@ fn interleave_watermarks(events: &mut Vec<Segment>, watermarks: Vec<usize>) {
     }
 }
 
-fn input_preprocessing(path_data: String, mode: InputMode) -> Vec<Segment> {
-    fn _save_order(indices: Vec<usize>) {
-        let mut file = File::create("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
-        let x = format!("{:?}", indices);
-        let y = x.as_str();
-        let _ = writeln!(file, "{}", y);
-    }
+fn read_order_file(path: &PathBuf) -> Vec<usize> {
+    let content = fs::read_to_string(path)
+        .unwrap_or_else(|e| die(&format!("cannot read order file {}: {e}", path.display())));
+    content
+        .trim()
+        .trim_matches(&['[', ']'][..])
+        .split(',')
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            s.trim()
+                .parse::<usize>()
+                .unwrap_or_else(|e| die(&format!("bad order file {}: {e}", path.display())))
+        })
+        .collect()
+}
 
-    let raw_data = parse_file_to_segments(PathBuf::from(path_data.clone()));
-    if InOrder == mode || Delay == mode {
-        return raw_data;
+/// Standard normal sample via Box-Muller (avoids a rand_distr dependency).
+fn std_normal(rng: &mut StdRng) -> f64 {
+    use rand::RngExt;
+    let u1: f64 = rng.random_range(1e-12..1.0f64);
+    let u2: f64 = rng.random_range(0.0..1.0f64);
+    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+}
+
+/// Prepared input for one run: the segment sequence to feed plus the shuffle
+/// order actually used (None for the deterministic modes).
+fn input_preprocessing(
+    path_data: &PathBuf,
+    mode_name: &str,
+    mode: InputMode,
+    rng: &mut StdRng,
+    replay: Option<&Vec<usize>>,
+    delay_params: (f64, f64),
+) -> (Vec<Segment>, Option<Vec<usize>>) {
+    let raw_data = parse_file_to_segments(path_data.clone());
+    let synth_delay = mode_name == "delay";
+    if InOrder == mode || (Delay == mode && !synth_delay) {
+        return (raw_data, None);
     }
 
     let mut watermarks = vec![];
@@ -653,9 +642,12 @@ fn input_preprocessing(path_data: String, mode: InputMode) -> Vec<Segment> {
     if Reverse == mode {
         let mut tmp = filtered_raw_data;
         tmp.reverse();
-        return tmp;
+        return (tmp, None);
     }
 
+    // OooEpoch shuffles whole segments; OooTuple and synthesized delay flatten
+    // to single-valuation segments first so individual tuples travel
+    // independently.
     let filtered_raw_data = if OooEpoch == mode {
         filtered_raw_data
     } else {
@@ -670,38 +662,76 @@ fn input_preprocessing(path_data: String, mode: InputMode) -> Vec<Segment> {
         flatten
     };
 
-    let mut rng = rand::rng();
-    let mut indices: Vec<usize> = (0..filtered_raw_data.len()).collect();
-    indices.shuffle(&mut rng);
-
-    // comment in to fix order of the last experiment
-    //let indices = read_usize_vector_from_file();
-    _save_order(indices.clone());
+    let indices: Vec<usize> = match replay {
+        Some(order) => {
+            if order.len() != filtered_raw_data.len() {
+                die(&format!(
+                    "replay order length {} does not match input length {} — \
+                     wrong log or wrong mode for this order file",
+                    order.len(),
+                    filtered_raw_data.len()
+                ));
+            }
+            order.clone()
+        }
+        None if synth_delay => {
+            // Per-tuple arrival = tp + max(0, round(N(mean, std))), Box-Muller
+            // over the seeded rng; stable sort keeps the original order among
+            // equal arrivals.
+            let (mean, std) = delay_params;
+            let mut keyed: Vec<(usize, usize)> = filtered_raw_data
+                .iter()
+                .enumerate()
+                .map(|(i, seg)| {
+                    let tp = if let Segment::Seg(tp, _, _) = seg { *tp } else { 0 };
+                    let d = (mean + std * std_normal(rng)).round().max(0.0) as usize;
+                    (tp + d, i)
+                })
+                .collect();
+            keyed.sort_by_key(|(arrival, _)| *arrival);
+            keyed.into_iter().map(|(_, i)| i).collect()
+        }
+        None => {
+            let mut idx: Vec<usize> = (0..filtered_raw_data.len()).collect();
+            idx.shuffle(rng);
+            idx
+        }
+    };
 
     let mut slots: Vec<Option<Segment>> = filtered_raw_data.into_iter().map(Some).collect();
     let mut new_raw_data = Vec::with_capacity(slots.len() + watermarks.len());
-    for i in indices {
-        if let Some(seg) = slots[i].take() {
+    for i in &indices {
+        if let Some(seg) = slots[*i].take() {
             new_raw_data.push(seg);
         }
     }
 
-    // insert watermarks
-    interleave_watermarks(&mut new_raw_data, watermarks.clone());
-    new_raw_data
+    interleave_watermarks(&mut new_raw_data, watermarks);
+    (new_raw_data, Some(indices))
 }
 
-fn input_function(
-    policy: String,
-    path_data: String,
-    path_result: String,
+// ---------------------------------------------------------------------------
+// One monitored run. Feeding semantics are unchanged from the historical
+// harness (incl. the per-mode time-input deduplication and step cadence).
+// ---------------------------------------------------------------------------
+
+struct RunOutcome {
+    elapsed_s: f64,
+    tuples: usize,
+    timepoints: usize,
+    actual: HashMap<usize, Vec<Vec<Constant>>>,
+}
+
+fn run_once(
+    policy: &str,
+    inputs: Vec<Segment>,
     workers: usize,
     mode: InputMode,
-) {
-    let inputs = input_preprocessing(path_data, mode);
-
+    step_batch: Option<usize>,
+) -> RunOutcome {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+    let policy = policy.to_string();
 
     let exec_start = Instant::now();
     timely::execute(timely::Config::process(workers), move |worker| {
@@ -726,6 +756,10 @@ fn input_function(
 
         let mut c = 0;
         let mut unique_tp = HashSet::new();
+        // In the tuple-granular modes the same tp arrives many times; feed its
+        // timestamp only once. Batch worker steps there for throughput, step
+        // per segment otherwise (historical behavior, overridable).
+        let batch = step_batch.unwrap_or(if Delay == mode || OooTuple == mode { 500 } else { 1 });
         if worker.index() == 0 {
             for input_val in &inputs {
                 match input_val {
@@ -736,15 +770,12 @@ fn input_function(
                     }
                     Segment::Seg(tp, ts, vals) => {
                         if ts.is_some() {
-                            if Delay == mode || OooTuple == mode {
-                                if !unique_tp.contains(&tp) {
-                                    unique_tp.insert(tp);
-                                    time_input
-                                        .activate()
-                                        .session(&time_cap.delayed(&TimePoint(*tp)))
-                                        .give(ts.unwrap());
-                                }
+                            let feed_ts = if Delay == mode || OooTuple == mode {
+                                unique_tp.insert(*tp)
                             } else {
+                                true
+                            };
+                            if feed_ts {
                                 time_input
                                     .activate()
                                     .session(&time_cap.delayed(&TimePoint(*tp)))
@@ -756,69 +787,449 @@ fn input_function(
                         input
                             .activate()
                             .session(&cap.delayed(&TimePoint(*tp)))
-                            .give_iterator(vals.into_iter());
-                        if Delay == mode || OooTuple == mode {
-                            if c > 500 {
-                                worker.step();
-                                c = 0;
-                            }
-                        } else {
+                            .give_iterator(vals.clone().into_iter());
+                        if c >= batch {
                             worker.step();
+                            c = 0;
                         }
                     }
                 }
-                worker.step();
             }
         }
     })
     .unwrap();
-    let exec_elapsed = exec_start.elapsed().as_secs_f64();
-    println!("timely::execute elapsed: {:.3}s", exec_elapsed);
+    let elapsed_s = exec_start.elapsed().as_secs_f64();
 
-    let mut c = 0;
-    let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
+    let mut tuples = 0;
+    let mut actual: HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
     for event in recv {
         if let Event::Messages(_time, data) = event {
             for (val, tps) in data {
                 let tpss = flatten_transmission_ranges(tps);
-                c += tpss.len();
+                tuples += tpss.len();
                 for tp in tpss {
-                    tmp_res
-                        .entry(tp)
-                        .or_insert_with(|| Vec::new())
-                        .push(val.clone());
+                    actual.entry(tp).or_insert_with(Vec::new).push(val.clone());
                 }
             }
         }
     }
 
-    let actual_res = tmp_res.into_iter().collect();
-    let expected = parse_verimon_results(path_result, (false, 0));
-
-    let tree = build_btree(actual_res);
-    let l = tree.len();
-    let verdict = verify_results(tree, expected);
-    assert!(verdict);
-    println!("---- Number of Time points {:?} ---- tuples {:?}", l, c);
-    println!("-------------------- finsihed -------------------");
+    RunOutcome {
+        elapsed_s,
+        tuples,
+        timepoints: actual.len(),
+        actual,
+    }
 }
 
-fn read_usize_vector_from_file() -> Vec<usize> {
-    // Open the file
-    let mut file = File::open("/Users/krq770/CLionProjects/timelymon/order.txt").unwrap();
+// ---------------------------------------------------------------------------
+// Diff engine: multiset comparison per timepoint, structured for
+// investigation instead of a bare boolean.
+// ---------------------------------------------------------------------------
 
-    // Read the entire file content into a string
-    let mut content = String::new();
-    let _ = file.read_to_string(&mut content);
+struct TpDiff {
+    tp: usize,
+    /// In the oracle but not produced by TimelyMon (missing verdicts).
+    missing: Vec<String>,
+    missing_total: usize,
+    /// Produced by TimelyMon but not in the oracle (spurious verdicts).
+    spurious: Vec<String>,
+    spurious_total: usize,
+}
 
-    // Trim and remove the square brackets
-    let trimmed_content = content.trim().trim_matches(&['[', ']'][..]);
+struct RunReport {
+    mode: String,
+    run: usize,
+    seed: Option<u64>,
+    order_file: Option<String>,
+    pass: bool,
+    elapsed_s: f64,
+    tuples: usize,
+    timepoints: usize,
+    expected_timepoints: usize,
+    diffs: Vec<TpDiff>,
+}
 
-    // Parse the numbers separated by commas into a vector
-    let numbers: Result<Vec<usize>, ParseIntError> = trimmed_content
-        .split(',')
-        .map(|s| s.trim().parse::<usize>())
+fn counts(vals: &[Vec<Constant>]) -> HashMap<&Vec<Constant>, usize> {
+    let mut m: HashMap<&Vec<Constant>, usize> = HashMap::new();
+    for v in vals {
+        *m.entry(v).or_insert(0) += 1;
+    }
+    m
+}
+
+fn diff_results(
+    actual: &HashMap<usize, Vec<Vec<Constant>>>,
+    expected: &HashMap<usize, Vec<Vec<Constant>>>,
+    sample_cap: usize,
+) -> Vec<TpDiff> {
+    let empty: Vec<Vec<Constant>> = Vec::new();
+    let all_tps: BTreeMap<usize, ()> = actual
+        .keys()
+        .chain(expected.keys())
+        .map(|tp| (*tp, ()))
         .collect();
 
-    numbers.unwrap()
+    let mut diffs = Vec::new();
+    for (&tp, _) in &all_tps {
+        let act = counts(actual.get(&tp).unwrap_or(&empty));
+        let exp = counts(expected.get(&tp).unwrap_or(&empty));
+
+        let mut missing = Vec::new();
+        let mut missing_total = 0;
+        for (val, &ec) in exp.iter() {
+            let ac = act.get(*val).copied().unwrap_or(0);
+            if ec > ac {
+                missing_total += ec - ac;
+                if missing.len() < sample_cap {
+                    missing.push(format!("{:?}", val));
+                }
+            }
+        }
+        let mut spurious = Vec::new();
+        let mut spurious_total = 0;
+        for (val, &ac) in act.iter() {
+            let ec = exp.get(*val).copied().unwrap_or(0);
+            if ac > ec {
+                spurious_total += ac - ec;
+                if spurious.len() < sample_cap {
+                    spurious.push(format!("{:?}", val));
+                }
+            }
+        }
+
+        if missing_total > 0 || spurious_total > 0 {
+            missing.sort();
+            spurious.sort();
+            diffs.push(TpDiff {
+                tp,
+                missing,
+                missing_total,
+                spurious,
+                spurious_total,
+            });
+        }
+    }
+    diffs
+}
+
+// ---------------------------------------------------------------------------
+// Reporting: human summary on stdout, complete JSON next to it.
+// ---------------------------------------------------------------------------
+
+fn print_run(report: &RunReport, max_diff_tps: usize) {
+    let status = if report.pass { "PASS" } else { "FAIL" };
+    let seed = report
+        .seed
+        .map(|s| format!(" seed={s}"))
+        .unwrap_or_default();
+    let tps = if report.expected_timepoints == 0 && report.pass {
+        format!("{}", report.timepoints)
+    } else {
+        format!("{}/{}", report.timepoints, report.expected_timepoints)
+    };
+    println!(
+        "  [{status}] {}#{}{}  {:.3}s  tps {} tuples {}",
+        report.mode, report.run, seed, report.elapsed_s, tps, report.tuples,
+    );
+    if !report.pass {
+        let miss: usize = report.diffs.iter().map(|d| d.missing_total).sum();
+        let spur: usize = report.diffs.iter().map(|d| d.spurious_total).sum();
+        println!(
+            "     {} mismatching timepoint(s): {} missing, {} spurious verdict(s)",
+            report.diffs.len(),
+            miss,
+            spur
+        );
+        for d in report.diffs.iter().take(max_diff_tps) {
+            println!("     tp {}:", d.tp);
+            for m in &d.missing {
+                println!("       - missing  {m}");
+            }
+            if d.missing_total > d.missing.len() {
+                println!("         ... and {} more missing", d.missing_total - d.missing.len());
+            }
+            for s in &d.spurious {
+                println!("       + spurious {s}");
+            }
+            if d.spurious_total > d.spurious.len() {
+                println!(
+                    "         ... and {} more spurious",
+                    d.spurious_total - d.spurious.len()
+                );
+            }
+        }
+        if report.diffs.len() > max_diff_tps {
+            println!(
+                "     ... and {} more mismatching timepoints (see JSON report)",
+                report.diffs.len() - max_diff_tps
+            );
+        }
+        if let Some(f) = &report.order_file {
+            println!("     replay: --replay-order {f} (with the same --log and mode)");
+        }
+    }
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn write_json_report(
+    path: &PathBuf,
+    cfg: &Config,
+    oracle_path: &PathBuf,
+    reports: &[RunReport],
+) {
+    let mut j = String::new();
+    j.push_str("{\n");
+    j.push_str(&format!("  \"formula\": \"{}\",\n", json_escape(&cfg.formula)));
+    j.push_str(&format!(
+        "  \"monpoly_formula\": \"{}\",\n",
+        json_escape(&cfg.monpoly_formula)
+    ));
+    j.push_str(&format!("  \"sig\": \"{}\",\n", json_escape(&cfg.sig.to_string_lossy())));
+    j.push_str(&format!("  \"log\": \"{}\",\n", json_escape(&cfg.log.to_string_lossy())));
+    j.push_str(&format!(
+        "  \"oracle\": \"{}\",\n",
+        json_escape(&oracle_path.to_string_lossy())
+    ));
+    j.push_str(&format!("  \"workers\": {},\n", cfg.workers));
+    j.push_str(&format!("  \"base_seed\": {},\n", cfg.seed));
+    j.push_str("  \"runs\": [\n");
+    for (i, r) in reports.iter().enumerate() {
+        j.push_str("    {\n");
+        j.push_str(&format!("      \"mode\": \"{}\",\n", json_escape(&r.mode)));
+        j.push_str(&format!("      \"run\": {},\n", r.run));
+        match r.seed {
+            Some(s) => j.push_str(&format!("      \"seed\": {s},\n")),
+            None => j.push_str("      \"seed\": null,\n"),
+        }
+        match &r.order_file {
+            Some(f) => j.push_str(&format!("      \"order_file\": \"{}\",\n", json_escape(f))),
+            None => j.push_str("      \"order_file\": null,\n"),
+        }
+        j.push_str(&format!("      \"pass\": {},\n", r.pass));
+        j.push_str(&format!("      \"elapsed_s\": {},\n", r.elapsed_s));
+        j.push_str(&format!("      \"tuples\": {},\n", r.tuples));
+        j.push_str(&format!("      \"timepoints\": {},\n", r.timepoints));
+        j.push_str(&format!(
+            "      \"expected_timepoints\": {},\n",
+            r.expected_timepoints
+        ));
+        j.push_str("      \"diffs\": [\n");
+        for (k, d) in r.diffs.iter().enumerate() {
+            j.push_str("        {");
+            j.push_str(&format!("\"tp\": {}, ", d.tp));
+            j.push_str(&format!("\"missing_total\": {}, ", d.missing_total));
+            j.push_str(&format!("\"spurious_total\": {}, ", d.spurious_total));
+            let ms: Vec<String> = d.missing.iter().map(|m| format!("\"{}\"", json_escape(m))).collect();
+            let ss: Vec<String> = d.spurious.iter().map(|m| format!("\"{}\"", json_escape(m))).collect();
+            j.push_str(&format!("\"missing\": [{}], ", ms.join(", ")));
+            j.push_str(&format!("\"spurious\": [{}]", ss.join(", ")));
+            j.push_str(if k + 1 == r.diffs.len() { "}\n" } else { "},\n" });
+        }
+        j.push_str("      ]\n");
+        j.push_str(if i + 1 == reports.len() { "    }\n" } else { "    },\n" });
+    }
+    j.push_str("  ]\n}\n");
+    if let Err(e) = fs::write(path, j) {
+        eprintln!("warning: cannot write JSON report {}: {e}", path.display());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Main: run the mode × runs matrix, collect, report, exit nonzero on failure.
+// ---------------------------------------------------------------------------
+
+fn derived_seed(base: u64, mode: &str, run: usize) -> u64 {
+    let mut h = base ^ (run as u64).wrapping_mul(0x9e3779b97f4a7c15);
+    for b in mode.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// Replace `*` in the oracle formula with a finite bound. Sound on a finite
+/// trace when the bound exceeds the timestamp span; `auto` measures the log.
+fn apply_unbounded_translation(mut cfg: Config) -> Config {
+    let Some(spec) = cfg.unbounded_as.clone() else {
+        return cfg;
+    };
+    if !cfg.monpoly_formula.contains('*') {
+        println!("note: --unbounded-as given but the oracle formula has no `*`; ignored");
+        return cfg;
+    }
+    let bound = if spec == "auto" {
+        let mut min_ts = usize::MAX;
+        let mut max_ts = 0usize;
+        for seg in parse_file_to_segments(cfg.log.clone()) {
+            if let Segment::Seg(_, Some(ts), _) = seg {
+                min_ts = min_ts.min(ts);
+                max_ts = max_ts.max(ts);
+            }
+        }
+        if min_ts == usize::MAX {
+            die("cannot derive --unbounded-as auto: the log has no timestamps");
+        }
+        max_ts - min_ts + 2
+    } else {
+        spec.parse::<usize>()
+            .unwrap_or_else(|_| die("--unbounded-as takes `auto` or an integer"))
+    };
+    cfg.monpoly_formula = cfg.monpoly_formula.replace('*', &bound.to_string());
+    println!(
+        "oracle formula: unbounded intervals translated with bound {bound} \
+         (sound: bound exceeds the trace's timestamp span)"
+    );
+    cfg
+}
+
+fn main() {
+    let cfg = apply_unbounded_translation(resolve_config(ProgArgs::from_args()));
+    fs::create_dir_all(&cfg.report_dir)
+        .unwrap_or_else(|e| die(&format!("cannot create {}: {e}", cfg.report_dir.display())));
+
+    println!("formula:  {}", cfg.formula);
+    if cfg.monpoly_formula != cfg.formula {
+        println!("oracle formula: {}", cfg.monpoly_formula);
+    }
+    println!("sig:      {}", cfg.sig.display());
+    println!("log:      {}", cfg.log.display());
+    println!(
+        "modes:    {}   workers: {}   runs: {}   base seed: {}",
+        cfg.modes.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","),
+        cfg.workers,
+        cfg.runs,
+        cfg.seed
+    );
+
+    let (oracle_path, expected) = if cfg.perf_only {
+        println!("perf-only: skipping oracle and verdict comparison\n");
+        (PathBuf::from("<perf-only>"), HashMap::new())
+    } else {
+        let p = ensure_oracle(&cfg);
+        let e = parse_verimon_results(p.to_string_lossy().to_string(), (false, 0));
+        println!("oracle:   {} timepoints with verdicts\n", e.len());
+        warn_if_vacuous(&e);
+        (p, e)
+    };
+
+    let replay = cfg.replay_order.as_ref().map(read_order_file);
+    if replay.is_some() {
+        let randomized = cfg
+            .modes
+            .iter()
+            .filter(|(n, m)| *m == OooEpoch || *m == OooTuple || n == "delay")
+            .count();
+        if randomized != 1 {
+            die("--replay-order needs exactly one randomized mode (ooo-epoch, ooo-tuple or delay) in --modes");
+        }
+    }
+
+    let stamp = format!(
+        "{}_{}",
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis(),
+        std::process::id()
+    );
+    let mut reports: Vec<RunReport> = Vec::new();
+    let mut all_pass = true;
+
+    'matrix: for (mode_name, mode) in &cfg.modes {
+        for run in 0..cfg.runs {
+            let randomized = *mode == OooEpoch || *mode == OooTuple || mode_name == "delay";
+            let seed = randomized.then(|| derived_seed(cfg.seed, mode_name, run));
+            let mut rng = StdRng::seed_from_u64(seed.unwrap_or(0));
+
+            let (inputs, order) = input_preprocessing(
+                &cfg.log,
+                mode_name,
+                mode.clone(),
+                &mut rng,
+                replay.as_ref(),
+                (cfg.delay_mean, cfg.delay_std),
+            );
+            let outcome = run_once(&cfg.formula, inputs, cfg.workers, mode.clone(), cfg.step_batch);
+            let diffs = if cfg.perf_only {
+                Vec::new()
+            } else {
+                diff_results(&outcome.actual, &expected, cfg.max_diff_vals)
+            };
+            let pass = diffs.is_empty();
+
+            let order_file = if !pass {
+                order.map(|o| {
+                    let p = cfg
+                        .report_dir
+                        .join(format!("{stamp}_{mode_name}_run{run}.order"));
+                    let _ = fs::write(&p, format!("{:?}", o));
+                    p.to_string_lossy().to_string()
+                })
+            } else {
+                None
+            };
+
+            let report = RunReport {
+                mode: mode_name.clone(),
+                run,
+                seed,
+                order_file,
+                pass,
+                elapsed_s: outcome.elapsed_s,
+                tuples: outcome.tuples,
+                timepoints: outcome.timepoints,
+                expected_timepoints: expected.len(),
+                diffs,
+            };
+            print_run(&report, cfg.max_diff_tps);
+            all_pass &= report.pass;
+            reports.push(report);
+
+            if !all_pass && !cfg.keep_going {
+                println!("\nstopping at first failure (use --keep-going to run the full matrix)");
+                break 'matrix;
+            }
+        }
+    }
+
+    let json_path = cfg.report_dir.join(format!("report_{stamp}.json"));
+    write_json_report(&json_path, &cfg, &oracle_path, &reports);
+
+    // per-mode timing summary (median), the piece large-scale perf runs read
+    println!();
+    for (mode_name, _) in &cfg.modes {
+        let mut times: Vec<f64> = reports
+            .iter()
+            .filter(|r| &r.mode == mode_name)
+            .map(|r| r.elapsed_s)
+            .collect();
+        if times.is_empty() {
+            continue;
+        }
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let median = times[times.len() / 2];
+        println!(
+            "  {mode_name}: median {median:.3}s over {} run(s) (min {:.3}s max {:.3}s)",
+            times.len(),
+            times.first().unwrap(),
+            times.last().unwrap()
+        );
+    }
+
+    let passed = reports.iter().filter(|r| r.pass).count();
+    println!("\n{passed}/{} runs passed — report: {}", reports.len(), json_path.display());
+    std::process::exit(if all_pass { 0 } else { 1 });
 }

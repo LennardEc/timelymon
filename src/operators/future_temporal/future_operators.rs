@@ -306,6 +306,35 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
+                        if cap.is_some() {
+                            // End of stream: convert still-parked betas against the
+                            // final observation sequence and emit, mirroring
+                            // until_agg's release_all flush.
+                            for (tuple, alpha) in alphas.iter_mut() {
+                                let range = state_cleaner.get_mut(tuple);
+                                alpha
+                                    .flush_parked(&mut obs_seq, range)
+                                    .into_iter()
+                                    .for_each(|(tup, vals)| {
+                                        ranges_to_result(tup, vals, &mut results);
+                                    });
+                            }
+                            if !results.is_empty() {
+                                let lowest_tp = results
+                                    .iter()
+                                    .map(|(_, vec)| vec[0].start())
+                                    .min()
+                                    .unwrap();
+                                let mut send_result = results
+                                    .drain()
+                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                if let Some(capas) = cap.as_mut() {
+                                    output
+                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                        .give_container(&mut send_result);
+                                }
+                            }
+                        }
                         cap = None;
                     }
                 }
@@ -537,6 +566,38 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
+                        if cap.is_some() {
+                            // End of stream: the observation sequence is final, so a
+                            // parked beta that is resolvable now will never be
+                            // revisited by an alpha- or time-input unpark — convert
+                            // and emit before dropping the capability (until_agg
+                            // does the same via release_all; neg_until flushes
+                            // through its per-invocation compute_beta).
+                            for (tuple, alpha) in alphas.iter_mut() {
+                                let range = state_cleaner.get_mut(tuple);
+                                alpha
+                                    .flush_parked(&mut obs_seq, range)
+                                    .into_iter()
+                                    .for_each(|(tup, vals)| {
+                                        ranges_to_result(tup, vals, &mut results);
+                                    });
+                            }
+                            if !results.is_empty() {
+                                let lowest_tp = results
+                                    .iter()
+                                    .map(|(_, vec)| vec[0].start())
+                                    .min()
+                                    .unwrap();
+                                let mut send_result = results
+                                    .drain()
+                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                if let Some(capas) = cap.as_mut() {
+                                    output
+                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                        .give_container(&mut send_result);
+                                }
+                            }
+                        }
                         cap = None;
                     }
                 }
@@ -832,37 +893,40 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // GC never touches), and the variant clean_up is gap-gated
                     // internally, so it only drains state that can no longer emit
                     // values for any unreleased position.
-                    // [a,∞) must NOT run GC: the gap-based release above needs
-                    // has_gap on every key's alpha sequence, and cleanup can empty a
-                    // surviving key's sequence, after which has_gap returns None and
-                    // the release is withheld forever.
-                    if !interval.is_infinite() {
-                        if let Some((frontier_tp, to_clean)) = state_cleaner
-                            .highest_tp_to_clean_up_future(
-                                vec![
-                                    lhs_frontier.frontier().as_option(),
-                                    rhs_frontier.frontier().as_option(),
-                                    time_frontier.frontier().as_option(),
-                                ],
-                                interval.get_raw_end(),
-                                &mut obs_seq,
-                            )
-                        {
-                            let mut to_remove = Vec::new();
-                            for a_key in to_clean.iter() {
-                                if let Some(inner_map) = alphas.get_mut(a_key) {
-                                    if CleanUp::CleanUp
-                                        == inner_map
-                                            .clean_up(frontier_tp, state_cleaner.get_mut(a_key))
-                                    {
-                                        to_remove.push(a_key.clone());
-                                    }
+                    // [a,∞) may run GC again: PartialSequence::clean_up records an
+                    // evidence watermark, so when cleanup empties a surviving key's
+                    // alpha sequence, has_gap(tp) keeps answering Some(tp) for every
+                    // tp at/above the cleanup bound — exactly the index == len answer
+                    // of the uncleaned sequence. The gap-based release above queries
+                    // at tp = min-frontier - 1, and the GC bound safe_cut_off derives
+                    // from the same frontiers in this round (release runs first), so
+                    // every later release query is >= the watermark and the release
+                    // sees answers identical to the no-GC baseline.
+                    if let Some((frontier_tp, to_clean)) = state_cleaner
+                        .highest_tp_to_clean_up_future(
+                            vec![
+                                lhs_frontier.frontier().as_option(),
+                                rhs_frontier.frontier().as_option(),
+                                time_frontier.frontier().as_option(),
+                            ],
+                            interval.get_raw_end(),
+                            &mut obs_seq,
+                        )
+                    {
+                        let mut to_remove = Vec::new();
+                        for a_key in to_clean.iter() {
+                            if let Some(inner_map) = alphas.get_mut(a_key) {
+                                if CleanUp::CleanUp
+                                    == inner_map
+                                        .clean_up(frontier_tp, state_cleaner.get_mut(a_key))
+                                {
+                                    to_remove.push(a_key.clone());
                                 }
                             }
-                            for key in to_remove {
-                                let _ = alphas.remove(&key);
-                                state_cleaner.remove_data(&key);
-                            }
+                        }
+                        for key in to_remove {
+                            let _ = alphas.remove(&key);
+                            state_cleaner.remove_data(&key);
                         }
                     }
 

@@ -44,12 +44,22 @@ pub fn find_index_neg(tmp: &[Intervals], k: usize) -> Option<usize> {
 #[derive(Hash, Default, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
 pub struct PartialSequence {
     pub(crate) satisfactions: Vec<Intervals>,
+    /// Evidence watermark: `Some(w)` records that `clean_up` calls (w is the
+    /// max over their bounds) discarded every satisfaction at or below `w`.
+    /// It lets `has_gap` keep answering exactly for queries at/above `w`
+    /// after cleanup emptied `satisfactions`: the run evidence is gone, but
+    /// "everything ever satisfied here was <= w" survives. `None` means no
+    /// cleanup ever applied while content existed — in particular a sequence
+    /// that never held a satisfaction stays `None`, preserving the
+    /// conservative `has_gap == None` for beta-only keys.
+    pub(crate) cleaned_up_to: Option<usize>,
 }
 
 impl PartialSequence {
     pub(crate) fn empty() -> Self {
         PartialSequence {
             satisfactions: Vec::with_capacity(8),
+            cleaned_up_to: None,
         }
     }
 
@@ -252,6 +262,23 @@ impl PartialSequence {
     }
 
     pub(crate) fn has_gap(&mut self, inclusive_bound: usize) -> Option<usize> {
+        if self.satisfactions.is_empty() {
+            // Empty vec: either nothing was ever satisfied (no watermark —
+            // stay conservative, the caller cannot distinguish "no alphas
+            // yet" from "gap"), or clean_up discarded every run. Every
+            // discarded run was <= the watermark, so a query at/above it
+            // takes exactly the `index == len` branch the uncleaned
+            // sequence would have taken: the bound itself is the gap.
+            // Queries below the watermark cannot be answered from the
+            // destroyed evidence; report no gap (conservative: the
+            // frontier-monotone callers re-query at/above the watermark
+            // once their frontier advances).
+            return match self.cleaned_up_to {
+                Some(watermark) if inclusive_bound >= watermark => Some(inclusive_bound),
+                _ => None,
+            };
+        }
+
         let index = find_index_neg(&self.satisfactions, inclusive_bound)?;
         if index == self.satisfactions.len() {
             return Some(inclusive_bound);
@@ -262,6 +289,22 @@ impl PartialSequence {
     }
 
     pub(crate) fn clean_up(&mut self, tp: usize) {
+        // Record the evidence watermark BEFORE any early return: everything
+        // at or below `tp` is being discarded. Max-merge keeps it monotone
+        // under out-of-order bounds and under repeated cleanups of an
+        // already-emptied sequence. A sequence that never held a run must
+        // NOT get a watermark (`has_gap == None` for never-satisfied keys is
+        // load-bearing beta-only conservatism), hence the emptiness guard.
+        // Caller contract for the has_gap fallback: gap-gated cleaners
+        // (until 0_inf/a_inf pass a genuine gap) may query at the bound
+        // itself; truncating cleaners (past_since `min_tps - 1`, bounded
+        // until `frontier_tp - 1` — the bound may be a satisfied position)
+        // must only query strictly above their bound, which their frontier
+        // discipline guarantees (audited 2026-07-15).
+        if !self.satisfactions.is_empty() || self.cleaned_up_to.is_some() {
+            self.cleaned_up_to = Some(self.cleaned_up_to.map_or(tp, |old| old.max(tp)));
+        }
+
         let Some(index) = find_index_neg(&self.satisfactions, tp) else {
             return;
         };
@@ -452,6 +495,108 @@ mod test {
         assert_eq!(ds_since.satisfactions, vec![]);
     }
 
+    // ---- evidence-watermark tests (empty-after-clean_up has_gap fallback) ----
+
+    #[test]
+    fn has_gap_after_gap_gated_clean_up_empties() {
+        // Gap-gated cleaner shape (until 0_inf/a_inf): every run <= gap_tp,
+        // clean_up(gap_tp) empties the vec. has_gap at/above the bound must
+        // answer exactly like the uncleaned sequence (index == len branch).
+        let mut cleaned = PartialSequence::empty();
+        cleaned.insert(3);
+        cleaned.insert(4);
+        let mut uncleaned = cleaned.clone();
+
+        cleaned.clean_up(7); // 7 is a gap: runs end at 4
+        assert!(cleaned.satisfactions.is_empty());
+        assert_eq!(Some(7), cleaned.cleaned_up_to);
+
+        for q in 7..12 {
+            assert_eq!(uncleaned.has_gap(q), cleaned.has_gap(q), "query {}", q);
+            assert_eq!(Some(q), cleaned.has_gap(q));
+        }
+        // Below the watermark the evidence is destroyed: conservative None
+        // (uncleaned would say Some(6) — callers only query >= the bound).
+        assert_eq!(None, cleaned.has_gap(6));
+        assert_eq!(None, cleaned.has_gap(0));
+    }
+
+    #[test]
+    fn has_gap_never_satisfied_stays_none() {
+        // Beta-only-key conservatism: a sequence that never held a run keeps
+        // answering None even when clean_up runs over it.
+        let mut p = PartialSequence::empty();
+        p.clean_up(5);
+        assert_eq!(None, p.cleaned_up_to);
+        assert_eq!(None, p.has_gap(3));
+        assert_eq!(None, p.has_gap(10));
+    }
+
+    #[test]
+    fn watermark_is_monotone_and_survives_reclean() {
+        let mut p = PartialSequence::empty();
+        p.insert(1);
+        p.clean_up(7); // empties, w = 7
+        p.clean_up(3); // out-of-order smaller bound must not lower w
+        assert_eq!(Some(7), p.cleaned_up_to);
+        assert_eq!(None, p.has_gap(5));
+        assert_eq!(Some(7), p.has_gap(7));
+        p.clean_up(9); // repeated cleanup on the emptied vec advances w
+        assert_eq!(Some(9), p.cleaned_up_to);
+        assert_eq!(Some(9), p.has_gap(9));
+    }
+
+    #[test]
+    fn partially_cleaned_boundary_matches_uncleaned() {
+        // Gap-gated cleanup that leaves a surviving run: every query
+        // at/above the bound agrees with the uncleaned sequence, including
+        // the boundary between the watermark and the first surviving run.
+        let mut cleaned = PartialSequence::empty();
+        cleaned.satisfactions = vec![Interval(5, 10), Interval(12, 20)];
+        let mut uncleaned = cleaned.clone();
+
+        cleaned.clean_up(11); // 11 is the gap between the runs
+        assert_eq!(vec![Interval(12, 20)], cleaned.satisfactions);
+        for q in 11..25 {
+            assert_eq!(uncleaned.has_gap(q), cleaned.has_gap(q), "query {}", q);
+        }
+
+        cleaned.clean_up(21); // gap above the last run: empties
+        assert!(cleaned.satisfactions.is_empty());
+        for q in 21..25 {
+            assert_eq!(uncleaned.has_gap(q), cleaned.has_gap(q), "query {}", q);
+        }
+    }
+
+    #[test]
+    fn reinsert_after_emptied_keeps_exactness_at_or_above_watermark() {
+        let mut cleaned = PartialSequence::empty();
+        cleaned.insert(3);
+        let mut uncleaned = cleaned.clone();
+        cleaned.clean_up(7); // empties, w = 7
+
+        cleaned.insert(30);
+        uncleaned.insert(30);
+        for q in 7..35 {
+            assert_eq!(uncleaned.has_gap(q), cleaned.has_gap(q), "query {}", q);
+        }
+    }
+
+    #[test]
+    fn truncating_bound_exact_strictly_above() {
+        // past_since-shaped cleaner: the bound itself (min_tps - 1) can be a
+        // satisfied position. Queries strictly above the bound stay exact;
+        // past_since only ever queries at frontier_tp > min_tps - 1.
+        let mut cleaned = PartialSequence::empty();
+        cleaned.satisfactions = vec![Interval(5, 10)];
+        let mut uncleaned = cleaned.clone();
+        cleaned.clean_up(10); // truncating: 10 was satisfied; empties
+        assert!(cleaned.satisfactions.is_empty());
+        for q in 11..15 {
+            assert_eq!(uncleaned.has_gap(q), cleaned.has_gap(q), "query {}", q);
+        }
+    }
+
     #[test]
     fn insert_property_in_order_gap_6() {
         let correct = vec![Interval(0, 2), Interval(4, 6)];
@@ -603,6 +748,7 @@ mod test {
 
         let mut ds = PartialSequence {
             satisfactions: vec![Interval(11, 16), Interval(19, 24), Interval(29, 43)],
+            cleaned_up_to: None,
         };
         let y = ds.range_insert(Multiple(17, 18));
         assert_eq!(ds.satisfactions, vec![Interval(11, 24), Interval(29, 43)]);
@@ -625,6 +771,7 @@ mod test {
                 Interval(19, 24),
                 Interval(29, 43),
             ],
+            cleaned_up_to: None,
         };
         let y = ds.range_insert(Multiple(4, 18));
         assert_eq!(ds.satisfactions, vec![Interval(4, 24), Interval(29, 43)]);

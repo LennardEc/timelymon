@@ -123,6 +123,14 @@ pub trait AntiSatisfactionDs {
 pub struct AntiPartialSequence {
     pub(crate) satisfactions: Vec<AntiIntervals>,
     pub(crate) init: bool,
+    /// Evidence watermark: the UNCLEANED low bound of the current first run,
+    /// set iff `clean_up` truncated that run's low end. `has_gap` answers
+    /// queries landing in the first run as if the run still started here, so
+    /// gap-gated cleanup never sees fabricated gap evidence: without it,
+    /// [InfInterval(0)] -> clean_up(4) -> [InfInterval(5)] turns has_gap(20)
+    /// from None into Some(4), which lets the neg-since drain legs delete
+    /// live subscribers.
+    pub(crate) first_run_orig_low: Option<usize>,
 }
 impl AntiSatisfactionDs for AntiPartialSequence {
     fn empty() -> Self {
@@ -131,10 +139,35 @@ impl AntiSatisfactionDs for AntiPartialSequence {
         AntiPartialSequence {
             satisfactions: vec,
             init: false,
+            first_run_orig_low: None,
         }
     }
 
     fn insert(&mut self, time_point: usize) {
+        // Evidence watermark maintenance: this insert punches an alpha hole at
+        // `time_point`. If the first stored run is watermarked (clean_up
+        // truncated its low end), keep the watermark consistent with the
+        // uncleaned sequence: a hole inside the virtually retained region
+        // moves the uncleaned low up to `time_point + 1`; a hole exactly at
+        // the stored low makes the stored low exact again.
+        if let Some(w) = self.first_run_orig_low {
+            let first_low = match self.satisfactions[0] {
+                Literal(a) | Interval(a, _) | InfInterval(a) => a,
+            };
+            if time_point >= w && time_point < first_low {
+                self.first_run_orig_low = if time_point + 1 == first_low {
+                    None
+                } else {
+                    Some(time_point + 1)
+                };
+            } else if time_point == first_low {
+                self.first_run_orig_low = None;
+            }
+            // time_point < w or time_point > first_low: the first run's
+            // uncleaned low is unaffected (an interior split keeps the lower
+            // piece at index 0, so the watermark still applies to it).
+        }
+
         // add directly if empty
         if !self.init {
             self.init = true;
@@ -524,18 +557,44 @@ impl AntiSatisfactionDs for AntiPartialSequence {
     }
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
-        if let Some(index) = find_existing_element(&self.satisfactions, tp) {
-            match self.satisfactions[index] {
-                Literal(a) | Interval(a, _) | InfInterval(a) => {
-                    if a == 0 {
-                        None
-                    } else {
-                        Some(a - 1)
-                    }
-                }
-            }
+        // Defensive: an emptied sequence would mean every retained position was
+        // cleaned away, so the query position itself is the gap. Unreachable
+        // through the public API (the trailing InfInterval survives every
+        // insert/clean_up), but the old code indexed out of bounds here.
+        if self.satisfactions.is_empty() {
+            return Some(tp);
+        }
+
+        // Strict containment instead of find_existing_element: its len()==1
+        // shortcut reports containment unconditionally, which diverges from
+        // the multi-run answer once clean_up collapses the vec to a single
+        // run (e.g. [InfInterval(26)]: has_gap(24) must be Some(24), the
+        // answer the uncleaned two-run sequence gives, not Some(25)).
+        let index = find_index_neg(&self.satisfactions, tp).unwrap_or(0);
+        let contained = index < self.satisfactions.len()
+            && match self.satisfactions[index] {
+                Literal(a) => tp == a,
+                Interval(a, b) => tp >= a && tp <= b,
+                InfInterval(a) => tp >= a,
+            };
+        if !contained {
+            return Some(tp);
+        }
+
+        // Evidence watermark: if clean_up truncated the first run, answer with
+        // its uncleaned low so cleanup never manufactures gap evidence.
+        let low = match self.satisfactions[index] {
+            Literal(a) | Interval(a, _) | InfInterval(a) => a,
+        };
+        let low = if index == 0 {
+            self.first_run_orig_low.unwrap_or(low)
         } else {
-            Some(tp)
+            low
+        };
+        if low == 0 {
+            None
+        } else {
+            Some(low - 1)
         }
     }
 
@@ -544,8 +603,22 @@ impl AntiSatisfactionDs for AntiPartialSequence {
             // handle index
             if index == self.satisfactions.len() {
                 self.satisfactions.clear();
+                self.first_run_orig_low = None;
                 return;
             }
+
+            // Evidence watermark: the uncleaned low of the run at `index` (the
+            // run that becomes the first run after the drain). If that run is
+            // already the watermarked first run, its uncleaned low is the
+            // existing watermark, not its stored low.
+            let stored_low = match self.satisfactions[index] {
+                Literal(a) | Interval(a, _) | InfInterval(a) => a,
+            };
+            let orig_low = if index == 0 {
+                self.first_run_orig_low.unwrap_or(stored_low)
+            } else {
+                stored_low
+            };
 
             let (update_index, new_elem) = match self.satisfactions[index] {
                 Literal(a) => {
@@ -578,7 +651,19 @@ impl AntiSatisfactionDs for AntiPartialSequence {
             let _ = self.satisfactions.drain(..=index);
 
             if update_index {
+                let new_low = match &new_elem {
+                    Literal(a) | Interval(a, _) | InfInterval(a) => *a,
+                };
+                self.first_run_orig_low = if new_low != orig_low {
+                    Some(orig_low)
+                } else {
+                    None
+                };
                 self.satisfactions.insert(0, new_elem);
+            } else {
+                // the run at `index` was dropped entirely; the next run (the
+                // new first run) keeps its true low
+                self.first_run_orig_low = None;
             }
         }
     }
@@ -1040,5 +1125,134 @@ mod test {
             }
             assert_eq!(ds.satisfactions, correct);
         }
+    }
+
+    // --- evidence-watermark tests: has_gap exactness across clean_up ---
+
+    #[test]
+    fn anti_never_empties_and_keeps_trailing_infinterval() {
+        let mut s = AntiPartialSequence::empty();
+        let inserts = [3usize, 7, 8, 20, 21, 40];
+        let cleanups = [0usize, 5, 9, 22, 39, 41, 100];
+        for (i, tp) in inserts.iter().enumerate() {
+            s.insert(*tp);
+            s.clean_up(cleanups[i]);
+            assert!(!s.satisfactions.is_empty());
+            assert!(matches!(s.satisfactions.last().unwrap(), InfInterval(_)));
+        }
+        s.clean_up(cleanups[6]);
+        assert!(!s.satisfactions.is_empty());
+        assert!(matches!(s.satisfactions.last().unwrap(), InfInterval(_)));
+    }
+
+    #[test]
+    fn truncating_clean_up_must_not_fabricate_gap_evidence() {
+        // past_neg_since regime: no alpha ever observed, the min_tps leg runs
+        // clean_up(4) and truncates [InfInterval(0)] -> [InfInterval(5)].
+        // has_gap must keep answering None, exactly like the uncleaned
+        // sequence, not Some(4).
+        let mut cleaned = AntiPartialSequence::empty();
+        let mut uncleaned = AntiPartialSequence::empty();
+        cleaned.clean_up(4);
+        assert_eq!(uncleaned.has_gap(20), None);
+        assert_eq!(cleaned.has_gap(20), None);
+        assert_eq!(cleaned.has_gap(5), None);
+    }
+
+    #[test]
+    fn truncating_clean_up_preserves_has_gap_value() {
+        // anti run [3,30] (alpha at 0,1,2 and 31): truncation at 9 must not
+        // inflate the reported gap from Some(2) to Some(9).
+        let mut cleaned = AntiPartialSequence::empty();
+        let mut uncleaned = AntiPartialSequence::empty();
+        for s in [&mut cleaned, &mut uncleaned] {
+            for tp in [0usize, 1, 2, 31] {
+                s.insert(tp);
+            }
+        }
+        cleaned.clean_up(9);
+        assert_eq!(uncleaned.has_gap(15), Some(2));
+        assert_eq!(cleaned.has_gap(15), Some(2));
+        assert_eq!(cleaned.has_gap(10), Some(2));
+        // at and above the anti run: identical too
+        assert_eq!(uncleaned.has_gap(31), Some(31));
+        assert_eq!(cleaned.has_gap(31), Some(31));
+    }
+
+    #[test]
+    fn hole_bound_clean_up_keeps_exact_answers() {
+        // future_neg_until regime: cleanup bounds always come from has_gap
+        // (holes); answers above the bound must be untouched.
+        let mut cleaned = AntiPartialSequence::empty();
+        let mut uncleaned = AntiPartialSequence::empty();
+        for s in [&mut cleaned, &mut uncleaned] {
+            for tp in [2usize, 8, 9, 10, 25] {
+                s.insert(tp);
+            }
+        }
+        // anti runs: [0,1],[3,7],[11,24],[26,inf)
+        let g = cleaned.has_gap(15).unwrap();
+        assert_eq!(g, 10);
+        cleaned.clean_up(g);
+        for q in [11usize, 20, 24, 25, 26, 40] {
+            assert_eq!(cleaned.has_gap(q), uncleaned.has_gap(q), "q={}", q);
+        }
+    }
+
+    #[test]
+    fn has_gap_single_run_boundary_matches_multi_run_answer() {
+        // find_existing_element's len()==1 shortcut must not leak into
+        // has_gap: dropping [0,23] entirely leaves [InfInterval(26)]; queries
+        // in the hole 24..=25 must answer Some(q) like the uncleaned sequence.
+        let mut cleaned = AntiPartialSequence::empty();
+        let mut uncleaned = AntiPartialSequence::empty();
+        for s in [&mut cleaned, &mut uncleaned] {
+            for tp in [24usize, 25] {
+                s.insert(tp);
+            }
+        }
+        // anti: [Interval(0,23), InfInterval(26)]
+        cleaned.clean_up(23);
+        assert_eq!(uncleaned.has_gap(24), Some(24));
+        assert_eq!(cleaned.has_gap(24), Some(24));
+        assert_eq!(cleaned.has_gap(25), Some(25));
+        assert_eq!(uncleaned.has_gap(30), Some(25));
+        assert_eq!(cleaned.has_gap(30), Some(25));
+    }
+
+    #[test]
+    fn watermark_cleared_when_hole_punched_at_first_run_start() {
+        let mut cleaned = AntiPartialSequence::empty();
+        let mut uncleaned = AntiPartialSequence::empty();
+        for s in [&mut cleaned, &mut uncleaned] {
+            for tp in [0usize, 1, 2, 31] {
+                s.insert(tp);
+            }
+        }
+        cleaned.clean_up(9); // [Interval(10,30), ...], watermark = 3
+        for s in [&mut cleaned, &mut uncleaned] {
+            s.insert(10);
+        }
+        // uncleaned: [Interval(3,9), Interval(11,30), InfInterval(32)]
+        assert_eq!(uncleaned.has_gap(15), Some(10));
+        assert_eq!(cleaned.has_gap(15), Some(10));
+    }
+
+    #[test]
+    fn watermark_survives_first_alpha_after_truncation() {
+        // clean_up before any alpha (beta-only key), then the first alpha
+        // insert takes the !init path and rebuilds the uncleaned shape;
+        // answers stay exact throughout.
+        let mut cleaned = AntiPartialSequence::empty();
+        let mut uncleaned = AntiPartialSequence::empty();
+        cleaned.clean_up(4); // [InfInterval(5)], watermark = 0
+        for s in [&mut cleaned, &mut uncleaned] {
+            s.insert(30);
+        }
+        assert_eq!(uncleaned.has_gap(15), None);
+        assert_eq!(cleaned.has_gap(15), None);
+        assert_eq!(cleaned.has_gap(30), Some(30));
+        assert_eq!(uncleaned.has_gap(35), Some(30));
+        assert_eq!(cleaned.has_gap(35), Some(30));
     }
 }

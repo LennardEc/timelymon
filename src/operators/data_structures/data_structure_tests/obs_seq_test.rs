@@ -35,6 +35,107 @@ mod test_obs_seq {
         );
     }
 
+    // Regression for UNTIL [a,inf) under-reporting: the upper bound of a ts that
+    // never occurs (tie or jump hole between two resolved Literals) is the
+    // predecessor, and an exact hit on a duplicated ts is the run's greatest tp.
+    #[test]
+    fn assoc_upper_bound_hole_and_duplicate_run() {
+        let intervals = vec![
+            Literal(0, 0),
+            Literal(1, 1),
+            Literal(2, 3),
+            Literal(3, 3),
+            Literal(4, 10),
+            InfInterval(5, 10),
+        ];
+        let mut obs = ObservationSequence::from_flat(intervals);
+
+        // hole between Literals (ts 2 absent: jump 1 -> 3)
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(1),
+            obs.associated_upper_bound_ts(2)
+        );
+        // holes above a tie run (ts 4..9 absent: jump 3 -> 10)
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(3),
+            obs.associated_upper_bound_ts(4)
+        );
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(3),
+            obs.associated_upper_bound_ts(9)
+        );
+        // exact hit on the duplicated ts 3 must return the run's greatest tp
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(3),
+            obs.associated_upper_bound_ts(3)
+        );
+    }
+
+    // Regression for ONCE/SINCE/EVENTUALLY [a,inf) verdict loss (symmetric twin
+    // of assoc_upper_bound_hole_and_duplicate_run): the lower bound of a
+    // duplicated ts is the run's SMALLEST tp (the binary search may land
+    // mid-run), a ts-hole resolves to the successor Literal, and a landing on a
+    // leading unresolved gap must scan forward instead of returning Empty.
+    #[test]
+    fn assoc_lower_bound_hole_and_duplicate_run() {
+        let intervals = vec![
+            Literal(0, 0),
+            Literal(1, 10),
+            Literal(2, 10),
+            Literal(3, 10),
+            Literal(4, 10),
+            Literal(5, 10),
+            InfInterval(6, 10),
+        ];
+        let mut obs = ObservationSequence::from_flat(intervals);
+
+        // exact hit on the duplicated ts 10 must return the run's smallest tp
+        // (the binary search probe lands on tp 3)
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(1),
+            obs.associated_lower_bound_ts(10)
+        );
+        // hole between Literals (ts 1..9 absent: jump 0 -> 10): the successor
+        // is the run's first tp
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(1),
+            obs.associated_lower_bound_ts(4)
+        );
+        // above every resolved ts
+        assert_eq!(Empty, obs.associated_lower_bound_ts(11));
+
+        // pure-OOO start: landing index 0 on a leading unresolved gap must scan
+        // forward to the first resolved Literal instead of demanding an exact
+        // ts match at index 0
+        let intervals = vec![
+            Interval(0, 4, 0, 100),
+            Literal(5, 100),
+            InfInterval(6, 100),
+        ];
+        let mut obs = ObservationSequence::from_flat(intervals);
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(5),
+            obs.associated_lower_bound_ts(40)
+        );
+
+        // gap whose low_ts ties with the query: the answer is the FIRST tp of
+        // the tied Literal run before the gap, not the last (tp-1)
+        let intervals = vec![
+            Literal(0, 0),
+            Literal(1, 10),
+            Literal(2, 10),
+            Interval(3, 4, 10, 20),
+            Literal(5, 20),
+            Literal(6, 21),
+            InfInterval(7, 21),
+        ];
+        let mut obs = ObservationSequence::from_flat(intervals);
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(1),
+            obs.associated_lower_bound_ts(10)
+        );
+    }
+
     #[test]
     fn test_range_query() {
         let intervals = vec![
