@@ -23,7 +23,7 @@ mod test_obs_seq {
             InfInterval(13, 12),
         ];
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             InfinityIntervalsReturn::Literal(10),
@@ -46,7 +46,7 @@ mod test_obs_seq {
             InfInterval(5, 4),
         ]; //5
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             vec![
@@ -74,7 +74,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 8
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             vec![Interval(101, 199, 100, 200)],
@@ -98,7 +98,7 @@ mod test_obs_seq {
             InfInterval(5, 4),
         ]; //5
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             InfinityIntervalsReturn::Literal(0),
@@ -143,7 +143,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 8
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             InfinityIntervalsReturn::Literal(0),
@@ -201,7 +201,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 9
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             InfinityIntervalsReturn::Literal(0),
@@ -253,7 +253,7 @@ mod test_obs_seq {
         ];
 
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             InfinityIntervalsReturn::Literal(0),
@@ -273,7 +273,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 6
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         // TS 1 to 100 => TP 1 to 100
         // TS 1 to 150 => TP 1 to 100
@@ -315,7 +315,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 6
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             InfinityIntervalsReturn::Interval(1, 3),
@@ -374,7 +374,7 @@ mod test_obs_seq {
             InfInterval(50, 49),
         ];
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
         assert_eq!(
             InfinityIntervalsReturn::Literal(3),
             obs.associated_upper_bound_ts(3)
@@ -391,7 +391,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 4
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         // TS 1 to 100 => TP 1 to 100
         // TS 1 to 150 => TP 1 to 100
@@ -420,7 +420,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 6
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             InfinityIntervalsReturn::Interval(2, 3),
@@ -475,7 +475,7 @@ mod test_obs_seq {
             InfInterval(50, 49),
         ];
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
         assert_eq!(
             InfinityIntervalsReturn::Literal(3),
             obs.associated_interval_ts_exact(3, 3, Past)
@@ -488,7 +488,7 @@ mod test_obs_seq {
             InfInterval(12, 11),
         ];
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
         assert_eq!(
             InfinityIntervalsReturn::Literal(10),
             obs.associated_interval_ts_exact(10, 10, Past)
@@ -509,7 +509,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 4
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         // TS 1 to 100 => TP 1 to 100
         // TS 1 to 150 => TP 1 to 100
@@ -538,7 +538,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 6
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         assert_eq!(
             InfinityIntervalsReturn::Interval(2, 3),
@@ -593,7 +593,7 @@ mod test_obs_seq {
             InfInterval(50, 49),
         ];
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
         assert_eq!(
             InfinityIntervalsReturn::Literal(3),
             obs.associated_interval_ts_exact(3, 3, Future)
@@ -606,7 +606,7 @@ mod test_obs_seq {
             InfInterval(12, 11),
         ];
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
         assert_eq!(
             InfinityIntervalsReturn::Literal(10),
             obs.associated_interval_ts_exact(10, 10, Future)
@@ -629,7 +629,7 @@ mod test_obs_seq {
             InfInterval(201, 200),
         ]; // 6
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         // TS 1 to 100 => TP 1 to 100
         // TS 1 to 150 => TP 1 to 100
@@ -710,7 +710,7 @@ mod test_obs_seq {
     #[test]
     fn clean_up_test() {
         let mut obs = ObservationSequence::init();
-        obs.observations = vec![
+        obs = ObservationSequence::from_flat(vec![
             Literal(0, 0),
             Literal(1, 1),
             Interval(2, 99, 1, 100),
@@ -718,10 +718,10 @@ mod test_obs_seq {
             Interval(101, 199, 100, 200),
             Literal(200, 200),
             InfInterval(201, 200),
-        ];
+        ]);
         obs.clean_up_tp(0);
         assert_eq!(
-            obs.observations,
+            obs.to_flat(),
             vec![
                 Literal(0, 0),
                 Literal(1, 1),
@@ -742,11 +742,11 @@ mod test_obs_seq {
             Literal(6, 6),
             InfInterval(7, 6),
         ];
-        obs.observations = intervals.clone();
+        obs = ObservationSequence::from_flat(intervals.clone());
 
         obs.clean_up_tp(2);
         assert_eq!(
-            obs.observations,
+            obs.to_flat(),
             vec![
                 Literal(2, 2),
                 Literal(3, 3),
@@ -758,15 +758,15 @@ mod test_obs_seq {
         );
         obs.clean_up_tp(5);
         assert_eq!(
-            obs.observations,
+            obs.to_flat(),
             vec![Literal(5, 5), Literal(6, 6), InfInterval(7, 6)]
         );
 
-        obs.observations = intervals;
+        obs = ObservationSequence::from_flat(intervals);
         obs.clean_up_tp(6);
-        assert_eq!(obs.observations, vec![Literal(6, 6), InfInterval(7, 6)]);
+        assert_eq!(obs.to_flat(), vec![Literal(6, 6), InfInterval(7, 6)]);
 
-        obs.observations = vec![
+        obs = ObservationSequence::from_flat(vec![
             Literal(1, 1),
             Literal(2, 2),
             Literal(3, 3),
@@ -774,10 +774,10 @@ mod test_obs_seq {
             Literal(5, 5),
             Literal(6, 6),
             InfInterval(7, 6),
-        ];
+        ]);
         obs.clean_up_tp(1);
         assert_eq!(
-            obs.observations,
+            obs.to_flat(),
             vec![
                 Literal(1, 1),
                 Literal(2, 2),
@@ -803,7 +803,7 @@ mod test_obs_seq {
         ];
 
         let mut obs = ObservationSequence::init();
-        obs.observations = intervals;
+        obs = ObservationSequence::from_flat(intervals);
 
         assert_eq!(
             obs.associated_interval_tp(0),
@@ -841,7 +841,7 @@ mod test_obs_seq {
             (InfInterval(6, 100)),
         ];
 
-        obs.observations = intervals1;
+        obs = ObservationSequence::from_flat(intervals1);
 
         assert_eq!(
             obs.associated_interval_tp(0),
@@ -888,7 +888,7 @@ mod test_obs_seq {
             for (tp, ts) in perm {
                 obs_seq.insert(tp.clone(), ts.clone());
             }
-            assert_eq!(obs_seq.observations, correct);
+            assert_eq!(obs_seq.to_flat(), correct);
         }
     }
 
@@ -925,7 +925,7 @@ mod test_obs_seq {
             for (tp, ts) in perm {
                 obs_seq.insert(tp.clone(), ts.clone());
             }
-            assert_eq!(obs_seq.observations, correct);
+            assert_eq!(obs_seq.to_flat(), correct);
         }
     }
 
@@ -947,7 +947,7 @@ mod test_obs_seq {
             for (tp, ts) in perm {
                 obs_seq.insert(tp.clone(), ts.clone());
             }
-            assert_eq!(obs_seq.observations, correct);
+            assert_eq!(obs_seq.to_flat(), correct);
         }
     }
 
@@ -984,7 +984,7 @@ mod test_obs_seq {
                 obs_seq.associated_interval_ts_exact(10, 14, Past)
             );
 
-            assert_eq!(obs_seq.observations, correct);
+            assert_eq!(obs_seq.to_flat(), correct);
         }
     }
 
@@ -1006,7 +1006,7 @@ mod test_obs_seq {
             for (tp, ts) in perm {
                 obs_seq.insert(tp.clone(), ts.clone());
             }
-            assert_eq!(obs_seq.observations, correct);
+            assert_eq!(obs_seq.to_flat(), correct);
         }
     }
 
@@ -1028,17 +1028,17 @@ mod test_obs_seq {
             for (tp, ts) in perm {
                 obs_seq.insert(tp.clone(), ts.clone());
             }
-            assert_eq!(obs_seq.observations, correct);
+            assert_eq!(obs_seq.to_flat(), correct);
         }
     }
 
     #[test]
     fn obs_seq_init() {
         let obs_seq = ObservationSequence::init();
-        assert_eq!(obs_seq.observations, vec![InfInterval(0, 0)]);
+        assert_eq!(obs_seq.to_flat(), vec![InfInterval(0, 0)]);
 
         let obs_seq = ObservationSequence::init();
-        assert_eq!(obs_seq.observations, vec![InfInterval(0, 0)])
+        assert_eq!(obs_seq.to_flat(), vec![InfInterval(0, 0)])
     }
 
     #[test]
@@ -1046,14 +1046,14 @@ mod test_obs_seq {
         let mut obs_seq = ObservationSequence::init();
         obs_seq.insert(0, 1);
         assert_eq!(
-            obs_seq.observations,
+            obs_seq.to_flat(),
             vec![(Literal(0, 1)), (InfInterval(1, 1))]
         );
 
         obs_seq = ObservationSequence::init();
         obs_seq.insert(10, 11);
         assert_eq!(
-            obs_seq.observations,
+            obs_seq.to_flat(),
             vec![
                 (Interval(0, 9, 0, 11)),
                 (Literal(10, 11)),

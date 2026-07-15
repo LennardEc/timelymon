@@ -22,8 +22,7 @@ pub fn insert_beta_variant(
         Interval(seq_low, seq_up) => (seq_low, seq_up),
         Literal(a) => (a, a),
     };
-    // false = this variant's historical stats bracketing (old snapshot BEFORE min/max update)
-    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, init_sat_0(tp, low, up, up), stats, false)
+    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, init_sat_0(tp, low, up, up), stats)
 }
 
 pub fn insert_alpha_variant(

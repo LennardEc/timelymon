@@ -188,16 +188,15 @@ pub fn perform_time_updates_a(
 }
 
 /// Consolidated body of the 0-shape `insert_into_sats` (variant_0_b and variant_0_inf).
-/// `stats_snapshot_after_minmax` preserves the historical per-variant behavior verbatim:
-/// variant_0_b captured the "old" stats snapshot AFTER updating min_tp/max_tp (so
-/// old_min/old_max already include the new sat), while variant_0_inf captures it BEFORE.
+/// The "old" stats snapshot is taken BEFORE updating min_tp/max_tp: RangeStats::
+/// update_range_general does delta accounting (sum += new - old), so old_min/old_max
+/// must be the pre-insert values or a range extension is never registered.
 #[inline]
 pub fn insert_into_sats_0(
     subscribers: &mut HashMap<Valuation, PastSats0>,
     valuation: &Valuation,
     sat: PastSat0,
     stats: &mut RangeStats,
-    stats_snapshot_after_minmax: bool,
 ) -> Vec<Range<usize>> {
     let Some(sats) = subscribers.get_mut(valuation) else {
         let res = sat.lowest_out..sat.highest_out + 1;
@@ -210,24 +209,13 @@ pub fn insert_into_sats_0(
         return vec![res];
     };
 
-    let (old_min, old_max, old_len) = if stats_snapshot_after_minmax {
-        sats.min_tp = min_tp(sats.min_tp, sat.tp);
-        sats.max_tp = max_tp(sats.max_tp, sat.tp);
-        (
-            sats.min_tp.unwrap_or(0),
-            sats.max_tp.unwrap_or(0),
-            sats.satisfactions.len(),
-        )
-    } else {
-        let snapshot = (
-            sats.min_tp.unwrap_or(0),
-            sats.max_tp.unwrap_or(0),
-            sats.satisfactions.len(),
-        );
-        sats.min_tp = min_tp(sats.min_tp, sat.tp);
-        sats.max_tp = max_tp(sats.max_tp, sat.tp);
-        snapshot
-    };
+    let (old_min, old_max, old_len) = (
+        sats.min_tp.unwrap_or(0),
+        sats.max_tp.unwrap_or(0),
+        sats.satisfactions.len(),
+    );
+    sats.min_tp = min_tp(sats.min_tp, sat.tp);
+    sats.max_tp = max_tp(sats.max_tp, sat.tp);
     let res = insert_into_satisfactions(sats, sat);
     let (new_min, new_max, new_len) = (
         sats.min_tp.unwrap_or(0),

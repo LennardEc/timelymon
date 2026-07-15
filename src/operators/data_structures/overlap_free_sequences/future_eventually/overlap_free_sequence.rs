@@ -1,3 +1,4 @@
+use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::{
@@ -14,9 +15,12 @@ use crate::operators::data_structures::overlap_free_sequences::future_next::vari
     clean_up, next_general_insert, next_general_update,
 };
 use crate::operators::data_structures::overlap_free_sequences::types::{
-    FutureSat0, FutureSatA, FutureSatAInf, NextSat,
+    FutureSat0, FutureSatA, FutureSatAInf, NextSat, SatBoundsCommon,
 };
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
+    impl_multi_temporal_delegate, new_min_tp_0, new_min_tp_a,
+};
+use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
 use crate::types::MultiTemporal;
@@ -42,88 +46,60 @@ pub trait OverlapFreeSequencesFuture {
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
+/// Shared constructor body of `init_overlap_free_future_eventually{,_multi}`:
+/// the two public fns only differ in the trait object the boxes coerce to.
+macro_rules! init_future_eventually_body {
+    ($interval:ident) => {{
+        if $interval.get_start() != 0 {
+            if $interval.is_infinite() {
+                Box::new(BetaSatisfactionAInf {
+                    satisfactions: FutureSatAInf::new((0, 0, false)),
+                    initialized: false,
+                    min_tp: None,
+                    max_tp: None,
+                    interval: $interval,
+                })
+            } else {
+                Box::new(BetaSatisfactionA {
+                    satisfactions: Vec::new(),
+                    parked: Vec::new(),
+                    min_tp: None,
+                    max_tp: None,
+                    min_tp_parked: None,
+                    max_tp_parked: None,
+                    interval: $interval,
+                })
+            }
+        } else {
+            if $interval.is_infinite() {
+                Box::new(BetaSatisfaction0Inf {
+                    lowest: 0,
+                    highest: 0,
+                    init: false,
+                    min_tp: None,
+                    max_tp: None,
+                })
+            } else {
+                Box::new(BetaSatisfaction0 {
+                    satisfactions: Vec::new(),
+                    min_tp: None,
+                    max_tp: None,
+                    interval: $interval,
+                })
+            }
+        }
+    }};
+}
+
+#[inline]
 pub fn init_overlap_free_future_eventually_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
-    if interval.get_start() != 0 {
-        if interval.is_infinite() {
-            Box::new(BetaSatisfactionAInf {
-                satisfactions: FutureSatAInf::new((0, 0, false)),
-                initialized: false,
-                min_tp: None,
-                max_tp: None,
-                interval,
-            })
-        } else {
-            Box::new(BetaSatisfactionA {
-                satisfactions: Vec::new(),
-                parked: Vec::new(),
-                min_tp: None,
-                max_tp: None,
-                min_tp_parked: None,
-                max_tp_parked: None,
-                interval,
-            })
-        }
-    } else {
-        if interval.is_infinite() {
-            Box::new(BetaSatisfaction0Inf {
-                lowest: 0,
-                highest: 0,
-                init: false,
-                min_tp: None,
-                max_tp: None,
-            })
-        } else {
-            Box::new(BetaSatisfaction0 {
-                satisfactions: Vec::new(),
-                min_tp: None,
-                max_tp: None,
-                interval,
-            })
-        }
-    }
+    init_future_eventually_body!(interval)
 }
 
 pub fn init_overlap_free_future_eventually(
     interval: TimeInterval,
 ) -> Box<dyn OverlapFreeSequencesFuture> {
-    if interval.get_start() != 0 {
-        if interval.is_infinite() {
-            Box::new(BetaSatisfactionAInf {
-                satisfactions: FutureSatAInf::new((0, 0, false)),
-                initialized: false,
-                min_tp: None,
-                max_tp: None,
-                interval,
-            })
-        } else {
-            Box::new(BetaSatisfactionA {
-                satisfactions: Vec::new(),
-                parked: Vec::new(),
-                min_tp: None,
-                max_tp: None,
-                min_tp_parked: None,
-                max_tp_parked: None,
-                interval,
-            })
-        }
-    } else {
-        if interval.is_infinite() {
-            Box::new(BetaSatisfaction0Inf {
-                lowest: 0,
-                highest: 0,
-                init: false,
-                min_tp: None,
-                max_tp: None,
-            })
-        } else {
-            Box::new(BetaSatisfaction0 {
-                satisfactions: Vec::new(),
-                min_tp: None,
-                max_tp: None,
-                interval,
-            })
-        }
-    }
+    init_future_eventually_body!(interval)
 }
 
 pub fn init_overlap_free_future_next_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
@@ -150,25 +126,7 @@ pub struct NextSatisfactionsGeneral {
     pub(crate) interval: TimeInterval,
 }
 
-impl MultiTemporal for NextSatisfactionsGeneral {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
-
-    fn wrapper_update(
-        self: &mut Self,
-        obs_seq: &mut ObservationSequence,
-        relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, _max_tp: usize) {}
-}
+impl_multi_temporal_delegate!(NextSatisfactionsGeneral);
 
 impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
     fn insert_beta(
@@ -239,49 +197,9 @@ pub struct BetaSatisfactionAInf {
     pub(crate) interval: TimeInterval,
 }
 
-impl MultiTemporal for BetaSatisfaction0 {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
+impl_multi_temporal_delegate!(BetaSatisfaction0);
 
-    fn wrapper_update(
-        self: &mut Self,
-        obs_seq: &mut ObservationSequence,
-        relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
-        self.set_max_tp(max_tp)
-    }
-}
-
-impl MultiTemporal for BetaSatisfaction0Inf {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
-
-    fn wrapper_update(
-        self: &mut Self,
-        _obs_seq: &mut ObservationSequence,
-        _relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        vec![]
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
-        self.set_max_tp(max_tp)
-    }
-}
+impl_multi_temporal_delegate!(BetaSatisfaction0Inf);
 
 impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
     fn insert_beta(
@@ -355,49 +273,9 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0Inf {
     }
 }
 
-impl MultiTemporal for BetaSatisfactionA {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
+impl_multi_temporal_delegate!(BetaSatisfactionA);
 
-    fn wrapper_update(
-        self: &mut Self,
-        obs_seq: &mut ObservationSequence,
-        relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
-        self.set_max_tp(max_tp)
-    }
-}
-
-impl MultiTemporal for BetaSatisfactionAInf {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
-
-    fn wrapper_update(
-        self: &mut Self,
-        obs_seq: &mut ObservationSequence,
-        relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
-        self.set_max_tp(max_tp)
-    }
-}
+impl_multi_temporal_delegate!(BetaSatisfactionAInf);
 
 impl OverlapFreeSequencesFuture for BetaSatisfactionA {
     fn insert_beta(
@@ -471,19 +349,20 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
     }
 }
 
+#[inline]
+fn _inner_new_min_tp<S: SatBoundsCommon>(fst: Option<&S>, prev_min: Option<usize>) -> Option<usize> {
+    if let Some(fs) = fst {
+        min_tp(prev_min, fs.low_tp())
+    } else {
+        prev_min
+    }
+}
+
 fn clean_up_0_b(
     betas: &mut BetaSatisfaction0,
     frontier_tp: usize,
     state: &mut TemporalStateCleanerSpecial,
 ) -> CleanUp {
-    fn _inner_new_min_tp(fst: Option<&FutureSat0>, prev_min: Option<usize>) -> Option<usize> {
-        if let Some(fs) = fst {
-            min_tp(prev_min, fs.tp)
-        } else {
-            prev_min
-        }
-    }
-
     let mut running_index = 0usize;
     let mut opt_up: Option<usize> = None;
     loop {
@@ -509,7 +388,7 @@ fn clean_up_0_b(
             CleanUp::CleanUp
         } else {
             let _ = betas.satisfactions.drain(0..=up);
-            betas.min_tp = _inner_new_min_tp(betas.satisfactions.first(), betas.min_tp);
+            betas.min_tp = new_min_tp_0(betas.satisfactions.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
             state.register_modified();
@@ -525,14 +404,6 @@ fn clean_up_a_b(
     frontier_tp: usize,
     state: &mut TemporalStateCleanerSpecial,
 ) -> CleanUp {
-    fn _inner_new_min_tp(fst: Option<&FutureSatA>, prev_min: Option<usize>) -> Option<usize> {
-        if let Some(fs) = fst {
-            min_tp(prev_min, fs.lowest_tp)
-        } else {
-            prev_min
-        }
-    }
-
     let mut running_index = 0usize;
     let mut opt_up: Option<usize> = None;
 
@@ -581,7 +452,7 @@ fn clean_up_a_b(
             }
         } else {
             let _ = betas.satisfactions.drain(..=up);
-            betas.min_tp = _inner_new_min_tp(betas.satisfactions.first(), betas.min_tp);
+            betas.min_tp = new_min_tp_a(betas.satisfactions.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
             state.register_modified();

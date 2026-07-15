@@ -1,6 +1,7 @@
+use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::{
-    find_index_tp, find_index_tp_with_upper, InfinityIntervals, ObservationSequence,
+    InfinityIntervals, ObservationSequence,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_b::{
     insert_variant_0_b, update_variant_0_b,
@@ -19,9 +20,12 @@ use crate::operators::data_structures::overlap_free_sequences::past_prev::varian
     prev_general_insert, prev_general_update,
 };
 use crate::operators::data_structures::overlap_free_sequences::types::{
-    PastSat0, PastSatA, PastSatAInf, PrevSatA,
+    PastSat0, PastSatA, PastSatAInf, PrevSatA, SatBoundsCommon,
 };
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
+    impl_multi_temporal_delegate, new_min_tp_0, new_min_tp_a,
+};
+use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
@@ -51,89 +55,60 @@ pub trait OverlapFreeSequencesPast {
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
 }
 
-pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
-    let is_infinite = interval.is_infinite();
-    let based_0 = interval.get_start() == 0;
-    if !based_0 && !is_infinite {
-        Box::new(BetaSatisfactionA {
-            satisfactions: Vec::new(),
-            parked: Vec::new(),
-            min_tp: None,
-            max_tp: None,
-            min_tp_parked: None,
-            max_tp_parked: None,
-            interval,
-        })
-    } else {
-        if is_infinite {
-            if based_0 {
-                Box::new(BetaSatisfaction0Inf {
-                    lowest: 0,
-                    highest: 0,
-                    initialized: false,
-                    max_tp: None,
-                })
-            } else {
-                Box::new(BetaSatisfactionAInf {
-                    satisfactions: PastSatAInf::new((0, 0, 0, false)),
-                    initialized: false,
-                    min_tp: None,
-                    max_tp: None,
-                    interval,
-                })
-            }
-        } else {
-            Box::new(BetaSatisfaction0 {
+/// Shared constructor body of `init_overlap_free_past_once{,_multi}`: the two
+/// public fns only differ in the trait object the boxes coerce to.
+macro_rules! init_past_once_body {
+    ($interval:ident) => {{
+        let is_infinite = $interval.is_infinite();
+        let based_0 = $interval.get_start() == 0;
+        if !based_0 && !is_infinite {
+            Box::new(BetaSatisfactionA {
                 satisfactions: Vec::new(),
+                parked: Vec::new(),
                 min_tp: None,
                 max_tp: None,
-                interval,
+                min_tp_parked: None,
+                max_tp_parked: None,
+                interval: $interval,
             })
+        } else {
+            if is_infinite {
+                if based_0 {
+                    Box::new(BetaSatisfaction0Inf {
+                        lowest: 0,
+                        highest: 0,
+                        initialized: false,
+                        max_tp: None,
+                    })
+                } else {
+                    Box::new(BetaSatisfactionAInf {
+                        satisfactions: PastSatAInf::new((0, 0, 0, false)),
+                        initialized: false,
+                        min_tp: None,
+                        max_tp: None,
+                        interval: $interval,
+                    })
+                }
+            } else {
+                Box::new(BetaSatisfaction0 {
+                    satisfactions: Vec::new(),
+                    min_tp: None,
+                    max_tp: None,
+                    interval: $interval,
+                })
+            }
         }
-    }
+    }};
 }
 
-pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesPast> {
-    let is_infinite = interval.is_infinite();
-    let based_0 = interval.get_start() == 0;
+#[inline]
+pub fn init_overlap_free_past_once_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
+    init_past_once_body!(interval)
+}
 
-    if !based_0 && !is_infinite {
-        Box::new(BetaSatisfactionA {
-            satisfactions: Vec::new(),
-            parked: Vec::new(),
-            min_tp: None,
-            max_tp: None,
-            min_tp_parked: None,
-            max_tp_parked: None,
-            interval,
-        })
-    } else {
-        if is_infinite {
-            if based_0 {
-                Box::new(BetaSatisfaction0Inf {
-                    lowest: 0,
-                    highest: 0,
-                    initialized: false,
-                    max_tp: None,
-                })
-            } else {
-                Box::new(BetaSatisfactionAInf {
-                    satisfactions: PastSatAInf::new((0, 0, 0, false)),
-                    initialized: false,
-                    min_tp: None,
-                    max_tp: None,
-                    interval,
-                })
-            }
-        } else {
-            Box::new(BetaSatisfaction0 {
-                satisfactions: Vec::new(),
-                min_tp: None,
-                max_tp: None,
-                interval,
-            })
-        }
-    }
+#[inline]
+pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesPast> {
+    init_past_once_body!(interval)
 }
 
 pub fn init_overlap_free_past_prev_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
@@ -158,25 +133,7 @@ pub struct PrevSatisfactionsGeneral {
     pub(crate) interval: TimeInterval,
 }
 
-impl MultiTemporal for PrevSatisfactionsGeneral {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
-
-    fn wrapper_update(
-        self: &mut Self,
-        obs_seq: &mut ObservationSequence,
-        relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, _max_ts: usize) {}
-}
+impl_multi_temporal_delegate!(PrevSatisfactionsGeneral);
 
 impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
     fn insert_beta(
@@ -251,49 +208,9 @@ pub struct BetaSatisfactionA {
     pub(crate) interval: TimeInterval,
 }
 
-impl MultiTemporal for BetaSatisfaction0 {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
+impl_multi_temporal_delegate!(BetaSatisfaction0);
 
-    fn wrapper_update(
-        self: &mut Self,
-        obs_seq: &mut ObservationSequence,
-        relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
-        self.set_max_tp(max_tp)
-    }
-}
-
-impl MultiTemporal for BetaSatisfaction0Inf {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
-
-    fn wrapper_update(
-        self: &mut Self,
-        obs_seq: &mut ObservationSequence,
-        relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
-        self.set_max_tp(max_tp)
-    }
-}
+impl_multi_temporal_delegate!(BetaSatisfaction0Inf);
 
 impl OverlapFreeSequencesPast for BetaSatisfaction0 {
     fn insert_beta(
@@ -389,49 +306,9 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
     }
 }
 
-impl MultiTemporal for BetaSatisfactionA {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
+impl_multi_temporal_delegate!(BetaSatisfactionA);
 
-    fn wrapper_update(
-        self: &mut Self,
-        obs_seq: &mut ObservationSequence,
-        relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
-        self.set_max_tp(max_tp)
-    }
-}
-
-impl MultiTemporal for BetaSatisfactionAInf {
-    fn wrapper_insert(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        self.insert_beta(tp, obs_seq)
-    }
-
-    fn wrapper_update(
-        self: &mut Self,
-        obs_seq: &mut ObservationSequence,
-        relevant_tp: Range<usize>,
-    ) -> Vec<Range<usize>> {
-        self.update(obs_seq, relevant_tp)
-    }
-
-    fn wrapper_set_max_tp(self: &mut Self, max_tp: usize) {
-        self.set_max_tp(max_tp)
-    }
-}
+impl_multi_temporal_delegate!(BetaSatisfactionAInf);
 
 impl OverlapFreeSequencesPast for BetaSatisfactionA {
     fn insert_beta(
@@ -523,6 +400,33 @@ impl OverlapFreeSequencesPast for BetaSatisfactionAInf {
     }
 }
 
+#[inline]
+fn extract_ts(ii: InfinityIntervals) -> Option<usize> {
+    if let InfinityIntervals::Literal(_, ts) = ii {
+        Some(ts)
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn _inner_new_min_tp<S: SatBoundsCommon>(fst: Option<&S>, prev_min: Option<usize>) -> Option<usize> {
+    if let Some(fs) = fst {
+        min_tp(prev_min, fs.low_tp())
+    } else {
+        prev_min
+    }
+}
+
+#[inline]
+fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
+    if let InfinityIntervals::Literal(_, ts) = ii {
+        Some(ts)
+    } else {
+        None
+    }
+}
+
 fn clean_up_0_b(
     betas: &mut BetaSatisfaction0,
     frontier_tp: usize,
@@ -530,23 +434,9 @@ fn clean_up_0_b(
     obs_seq: &mut ObservationSequence,
     state: &mut TemporalStateCleanerSpecial,
 ) -> CleanUp {
-    fn _inner_new_min_tp(fst: Option<&PastSat0>, prev_min: Option<usize>) -> Option<usize> {
-        if let Some(fs) = fst {
-            min_tp(prev_min, fs.tp)
-        } else {
-            prev_min
-        }
-    }
-    fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
-        if let InfinityIntervals::Literal(_, ts) = ii {
-            Some(ts)
-        } else {
-            None
-        }
-    }
-
-    let frontier_ind = find_index_tp(&obs_seq.observations, frontier_tp);
-    let frontier_ts_opt = _extract_ts(obs_seq.observations[frontier_ind]);
+    // interval_at(tp) is the tp-based equivalent of the old flat-index lookup
+    // observations[find_index_tp(&observations, tp)]
+    let frontier_ts_opt = extract_ts(obs_seq.interval_at(frontier_tp));
     if frontier_ts_opt.is_none() || frontier_ts_opt.unwrap() < interval.get_raw_end() {
         state.register_nothing();
         return Keep;
@@ -562,11 +452,11 @@ fn clean_up_0_b(
             if beta.tp > frontier_tp {
                 break;
             }
-            let beta_ts = _extract_ts(
-                obs_seq.observations
-                    [find_index_tp_with_upper(&obs_seq.observations, frontier_ind, beta.tp)],
-            )
-            .unwrap();
+            // interval_at_capped(tp, frontier_tp) replicates the old bounded lookup
+            // observations[find_index_tp_with_upper(&observations, frontier_ind, tp)];
+            // the index bound was a search optimization clamping the result to at
+            // most one segment past the frontier segment
+            let beta_ts = extract_ts(obs_seq.interval_at_capped(beta.tp, frontier_tp)).unwrap();
             if beta_ts + interval.get_raw_end() < frontier_ts {
                 up_opt = Some(running_index);
             } else {
@@ -589,7 +479,7 @@ fn clean_up_0_b(
         } else {
             let _ = betas.satisfactions.drain(..=up);
             state.register_modified();
-            betas.min_tp = _inner_new_min_tp(betas.satisfactions.first(), betas.min_tp);
+            betas.min_tp = new_min_tp_0(betas.satisfactions.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
             Keep
@@ -607,23 +497,8 @@ fn clean_up_a_b(
     obs_seq: &mut ObservationSequence,
     state: &mut TemporalStateCleanerSpecial,
 ) -> CleanUp {
-    fn _inner_new_min_tp(fst: Option<&PastSatA>, prev_min: Option<usize>) -> Option<usize> {
-        if let Some(fs) = fst {
-            min_tp(prev_min, fs.lowest_tp)
-        } else {
-            prev_min
-        }
-    }
-    fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
-        if let InfinityIntervals::Literal(_, ts) = ii {
-            Some(ts)
-        } else {
-            None
-        }
-    }
-
-    let frontier_ind = find_index_tp(&obs_seq.observations, frontier_tp);
-    let frontier_ts_opt = _extract_ts(obs_seq.observations[frontier_ind]);
+    // tp-based equivalent of observations[find_index_tp(&observations, frontier_tp)]
+    let frontier_ts_opt = extract_ts(obs_seq.interval_at(frontier_tp));
     if frontier_ts_opt.is_none() || frontier_ts_opt.unwrap() < interval.get_raw_end() {
         state.register_nothing();
         return Keep;
@@ -638,36 +513,23 @@ fn clean_up_a_b(
                 break;
             }
             if beta.lowest_tp == beta.highest_tp {
-                let beta_ts = _extract_ts(
-                    obs_seq.observations[find_index_tp_with_upper(
-                        &obs_seq.observations,
-                        frontier_ind,
-                        beta.lowest_tp,
-                    )],
-                )
-                .unwrap();
+                // capped lookups below replicate the old
+                // observations[find_index_tp_with_upper(&observations, frontier_ind, tp)];
+                // note beta.highest_tp may exceed frontier_tp, in which case the old code
+                // read the segment right after the frontier segment — interval_at_capped
+                // preserves exactly that clamping behavior
+                let beta_ts =
+                    extract_ts(obs_seq.interval_at_capped(beta.lowest_tp, frontier_tp)).unwrap();
                 if beta_ts + interval.get_raw_end() < frontier_ts {
                     up_opt = Some(running_index);
                 } else {
                     break;
                 }
             } else {
-                let beta_low_ts = _extract_ts(
-                    obs_seq.observations[find_index_tp_with_upper(
-                        &obs_seq.observations,
-                        frontier_ind,
-                        beta.lowest_tp,
-                    )],
-                )
-                .unwrap();
-                let beta_up_ts = _extract_ts(
-                    obs_seq.observations[find_index_tp_with_upper(
-                        &obs_seq.observations,
-                        frontier_ind,
-                        beta.highest_tp,
-                    )],
-                )
-                .unwrap();
+                let beta_low_ts =
+                    extract_ts(obs_seq.interval_at_capped(beta.lowest_tp, frontier_tp)).unwrap();
+                let beta_up_ts =
+                    extract_ts(obs_seq.interval_at_capped(beta.highest_tp, frontier_tp)).unwrap();
 
                 let lower_out = beta_low_ts + interval.get_raw_end() < frontier_ts;
                 let upper_out = beta_up_ts + interval.get_raw_end() < frontier_ts;
@@ -705,7 +567,7 @@ fn clean_up_a_b(
             }
         } else {
             let _ = betas.satisfactions.drain(..=up);
-            betas.min_tp = _inner_new_min_tp(betas.satisfactions.first(), betas.min_tp);
+            betas.min_tp = new_min_tp_a(betas.satisfactions.first(), betas.min_tp);
             let (n_min, n_max, n_n) = betas.min_max_len();
             state.insert_range(n_min, n_max, n_n);
             state.register_modified();

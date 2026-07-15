@@ -56,6 +56,14 @@ impl PastSatBounds for PastSatA {
     }
 }
 
+// The past-side scans below stay LINEAR deliberately: their skip condition is on
+// `seq` (alpha reach ahead of the beta), and unlike the future side (where
+// seq <= tp bounds the skip region by the sort key) a binary prefix-skip here
+// would drop old runs whose alpha reach extends forward into the window
+// (seq >= lower - 1 with tp far below). That is only convertible under a
+// cross-run monotone-seq (disjoint alpha-territory) invariant that has not been
+// established for transient mid-batch states — see the future_shared_types
+// conversions for the provable duals.
 pub fn relevant_sats_0(sats: &[PastSat0], relevant_range: Intervals) -> Option<(usize, usize)> {
     if sats.is_empty() {
         return None;

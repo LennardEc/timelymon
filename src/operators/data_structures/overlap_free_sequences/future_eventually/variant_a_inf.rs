@@ -25,16 +25,9 @@ fn process_data_eventually_a_inf(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> (usize, bool) {
-    if let Some((low_ts, _)) = obs_seq.new_associated_interval_tp(tp) {
-        if low_ts < interval.get_start() {
-            return (0, false);
-        }
-        match obs_seq.associated_upper_bound_ts(low_ts - interval.get_start()) {
-            Literal(up) | Interval(_, up) => (up, true),
-            _ => (0, false),
-        }
-    } else {
-        (0, false)
+    match process_time_eventually_a_inf_in(tp, obs_seq, interval) {
+        Some(up) => (up, true),
+        None => (0, false),
     }
 }
 

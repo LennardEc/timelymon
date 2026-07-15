@@ -4,7 +4,10 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::BetaSatisfaction0;
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_neighbours_generic, range_generic};
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{
+    eventually_handle_pred_succ_generic, eventually_insert_handle_succ_generic,
+    find_neighbours_generic, range_generic,
+};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_0b;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_future_generic};
@@ -27,17 +30,9 @@ fn process_data_eventually_0_b(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Range<usize> {
-    if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        let up_low = up_ts.saturating_sub(interval.get_raw_end());
-        if up_low >= low_ts {
-            return tp..tp;
-        }
-        match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
-            Literal(a) | Interval(a, _) => a..tp,
-            InfinityIntervalsReturn::Empty => tp..tp,
-        }
-    } else {
-        tp..tp
+    match handle_eventually_time_0_b(tp, obs_seq, interval) {
+        Some(a) => a..tp,
+        None => tp..tp,
     }
 }
 
@@ -70,39 +65,10 @@ fn eventually_insert_0_b(
     } else if pred_overlap && !succ_overlap {
         eventually_insert_0_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap())
     } else if !pred_overlap && succ_overlap {
-        eventually_insert_0_b_handle_succ(betas, tp, lowest, opt_succ.unwrap())
+        eventually_insert_handle_succ_generic(&mut betas.satisfactions, tp, lowest, opt_succ.unwrap())
     } else {
-        eventually_handle_pred_succ(betas, lowest, opt_pred.unwrap(), opt_succ.unwrap())
+        eventually_handle_pred_succ_generic(&mut betas.satisfactions, lowest, opt_pred.unwrap(), opt_succ.unwrap())
     }
-}
-
-fn eventually_handle_pred_succ(
-    betas: &mut BetaSatisfaction0,
-    lowest: usize,
-    pred_index: usize,
-    succ_index: usize,
-) -> Vec<Range<usize>> {
-    let mut new_elem = betas.satisfactions.remove(succ_index);
-    let mut res = Vec::new();
-
-    let (remove_stack, offset, _) =
-        remove_loop_future_generic(&mut betas.satisfactions, pred_index + 1, lowest);
-    for prev_next in remove_stack.iter() {
-        res.push(prev_next.highest + 1..new_elem.lowest);
-        new_elem.lowest = prev_next.lowest;
-        new_elem.tp = prev_next.tp;
-    }
-
-    if lowest < new_elem.lowest {
-        res.push(lowest..new_elem.lowest);
-        new_elem.lowest = lowest;
-    }
-
-    let insert_idx = pred_index
-        .saturating_sub(offset.saturating_sub(1))
-        .min(betas.satisfactions.len());
-    betas.satisfactions.insert(insert_idx, new_elem);
-    res
 }
 
 fn eventually_insert_0_b_handle_pred(
@@ -122,22 +88,6 @@ fn eventually_insert_0_b_handle_pred(
     }
     pred.highest = max(pred.highest, highest);
     range
-}
-
-fn eventually_insert_0_b_handle_succ(
-    betas: &mut BetaSatisfaction0,
-    tp: usize,
-    lowest: usize,
-    index: usize,
-) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let succ = &mut betas.satisfactions[index];
-    if lowest < succ.lowest {
-        ranges.push(lowest..succ.lowest);
-        succ.lowest = lowest;
-    }
-    succ.tp = min(succ.tp, tp);
-    ranges
 }
 
 pub fn update_variant_0_b(
@@ -206,7 +156,9 @@ fn process_time_eventually_0_b(
         let new_ind = beta_index.saturating_sub(off_set);
         let new_beta = &mut betas.satisfactions[new_ind];
 
-        for next_pred in remove_stack {
+        // nearest-first (descending): each gap push assumes the pred lies just below
+        // the current bottom; ascending order over-emits and strands lowest_out/seq
+        for next_pred in remove_stack.into_iter().rev() {
             results.push(next_pred.highest + 1..new_beta.lowest);
             new_beta.lowest = next_pred.lowest;
             new_beta.tp = min(next_pred.tp, new_beta.tp);

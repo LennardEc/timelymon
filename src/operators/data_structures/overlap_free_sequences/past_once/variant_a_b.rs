@@ -1,11 +1,11 @@
-use std::cmp::{max, min};
+use std::cmp::min;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfactionA, OverlapFreeSequencesPast};
-use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_index_generic, find_neighbours_generic, range_generic};
-use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_ab;
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_neighbours_generic, once_handle_pred_succ_generic, once_insert_handle_pred_generic, range_generic};
+use crate::operators::data_structures::overlap_free_sequences::shared_logic::{compress_updates_ab, park_a_b_generic, process_unpark_a_b_generic};
 use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_past_generic};
 use crate::timeunits::TimeInterval;
@@ -25,23 +25,9 @@ fn process_data_once_a_b(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> (usize, usize, bool) {
-    let res = if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        match obs_seq.associated_interval_ts_exact(
-            up_ts + interval.get_start(),
-            low_ts + interval.get_raw_end(),
-            Past,
-        ) {
-            Literal(b) => Some(b..b),
-            Interval(a, b) => Some(a..b),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    if let Some(range) = res {
-        (range.start, range.end, true)
-    } else {
-        (0, 0, false)
+    match handle_once_time_a_b(tp, obs_seq, interval) {
+        Some(range) => (range.start, range.end, true),
+        None => (0, 0, false),
     }
 }
 
@@ -54,7 +40,13 @@ fn once_insert_a_b(
 ) -> Vec<Range<usize>> {
     //park or insert
     if !init {
-        return park_a_b(betas, tp, lowest, highest, init);
+        return park_a_b_generic(
+            &mut betas.parked,
+            &mut betas.min_tp_parked,
+            &mut betas.max_tp_parked,
+            tp,
+            PastSatA::new((tp, lowest, highest, init)),
+        );
     }
 
     betas.min_tp = min_tp(betas.min_tp, tp);
@@ -81,84 +73,12 @@ fn once_insert_a_b(
             .insert(index, PastSatA::new((tp, lowest, highest, init)));
         vec![lowest..highest + 1]
     } else if pred_overlap && !succ_overlap {
-        once_insert_a_b_handle_pred(betas, tp, highest, opt_pred.unwrap())
+        once_insert_handle_pred_generic(&mut betas.satisfactions, tp, highest, opt_pred.unwrap())
     } else if !pred_overlap && succ_overlap {
         once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
-        once_handle_pred_succ(betas, highest, opt_pred.unwrap(), opt_succ.unwrap())
+        once_handle_pred_succ_generic(&mut betas.satisfactions, highest, opt_pred.unwrap(), opt_succ.unwrap())
     }
-}
-
-fn once_handle_pred_succ(
-    betas: &mut BetaSatisfactionA,
-    highest: usize,
-    pred_index: usize,
-    succ_index: usize,
-) -> Vec<Range<usize>> {
-    let succ = betas.satisfactions.get(succ_index).unwrap().clone();
-    let mut new_elem = betas.satisfactions.remove(pred_index);
-
-    let mut res = Vec::new();
-    res.push(new_elem.highest + 1..succ.lowest);
-
-    // succ_index is shifted one left !remember
-    let (remove_stack, _, _) =
-        remove_loop_past_generic(&mut betas.satisfactions, pred_index, highest);
-    let mut curr_succ = remove_stack[0].clone();
-    for next_succ in remove_stack.iter().skip(1) {
-        res.push(curr_succ.highest + 1..next_succ.lowest);
-        curr_succ.highest = next_succ.highest;
-        curr_succ.highest_tp = next_succ.highest_tp;
-    }
-
-    if highest > curr_succ.highest {
-        res.push(curr_succ.highest + 1..highest + 1);
-        new_elem.highest = highest;
-    } else {
-        new_elem.highest = curr_succ.highest;
-    };
-
-    new_elem.highest_tp = curr_succ.highest_tp;
-
-    let insert_idx = pred_index.min(betas.satisfactions.len());
-    betas.satisfactions.insert(insert_idx, new_elem);
-    res
-}
-
-fn park_a_b(
-    betas: &mut BetaSatisfactionA,
-    tp: usize,
-    lowest: usize,
-    highest: usize,
-    init: bool,
-) -> Vec<Range<usize>> {
-    betas.min_tp_parked = min_tp(betas.min_tp_parked, tp);
-    betas.max_tp_parked = max_tp(betas.max_tp_parked, tp);
-    if betas.parked.is_empty() {
-        betas
-            .parked
-            .push(PastSatA::new((tp, lowest, highest, init)));
-    } else {
-        // find index and insert sorted
-        let index = find_index_generic(&betas.parked, tp).unwrap();
-        betas
-            .parked
-            .insert(index, PastSatA::new((tp, lowest, highest, init)));
-    }
-    vec![]
-}
-
-fn once_insert_a_b_handle_pred(
-    betas: &mut BetaSatisfactionA,
-    tp: usize,
-    highest: usize,
-    index: usize,
-) -> Vec<Range<usize>> {
-    let pred = &mut betas.satisfactions[index];
-    pred.highest_tp = max(tp, pred.highest_tp);
-    let range = pred.highest + 1..highest + 1;
-    pred.highest = max(pred.highest, highest);
-    vec![range]
 }
 
 fn once_insert_a_b_handle_succ(
@@ -199,28 +119,15 @@ fn process_unpark_once_a_b(
     obs_seq: &mut ObservationSequence,
     range: Range<usize>,
 ) -> Vec<(usize, Range<usize>)> {
-    let mut pending_updates = Vec::new();
-    let mut to_remove = Vec::new();
-    for index in range {
-        if let Some(new_upper) =
-            handle_once_time_a_b(betas.parked[index].highest_tp, obs_seq, time_interval)
-        {
-            pending_updates.push((betas.parked[index].highest_tp, new_upper));
-            to_remove.push(index);
-        }
-    }
-    let mut offset = 0;
-    for index in to_remove {
-        betas.parked.remove(index - offset);
-        offset += 1;
-    }
-
-    if betas.parked.is_empty() {
-        betas.min_tp_parked = None;
-        betas.max_tp_parked = None;
-    }
-
-    pending_updates
+    process_unpark_a_b_generic(
+        &mut betas.parked,
+        &mut betas.min_tp_parked,
+        &mut betas.max_tp_parked,
+        time_interval,
+        obs_seq,
+        range,
+        handle_once_time_a_b,
+    )
 }
 
 pub fn update_variant_a_b(

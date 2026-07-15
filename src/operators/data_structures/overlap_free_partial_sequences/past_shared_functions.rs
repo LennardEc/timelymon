@@ -317,16 +317,15 @@ fn insert_handle_pred_succ(
 
 /// Shared insert-beta for the negative-Since 0-shape variants (0_b, 0_inf).
 ///
-/// `stats_old_after_minmax = true` preserves the historical stats bracketing of
-/// the 0_b variant, which reads the "old" min/max AFTER updating min_tp/max_tp;
-/// `false` preserves the 0_inf bracketing (old read before the update).
+/// The "old" min/max is read BEFORE updating min_tp/max_tp: RangeStats::
+/// update_range_general does delta accounting (sum += new - old), so old_min/old_max
+/// must be the pre-insert values or a range extension is never registered.
 #[inline]
 pub fn insert_beta_neg_0(
     subscribers: &mut HashMap<Valuation, PastSats0>,
     tuple: &Valuation,
     tp: usize,
     stats: &mut RangeStats,
-    stats_old_after_minmax: bool,
 ) -> Vec<Range<usize>> {
     let Some(beta) = subscribers.get_mut(tuple) else {
         let p = PastSats0 {
@@ -343,15 +342,10 @@ pub fn insert_beta_neg_0(
         return vec![tp..tp + 1];
     };
 
-    let (pre_min, pre_max) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0));
+    let (old_min, old_max) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0));
     let old_len = beta.satisfactions.len();
     beta.min_tp = min_tp(beta.min_tp, tp);
     beta.max_tp = max_tp(beta.max_tp, tp);
-    let (old_min, old_max) = if stats_old_after_minmax {
-        (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0))
-    } else {
-        (pre_min, pre_max)
-    };
     let res = insert_into_satisfactions(
         beta,
         PastSat0 {
@@ -378,6 +372,12 @@ pub fn insert_beta_neg_0(
 }
 
 /// Shared insert-beta for the negative-Since a-shape variants (a_b, a_inf).
+/// Fresh parked entries anchor their alpha-sequence at their own `tp` (no
+/// alpha coverage observed yet), matching the positive a-variants'
+/// `insert_beta_compute_sat` fallback (`seq = tp` when no adjacent alpha).
+/// The a-variant `clean_up` reads this via `p.tp.min(p.seq)` to bound the
+/// alpha anti-sequence GC; a `0` here would pin `min_tps` to 0 and disable
+/// that GC whenever any parked entry exists.
 #[inline]
 pub fn insert_beta_neg_a(
     subscribers: &mut HashMap<Valuation, PastSatsA>,
@@ -393,7 +393,7 @@ pub fn insert_beta_neg_a(
         );
         beta.min_tp = min_tp(beta.min_tp, tp);
         beta.max_tp = max_tp(beta.max_tp, tp);
-        let res = insert_into_park(beta, PastSeqA { tp, seq: 0 });
+        let res = insert_into_park(beta, PastSeqA { tp, seq: tp });
         let (new_min, new_max, new_len) = (
             beta.min_tp.unwrap_or(0),
             beta.max_tp.unwrap_or(0),
@@ -413,7 +413,7 @@ pub fn insert_beta_neg_a(
             satisfactions: vec![],
             min_tp: Some(tp),
             max_tp: Some(tp),
-            parked: vec![PastSeqA { tp, seq: 0 }],
+            parked: vec![PastSeqA { tp, seq: tp }],
         };
         subscribers.insert(tuple.clone(), p);
         vec![]

@@ -195,9 +195,11 @@ fn update_time_sats(
         let new_ind = beta_index.saturating_sub(off_set);
         let new_beta = &mut sats.satisfactions[new_ind];
 
-        for next_pred in remove_stack {
+        // nearest-first (descending): each gap push assumes the pred lies just below
+        // the current bottom; ascending order over-emits and strands lowest_out/seq
+        for next_pred in remove_stack.into_iter().rev() {
             results.push(next_pred.highest_out + 1..new_beta.lowest_out);
-            new_beta.tp = next_pred.tp;
+            new_beta.tp = std::cmp::min(next_pred.tp, new_beta.tp);
             new_beta.lowest_out = next_pred.lowest_out;
             new_beta.seq = next_pred.seq;
         }

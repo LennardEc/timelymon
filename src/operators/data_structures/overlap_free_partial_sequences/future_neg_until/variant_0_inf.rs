@@ -16,7 +16,7 @@ pub fn insert_beta_variant_0_inf(
     tp: usize,
     stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
-    insert_beta_neg_0(&mut betas.subscribers, tuple, tp, stats, false)
+    insert_beta_neg_0(&mut betas.subscribers, tuple, tp, stats)
 }
 
 pub fn compute_beta(

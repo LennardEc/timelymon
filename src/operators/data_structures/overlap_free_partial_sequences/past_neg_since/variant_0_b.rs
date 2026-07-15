@@ -1,6 +1,6 @@
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
-use crate::operators::data_structures::observation_sequence::{find_index_tp, find_index_tp_with_upper, InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequence0A};
@@ -21,7 +21,7 @@ pub fn insert_beta_variant_0_b(
     tp: usize,
     stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
-    insert_beta_neg_0(&mut betas.subscribers, tuple, tp, stats, true)
+    insert_beta_neg_0(&mut betas.subscribers, tuple, tp, stats)
 }
 
 pub fn compute_beta(
@@ -84,8 +84,8 @@ pub fn clean_up_0_b(
     let has_gap_opt = beta_alpha.satisfactions.has_gap(frontier_tp);
     let has_gap = has_gap_opt.is_some();
 
-    let frontier_ind = find_index_tp(&obs_seq.observations, frontier_tp);
-    let frontier_ts_opt = _extract_ts(obs_seq.observations[frontier_ind]);
+    // tp-based equivalent of observations[find_index_tp(&observations, frontier_tp)]
+    let frontier_ts_opt = _extract_ts(obs_seq.interval_at(frontier_tp));
 
     if frontier_ts_opt.is_none() {
         return Keep;
@@ -103,14 +103,11 @@ pub fn clean_up_0_b(
                 if has_gap && sub.highest_out < has_gap_opt.unwrap() {
                     true
                 } else if sub.tp < frontier_tp {
-                    let beta_ts = _extract_ts(
-                        obs_seq.observations[find_index_tp_with_upper(
-                            &obs_seq.observations,
-                            frontier_ind,
-                            sub.tp,
-                        )],
-                    )
-                    .unwrap();
+                    // interval_at_capped(tp, frontier_tp) replicates the old bounded lookup
+                    // observations[find_index_tp_with_upper(&observations, frontier_ind, tp)]
+                    // (sub.tp < frontier_tp here, so this is exactly the containing segment)
+                    let beta_ts =
+                        _extract_ts(obs_seq.interval_at_capped(sub.tp, frontier_tp)).unwrap();
                     beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts
                 } else {
                     false

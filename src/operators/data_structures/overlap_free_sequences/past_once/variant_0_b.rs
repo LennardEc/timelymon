@@ -1,10 +1,12 @@
-use std::cmp::max;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, OverlapFreeSequencesPast};
-use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{find_neighbours_generic, range_generic};
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
+    find_neighbours_generic, once_handle_pred_succ_generic, once_insert_handle_pred_generic,
+    range_generic,
+};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_0b;
 use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_past_generic};
@@ -27,16 +29,10 @@ fn process_data_once_0_b(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Range<usize> {
-    if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        if let Literal(b) | Interval(_, b) = obs_seq.associated_interval_ts_exact(
-            up_ts + interval.get_start(),
-            low_ts + interval.get_raw_end(),
-            Past,
-        ) {
-            return tp..b;
-        }
+    match handle_once_time_0_b(tp, obs_seq, interval) {
+        Some(b) => tp..b,
+        None => tp..tp,
     }
-    tp..tp
 }
 
 pub fn update_variant_0_b(
@@ -56,19 +52,6 @@ pub fn update_variant_0_b(
     } else {
         vec![]
     }
-}
-
-fn once_insert_0_b_handle_single_pred(
-    betas: &mut BetaSatisfaction0,
-    tp: usize,
-    highest: usize,
-    index: usize,
-) -> Vec<Range<usize>> {
-    let pred = &mut betas.satisfactions[index];
-    pred.tp = max(pred.tp, tp);
-    let range = pred.highest + 1..highest + 1;
-    pred.highest = max(pred.highest, highest);
-    vec![range]
 }
 
 fn once_insert_0_b_handle_succ(
@@ -126,48 +109,12 @@ fn once_insert_0_b(
             .insert(index, PastSat0::new((tp, lowest, highest)));
         vec![lowest..highest + 1]
     } else if pred_overlap && !succ_overlap {
-        once_insert_0_b_handle_single_pred(betas, tp, highest, opt_pred.unwrap())
+        once_insert_handle_pred_generic(&mut betas.satisfactions, tp, highest, opt_pred.unwrap())
     } else if !pred_overlap && succ_overlap {
         once_insert_0_b_handle_succ(betas, lowest, highest, opt_succ.unwrap())
     } else {
-        once_handle_pred_succ(betas, highest, opt_pred.unwrap(), opt_succ.unwrap())
+        once_handle_pred_succ_generic(&mut betas.satisfactions, highest, opt_pred.unwrap(), opt_succ.unwrap())
     }
-}
-
-fn once_handle_pred_succ(
-    betas: &mut BetaSatisfaction0,
-    highest: usize,
-    pred_index: usize,
-    succ_index: usize,
-) -> Vec<Range<usize>> {
-    let succ = betas.satisfactions.get(succ_index).unwrap().clone();
-    let mut new_elem = betas.satisfactions.remove(pred_index);
-
-    let mut res = Vec::new();
-    res.push(new_elem.highest + 1..succ.lowest);
-
-    // collapses successors
-    let (remove_stack, _, _) =
-        remove_loop_past_generic(&mut betas.satisfactions, pred_index, highest);
-    let mut curr_succ = remove_stack[0].clone();
-    for next_succ in remove_stack.iter().skip(1) {
-        res.push(curr_succ.highest + 1..next_succ.lowest);
-        curr_succ.highest = next_succ.highest;
-        curr_succ.tp = next_succ.tp;
-    }
-
-    if highest > curr_succ.highest {
-        res.push(curr_succ.highest + 1..highest + 1);
-        new_elem.highest = highest;
-    } else {
-        new_elem.highest = curr_succ.highest;
-    };
-
-    new_elem.tp = curr_succ.tp;
-
-    let insert_idx = pred_index.min(betas.satisfactions.len());
-    betas.satisfactions.insert(insert_idx, new_elem);
-    res
 }
 
 fn process_time_once_0_b(

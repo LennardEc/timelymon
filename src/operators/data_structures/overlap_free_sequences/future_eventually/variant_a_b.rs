@@ -1,11 +1,10 @@
-use std::cmp::{min};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionA};
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{find_index_generic, find_neighbours_generic, range_generic};
-use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_ab;
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{eventually_handle_pred_succ_generic, eventually_insert_handle_succ_generic, find_neighbours_generic, range_generic};
+use crate::operators::data_structures::overlap_free_sequences::shared_logic::{compress_updates_ab, park_a_b_generic, process_unpark_a_b_generic};
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_future_generic};
 use crate::timeunits::TimeInterval;
@@ -28,22 +27,9 @@ fn process_data_eventually_a_b(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> (usize, usize, bool) {
-    if let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) {
-        if low_ts < interval.get_start() {
-            return (0, 0, false);
-        }
-        let lowest = up_ts.saturating_sub(interval.get_raw_end());
-        let highest = low_ts - interval.get_start();
-        if lowest > highest {
-            return (0, 0, false);
-        }
-        match obs_seq.associated_interval_ts_exact(lowest, highest, Future) {
-            Literal(b) => (b, b, true),
-            Interval(a, b) => (a, b, true),
-            InfinityIntervalsReturn::Empty => (0, 0, false),
-        }
-    } else {
-        (0, 0, false)
+    match handle_eventually_time_a_b(tp, obs_seq, interval) {
+        Some(range) => (range.start, range.end, true),
+        None => (0, 0, false),
     }
 }
 
@@ -55,7 +41,13 @@ fn eventually_insert_a_b(
     init: bool,
 ) -> Vec<Range<usize>> {
     if !init {
-        return park_a_b(betas, tp, lowest, highest, init);
+        return park_a_b_generic(
+            &mut betas.parked,
+            &mut betas.min_tp_parked,
+            &mut betas.max_tp_parked,
+            tp,
+            FutureSatA::new((tp, lowest, highest, init)),
+        );
     }
 
     betas.min_tp = min_tp(betas.min_tp, lowest);
@@ -84,61 +76,10 @@ fn eventually_insert_a_b(
     } else if pred_overlap && !succ_overlap {
         eventually_insert_a_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap())
     } else if !pred_overlap && succ_overlap {
-        eventually_insert_a_b_handle_succ(betas, tp, lowest, opt_succ.unwrap())
+        eventually_insert_handle_succ_generic(&mut betas.satisfactions, tp, lowest, opt_succ.unwrap())
     } else {
-        eventually_handle_pred_succ(betas, lowest, opt_pred.unwrap(), opt_succ.unwrap())
+        eventually_handle_pred_succ_generic(&mut betas.satisfactions, lowest, opt_pred.unwrap(), opt_succ.unwrap())
     }
-}
-
-fn eventually_handle_pred_succ(
-    betas: &mut BetaSatisfactionA,
-    lowest: usize,
-    pred_index: usize,
-    succ_index: usize,
-) -> Vec<Range<usize>> {
-    let mut new_elem = betas.satisfactions.remove(succ_index);
-    let mut res = Vec::new();
-
-    let (remove_stack, offset, _) =
-        remove_loop_future_generic(&mut betas.satisfactions, pred_index + 1, lowest);
-    for prev_next in remove_stack.iter() {
-        res.push(prev_next.highest + 1..new_elem.lowest);
-        new_elem.lowest = prev_next.lowest;
-        new_elem.lowest_tp = prev_next.lowest_tp;
-    }
-
-    if lowest < new_elem.lowest {
-        res.push(lowest..new_elem.lowest);
-        new_elem.lowest = lowest;
-    }
-
-    let insert_idx = pred_index
-        .saturating_sub(offset.saturating_sub(1))
-        .min(betas.satisfactions.len());
-    betas.satisfactions.insert(insert_idx, new_elem);
-    res
-}
-
-fn park_a_b(
-    betas: &mut BetaSatisfactionA,
-    tp: usize,
-    lowest: usize,
-    highest: usize,
-    init: bool,
-) -> Vec<Range<usize>> {
-    betas.min_tp_parked = min_tp(betas.min_tp_parked, tp);
-    betas.max_tp_parked = max_tp(betas.max_tp_parked, tp);
-    if betas.parked.is_empty() {
-        betas
-            .parked
-            .push(FutureSatA::new((tp, lowest, highest, init)));
-    } else {
-        let index = find_index_generic(&betas.parked, tp).unwrap();
-        betas
-            .parked
-            .insert(index, FutureSatA::new((tp, lowest, highest, init)));
-    }
-    vec![]
 }
 
 fn eventually_insert_a_b_handle_pred(
@@ -163,22 +104,6 @@ fn eventually_insert_a_b_handle_pred(
     }
 
     range
-}
-
-fn eventually_insert_a_b_handle_succ(
-    betas: &mut BetaSatisfactionA,
-    tp: usize,
-    lowest: usize,
-    index: usize,
-) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let succ = &mut betas.satisfactions[index];
-    if lowest < succ.lowest {
-        ranges.push(lowest..succ.lowest);
-        succ.lowest = lowest;
-    }
-    succ.lowest_tp = min(succ.lowest_tp, tp);
-    ranges
 }
 
 pub fn update_variant_a_b(
@@ -268,28 +193,15 @@ fn process_unpark_eventually_a_b(
     obs_seq: &mut ObservationSequence,
     range: Range<usize>,
 ) -> Vec<(usize, Range<usize>)> {
-    let mut pending_updates = Vec::new();
-    let mut to_remove = Vec::new();
-    for index in range {
-        if let Some(new_upper) =
-            handle_eventually_time_a_b(betas.parked[index].highest_tp, obs_seq, time_interval)
-        {
-            pending_updates.push((betas.parked[index].highest_tp, new_upper));
-            to_remove.push(index);
-        }
-    }
-    let mut offset = 0;
-    for index in to_remove {
-        betas.parked.remove(index - offset);
-        offset += 1;
-    }
-
-    if betas.parked.is_empty() {
-        betas.min_tp_parked = None;
-        betas.max_tp_parked = None;
-    }
-
-    pending_updates
+    process_unpark_a_b_generic(
+        &mut betas.parked,
+        &mut betas.min_tp_parked,
+        &mut betas.max_tp_parked,
+        time_interval,
+        obs_seq,
+        range,
+        handle_eventually_time_a_b,
+    )
 }
 
 fn process_time_eventually_a_b(
@@ -370,28 +282,13 @@ fn process_time_eventually_a_b(
                 }
             } else {
                 let new_ind = beta_index.saturating_sub(off_set);
-                let beta = &betas.satisfactions[new_ind];
-                let mut pred = remove_stack[0].clone();
-
-                if beta.highest < new_highest {
-                    results.push(beta.highest + 1..new_highest + 1);
-                    pred.highest = new_highest;
-                } else {
-                    pred.highest = beta.highest;
-                }
-
-                for pred_next in remove_stack.iter().skip(1) {
-                    results.push(pred_next.highest..pred.lowest);
-                    pred.lowest = pred_next.lowest;
-                    pred.lowest_tp = pred_next.lowest_tp;
-                }
-
-                if new_lowest < pred.lowest {
-                    results.push(new_lowest..pred.lowest + 1);
-                    pred.lowest = new_lowest;
-                }
-                pred.highest_tp = beta.highest_tp;
-                betas.satisfactions[new_ind] = pred;
+                let new_beta = betas.satisfactions.get_mut(new_ind).unwrap();
+                results.append(&mut merge_bridged_preds_a_b(
+                    new_beta,
+                    remove_stack,
+                    new_lowest,
+                    new_highest,
+                ));
             }
         }
     }
@@ -434,5 +331,76 @@ fn handle_eventually_time_a_b_2(
         (Some(lower_range), None) => Some(lower_range),
         (None, Some(upper_range)) => Some(upper_range),
         (Some(i), Some(j)) => Some(i.start..j.end),
+    }
+}
+
+/// Folds bridged predecessor runs into the surviving beta run, mirroring the
+/// past dual (process_time_once_a_b's ascending successor fold) downward:
+/// nearest-first (descending), because each gap push assumes the pred lies
+/// just below the current bottom. The bottom anchor (lowest_tp) follows each
+/// absorbed pred and therefore ends at the deepest run's anchor; the beta
+/// keeps its own top anchor.
+fn merge_bridged_preds_a_b(
+    new_beta: &mut FutureSatA,
+    remove_stack: Vec<FutureSatA>,
+    new_lowest: usize,
+    new_highest: usize,
+) -> Vec<Range<usize>> {
+    let mut results = Vec::new();
+
+    if new_beta.highest < new_highest {
+        results.push(new_beta.highest + 1..new_highest + 1);
+        new_beta.highest = new_highest;
+    }
+
+    for next_pred in remove_stack.into_iter().rev() {
+        results.push(next_pred.highest + 1..new_beta.lowest);
+        new_beta.lowest_tp = next_pred.lowest_tp;
+        new_beta.lowest = next_pred.lowest;
+    }
+
+    if new_lowest < new_beta.lowest {
+        results.push(new_lowest..new_beta.lowest);
+        new_beta.lowest = new_lowest;
+    }
+    results
+}
+
+#[cfg(test)]
+mod merge_bridged_tests {
+    use super::*;
+
+    fn run(lowest_tp: usize, highest_tp: usize, lowest: usize, highest: usize) -> FutureSatA {
+        FutureSatA { lowest_tp, highest_tp, lowest, highest, init: true }
+    }
+
+    // Bridge over two disjoint runs with the extension landing inside the
+    // deepest one: exactly the two inter-run gaps are emitted (the old seed
+    // loop emitted {3,4,5,6} — re-covering already-emitted positions and
+    // missing the beta-adjacent gap {8,9} entirely), and the merged run keeps
+    // the deepest run's bottom anchor.
+    #[test]
+    fn two_pred_bridge_emits_exact_gaps_and_keeps_deepest_anchor() {
+        let mut beta = run(9, 10, 10, 12);
+        let stack = vec![run(1, 1, 2, 3), run(6, 6, 6, 7)];
+        let res = merge_bridged_preds_a_b(&mut beta, stack, 3, 12);
+        assert_eq!(res, vec![8..10, 4..6]);
+        assert_eq!(
+            (beta.lowest_tp, beta.highest_tp, beta.lowest, beta.highest),
+            (1, 10, 2, 12)
+        );
+    }
+
+    // Extension in both directions: below every bridged run and above the beta.
+    #[test]
+    fn extension_below_all_and_above_beta() {
+        let mut beta = run(9, 10, 10, 12);
+        let stack = vec![run(1, 1, 2, 3), run(6, 6, 6, 7)];
+        let res = merge_bridged_preds_a_b(&mut beta, stack, 0, 14);
+        assert_eq!(res, vec![13..15, 8..10, 4..6, 0..2]);
+        assert_eq!(
+            (beta.lowest_tp, beta.highest_tp, beta.lowest, beta.highest),
+            (1, 10, 0, 14)
+        );
     }
 }

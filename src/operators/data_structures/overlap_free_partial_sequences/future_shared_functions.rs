@@ -41,7 +41,9 @@ pub fn perform_alpha_merge_updates_0(
         let new_ind = beta_index.saturating_sub(off_set);
         let new_beta = &mut sats.satisfactions[new_ind];
 
-        for next_pred in remove_stack {
+        // nearest-first (descending): each gap push assumes the pred lies just below
+        // the current bottom; ascending order over-emits and strands lowest_out/seq
+        for next_pred in remove_stack.into_iter().rev() {
             results.push(next_pred.highest_out + 1..new_beta.lowest_out);
             new_beta.lowest_out = next_pred.lowest_out;
             new_beta.tp = min(next_pred.tp, new_beta.tp);
@@ -249,7 +251,9 @@ fn insert_handle_pred(betas: &mut FutureSats0, sat: FutureSat0, index: usize) ->
     offset += tmp_offset;
 
     let pred = &mut betas.satisfactions[index - offset];
-    for prev_next in remove_stack.iter() {
+    // nearest-first (descending): each gap push assumes the pred lies just below
+    // the current bottom; ascending order over-emits and strands lowest_out/seq
+    for prev_next in remove_stack.iter().rev() {
         range.push(prev_next.highest_out + 1..pred.lowest_out);
         pred.lowest_out = prev_next.lowest_out;
         pred.seq = prev_next.seq;
@@ -294,7 +298,9 @@ fn insert_handle_pred_succ(
 
     let (remove_stack, offset, _) =
         remove_loop_future_generic(&mut betas.satisfactions, pred_index + 1, sat.lowest_out);
-    for prev_next in remove_stack.iter() {
+    // nearest-first (descending): each gap push assumes the pred lies just below
+    // the current bottom; ascending order over-emits and strands lowest_out/seq
+    for prev_next in remove_stack.iter().rev() {
         res.push(prev_next.highest_out + 1..new_elem.lowest_out);
         new_elem.lowest_out = prev_next.lowest_out;
         new_elem.seq = prev_next.seq;
@@ -316,16 +322,15 @@ fn insert_handle_pred_succ(
 
 /// Shared insert-beta for the negative-Until 0-shape variants (0_b, 0_inf).
 ///
-/// `stats_old_after_minmax = true` preserves the historical stats bracketing of
-/// the 0_b variant, which reads the "old" min/max AFTER updating min_tp/max_tp;
-/// `false` preserves the 0_inf bracketing (old read before the update).
+/// The "old" min/max is read BEFORE updating min_tp/max_tp: RangeStats::
+/// update_range_general does delta accounting (sum += new - old), so old_min/old_max
+/// must be the pre-insert values or a range extension is never registered.
 #[inline]
 pub fn insert_beta_neg_0(
     subscribers: &mut HashMap<Valuation, FutureSats0>,
     tuple: &Valuation,
     tp: usize,
     stats: &mut RangeStats,
-    stats_old_after_minmax: bool,
 ) -> Vec<Range<usize>> {
     let Some(beta) = subscribers.get_mut(tuple) else {
         let p = FutureSats0 {
@@ -342,15 +347,10 @@ pub fn insert_beta_neg_0(
         return vec![tp..tp + 1];
     };
 
-    let (pre_min, pre_max) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0));
+    let (old_min, old_max) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0));
     let old_len = beta.satisfactions.len();
     beta.min_tp = min_tp(beta.min_tp, tp);
     beta.max_tp = max_tp(beta.max_tp, tp);
-    let (old_min, old_max) = if stats_old_after_minmax {
-        (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0))
-    } else {
-        (pre_min, pre_max)
-    };
     let res = insert_into_satisfactions(
         beta,
         FutureSat0 {
@@ -377,13 +377,14 @@ pub fn insert_beta_neg_0(
 }
 
 /// Shared insert-beta for the negative-Until a-shape variants (a_b, a_inf).
-/// `seq` is the FutureSeqA seq initializer: 0 for the a_b shape, tp for a_inf.
+/// Fresh parked entries anchor their alpha-sequence at their own `tp` (no
+/// alpha coverage observed yet), matching the positive a-variants'
+/// `insert_beta_compute_sat` fallback (`seq = tp` when no adjacent alpha).
 #[inline]
 pub fn insert_beta_neg_a(
     subscribers: &mut HashMap<Valuation, FutureSatsA>,
     tuple: &Valuation,
     tp: usize,
-    seq: usize,
     stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     if let Some(beta) = subscribers.get_mut(tuple) {
@@ -394,7 +395,7 @@ pub fn insert_beta_neg_a(
         );
         beta.min_tp = min_tp(beta.min_tp, tp);
         beta.max_tp = max_tp(beta.max_tp, tp);
-        let res = insert_into_park(beta, FutureSeqA { tp, seq });
+        let res = insert_into_park(beta, FutureSeqA { tp, seq: tp });
         let (new_min, new_max, new_len) = (
             beta.min_tp.unwrap_or(0),
             beta.max_tp.unwrap_or(0),
@@ -414,7 +415,7 @@ pub fn insert_beta_neg_a(
             satisfactions: vec![],
             min_tp: Some(tp),
             max_tp: Some(tp),
-            parked: vec![FutureSeqA { tp, seq }],
+            parked: vec![FutureSeqA { tp, seq: tp }],
         };
         subscribers.insert(tuple.clone(), p);
         vec![]
@@ -473,7 +474,9 @@ fn insert_handle_pred_a(
     offset += tmp_offset;
 
     let pred = &mut betas.satisfactions[index - offset];
-    for prev_next in remove_stack.iter() {
+    // nearest-first (descending): each gap push assumes the pred lies just below
+    // the current bottom; ascending order over-emits and strands lowest_out/seq
+    for prev_next in remove_stack.iter().rev() {
         range.push(prev_next.highest_out + 1..pred.lowest_out);
         pred.lowest_out = prev_next.lowest_out;
         pred.seq = prev_next.seq;
@@ -523,7 +526,9 @@ fn insert_handle_pred_succ_a(
 
     let (remove_stack, offset, _) =
         remove_loop_future_generic(&mut betas.satisfactions, pred_index + 1, sat.lowest_out);
-    for prev_next in remove_stack.iter() {
+    // nearest-first (descending): each gap push assumes the pred lies just below
+    // the current bottom; ascending order over-emits and strands lowest_out/seq
+    for prev_next in remove_stack.iter().rev() {
         res.push(prev_next.highest_out + 1..new_elem.lowest_out);
         new_elem.lowest_out = prev_next.lowest_out;
         new_elem.seq = prev_next.seq;
@@ -572,7 +577,9 @@ pub fn perform_time_updates_a(
             new_beta.highest_out = new_highest;
         }
 
-        for next_pred in remove_stack {
+        // nearest-first (descending): each gap push assumes the pred lies just below
+        // the current bottom; ascending order over-emits and strands lowest_out/seq
+        for next_pred in remove_stack.into_iter().rev() {
             results.push(next_pred.highest_out + 1..new_beta.lowest_out);
             new_beta.lowest_out = next_pred.lowest_out;
             new_beta.prev_tp = min(next_pred.prev_tp, new_beta.prev_tp);
@@ -630,7 +637,9 @@ pub fn perform_alpha_updates_a(
             new_beta.highest_out = new_highest;
         }
 
-        for next_pred in remove_stack {
+        // nearest-first (descending): each gap push assumes the pred lies just below
+        // the current bottom; ascending order over-emits and strands lowest_out/seq
+        for next_pred in remove_stack.into_iter().rev() {
             results.push(next_pred.highest_out + 1..new_beta.lowest_out);
             new_beta.lowest_out = next_pred.lowest_out;
             new_beta.prev_tp = min(next_pred.prev_tp, new_beta.prev_tp);
@@ -798,7 +807,13 @@ where
     if sat.prev_tp != sat.current_tp {
         if let Some((new_low, _)) = compute_sat(obs_seq, interval, sat.prev_tp) {
             let adj_low = new_low.max(sat.seq);
-            lower_op = (adj_low < sat.lowest_out).then(|| adj_low);
+            // Improve-only, matching the past-Since a-variants and
+            // generic_time_update_sats: a bound already justified by the
+            // current_tp computation must not be discarded when the prev_tp
+            // computation yields nothing better.
+            if adj_low < sat.lowest_out {
+                lower_op = Some(adj_low);
+            }
         }
     }
 
@@ -956,7 +971,9 @@ fn update_loop_neg_0<T: Clone>(
         let new_ind = beta_index.saturating_sub(off_set);
         let new_beta = &mut sats.satisfactions[new_ind];
 
-        for next_pred in remove_stack {
+        // nearest-first (descending): each gap push assumes the pred lies just below
+        // the current bottom; ascending order over-emits and strands lowest_out/seq
+        for next_pred in remove_stack.into_iter().rev() {
             results.push(next_pred.highest_out + 1..new_beta.lowest_out);
             new_beta.lowest_out = next_pred.lowest_out;
             new_beta.tp = min(next_pred.tp, new_beta.tp);
@@ -1004,7 +1021,9 @@ pub(crate) fn update_loop_neg_a(
             new_beta.highest_out = new_highest;
         }
 
-        for next_pred in remove_stack {
+        // nearest-first (descending): each gap push assumes the pred lies just below
+        // the current bottom; ascending order over-emits and strands lowest_out/seq
+        for next_pred in remove_stack.into_iter().rev() {
             results.push(next_pred.highest_out + 1..new_beta.lowest_out);
             new_beta.lowest_out = next_pred.lowest_out;
             new_beta.prev_tp = min(next_pred.prev_tp, new_beta.prev_tp);
@@ -1016,4 +1035,42 @@ pub(crate) fn update_loop_neg_a(
         }
     }
     results
+}
+
+#[cfg(test)]
+mod merge_update_tests {
+    use super::*;
+
+    fn sat(tp: usize, seq: usize, lowest_out: usize, highest_out: usize) -> FutureSat0 {
+        FutureSat0 { tp, seq, lowest_out, highest_out }
+    }
+
+    fn sats(v: Vec<FutureSat0>) -> FutureSats0 {
+        FutureSats0 { satisfactions: v, min_tp: None, max_tp: None }
+    }
+
+    // A time update reaching into the deepest of several bridged runs: the merged
+    // run must keep the deepest run's bottom and its (tp, seq) anchor pair, and
+    // emit exactly the gaps between the bridged runs — nothing twice, nothing
+    // inverted.
+    #[test]
+    fn multi_pred_merge_extension_inside_deepest() {
+        let mut s = sats(vec![sat(1, 1, 2, 3), sat(6, 6, 6, 7), sat(10, 9, 10, 12)]);
+        let res = perform_alpha_merge_updates_0(&mut s, vec![(2, 3)]);
+        assert_eq!(res, vec![8..10, 4..6]);
+        assert_eq!(s.satisfactions.len(), 1);
+        let m = &s.satisfactions[0];
+        assert_eq!((m.tp, m.seq, m.lowest_out, m.highest_out), (1, 1, 2, 12));
+    }
+
+    // Extension below every bridged run: the bottom extends to new_lowest, the
+    // anchors still come from the deepest run.
+    #[test]
+    fn multi_pred_merge_extension_below_all() {
+        let mut s = sats(vec![sat(1, 1, 2, 3), sat(6, 6, 6, 7), sat(10, 9, 10, 12)]);
+        let res = perform_alpha_merge_updates_0(&mut s, vec![(2, 0)]);
+        assert_eq!(res, vec![8..10, 4..6, 0..2]);
+        let m = &s.satisfactions[0];
+        assert_eq!((m.tp, m.seq, m.lowest_out, m.highest_out), (1, 1, 0, 12));
+    }
 }
