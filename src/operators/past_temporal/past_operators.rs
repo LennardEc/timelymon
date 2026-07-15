@@ -2207,13 +2207,27 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    clean_up_notificator.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
-                        if let Some(capas) = cap.as_mut() {
-                            capas.downgrade(&TimePoint(time.time().clone().unwrap()));
-                        }
-                    });
+                    // Downgrade (and eventually drop) the retained capability only
+                    // once the BETA (rhs) frontier has also passed: NegSince defers
+                    // beta-driven verdicts to the frontier-driven compute_sats loop,
+                    // which can emit for an old tp on an invocation where no input
+                    // holds a capability for it. Downgrading on time+lhs alone lets
+                    // `cap` race past outstanding betas and the emit path then
+                    // panics in `delayed(&TimePoint(lowest_tp))` (observed:
+                    // delay/ooo-epoch, 'delay Capability{105} to TimePoint(8)'), or
+                    // unwraps an empty MinimalCapabilityRetainer after `cap = None`
+                    // on a pure frontier-advance flush. Betas complete at EOS, so
+                    // this only delays downgrades, never deadlocks.
+                    clean_up_notificator.for_each(
+                        &[&time_frontier, &lhs_frontier, &rhs_frontier],
+                        |time, _| {
+                            if let Some(capas) = cap.as_mut() {
+                                capas.downgrade(&TimePoint(time.time().clone().unwrap()));
+                            }
+                        },
+                    );
 
-                    if [&time_frontier, &lhs_frontier]
+                    if [&time_frontier, &lhs_frontier, &rhs_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {

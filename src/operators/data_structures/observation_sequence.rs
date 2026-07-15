@@ -4,6 +4,7 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervals::
     InfInterval, Interval, Literal,
 };
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Empty;
+#[cfg(test)]
 use std::collections::HashSet;
 
 pub fn compare(interval: &InfinityIntervals, time_point: usize) -> i8 {
@@ -312,7 +313,11 @@ Assumptions:
  */
 pub fn binary_search_tp(tmp: &Vec<InfinityIntervals>, k: usize) -> usize {
     let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
+    // Safe form (mirrors satisfaction_sequence/shared_functions.rs): empty
+    // input yields -1 instead of a usize underflow. Production callers
+    // guarantee non-empty input (chunks are never empty; the flat store keeps
+    // a trailing InfInterval sentinel).
+    let mut end = tmp.len() as i64 - 1;
     // Traverse the search space
     while start <= end {
         let mid = (start + end) / 2;
@@ -325,12 +330,16 @@ pub fn binary_search_tp(tmp: &Vec<InfinityIntervals>, k: usize) -> usize {
             end = mid - 1;
         }
     }
-    return tmp.len() - 1;
+    // saturating: total on the (invariant-impossible) empty input — the miss
+    // fallback is the last index, 0 when there is none.
+    return tmp.len().saturating_sub(1);
 }
 
 pub fn find_index_tp(tmp: &Vec<InfinityIntervals>, k: usize) -> usize {
     let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
+    // Safe form: empty input yields -1, loop is skipped, miss return is the
+    // insertion point 0 — no usize underflow (debug panic) on the way there.
+    let mut end = tmp.len() as i64 - 1;
     while start <= end {
         let mid = (start + end) / 2;
         let comp = compare(&tmp[mid as usize], k);
@@ -362,9 +371,13 @@ pub fn find_index_tp_with_upper(tmp: &Vec<InfinityIntervals>, upper: usize, k: u
     return (end + 1) as usize;
 }
 
+/// The miss return `end + 1` is always in bounds on a valid store: the trailing
+/// InfInterval sentinel matches every ts at or above its start
+/// (compare_ts == 0), so a probe can never walk past the last index (S20).
 fn find_index_ts(tmp: &Vec<InfinityIntervals>, k: usize) -> Option<usize> {
     let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
+    // Safe form: empty input yields -1 -> Some(0) instead of a usize underflow.
+    let mut end = tmp.len() as i64 - 1;
     while start <= end {
         let mid = (start + end) / 2;
         if mid < 0 {
@@ -381,6 +394,43 @@ fn find_index_ts(tmp: &Vec<InfinityIntervals>, k: usize) -> Option<usize> {
         }
     }
     return Some((end + 1) as usize);
+}
+
+#[cfg(test)]
+mod empty_input_search_tests {
+    use super::*;
+
+    // S17 regression: `(len - 1) as i64` underflowed on empty inputs (debug
+    // panic; release only worked via wraparound to -1). The searches are now
+    // total on empty inputs.
+    #[test]
+    fn find_index_tp_on_empty_returns_insertion_point_zero() {
+        let empty: Vec<InfinityIntervals> = vec![];
+        assert_eq!(find_index_tp(&empty, 0), 0);
+        assert_eq!(find_index_tp(&empty, 17), 0);
+    }
+
+    #[test]
+    fn binary_search_tp_on_empty_returns_zero() {
+        let empty: Vec<InfinityIntervals> = vec![];
+        assert_eq!(binary_search_tp(&empty, 0), 0);
+        assert_eq!(binary_search_tp(&empty, 17), 0);
+    }
+
+    #[test]
+    fn find_index_ts_on_empty_returns_insertion_point_zero() {
+        let empty: Vec<InfinityIntervals> = vec![];
+        assert_eq!(find_index_ts(&empty, 0), Some(0));
+        assert_eq!(find_index_ts(&empty, 17), Some(0));
+    }
+
+    #[test]
+    fn find_index_ts_g_on_empty_view_returns_insertion_point_zero() {
+        let chunks: Vec<Vec<InfinityIntervals>> = vec![];
+        let view = GlobalView::new(&chunks);
+        assert_eq!(find_index_ts_g(&view, 0), Some(0));
+        assert_eq!(find_index_ts_g(&view, 17), Some(0));
+    }
 }
 
 #[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord, Copy)]
@@ -455,9 +505,11 @@ fn chunk_start_tp(chunk: &Vec<InfinityIntervals>) -> usize {
 ///  - chunk boundaries carry no semantics whatsoever.
 pub struct ObservationSequence {
     chunks: Vec<Vec<InfinityIntervals>>,
-    received_tps: HashSet<usize>,
     cleaned_up: bool,
-    // all tps < cleaned_below are cleaned up; received_tps only tracks tps >= cleaned_below
+    // all tps < cleaned_below are cleaned up; received-tp membership is DERIVED from
+    // the segment store: a tp >= cleaned_below is received iff its covering segment
+    // is that tp's Literal (inserts always materialize Literal(tp); cleanups only
+    // drop whole leading segments; segments never merge)
     cleaned_below: usize,
     max_chunk: usize,
 }
@@ -468,7 +520,6 @@ impl ObservationSequence {
         first.push(InfInterval(0, 0));
         ObservationSequence {
             chunks: vec![first],
-            received_tps: HashSet::new(),
             cleaned_up: false,
             cleaned_below: 0,
             max_chunk,
@@ -483,9 +534,10 @@ impl ObservationSequence {
     }
 
     /// Test-only replacement for the old `obs.observations = vec![...]` fixture
-    /// assignments: chunks the flat input verbatim (no invariant repair) and marks
-    /// every Literal tp as received, matching what insert-driven construction
-    /// would have recorded.
+    /// assignments: chunks the flat input verbatim (no invariant repair).
+    /// Received-tp membership is derived from the store's Literals, so the old
+    /// mark-every-Literal-as-received loop is implicit now: the fixtures' Literal
+    /// tps ARE the derived membership, exactly what the loop used to record.
     #[cfg(test)]
     pub(crate) fn from_flat(observations: Vec<InfinityIntervals>) -> Self {
         let mut s = Self::new_with_max_chunk(MAX_CHUNK);
@@ -493,11 +545,6 @@ impl ObservationSequence {
             .chunks(s.max_chunk)
             .map(|c| c.to_vec())
             .collect();
-        for seg in &observations {
-            if let Literal(tp, _) = seg {
-                s.received_tps.insert(*tp);
-            }
-        }
         s
     }
 
@@ -505,6 +552,23 @@ impl ObservationSequence {
     /// flat representation held. Used by tests and the differential fuzz.
     pub(crate) fn to_flat(&self) -> Vec<InfinityIntervals> {
         self.chunks.iter().flat_map(|c| c.iter().copied()).collect()
+    }
+
+    /// Test-only: the received-tp membership DERIVED from the segment store — the
+    /// set of tps whose covering segment is their Literal. With the HashSet gone,
+    /// this is the ground truth insert() rejects duplicates and picks fragment
+    /// shapes against; the differential fuzz compares it to the flat oracle's
+    /// independently maintained HashSet at every checkpoint.
+    #[cfg(test)]
+    pub(crate) fn derived_received_tps(&self) -> HashSet<usize> {
+        self.chunks
+            .iter()
+            .flat_map(|c| c.iter())
+            .filter_map(|seg| match seg {
+                Literal(tp, _) => Some(*tp),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Highest timepoint whose timestamp is already resolved. The sequence keeps a
@@ -690,7 +754,8 @@ impl<'a> GlobalView<'a> {
 /// Verbatim copy of `find_index_ts` over the global view.
 fn find_index_ts_g(view: &GlobalView, k: usize) -> Option<usize> {
     let mut start = 0i64;
-    let mut end = (view.len() - 1) as i64;
+    // Safe form: empty view yields -1 -> Some(0) instead of a usize underflow.
+    let mut end = view.len() as i64 - 1;
     while start <= end {
         let mid = (start + end) / 2;
         if mid < 0 {
@@ -917,14 +982,18 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn insert(self: &mut Self, time_point: usize, time_stamp: usize) {
-        // tps below cleaned_below were drained by clean_up_tp/clean_up_ts and their
-        // received_tps entries pruned; reject them like the set-membership check did
-        if time_point < self.cleaned_below || self.received_tps.contains(&time_point) {
+        // tps below cleaned_below were drained by clean_up_tp/clean_up_ts; reject
+        // them like before. Duplicate (already-resolved) tps are rejected further
+        // down straight from the segment store — a tp >= cleaned_below is received
+        // iff its covering segment is that tp's Literal — so no HashSet is needed.
+        if time_point < self.cleaned_below {
             return;
         }
-        self.received_tps.insert(time_point);
 
-        // max case: the sentinel lives in the last chunk, so this is O(1) plus an
+        // max case: a received tp always lies strictly below the sentinel's start,
+        // so no duplicate check is needed on this path (checking it first instead
+        // of after the dup test is therefore behavior-preserving and keeps the
+        // in-order append O(1)). The sentinel lives in the last chunk, so this is O(1) plus an
         // amortized split of the last chunk every ~max_chunk/2 appends
         let last_ci = self.chunks.len() - 1;
         let last_si = self.chunks[last_ci].len() - 1;
@@ -958,57 +1027,39 @@ impl TimeSeq for ObservationSequence {
             return;
         }
 
-        // min case: the first segment is chunks[0][0]; all edits stay inside chunk 0
-        if inside_tp(&self.chunks[0][0], time_point) {
-            //println!("Min case");
-            match self.chunks[0][0] {
-                Interval(a_tp, b_tp, a_ts, b_ts) => {
-                    if time_point == a_tp {
-                        //println!("     Left bound case");
-                        let left_tp = Literal(time_point, time_stamp);
-                        let right_tp = Interval(time_point + 1, b_tp, time_stamp, b_ts);
-
-                        if self.received_tps.contains(&(time_point + 1)) {
-                            self.chunks[0][0] = left_tp;
-                        } else {
-                            self.chunks[0][0] = right_tp;
-                            self.chunks[0].insert(0, left_tp);
-                        }
-                    } else if time_point == b_tp {
-                        //println!("     Right bound case");
-                        let left_tp = Interval(a_tp, time_point - 1, a_ts, time_stamp);
-                        let right_tp = Literal(time_point, time_stamp);
-
-                        self.chunks[0][0] = left_tp;
-                        self.chunks[0].insert(1, right_tp);
-                    } else {
-                        //println!("     Middle case");
-                        let left_tp = Interval(a_tp, time_point - 1, a_ts, time_stamp);
-                        let middle_tp = Literal(time_point, time_stamp);
-                        let right_tp = Interval(time_point + 1, b_tp, time_stamp, b_ts);
-
-                        self.chunks[0][0] = left_tp;
-                        self.chunks[0].splice(1..1, [middle_tp, right_tp]);
-                    }
-                    self.maybe_split(0);
-                }
-                _ => {}
-            }
-            return;
-        }
-
-        // search case: locate the chunk via the summary column, then edit within
-        // that chunk only (O(log #chunks) + O(max_chunk))
-        //println!("Search Case");
-        let (ci, si) = self.locate_find(time_point);
+        // min case fast path: the first segment is chunks[0][0]; skip the search.
+        // Its old bespoke edit shapes were position-(0,0) instances of the general
+        // body below (the old left-bound "[0][0]=right; insert(0,left)" and the
+        // general "[ci][si]=left; insert(si+1,right)" both yield [left, right, ..]
+        // in the same chunk), so both paths share one body.
+        //println!("Min case / Search Case");
+        let (ci, si) = if inside_tp(&self.chunks[0][0], time_point) {
+            (0, 0)
+        } else {
+            // search case: locate the chunk via the summary column, then edit within
+            // that chunk only (O(log #chunks) + O(max_chunk))
+            self.locate_find(time_point)
+        };
         match self.chunks[ci][si] {
+            // duplicate insert: this tp is already resolved (its covering segment is
+            // its own Literal) — the old code rejected it via received_tps up front
+            Literal(_, _) => {}
             Interval(a_tp, b_tp, a_ts, b_ts) => {
                 if time_point == a_tp {
                     //println!("   Left bound case");
                     let left_tp = Literal(time_point, time_stamp);
                     let right_tp = Interval(time_point + 1, b_tp, time_stamp, b_ts);
 
-                    if self.received_tps.contains(&(time_point + 1)) {
+                    // Flat-equivalent of the old received_tps.contains(&(time_point + 1)):
+                    // a received tp+1 inside this gap Interval is impossible, so tp+1 is
+                    // received iff the gap is the singleton {tp} and the successor
+                    // segment (which then starts at tp+1; matched exactly to stay safe on
+                    // fixture states) is tp+1's Literal. Reuses the position already in
+                    // hand: next_pos is O(1), and the successor always exists because an
+                    // Interval is never the globally last segment (the sentinel is).
+                    let next_received = a_tp == b_tp
+                        && matches!(self.seg(self.next_pos((ci, si))), Literal(nt, _) if nt == time_point + 1);
+                    if next_received {
                         self.chunks[ci][si] = left_tp;
                     } else {
                         self.chunks[ci][si] = left_tp;
@@ -1305,12 +1356,10 @@ impl TimeSeq for ObservationSequence {
             self.chunks.drain(..ci);
             self.chunks[0].drain(..si);
             self.cleaned_up = dropped_any || self.cleaned_up;
-            // Prune the set only when the bound advances; entries below the old
-            // bound were already removed when it was set.
+            // Advance the bound; membership pruning is implicit — the drained
+            // segments WERE the received-tp records below the frontier.
             if frontier_tp > self.cleaned_below {
                 self.cleaned_below = frontier_tp;
-                let bound = self.cleaned_below;
-                self.received_tps.retain(|&tp| tp >= bound);
             }
         };
 
@@ -1340,7 +1389,13 @@ impl TimeSeq for ObservationSequence {
                 } else {
                     break;
                 }
-                if running_index < view.len() {
+                // The trailing InfInterval sentinel (always present, always
+                // last) breaks the Literal-run scan strictly before the last
+                // index, so `view.get` above never goes out of bounds; the +1
+                // makes the guard total even without relying on it (the old
+                // `running_index < view.len()` was always true here and could
+                // step to view.len()).
+                if running_index + 1 < view.len() {
                     running_index += 1
                 } else {
                     break;
@@ -1354,8 +1409,8 @@ impl TimeSeq for ObservationSequence {
             if last_tp + 1 > self.cleaned_below {
                 self.cleaned_below = last_tp + 1;
             }
-            let bound = self.cleaned_below;
-            self.received_tps.retain(|&tp| tp >= bound);
+            // membership pruning is implicit: drop_prefix_global removes exactly
+            // the drained Literal run, i.e. the received tps below cleaned_below
             self.drop_prefix_global(up + 1);
             self.cleaned_up = true;
         }
@@ -1853,7 +1908,19 @@ mod chunked_differential_tests {
         // probabilistic detection-via-later-op into detection at every checkpoint.
         assert_eq!(cq.cleaned_below, f.cleaned_below, "cleaned_below diverged: {ctx}");
         assert_eq!(cq.cleaned_up, f.cleaned_up, "cleaned_up diverged: {ctx}");
-        assert_eq!(cq.received_tps, f.received_tps, "received_tps diverged: {ctx}");
+        // The chunked store derives received-tp membership from its Literals now.
+        // Comparing the oracle's INDEPENDENTLY maintained HashSet against the
+        // chunked store's derived membership keeps full detection power: any
+        // accept/reject or fragment-shape divergence still flows from membership
+        // (and flat-state equality is asserted at every op), while this assert now
+        // additionally verifies the derivation invariant itself — previously it
+        // compared two sets maintained by identical bookkeeping, which a shared
+        // bookkeeping bug would have passed.
+        assert_eq!(
+            cq.derived_received_tps(),
+            f.received_tps,
+            "received_tps diverged: {ctx}"
+        );
         assert_eq!(
             cq.highest_resolved_tp(),
             f.observations.iter().rev().find_map(|o| match o {

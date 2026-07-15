@@ -53,8 +53,26 @@ pub fn compute_beta(
             }
         }
 
-        for (index, new_low, new_high) in remove.into_iter().rev() {
-            let seq = beta.parked.remove(index);
+        // Single-pass extraction (ascending retain), then replay in the
+        // original DESCENDING emission order: this variant deliberately
+        // unparks nearest-first (matching the merge-loop .rev() convention),
+        // so the zip is reversed. Removing descending indices one by one
+        // leaves exactly the same survivors in the same order as one
+        // ascending retain pass; insert_into_satisfactions_a never reads
+        // beta.parked, so extract-then-insert matches the old interleaving.
+        let mut extracted = Vec::with_capacity(remove.len());
+        let mut hit = 0;
+        let mut pos = 0;
+        beta.parked.retain(|p| {
+            let matched = hit < remove.len() && remove[hit].0 == pos;
+            if matched {
+                hit += 1;
+                extracted.push(*p);
+            }
+            pos += 1;
+            !matched
+        });
+        for ((_, new_low, new_high), seq) in remove.into_iter().zip(extracted).rev() {
             let sat = FutureSatA {
                 prev_tp: seq.tp,
                 current_tp: seq.tp,

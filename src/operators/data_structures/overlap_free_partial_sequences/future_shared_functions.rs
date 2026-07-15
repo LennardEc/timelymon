@@ -768,7 +768,19 @@ where
         to_remove.push(index);
     }
 
-    for i in to_remove.into_iter().rev() { sats.parked.remove(i); }
+    // to_remove is ascending; deleting via one retain pass keeps the same
+    // survivors in the same order as the old descending remove() loop (pure
+    // deletion: new_sats is already built, so removal order is unobservable).
+    let mut hit = 0;
+    let mut pos = 0;
+    sats.parked.retain(|_| {
+        let matched = hit < to_remove.len() && to_remove[hit] == pos;
+        if matched {
+            hit += 1;
+        }
+        pos += 1;
+        !matched
+    });
     new_sats
 }
 
@@ -872,6 +884,12 @@ pub fn clean_up_neg_future_a(
                 |beta| beta.current_tp < gap_tp,
                 |fs| fs.prev_tp,
             );
+            // Fold the parked minimum back into min_tp (see drain core comment;
+            // parked is sorted by tp) — keeps the operator's min_tp()
+            // quick-reject sound for parked entries below the alpha frontier.
+            if let Some(p) = subs.parked.first() {
+                subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+            }
             !subs.satisfactions.is_empty() || !subs.parked.is_empty()
         });
 
@@ -895,6 +913,7 @@ pub(crate) fn compute_beta_neg_0<T, F>(
     subscribers: &mut HashMap<Vec<Constant>, FutureSats0>,
     alpha_sats: &mut AntiPartialSequence,
     alpha_frontier: usize,
+    cursor: Option<&mut usize>,
     stats: &mut RangeStats,
     mut make_update: F,
     mut extract: impl FnMut(T) -> usize,
@@ -903,6 +922,18 @@ where
     T: Clone,
     F: FnMut(usize, AntiIntervals) -> Option<T>,
 {
+    // Frontier-finality scan cursor (0_inf only; 0_b passes None because its
+    // make_update consults obs_seq, whose answers refine over time). The
+    // future query future_from_to(b.tp) depends only on the run low bound of
+    // the anti-run containing tp; alpha holes below the frontier are
+    // permanent, so once an entry with tp < F has been processed its query
+    // result is frozen and re-processing is a strict no-op (new_lowest >=
+    // lowest_out, no adjacent pred to merge, no emission). The prefix with
+    // tp < cursor can therefore be skipped verbatim; dropping its no-op
+    // updates leaves update_loop's off_set/emissions byte-identical because
+    // remove_loop_future_generic always advances the pending cursor by
+    // exactly one and no-ops contribute zero offset.
+    let skip_below = cursor.as_ref().map_or(0, |c| **c);
     let mut result = Vec::new();
     for (tuple, beta) in subscribers.iter_mut() {
         let (old_min, old_max, old_len) = (
@@ -911,7 +942,11 @@ where
             beta.satisfactions.len(),
         );
         let mut updates = Vec::new();
-        for (index, b) in beta.satisfactions.iter().enumerate() {
+        // Entries are sorted by tp; resume after the frozen prefix (VALUE
+        // cursor + partition_point: immune to index shifts from merges and
+        // cleanup drains). enumerate().skip keeps absolute indices.
+        let start = beta.satisfactions.partition_point(|b| b.tp < skip_below);
+        for (index, b) in beta.satisfactions.iter().enumerate().skip(start) {
             if b.tp < alpha_frontier {
                 if let Some(intervals) = alpha_sats.future_from_to(b.tp) {
                     if let Some(update) = make_update(b.tp, intervals) {
@@ -939,6 +974,9 @@ where
             old_len,
             new_len,
         );
+    }
+    if let Some(c) = cursor {
+        *c = max(*c, alpha_frontier);
     }
     result
 }

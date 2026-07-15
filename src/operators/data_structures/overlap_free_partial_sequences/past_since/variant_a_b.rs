@@ -200,7 +200,13 @@ fn time_update_sats(
     if sat.prev_tp == sat.current_tp {
         let (new_low, new_up) = insert_alpha_compute_sat(obs_seq, interval, sat.current_tp)?;
         let l = (new_low < sat.lowest_out).then_some(new_low);
-        let r = (new_up > sat.highest_out).then_some(new_up);
+        // Cap by the contiguous alpha reach like compute_bounds in the
+        // prev_tp != current_tp branch below (and like this file's
+        // insert_alpha_sats_update_sat): an uncapped window bound lets
+        // perform_time_updates_a's remove_loop_past_generic bridge successor
+        // runs across alpha gaps, emitting spurious verdicts (S9 twin).
+        let capped_up = new_up.min(sat.seq);
+        let r = (capped_up > sat.highest_out).then_some(capped_up);
 
         return match (l, r) {
             (Some(x), Some(y)) => Some((x, y)),
@@ -352,6 +358,13 @@ pub fn clean_up(
                 None => true,
             }
         });
+        // drain_expired_sats_prefix recomputes min_tp from the surviving
+        // satisfactions only; parked entries are live state covered by min_tp
+        // too (insert lowers it for parked inserts), so fold the surviving
+        // parked minimum (parked is sorted by tp) back in.
+        if let Some(p) = subs.parked.first() {
+            subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+        }
         !subs.satisfactions.is_empty() || !subs.parked.is_empty()
     });
     let verdict = if beta_alpha.subscribers.is_empty() {

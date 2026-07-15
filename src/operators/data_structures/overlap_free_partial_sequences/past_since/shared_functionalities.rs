@@ -99,7 +99,7 @@ pub fn perform_alpha_updates_a(
             results.push(new_beta.highest_out + 1..next_succ.lowest_out);
             new_beta.current_tp = next_succ.current_tp;
             new_beta.highest_out = next_succ.highest_out;
-            new_beta.seq = next_succ.seq;
+            new_beta.seq = max(new_beta.seq, next_succ.seq);
         }
 
         if new_beta.highest_out < new_highest {
@@ -170,7 +170,7 @@ pub fn perform_time_updates_a(
             results.push(new_beta.highest_out + 1..next_succ.lowest_out);
             new_beta.current_tp = next_succ.current_tp;
             new_beta.highest_out = next_succ.highest_out;
-            new_beta.seq = next_succ.seq;
+            new_beta.seq = max(new_beta.seq, next_succ.seq);
         }
 
         if new_lowest < new_beta.lowest_out {

@@ -1,10 +1,9 @@
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
 use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
 use crate::operators::source::source::is_simple_mode;
-use crate::parser::formula_syntax_tree::{Arg, Constant};
+use crate::parser::formula_syntax_tree::{AggFunc, Arg, Constant};
 use crate::parser::signature_parser::SigType::{FLOAT, INT, STRING};
 use crate::parser::signature_parser::{parse_signature, SigType};
-use crate::types::extract_base_blue_prints;
 use crate::Expr;
 use crate::Expr::Fact;
 use std::collections::{HashMap, HashSet};
@@ -77,19 +76,37 @@ impl TypeSystem {
         expr: Expr,
         base_to_expr: HashMap<Expr, Vec<SigType>>,
     ) -> Vec<SigType> {
+        // Let bindings are identified by (name, arity) — the same key the
+        // dataflow's let_map and types.rs::extract_base use — so recursive
+        // uses with renamed or reordered arguments are still recognized.
         fn _inner(
-            let_past_map: HashSet<Expr>,
+            let_past_map: HashSet<(String, usize)>,
             expr: Expr,
             base_to_expr: HashMap<Expr, Vec<SigType>>,
         ) -> (Vec<String>, Option<Vec<SigType>>) {
             match expr.clone() {
                 Expr::FULL | Expr::EMPTY => (vec![], Some(vec![])),
-                Expr::Fact(_, args) => {
-                    if let_past_map.contains(&expr) {
+                Expr::Fact(name, args) => {
+                    if let_past_map.contains(&(name.clone(), args.len())) {
                         (vec_arg_to_attrs(args), None)
                     } else {
-                        let (attrs, sig) =
-                            fit_sig_args(args.clone(), base_to_expr.get(&expr).unwrap().clone());
+                        // The base map is keyed by the exact `Expr`; fall back
+                        // to name+arity so a use site with renamed arguments
+                        // still resolves to its predicate.
+                        let sig = base_to_expr.get(&expr).cloned().or_else(|| {
+                            base_to_expr
+                                .iter()
+                                .find_map(|(candidate, sig)| match candidate {
+                                    Fact(n, a) if *n == name && a.len() == args.len() => {
+                                        Some(sig.clone())
+                                    }
+                                    _ => None,
+                                })
+                        });
+                        let sig = sig.unwrap_or_else(|| {
+                            panic!("No signature known for predicate {}/{}", name, args.len())
+                        });
+                        let (attrs, sig) = fit_sig_args(args.clone(), sig);
                         (attrs, Some(sig))
                     }
                 }
@@ -182,28 +199,41 @@ impl TypeSystem {
                     (lhs_attrs, lhs_sig)
                 }
 
-                Expr::LetPast(name, args, alpha, beta)
-                | Expr::LetSimple(name, args, alpha, beta) => {
-                    let mut new_let_past_map = let_past_map.clone();
-                    new_let_past_map.insert(Fact(name.clone(), args.clone()));
+                Expr::LetPast(name, args, alpha, beta) => {
+                    // Recursive Let: alpha is typed WITH the binding in scope
+                    // (any same-name+arity use, however its arguments are
+                    // renamed or reordered, is the recursion).
+                    let let_key = (name.clone(), args.len());
+                    let mut alpha_scope = let_past_map.clone();
+                    alpha_scope.insert(let_key.clone());
+                    let (_, lhs_sig) = _inner(alpha_scope, *alpha, base_to_expr.clone());
 
-                    let (_, lhs_sig) =
-                        _inner(new_let_past_map.clone(), *alpha, base_to_expr.clone());
-
-                    let inferred_fact = Fact(name, args);
                     let mut base_to_expr = base_to_expr;
-                    base_to_expr.insert(inferred_fact.clone(), lhs_sig.unwrap());
+                    base_to_expr.insert(Fact(name, args), lhs_sig.unwrap());
 
                     let mut let_past_map = let_past_map;
-                    let_past_map.remove(&inferred_fact);
+                    let_past_map.remove(&let_key);
+                    _inner(let_past_map, *beta, base_to_expr)
+                }
+                Expr::LetSimple(name, args, alpha, beta) => {
+                    // Non-recursive Let: inside alpha the name still refers to
+                    // the outer scope, so alpha is typed WITHOUT the binding.
+                    let (_, lhs_sig) = _inner(let_past_map.clone(), *alpha, base_to_expr.clone());
+
+                    let let_key = (name.clone(), args.len());
+                    let mut base_to_expr = base_to_expr;
+                    base_to_expr.insert(Fact(name, args), lhs_sig.unwrap());
+
+                    let mut let_past_map = let_past_map;
+                    let_past_map.remove(&let_key);
                     _inner(let_past_map, *beta, base_to_expr)
                 }
 
-                Expr::Aggregation(_, _, term_var, group_by, lhs)
-                | Expr::OnceAgg(_, _, term_var, group_by, lhs, _)
-                | Expr::EventuallyAgg(_, _, term_var, group_by, lhs, _)
-                | Expr::SinceAgg(_, _, term_var, group_by, _, lhs, _)
-                | Expr::UntilAgg(_, _, term_var, group_by, _, lhs, _) => {
+                Expr::Aggregation(_, agg_f, term_var, group_by, lhs)
+                | Expr::OnceAgg(_, agg_f, term_var, group_by, lhs, _)
+                | Expr::EventuallyAgg(_, agg_f, term_var, group_by, lhs, _)
+                | Expr::SinceAgg(_, agg_f, term_var, group_by, _, lhs, _)
+                | Expr::UntilAgg(_, agg_f, term_var, group_by, _, lhs, _) => {
                     let (attrs, sig) = _inner(let_past_map, *lhs, base_to_expr);
                     let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
                     if sig.is_none() {
@@ -212,7 +242,8 @@ impl TypeSystem {
                         let sig = sig.unwrap();
                         let group_by_indices = get_group_by_indices(&attrs, &group_by);
                         let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                        new_sig.insert(0, sig[term_index].clone());
+                        new_sig
+                            .insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
                         (attrs, Some(new_sig))
                     }
                 }
@@ -286,18 +317,13 @@ impl TypeSystem {
             }
         }
 
-        let mut base = extract_base_blue_prints(expr.clone());
-        base.retain(|expr| {
-            if let Fact(n, vs) = expr {
-                !(n.clone() == pred_name.clone() && vs.len() == args.len())
-            } else {
-                true
-            }
-        });
-
-        _inner(HashSet::from([Fact(pred_name, args)]), expr, base_to_expr)
-            .1
-            .unwrap()
+        _inner(
+            HashSet::from([(pred_name, args.len())]),
+            expr,
+            base_to_expr,
+        )
+        .1
+        .unwrap()
     }
 }
 
@@ -359,7 +385,30 @@ fn fit_sig_args(args: Vec<Arg>, sig: Vec<SigType>) -> (Vec<String>, Vec<SigType>
 }
 
 pub fn get_reordered_signature(indices: Vec<usize>, sig: Vec<SigType>) -> Vec<SigType> {
-    indices.iter().map(|i| sig[*i].clone()).collect()
+    // `indices` is the scatter map consumed by `let_stream::reorder_attributes`
+    // (alpha column i moves TO position indices[i]). The signature must be
+    // scattered identically; gathering `sig[indices[i]]` applies the INVERSE
+    // permutation and mistypes every column of any non-involution reordering
+    // (e.g. a 3-cycle Let head) while coinciding with the data path only on
+    // identities and swaps.
+    let mut new_sig = vec![INT; indices.len()];
+    for (sig_type, index) in zip(sig, indices.iter()) {
+        new_sig[*index] = sig_type;
+    }
+    new_sig
+}
+
+// Result-column type of an aggregation. CNT counts (INT regardless of the
+// aggregated term: AggrCnt::extract returns Int); AVG and MED divide, and
+// `Constant::div` yields Flt even for Int/Int, so their results are always
+// FLOAT; SUM/MIN/MAX stay in the term's own type (SUM over STRING remains
+// invalid and is still rejected by `decide_default_type`).
+pub fn aggregation_result_type(term_type: SigType, agg_fn: &AggFunc) -> SigType {
+    match agg_fn {
+        AggFunc::Cnt => INT,
+        AggFunc::Avg | AggFunc::Med => FLOAT,
+        AggFunc::Sum | AggFunc::Min | AggFunc::Max => term_type,
+    }
 }
 
 pub fn merge_signature(

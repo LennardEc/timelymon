@@ -44,7 +44,7 @@ The monitor supports two modes: offline and online monitoring.
 
 - **Output Mode (optional, default: 0):**  
   ```-m 1```
-  * 0: Write to file (result will be sorted)
+  * 0: Write to file, sorted by time point (prints to stdout when no output file is given)
   * 1: Print to stdout (potentially out-of-order)
   * 2: Print to stdout in batches (potentially out-of-order)
   * 3: Disregard output
@@ -52,8 +52,14 @@ The monitor supports two modes: offline and online monitoring.
 - **Output File (optional):**  
   ```-o linear_out.txt```
 
+- **Signature File (optional):**  
+  ```-s data/Linear/sig.sig```
+
 - **Tuples to Ingest Before Work Step (optional, default: 1000):**  
-  ```-s 100```
+  ```-S 100```
+
+- **Timestamp Pre-Sampling in File Mode (optional, default: 1000):**  
+  ```-t 500```
 
 ### Examples
 
@@ -251,5 +257,5 @@ cargo build -r && ./target/release/count_output data/RV24/Star/Star_250.csv data
 ### Case Study
 The API is queried (```curl```) condensed to the reduced format (```grep``` and ```sed```) and parsed (```jq```) to contain the relevant fields. The last step rewrites the JSON-object into the compatible csv-format (```python3 case_study.py```) before being piped into the monitor (```./target/release/timelymon```). The API has an enforced time limit and will close the connection after approximately 15 minutes. It is possible that the 15 minute window does not contain a violation of the policy and therefore no output.
 ```sh
-curl -s  https://stream.wikimedia.org/v2/stream/recentchange |  grep data | sed "s/^data: //g" | jq -cM '{ts: .timestamp, user: .user, bot: .bot, type: .type}' | python3 case_study.py log 60 | ./target/release/timelymon data/RV24/Wikimedia.mfotl -w 6 -m 1 -s 1
+curl -s  https://stream.wikimedia.org/v2/stream/recentchange |  grep data | sed "s/^data: //g" | jq -cM '{ts: .timestamp, user: .user, bot: .bot, type: .type}' | python3 case_study.py log 60 | ./target/release/timelymon data/RV24/Wikimedia.mfotl -w 6 -m 1 -S 1
 ```

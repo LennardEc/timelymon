@@ -16,14 +16,18 @@ use crate::parser::formula_syntax_tree::*;
 use crate::timeunits::TimeInterval;
 use crate::TS;
 
-/// formula       --> iff
-/// iff           --> implication '<->' implication
-/// implication   --> conj {'->' conj}
-/// conj          --> disj {'&&' conj}
-/// disj          --> temp_or_since {'||' disj}
-/// temp_or_since --> temp_or_until {'<S>' temp_or_until}
-/// temp_or_until --> formula_l1 {'<U>' formula_l1}
-/// formula_l1    --> '~' formula_l1  |
+/// Precedence, tightest to loosest: NOT / temporal-unary, then AND, then OR,
+/// then IMPLIES, then EQUIV, then SINCE/UNTIL (loosest). Binary operators are
+/// right-associative. This matches MonPoly/MFOTL convention (verified against a
+/// VeriMon differential oracle).
+///
+/// formula       --> since_until
+/// since_until   --> iff {('SINCE'|'UNTIL') interval since_until}
+/// iff           --> implication {'EQUIV' iff}
+/// implication   --> disjunction {'IMPLIES' implication}
+/// disjunction   --> conjunction {'OR' disjunction}
+/// conjunction   --> formula_l1 {'AND' conjunction}
+/// formula_l1    --> 'NOT' formula_l1  |
 ///                   formula_l2
 /// formula_l2    --> once            |
 ///                   always          |
@@ -37,19 +41,75 @@ use crate::TS;
 
 pub fn parse_formula(s: &str) -> Formula {
     match formula(s) {
-        Ok((_, res)) => res,
+        Ok((remaining, res)) => {
+            // Enforce end-of-input. Any leftover non-whitespace means the string
+            // is NOT a well-formed formula; silently dropping it (the previous
+            // behaviour) would monitor a DIFFERENT formula than the user wrote,
+            // e.g. an unbalanced ')' truncating the policy tail.
+            let rest = remaining.trim_start();
+            if rest.is_empty() {
+                res
+            } else {
+                // SEAM: syntactic error surfacing lives here in the parser crate,
+                // so no edit to main.rs is required. The monitorability agent owns
+                // the separate SEMANTIC rejection path (unmonitorable formulas) in
+                // main.rs; this hook only rejects SYNTACTIC malformedness.
+                eprintln!(
+                    "error: parse error: unexpected trailing input at {:?}",
+                    &rest[..rest.len().min(60)]
+                );
+                std::process::exit(1);
+            }
+        }
         Err(err) => {
-            panic!("Parser error: {:?}", err.to_string())
+            eprintln!("error: parse error: {:?}", err);
+            std::process::exit(1);
         }
     }
 }
 
 fn formula(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((iff, bracketted_formula)).parse(remaining)
+    alt((since_until, bracketted_formula)).parse(remaining)
 }
 
-// iff = implication {'<->' implication}
+// since_until = iff {('SINCE'|'UNTIL') interval since_until}
+// SINCE and UNTIL share one precedence level (the loosest binary operators,
+// matching MonPoly/MFOTL), are right-associative, and may be freely mixed.
+fn since_until(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, lhs) = iff(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, rhs) = opt(or_temporal).parse(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+
+    let x = match rhs {
+        Some(("SINCE", v, interval)) => match lhs.clone() {
+            Formula::Not(inner) => build_neg_since(*inner, v, interval),
+            _ => build_since(lhs, v, interval),
+        },
+        Some((_, v, interval)) => match lhs.clone() {
+            Formula::Not(inner) => build_neg_until(*inner, v, interval),
+            _ => build_until(lhs, v, interval),
+        },
+        None => lhs,
+    };
+
+    Ok((remaining, x))
+}
+
+fn or_temporal(s: &str) -> IResult<&str, (&str, Formula, TimeInterval), nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, op) = alt((tag("SINCE"), tag("UNTIL"))).parse(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, e) = since_until(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, (op, e, time_frame)))
+}
+
+// iff = implication {'EQUIV' iff}   (right-associative)
 fn iff(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = implication(remaining)?;
@@ -69,15 +129,15 @@ fn or_iff(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("EQUIV")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, lhs) = implication(remaining)?;
+    let (remaining, rhs) = iff(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, lhs))
+    Ok((remaining, rhs))
 }
 
-// implication = conj {'->' conj}
+// implication = disjunction {'IMPLIES' implication}   (right-associative)
 fn implication(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, lhs) = conj(remaining)?;
+    let (remaining, lhs) = disjunction(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = opt(or_implication).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -94,41 +154,16 @@ fn or_implication(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("IMPLIES")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, lhs) = conj(remaining)?;
+    let (remaining, rhs) = implication(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
-    Ok((remaining, lhs))
+    Ok((remaining, rhs))
 }
 
-// conj = disj {'&&' conj}
-fn conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+// disjunction = conjunction {'OR' disjunction}   (OR binds looser than AND; right-associative)
+fn disjunction(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, lhs) = disj(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs) = opt(or_conj).parse(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    let x = match rhs {
-        Some(v) => build_conj(lhs, v),
-        None => lhs,
-    };
-
-    Ok((remaining, x))
-}
-
-fn or_conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = tag("AND")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, lhs) = conj(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, lhs))
-}
-
-// disj = possibly {'||' disj}
-fn disj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, lhs) = temp_or_since(remaining)?;
+    let (remaining, lhs) = conjunction(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, rhs) = opt(or_disj).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -145,74 +180,34 @@ fn or_disj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = tag("OR")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, lhs) = disj(remaining)?;
+    let (remaining, rhs) = disjunction(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, lhs))
+    Ok((remaining, rhs))
 }
 
-fn temp_or_since(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, lhs) = temp_or_until(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs) = opt(or_since).parse(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    let x = match lhs.clone() {
-        Formula::Not(x) => match rhs {
-            Some((v, interval)) => build_neg_since(*x, v, interval),
-            None => lhs,
-        },
-        _ => match rhs {
-            Some((v, interval)) => build_since(lhs, v, interval),
-            None => lhs,
-        },
-    };
-
-    Ok((remaining, x))
-}
-
-fn or_since(s: &str) -> IResult<&str, (Formula, TimeInterval), nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = tag("SINCE")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, time_frame) = interval(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, e) = temp_or_until(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, (e, time_frame)))
-}
-
-// temp_or_until = formula_l1 {'<U>' formula_l1}
-fn temp_or_until(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
+// conjunction = formula_l1 {'AND' conjunction}   (AND binds tighter than OR; right-associative)
+fn conjunction(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, lhs) = formula_l1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, rhs) = opt(or_until).parse(remaining)?;
+    let (remaining, rhs) = opt(or_conj).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
-    let x = match lhs.clone() {
-        Formula::Not(x) => match rhs {
-            Some((v, interval)) => build_neg_until(*x, v, interval),
-            None => lhs,
-        },
-        _ => match rhs {
-            Some((v, interval)) => build_until(lhs, v, interval),
-            None => lhs,
-        },
+    let x = match rhs {
+        Some(v) => build_conj(lhs, v),
+        None => lhs,
     };
 
     Ok((remaining, x))
 }
 
-fn or_until(s: &str) -> IResult<&str, (Formula, TimeInterval), nom::error::Error<&str>> {
+fn or_conj(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = tag("UNTIL")(remaining)?;
+    let (remaining, _) = tag("AND")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, time_frame) = interval(remaining)?;
+    let (remaining, rhs) = conjunction(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, e) = formula_l1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, (e, time_frame)))
+    Ok((remaining, rhs))
 }
 
 // formula_l1 = not | formula_l2
@@ -811,8 +806,19 @@ fn interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     match alt((inf_interval, fin_interval)).parse(remaining) {
         Ok((rem, iv)) => Ok((rem, iv)),
+        // A `Failure` is an *unrecoverable* malformed interval (bad brackets or an
+        // empty/negative range): it must propagate as a hard error, not be swallowed
+        // by the default below. A recoverable `Error` just means no interval token is
+        // present (the interval is optional here) - fall back to the unbounded default.
+        Err(nom::Err::Failure(e)) => Err(nom::Err::Failure(e)),
         Err(_) => Ok((remaining, TimeInterval::new(0, TS::INFINITY))),
     }
+}
+
+/// Builds an `nom::Err::Failure` (unrecoverable) for a malformed interval so that
+/// `interval` reports it rather than silently defaulting to `[0,*)`.
+fn interval_failure(input: &str) -> nom::Err<nom::error::Error<&str>> {
+    nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::Verify))
 }
 
 fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>> {
@@ -828,28 +834,44 @@ fn fin_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>>
     let (remaining, closing_paran) = take(1usize)(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
-    let x = if open_paran == "[" && closing_paran == "]" {
-        TimeInterval::new(
-            start.parse::<usize>().unwrap(),
-            TS::new(end.parse::<usize>().unwrap()),
-        )
-    } else if open_paran == "(" && closing_paran == ")" {
-        TimeInterval::new(
-            start.parse::<usize>().unwrap() + 1,
-            TS::new(end.parse::<usize>().unwrap() - 1),
-        )
-    } else if open_paran == "[" && closing_paran == ")" {
-        TimeInterval::new(
-            start.parse::<usize>().unwrap(),
-            TS::new(end.parse::<usize>().unwrap() - 1),
-        )
-    } else {
-        //if open_paran == "(" && closing_paran == "]" {
-        TimeInterval::new(
-            start.parse::<usize>().unwrap() + 1,
-            TS::new(end.parse::<usize>().unwrap()),
-        )
+    // `take(1)` accepts ANY character for the brackets, so validate them
+    // explicitly: reject e.g. `{0,5|`, which previously fell through the final
+    // `else` and was silently read as `(0,5]`.
+    let open_ok = open_paran == "[" || open_paran == "(";
+    let close_ok = closing_paran == "]" || closing_paran == ")";
+    if !open_ok || !close_ok {
+        return Err(interval_failure(s));
+    }
+
+    // `digit1` only guarantees ASCII digits; `parse` can still fail on overflow.
+    let start_val: usize = match start.parse::<usize>() {
+        Ok(v) => v,
+        Err(_) => return Err(interval_failure(s)),
     };
+    let end_val: usize = match end.parse::<usize>() {
+        Ok(v) => v,
+        Err(_) => return Err(interval_failure(s)),
+    };
+
+    // Half-open/open bounds adjust the effective endpoints. Compute them without
+    // unsigned underflow: `[a,0)` and `(a,0)` are empty, not `usize::MAX` windows.
+    let eff_start = if open_paran == "(" { start_val + 1 } else { start_val };
+    let eff_end = if closing_paran == ")" {
+        if end_val == 0 {
+            return Err(interval_failure(s)); // e.g. [a,0) is empty
+        }
+        end_val - 1
+    } else {
+        end_val
+    };
+
+    // Reject empty / negative intervals up front (e.g. (5,5), [3,2], (0,1)).
+    // TimeInterval::new would otherwise panic on eff_end < eff_start.
+    if eff_end < eff_start {
+        return Err(interval_failure(s));
+    }
+
+    let x = TimeInterval::new(eff_start, TS::new(eff_end));
 
     Ok((remaining, x))
 }
@@ -865,10 +887,17 @@ fn inf_interval(s: &str) -> IResult<&str, TimeInterval, nom::error::Error<&str>>
     let (remaining, _) = tag("*)")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
+    // Validate the opening bracket (`take(1)` accepts anything); reject `{0,*)`.
+    let start_val: usize = match start.parse::<usize>() {
+        Ok(v) => v,
+        Err(_) => return Err(interval_failure(s)),
+    };
     let x = if open_paran == "[" {
-        TimeInterval::new(start.parse::<usize>().unwrap(), TS::INFINITY)
+        TimeInterval::new(start_val, TS::INFINITY)
+    } else if open_paran == "(" {
+        TimeInterval::new(start_val + 1, TS::INFINITY)
     } else {
-        TimeInterval::new(start.parse::<usize>().unwrap() + 1, TS::INFINITY)
+        return Err(interval_failure(s));
     };
 
     Ok((remaining, x))
@@ -1158,11 +1187,19 @@ mod tests {
 
     #[test]
     fn disjunction_and_precedence() {
+        // AND binds TIGHTER than OR (MonPoly/MFOTL convention, confirmed against
+        // a VeriMon differential: `P OR Q AND R` == `P OR (Q AND R)`). The old
+        // expectation `(a OR b) AND (c OR d)` encoded the reversed precedence and
+        // silently misparsed ported policies. `a OR b AND c OR d` now parses as
+        // `a OR (b AND c) OR d` with right-associative OR.
         let input = &format!("{s} OR {s} AND {s} OR {s}", s = TEST_FACT);
         let output = parse_formula(input);
-        let expected_output = build_conj(
-            build_disj(test_formula(None), test_formula(None)),
-            build_disj(test_formula(None), test_formula(None)),
+        let expected_output = build_disj(
+            test_formula(None),
+            build_disj(
+                build_conj(test_formula(None), test_formula(None)),
+                test_formula(None),
+            ),
         );
 
         assert_eq!(expected_output, output);
@@ -1287,7 +1324,11 @@ mod tests {
 
     #[test]
     fn exists_and_not() {
-        let input = &format!("EXISTSx . NOT {s} AND NOT {s})", s = TEST_FACT);
+        // NB: input had a stray trailing ')' that the parser used to silently
+        // drop. End-of-input is now enforced, so the malformed tail is removed;
+        // the expected AST is unchanged (the AND binds outside the quantifier
+        // because `exists` parses only a formula_l1 body).
+        let input = &format!("EXISTSx . NOT {s} AND NOT {s}", s = TEST_FACT);
 
         let output = parse_formula(input);
         let expected_output = build_conj(

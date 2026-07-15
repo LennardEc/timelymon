@@ -117,6 +117,7 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         }
 
         let mut opt_up: Option<usize> = None;
+        let mut trimmed = false;
         let mut index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
@@ -134,8 +135,11 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
                                 break;
                             } else {
                                 if inclusive_cut_off + 1 <= elem.maximum_of() {
-                                    state.register_modified();
+                                    // Only mutate; state reporting happens after
+                                    // the loop so that any pending drain is applied
+                                    // first, giving correct min/len values.
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off + 1);
+                                    trimmed = true;
                                 } else {
                                     opt_up = Some(index);
                                 }
@@ -156,15 +160,35 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
 
         if let Some(up) = opt_up {
             if up + 1 == self.satisfactions.len() {
-                state.register_removed();
-                CleanUp::CleanUp
+                // Every satisfaction is at or below the cut-off. Parked alphas
+                // in the stash are all strictly above any frontier-derived
+                // cut-off (the operator unparks up to the rhs frontier before
+                // cleaning), so they may still need this entry: drop only the
+                // elapsed satisfactions and keep the entry alive in that case.
+                self.satisfactions.clear();
+                self.min = 0;
+                self.max = 0;
+                if self.stash.is_empty() {
+                    state.register_removed();
+                    CleanUp::CleanUp
+                } else {
+                    state.register_modified();
+                    CleanUp::Keep
+                }
             } else {
                 let _ = self.satisfactions.drain(0..=up);
                 self.min = self.satisfactions[0].minimum_of();
-                state.insert_range(self.min, self.max, self.satisfactions.len());
                 state.register_modified();
+                state.insert_range(self.min, self.max, self.satisfactions.len());
                 CleanUp::Keep
             }
+        } else if trimmed {
+            // Trim-only: no drain, so satisfactions[0] is already the trimmed
+            // element whose new minimum is inclusive_cut_off + 1.
+            self.min = inclusive_cut_off + 1;
+            state.register_modified();
+            state.insert_range(self.min, self.max, self.satisfactions.len());
+            CleanUp::Keep
         } else {
             state.register_nothing();
             CleanUp::Keep
@@ -285,6 +309,7 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
         }
 
         let mut opt_up: Option<usize> = None;
+        let mut trimmed = false;
         let mut index = 0usize;
         loop {
             if let Some(elem) = self.satisfactions.get(index) {
@@ -302,7 +327,11 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
                                 break;
                             } else {
                                 if inclusive_cut_off + 1 <= elem.maximum_of() {
+                                    // Only mutate; state reporting happens after
+                                    // the loop so that any pending drain is applied
+                                    // first, giving correct min/len values.
                                     self.satisfactions[index] = elem.set_low(inclusive_cut_off + 1);
+                                    trimmed = true;
                                 } else {
                                     opt_up = Some(index);
                                 }
@@ -323,14 +352,32 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
 
         if let Some(up) = opt_up {
             if up + 1 == self.satisfactions.len() {
+                // Every beta is at or below the cut-off; all future anti-join
+                // queries carry positions strictly above it (frontier margin)
+                // and can never overlap them. Drain even when the caller keeps
+                // the entry alive for its alpha half: an emptied beta passes
+                // alphas through exactly like the stale prefix scan did.
+                self.satisfactions.clear();
+                self.min = 0;
+                self.max = 0;
+                state.register_removed();
                 CleanUp::CleanUp
             } else {
                 let _ = self.satisfactions.drain(0..=up);
                 self.min = self.satisfactions[0].minimum_of();
+                state.register_modified();
                 state.insert_range(self.min, self.max, self.satisfactions.len());
                 CleanUp::Keep
             }
+        } else if trimmed {
+            // Trim-only: no drain, so satisfactions[0] is already the trimmed
+            // element whose new minimum is inclusive_cut_off + 1.
+            self.min = inclusive_cut_off + 1;
+            state.register_modified();
+            state.insert_range(self.min, self.max, self.satisfactions.len());
+            CleanUp::Keep
         } else {
+            state.register_nothing();
             CleanUp::Keep
         }
     }

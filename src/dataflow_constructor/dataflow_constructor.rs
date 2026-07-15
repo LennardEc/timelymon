@@ -27,7 +27,7 @@ use crate::operators::operator_templates::general_operators_template::unary_with
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
 use crate::dataflow_constructor::type_system::{
-    constant_to_type, get_reordered_signature, merge_signature, TypeSystem,
+    aggregation_result_type, constant_to_type, get_reordered_signature, merge_signature, TypeSystem,
 };
 use crate::operators::aggregation::aggregation::{
     get_group_by_indices, get_term_index, AggregationOperators,
@@ -48,7 +48,7 @@ use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
 use crate::operators::source::source::SourceBase;
 use crate::operators::support::support_operators::SupportOperators;
-use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
+use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
 use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
 use crate::parser::signature_parser::{constant_to_sig_type, SigType};
 use crate::types::DistributeOperator::{Relational, Temporal};
@@ -112,6 +112,24 @@ pub fn create_dataflow<'scope, T: Timestamp>(
 
 type InternalReturn<'scope, T> = (Vec<SigType>, Vec<String>, MonitorStream<'scope, T>);
 
+/// A comparison that reaches the dataflow constructor as its own plan node (top level,
+/// disjunct, join leg, temporal operand, ...) has no context variables to evaluate
+/// against. The only such shape denoting a finite relation is `x = <constant>` — the
+/// unit relation {(c)}. Every other shape (`x < c`, `x = y`, ...) is infinite: the
+/// monitorability check must reject the formula before this point, so reaching one of
+/// these panics indicates a plan-construction/monitorability gap, never a data bug.
+fn assert_standalone_equality(var: &str, arg: &Arg, bin_op: &str) {
+    match (arg, bin_op) {
+        (Cst(_), "=") => {}
+        (Cst(_), op) => panic!(
+            "Unmonitorable standalone comparison `{var} {op} {arg}`: only `{var} = <constant>` is evaluable as a unit relation; a non-equality comparison denotes an infinite relation and the formula must be rejected"
+        ),
+        (Var(v2), op) => panic!(
+            "Unmonitorable standalone comparison `{var} {op} {v2}`: neither side is bound, the result is infinite and the formula must be rejected"
+        ),
+    }
+}
+
 impl<'a, 'scope> DataflowConstructor<'scope> {
     fn create_stream(&mut self, plan: Expr, options: OperatorOptions) {
         self.create_stream_from_evaluation_plan(plan, options, &mut HashMap::new());
@@ -149,7 +167,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let val_type = constant_to_type(value.clone());
         let val = match value {
             Cst(x) => x,
-            Var(x) => Str(x),
+            // Unreachable behind assert_standalone_equality: a variable rhs denotes no
+            // evaluable unit relation (this arm previously leaked the variable NAME as a
+            // string constant, so `x = y` joined against the literal "y").
+            Var(x) => panic!("Value stream cannot be built from unbound variable `{x}`"),
         };
 
         let output = unary_with_notify(
@@ -205,14 +226,23 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         options: OperatorOptions,
         let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     ) -> InternalReturn<'scope, TDataTime> {
-        if !plan.is_fact() && self.stream_map.contains_key(&plan) {
+        if !plan.is_fact()
+            && !mentions_let_bound_fact(&plan, let_map)
+            && self.stream_map.contains_key(&plan)
+        {
             return self.stream_map.get(&plan).unwrap().clone();
         }
         let out = match plan.clone() {
             FULL => self.create_true_stream(),
             EMPTY => self.create_false_stream(),
-            VarEquals(var, arg, _bin_op) => self.create_value_stream(var.clone(), arg),
-            Equals(var, arg, _bin_op) => self.create_value_stream(var.clone(), *arg),
+            VarEquals(var, arg, bin_op) => {
+                assert_standalone_equality(&var, &arg, &bin_op);
+                self.create_value_stream(var.clone(), arg)
+            }
+            Equals(var, arg, bin_op) => {
+                assert_standalone_equality(&var, &arg, &bin_op);
+                self.create_value_stream(var.clone(), *arg)
+            }
             LetPast(pred, pred_args, alpha, beta) => {
                 let scope = self.data_stream.scope();
                 let (handle, stream) = scope.feedback(TimePoint(0));
@@ -229,10 +259,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     sub_base,
                 );
 
-                let_map.insert(
-                    (pred.clone(), pred_args.len()),
-                    (inferred_alpha_sig, stream),
-                );
+                // MFOTL scope: the binding is visible only inside this Let
+                // (alpha, recursively, and the IN body). Remember any shadowed
+                // outer binding and restore it once beta is built.
+                let let_key = (pred.clone(), pred_args.len());
+                let shadowed = let_map.insert(let_key.clone(), (inferred_alpha_sig, stream));
                 let mut new_options = options.clone();
                 new_options.set_is_in_let_past(true);
 
@@ -248,19 +279,26 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 });
 
                 ordered_alpha.clone().connect_loop(handle);
-                let_map.insert(
-                    (pred.clone(), pred_args.len()),
-                    (reorder_alpha_sig, ordered_alpha),
-                );
+                let_map.insert(let_key.clone(), (reorder_alpha_sig, ordered_alpha));
 
                 let (sig, beta_attrs, beta_stream) = self.create_stream_from_evaluation_plan(
                     *beta.clone(),
                     options.clone(),
                     let_map,
                 );
+                match shadowed {
+                    Some(outer) => {
+                        let_map.insert(let_key, outer);
+                    }
+                    None => {
+                        let_map.remove(&let_key);
+                    }
+                }
                 (sig, beta_attrs, beta_stream)
             }
             LetSimple(pred, pred_args, alpha, beta) => {
+                // Alpha is built BEFORE the binding is installed: inside alpha
+                // the name still refers to the outer scope (non-recursive Let).
                 let (sig, alpha_attrs, alpha_stream) = self.create_stream_from_evaluation_plan(
                     *alpha.clone(),
                     options.clone(),
@@ -273,11 +311,22 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     reorder_attributes(&mut valuation, &reorder_alpha_to_pred);
                     valuation
                 });
-                let_map.insert(
-                    (pred.clone(), alpha_attrs.len()),
-                    (reorder_alpha_sig, ordered_alpha),
-                );
-                self.create_stream_from_evaluation_plan(*beta.clone(), options.clone(), let_map)
+                // Key by the declared head arity — the key every use site (and
+                // LetPast) looks up — and scope the binding to the IN body:
+                // save any shadowed outer binding, restore it after beta.
+                let let_key = (pred.clone(), pred_args.len());
+                let shadowed = let_map.insert(let_key.clone(), (reorder_alpha_sig, ordered_alpha));
+                let result =
+                    self.create_stream_from_evaluation_plan(*beta.clone(), options.clone(), let_map);
+                match shadowed {
+                    Some(outer) => {
+                        let_map.insert(let_key, outer);
+                    }
+                    None => {
+                        let_map.remove(&let_key);
+                    }
+                }
+                result
             }
             Fact(f_name, f_args) => {
                 if let Some((sig, let_stream)) = let_map.get(&(f_name, f_args.len())) {
@@ -688,6 +737,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 );
                 let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
                 let default_type = decide_default_type(sig[term_index].clone(), agg_f.clone());
+                let result_type = aggregation_result_type(sig[term_index].clone(), &agg_f);
                 if group_by.is_empty() {
                     let (new_attrs, new_stream) = stream.aggregation_special(
                         self.time_stream.clone(),
@@ -697,11 +747,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         term_var,
                         default_type,
                     );
-                    (vec![sig[term_index].clone()], new_attrs, new_stream)
+                    (vec![result_type], new_attrs, new_stream)
                 } else {
                     let group_by_indices = get_group_by_indices(&attrs, &group_by);
                     let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                    new_sig.insert(0, sig[term_index].clone());
+                    new_sig.insert(0, result_type);
                     let (new_attrs, new_stream) = stream
                         .distribute_agg(RHS, &vec![], &attrs, &group_by)
                         .aggregation(
@@ -721,7 +771,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
                 let group_by_indices = get_group_by_indices(&attrs, &group_by);
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                new_sig.insert(0, sig[term_index].clone());
+                new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
                 if options.get_is_in_let_past() {
                     let (new_attrs, new_stream) = stream
                         .distribute_agg(RHS, &vec![], &attrs, &group_by)
@@ -758,7 +808,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let term_index = get_term_index(&attrs, term_var.clone()).unwrap();
                 let group_by_indices = get_group_by_indices(&attrs, &group_by);
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                new_sig.insert(0, sig[term_index].clone());
+                new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
                 let (new_attrs, new_stream) = stream
                     .distribute_agg(RHS, &vec![], &attrs, &group_by)
                     .eventually_agg(
@@ -782,7 +832,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let term_index = get_term_index(&rhs_attrs, term_var.clone()).unwrap();
                 let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                new_sig.insert(0, sig[term_index].clone());
+                new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
 
                 if options.get_is_in_let_past() {
                     let (new_attrs, new_stream) = lhs_stream
@@ -827,7 +877,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let term_index = get_term_index(&rhs_attrs, term_var.clone()).unwrap();
                 let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
-                new_sig.insert(0, sig[term_index].clone());
+                new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
                 let (new_attrs, new_stream) = lhs_stream
                     .distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by)
                     .until_agg(
@@ -956,7 +1006,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             _ => panic!("Evaluation operator not recognised: {:?}", plan),
         };
 
-        self.stream_map.insert(plan, out.clone());
+        if !mentions_let_bound_fact(&plan, let_map) {
+            self.stream_map.insert(plan, out.clone());
+        }
         out
     }
 
@@ -1010,6 +1062,26 @@ pub fn assign_d_vars(f_args: &[Arg], d_args: Vec<Constant>) -> Option<Vec<Consta
     Some(new_d_vars)
 }
 
+// A subplan that mentions a Let-bound predicate (by name+arity — the let_map
+// key) is only meaningful under the bindings active while it is built: exclude
+// such plans from the Expr-keyed `stream_map` memoization in both directions.
+// A lookup could resurrect a stream wired under DIFFERENT bindings (or none),
+// and an insert would leak this Let's wiring past its scope.
+// `extract_base_blue_prints` already filters occurrences bound by Lets inside
+// `plan` itself, so only free predicate uses are consulted.
+fn mentions_let_bound_fact<V>(plan: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
+    if let_map.is_empty() {
+        return false;
+    }
+    extract_base_blue_prints(plan.clone()).iter().any(|f| {
+        if let Fact(name, args) = f {
+            let_map.contains_key(&(name.clone(), args.len()))
+        } else {
+            false
+        }
+    })
+}
+
 pub fn get_reordered_indices(pred_args: &mut Vec<Arg>, alpha_attrs: &Vec<String>) -> Vec<usize> {
     let mut indices = Vec::with_capacity(alpha_attrs.len());
     let alpha_args: Vec<Arg> = alpha_attrs
@@ -1028,7 +1100,7 @@ pub fn decide_default_type(default: SigType, agg_fn: AggFunc) -> Constant {
         SigType::INT => Int(0),
         SigType::STRING => match agg_fn {
             AggFunc::Cnt => Int(0),
-            AggFunc::Max | AggFunc::Min => Str("".to_string()),
+            AggFunc::Max | AggFunc::Min => Constant::Str("".to_string()),
             AggFunc::Sum | AggFunc::Avg | AggFunc::Med => {
                 panic!("Aggregation SUM/AVG/MED Operation undefined on Strings")
             }

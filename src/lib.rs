@@ -18,6 +18,7 @@ pub mod tools;
 pub mod types;
 
 pub use dataflow_constructor::dataflow_constructor::create_dataflow;
+pub use dataflow_constructor::evaluation_plan_generator::check_monitorable;
 pub use dataflow_constructor::evaluation_plan_generator::generate_evaluation_plan;
 pub use dataflow_constructor::evaluation_plan_generator::Expr;
 pub use parser::formula_parser::parse_formula;

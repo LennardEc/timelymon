@@ -73,7 +73,21 @@ fn once_insert_a_b(
             .insert(index, PastSatA::new((tp, lowest, highest, init)));
         vec![lowest..highest + 1]
     } else if pred_overlap && !succ_overlap {
-        once_insert_handle_pred_generic(&mut betas.satisfactions, tp, highest, opt_pred.unwrap())
+        let pred_index = opt_pred.unwrap();
+        let mut ranges =
+            once_insert_handle_pred_generic(&mut betas.satisfactions, tp, highest, pred_index);
+        // Mirror of the future dual (eventually_insert_a_b_handle_pred): a fresh
+        // insert can undercut a predecessor whose stored lowest came from
+        // conservative (unresolved-ts) interval bounds, so extend the low side
+        // too. By ts-monotonicity this is a no-op (lowest >= pred.lowest) in
+        // every state where the pred's bounds were computed from resolved
+        // timestamps, i.e. in all deterministic executions.
+        let pred = &mut betas.satisfactions[pred_index];
+        if lowest < pred.lowest {
+            ranges.push(lowest..pred.lowest);
+            pred.lowest = lowest;
+        }
+        ranges
     } else if !pred_overlap && succ_overlap {
         once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
     } else {
@@ -244,7 +258,7 @@ fn process_time_once_a_b(
     if pending_updates_raw.is_empty() {
         return vec![];
     }
-    betas.set_max_tp(pending_updates_raw.last().unwrap().1.end - 1);
+    betas.set_max_tp(pending_updates_raw.last().unwrap().1.end);
     let (pending_updates, mut decompression_results) =
         compress_updates_ab(pending_updates_raw, &mut betas.satisfactions);
 

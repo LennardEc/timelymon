@@ -157,20 +157,32 @@ impl RelationalStateCleaner {
     }
 }
 
+/// Adaptive GC trigger; see verdict_range_stats in temporal_state_cleaner.rs
+/// for the derivation. Fires when the fraction of the tracked mean state range
+/// lying at-or-below the elapsed frontier exceeds the adaptive threshold.
+/// Trigger-only: safety of what actually gets removed comes from the
+/// frontier-derived cut-off in highest_tp_to_clean_up.
 fn verdict(rts: &mut RelationalStateCleaner, highest_elapsed: usize) -> bool {
-    let mean_min_val = rts.state_aggregator.mean_min();
-    if mean_min_val > highest_elapsed as f64 {
+    let (Some(mean_min_val), Some(mean_max_val)) = (
+        rts.state_aggregator.mean_min(),
+        rts.state_aggregator.mean_max(),
+    ) else {
+        // No ranges tracked yet: nothing to reclaim.
+        return false;
+    };
+    let highest_elapsed = highest_elapsed as f64;
+    if mean_min_val > highest_elapsed {
         return false;
     }
 
-    let mean_max_val = rts.state_aggregator.mean_max();
-    if mean_max_val == mean_min_val {
-        return false;
+    if mean_max_val <= mean_min_val {
+        // Point-like mean range already elapsed: fully outdated (liveness).
+        return true;
     }
 
-    let percentage_above_threshold_tmp =
-        (highest_elapsed as f64 - mean_min_val / mean_max_val - mean_min_val) * 0.01f64;
-    percentage_above_threshold_tmp > rts.state_aggregator.get_minimal_percentage()
+    let outdated_fraction =
+        ((highest_elapsed - mean_min_val) / (mean_max_val - mean_min_val)).clamp(0.0, 1.0);
+    outdated_fraction > rts.state_aggregator.get_minimal_percentage()
 }
 
 fn reset(rts: &mut RelationalStateCleaner) {

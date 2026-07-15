@@ -98,16 +98,98 @@ pub(crate) fn safe_cut_off(
     upper_bound: usize,
     obs_seq: &mut ObservationSequence,
 ) -> Option<usize> {
-    if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(tp, tp, Future) {
+    // `tp` is a frontier TIMEPOINT: resolve its TIMESTAMP with the tp-indexed
+    // query. The old code fed `tp` into the ts-indexed query ("which timepoints
+    // have timestamp == tp") and read the returned TIMEPOINT back as a
+    // timestamp; under partially resolved timestamp ties (tuple-granular
+    // out-of-order delivery) the chained lookup produced a cleanup frontier far
+    // beyond the true input frontier, and the future clean_up paths then
+    // destroyed live parked betas and alpha-run evidence — deterministic
+    // missing UNTIL verdicts (data/OpenBugs fail1..fail4 delay repros).
+    if let Literal(current_ts) = obs_seq.associated_interval_tp(tp) {
         if upper_bound > current_ts {
             return None;
         }
         let cut_off = current_ts - upper_bound;
         match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
-            Literal(a) | InfinityIntervalsReturn::Interval(a, _) => Some(a),
+            // First timepoint carrying the cut timestamp; clamp to the true
+            // frontier so the tp-keyed drops (runs / parked entries below
+            // frontier_tp) can never reach into the undelivered suffix even on
+            // adversarial timestamp shapes.
+            Literal(a) | InfinityIntervalsReturn::Interval(a, _) => Some(a.min(tp)),
             _ => None,
         }
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod safe_cut_off_tests {
+    use super::*;
+
+    fn obs(pairs: &[(usize, usize)]) -> ObservationSequence {
+        let mut o = ObservationSequence::init();
+        for &(tp, ts) in pairs {
+            o.insert(tp, ts);
+        }
+        o
+    }
+
+    // Regression for the 2026-07-15 delay/--step-batch 1 missing-verdict bug
+    // (data/OpenBugs fail1..fail4): safe_cut_off fed the frontier TIMEPOINT to
+    // the ts-indexed query and read the returned TIMEPOINT back as a
+    // timestamp; under partially resolved timestamp ties the cleanup frontier
+    // landed beyond the true input frontier and clean_up destroyed live state.
+
+    // FAIL1 shape (t3_ties, ts = tp/2, window [1,7]): ts=7 tie class {14,15}
+    // half resolved. Old code chained ts-query(7) -> tp14 -> "current_ts"=14
+    // -> Some(14), wiping state to tp13 while the true frontier was 8. Fixed
+    // code resolves ts(7)=3 and the upper_bound > current_ts guard defers.
+    #[test]
+    fn half_resolved_tie_class_defers_cleanup() {
+        let mut o = obs(&[
+            (0, 0), (1, 0), (2, 1), (3, 1), (4, 2), (6, 3), (7, 3), (8, 4),
+            (14, 7), // ts(15)=7 not yet delivered: tie class half resolved
+        ]);
+        assert_eq!(safe_cut_off(7, 7, &mut o), None);
+    }
+
+    // Frontier timepoint whose timestamp is unresolved: defer, never guess.
+    #[test]
+    fn unresolved_frontier_ts_defers_cleanup() {
+        let mut o = obs(&[(0, 0), (1, 1), (2, 2)]);
+        assert_eq!(safe_cut_off(10, 1, &mut o), None);
+    }
+
+    // In-order steady state: the frontier equals the designed value (first tp
+    // whose ts == ts(frontier) - upper_bound), pinning that the domain fix
+    // changes nothing on fully resolved ts==tp prefixes (the in-order suites).
+    #[test]
+    fn steady_state_frontier_unchanged() {
+        let pairs: Vec<(usize, usize)> = (0..=20).map(|i| (i, i)).collect();
+        let mut o = obs(&pairs);
+        assert_eq!(safe_cut_off(10, 7, &mut o), Some(3));
+    }
+
+    // FAIL2 shape ([1,*) => upper_bound 0, q0/min2): old code returned
+    // Some(15) while the true frontier was 5. The fixed frontier can never
+    // exceed the queried frontier timepoint.
+    #[test]
+    fn infinite_window_frontier_capped_by_true_frontier() {
+        let mut o = obs(&[(2, 2), (4, 3), (7, 4), (13, 6), (15, 7)]);
+        let res = safe_cut_off(4, 0, &mut o);
+        assert!(res.unwrap_or(0) <= 4, "frontier {res:?} beyond queried frontier tp 4");
+    }
+
+    // R1 emission legality (t3_ties, ts = tp/2, window [1,7]): once the ts=7
+    // tie class is fully resolved at tp=14, the capability bound is the first
+    // carrier of ts 0 — timepoint 0 — so the late verdicts at tps 6..13 emit
+    // at/above the capability instead of panicking delayed().
+    #[test]
+    fn full_resolution_bound_is_first_cut_carrier() {
+        let pairs: Vec<(usize, usize)> = (0..=15).map(|i| (i, i / 2)).collect();
+        let mut o = obs(&pairs);
+        assert_eq!(safe_cut_off(14, 7, &mut o), Some(0));
     }
 }

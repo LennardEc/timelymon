@@ -35,6 +35,9 @@ pub fn compute_beta(
         &mut betas.subscribers,
         &mut betas.satisfactions,
         alpha_frontier,
+        // No cursor: time_updates consults obs_seq, so entries below the
+        // frontier are NOT final (results change as timestamps resolve).
+        None,
         stats,
         |tp, intervals| time_updates(tp, intervals, interval, obs_seq),
         |new_high| new_high,

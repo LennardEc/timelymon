@@ -208,21 +208,40 @@ fn reset_special(stc: &mut TemporalStateCleanerSpecial) {
     );
 }
 
+/// Adaptive GC trigger: fire when the fraction of the tracked mean state range
+/// that already lies at-or-below the elapsed frontier exceeds the (adaptive)
+/// `minimal_percentage_of_outdated` threshold:
+///
+///   outdated_fraction = (highest_elapsed - mean_min) / (mean_max - mean_min)
+///
+/// clamped to [0, 1]. Trigger-only: `true` merely ATTEMPTS a clean-up whose
+/// safety comes from the frontier / safe_cut_off bounds computed by the caller,
+/// so this function can never cause spurious verdicts; `false` only delays
+/// reclamation.
 fn verdict_range_stats(state_aggregator: &mut RangeStats, highest_elapsed: usize) -> bool {
-    //println!("    Verdict range stats {state_aggregator:?} {:?}    {:?}", state_aggregator.mean_min(), highest_elapsed);
-    let mean_min_val = state_aggregator.mean_min();
-    if mean_min_val > highest_elapsed as f64 {
+    let (Some(mean_min_val), Some(mean_max_val)) =
+        (state_aggregator.mean_min(), state_aggregator.mean_max())
+    else {
+        // No ranges tracked yet: nothing to reclaim.
+        return false;
+    };
+    let highest_elapsed = highest_elapsed as f64;
+    if mean_min_val > highest_elapsed {
+        // Even the average range start is still live.
         return false;
     }
 
-    let mean_max_val = state_aggregator.mean_max();
-    if mean_max_val == mean_min_val {
-        return false;
+    if mean_max_val <= mean_min_val {
+        // Degenerate (point-like) mean range with mean_min <= highest_elapsed:
+        // on average the whole range is at or below the frontier, so treat it
+        // as fully outdated instead of never firing (liveness: all-singleton
+        // state would otherwise never be collected).
+        return true;
     }
 
-    let percentage_above_threshold_tmp =
-        (highest_elapsed as f64 - mean_min_val / mean_max_val - mean_min_val) * 0.01f64;
-    percentage_above_threshold_tmp > state_aggregator.get_minimal_percentage()
+    let outdated_fraction =
+        ((highest_elapsed - mean_min_val) / (mean_max_val - mean_min_val)).clamp(0.0, 1.0);
+    outdated_fraction > state_aggregator.get_minimal_percentage()
 }
 
 pub struct TemporalStateCleanerGeneral {

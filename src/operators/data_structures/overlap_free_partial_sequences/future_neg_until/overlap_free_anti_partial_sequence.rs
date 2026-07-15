@@ -90,6 +90,10 @@ impl Ord for FutureSatA {
 pub struct NegativeBetaAlphaSequence0Inf {
     pub(crate) satisfactions: AntiPartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSats0>,
+    /// Frontier-finality scan cursor: entries with tp below this were fully
+    /// processed under final alpha data (see compute_beta_neg_0) and are
+    /// skipped by the satisfaction scan. Lowered on beta inserts.
+    pub(crate) scan_cursor: usize,
 }
 
 pub struct NegativeBetaAlphaSequence0A {
@@ -386,6 +390,7 @@ pub fn init_overlap_free_future_neg_until(
             Box::new(NegativeBetaAlphaSequence0Inf {
                 satisfactions: AntiPartialSequence::empty(),
                 subscribers: HashMap::new(),
+                scan_cursor: 0,
             })
         } else {
             Box::new(NegativeBetaAlphaSequence0A {

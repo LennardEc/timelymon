@@ -31,27 +31,27 @@ pub fn relevant_range_since_a_b(
     range
 }
 
+/// Same query as [`relevant_range_since_a_b`]; kept as a named alias so the
+/// four a>0 ONCE / SINCE-[a,inf) / agg call sites keep reading naturally.
+///
+/// Historically this copy fell back to the near-empty point selector `tp..tp`
+/// when the observation-sequence query could not resolve the window (query
+/// returned `Empty`, or the window lay entirely below timestamp 0). `Empty`
+/// also fires in incomplete-knowledge OOO states, where skipping the
+/// re-examination leaves stale run state: differentially confirmed missing AND
+/// spurious verdicts on `A SINCE [2,*) B` under ooo-tuple/ooo-epoch that
+/// vanish under the semantically identical `A SINCE [2,10000] B`, whose only
+/// range-layer difference is the full-rescan fallback. The returned range is
+/// only a SELECTOR of runs/parked seqs to re-examine (per-run updates
+/// recompute from obs_seq and are bound-monotone), so the wide fallback is
+/// sound and merely costs a scan in the rare unresolved states.
 pub fn once_relevant_range_a_b(
     lower: Option<usize>,
     upper: Option<usize>,
     obs_seq: &mut ObservationSequence,
     tp: usize,
 ) -> Option<Range<usize>> {
-    let mut range = Some(tp..tp);
-    if lower.is_some() && upper.is_some() {
-        match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap(), Past) {
-            Literal(a) => range = Some(build_range(a..a + 1, tp)),
-            InfinityIntervalsReturn::Interval(a, b) => range = Some(build_range(a..b + 1, tp)),
-            _ => {}
-        }
-    } else if lower.is_some() {
-        match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-            Literal(a) => range = Some(build_range(0..a + 1, tp)),
-            InfinityIntervalsReturn::Interval(a, b) => range = Some(build_range(a..b + 1, tp)),
-            _ => {}
-        }
-    };
-    range
+    relevant_range_since_a_b(lower, upper, obs_seq, tp)
 }
 
 pub fn once_relevant_range_0_b(
@@ -180,4 +180,24 @@ fn analyze_range(v: Vec<TransmissionRange>) -> usize {
         TransmissionRange::Single(_) => c + 1,
         TransmissionRange::Multiple(s, e) => c + (e - s),
     })
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+
+    /// T11: when the window cannot be resolved (here: interval start above the
+    /// timestamp, so `lower == None` and the obs_seq is never queried), the
+    /// a>0 ONCE/SINCE selector must fall back to the sound full-rescan range
+    /// `0..tp` — identical to `relevant_range_since_a_b` — not the point
+    /// selector `tp..tp` that skipped re-examination of stale runs.
+    #[test]
+    fn unresolved_window_falls_back_to_full_rescan() {
+        let mut obs = ObservationSequence::init();
+        assert_eq!(once_relevant_range_a_b(None, None, &mut obs, 7), Some(0..7));
+        assert_eq!(
+            once_relevant_range_a_b(None, None, &mut obs, 7),
+            relevant_range_since_a_b(None, None, &mut obs, 7)
+        );
+    }
 }

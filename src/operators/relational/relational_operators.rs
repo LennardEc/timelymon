@@ -189,7 +189,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         });
                         !inner_map.is_empty()
                     });
-                    lhs_state_cleaner.dynamic_adapting();
+                    rhs_state_cleaner.dynamic_adapting();
                 }
             }
         });
@@ -271,7 +271,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rhs_stash.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner)
                         });
-                        lhs_state_cleaner.dynamic_adapting();
+                        rhs_state_cleaner.dynamic_adapting();
                     }
                 }
             },
@@ -707,14 +707,30 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
                                 if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas).give((alpha_key.clone(), join_res))
+                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                                    output
+                                        .session(&capas.delayed(&TimePoint(minimal)))
+                                        .give((alpha_key.clone(), join_res))
                                 }
                             }
                         }
                     }
 
-                    /*let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option()]);
-                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![lhs_frontier.frontier().as_option(), rhs_frontier.frontier().as_option()]);
+                    // GC. Cut-off = min(open frontiers) - 1 (highest_tp_to_clean_up):
+                    // alpha satisfactions at or below it are dedup-only state that can
+                    // never be queried again (no payload below the frontiers can arrive),
+                    // betas there can never overlap a future anti-join query (fresh and
+                    // unparked alphas are strictly above it), and parked alphas are
+                    // protected by the stash-aware clean_up_to. Runs after the unpark
+                    // block, so the stash holds only positions above the rhs frontier.
+                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![
+                        lhs_frontier.frontier().as_option(),
+                        rhs_frontier.frontier().as_option(),
+                    ]);
+                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![
+                        lhs_frontier.frontier().as_option(),
+                        rhs_frontier.frontier().as_option(),
+                    ]);
                     match (lhs_opt, rhs_opt) {
                         (Some(lhs_tp), Some(rhs_tp)) => {
                             let tp = min(lhs_tp, rhs_tp);
@@ -727,7 +743,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             rhs_state_cleaner.dynamic_adapting();
                         }
                         _ => {}
-                    }*/
+                    }
 
                     notificator.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
                         if let Some(capas) = cap.as_mut() {
@@ -748,7 +764,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
                                 if let Some(capas) = cap.as_mut() {
-                                    output.session(&capas).give((alpha_key.clone(), join_res))
+                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
+                                    output
+                                        .session(&capas.delayed(&TimePoint(minimal)))
+                                        .give((alpha_key.clone(), join_res))
                                 }
                             }
                         }
@@ -783,6 +802,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             "Cartesian Product",
             |_, _| {
                 let mut minimal_capability = MinimalCapabilityRetainer::init();
+                let mut cleaned_up_to = 0usize;
                 move |(lhs_input, _lhs_frontier), (rhs_input, _rhs_frontier), output| {
                     lhs_input.for_each_time(|time, data| {
                         for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
@@ -860,17 +880,28 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     minimal_capability.reset();
 
-                    /*notificator.for_each(&[lhs_input.frontier(), rhs_input.frontier()], |time, _| {
-                        if let TimePoint(tp) = time.time().clone() {
-                            lhs_stash.retain(|stash_tp, _| {
-                                !(*stash_tp <= tp)
-                            });
-
-                            rhs_stash.retain(|stash_tp, _| {
-                                !(*stash_tp <= tp)
-                            });
+                    // GC: an entry at time-point tp is only read, or dedup-written,
+                    // by messages whose payload contains tp, and a message's timely
+                    // time is the minimum tp of its payload. Once both input
+                    // frontiers have passed `bound`, no message can carry any
+                    // tp < bound, so entries strictly below it are dead. Entries at
+                    // exactly the frontier stay: data at that time can still arrive.
+                    let frontier_bound = match (
+                        _lhs_frontier.frontier().as_option(),
+                        _rhs_frontier.frontier().as_option(),
+                    ) {
+                        (Some(TimePoint(lhs_tp)), Some(TimePoint(rhs_tp))) => {
+                            Some(min(*lhs_tp, *rhs_tp))
                         }
-                    });*/
+                        _ => None,
+                    };
+                    if let Some(bound) = frontier_bound {
+                        if bound > cleaned_up_to {
+                            lhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
+                            rhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
+                            cleaned_up_to = bound;
+                        }
+                    }
                 }
             },
         );

@@ -6,14 +6,16 @@ use std::path::PathBuf;
 use crate::parser::formula_syntax_tree::{build_fact_args, Arg, Constant, Formula};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_until, take_while};
-use nom::character::complete::{alphanumeric0, char, digit1, multispace0};
-use nom::combinator::opt;
+use nom::character::complete::{char, digit1, multispace0};
+use nom::combinator::{eof, opt};
 use nom::multi::{many0, separated_list0};
 use std::fs::File;
 
 use crate::parser::csv_parser::ParserReturn::Watermark;
 use crate::parser::csv_parser::Segment::{Epoch, Seg};
-use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
+use crate::parser::formula_syntax_tree::{Decimal, DecimalOrInf};
+use crate::parser::signature_parser::{PredSig, SigType};
 
 pub enum Segment {
     Epoch(i64),
@@ -29,7 +31,8 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
 
     if let Ok(f) = File::open(path) {
         let mut current_segment = Vec::with_capacity(1000);
-        for line in BufReader::new(&f).lines() {
+        let mut bad_lines = 0usize;
+        for (line_idx, line) in BufReader::new(&f).lines().enumerate() {
             let l = line.unwrap();
             match parser_extended_wrapper(&l) {
                 ParserReturn::Data(tp, ts, val) => {
@@ -65,8 +68,26 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                     result.push(Epoch(wm));
                     last_is_wm = true;
                 }
-                _ => {}
+                ParserReturn::Error(_) => {
+                    // P9/P10: do not silently swallow unparseable content.
+                    // Kept non-fatal (warning, identical Segment stream)
+                    // because bundled logs legitimately contain separator
+                    // lines such as `;;` (data/Debug/GDPR/gdpr.csv).
+                    if !l.trim().is_empty() {
+                        bad_lines += 1;
+                        if bad_lines <= 20 {
+                            eprintln!(
+                                "warning: cannot parse log line {}: `{}`",
+                                line_idx + 1,
+                                l
+                            );
+                        }
+                    }
+                }
             }
+        }
+        if bad_lines > 20 {
+            eprintln!("warning: {} unparseable log line(s) in total", bad_lines);
         }
 
         if !last_is_wm {
@@ -74,6 +95,67 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
         }
     }
     result
+}
+
+/// P8: reconcile the CSV parser's per-record type inference with the declared
+/// signature. The value parser infers types per record (digit-only -> Int,
+/// otherwise Str); when a signature is loaded the declared column type wins:
+/// numeric-looking values in STRING columns become strings again, numeric
+/// values in FLOAT columns become floats, and genuinely incompatible values
+/// or arities are hard errors instead of silently-empty joins. Predicates
+/// absent from the signature are left untouched.
+pub fn apply_signature_to_segments(segments: &mut [Segment], sig: &[PredSig]) {
+    if sig.is_empty() {
+        return;
+    }
+    for seg in segments.iter_mut() {
+        if let Seg(tp, _, facts) = seg {
+            for fact in facts.iter_mut() {
+                apply_signature_to_fact(fact, sig, *tp);
+            }
+        }
+    }
+}
+
+/// Single-fact version of [`apply_signature_to_segments`] for streaming input.
+pub fn apply_signature_to_fact(fact: &mut Formula, sig: &[PredSig], tp: usize) {
+    let Formula::Fact(name, args) = fact else {
+        return;
+    };
+    let Some((_, types)) = sig.iter().find(|(n, _)| n.as_str() == name.as_str()) else {
+        return;
+    };
+    if types.len() != args.len() {
+        panic!(
+            "log record {} at tp={} has {} argument(s) but the signature declares {}",
+            name,
+            tp,
+            args.len(),
+            types.len()
+        );
+    }
+    for (idx, (arg, typ)) in args.iter_mut().zip(types.iter()).enumerate() {
+        let Arg::Cst(cst) = arg else {
+            continue;
+        };
+        let coerced = match (typ, &*cst) {
+            (SigType::INT, Int(_)) | (SigType::STRING, Str(_)) | (SigType::FLOAT, Flt(_)) => None,
+            (SigType::STRING, Int(i)) => Some(Str(i.to_string())),
+            (SigType::FLOAT, Int(i)) => {
+                Some(Flt(DecimalOrInf::Decimal(Decimal::new(*i as f64))))
+            }
+            (SigType::FLOAT, Str(s)) if s.parse::<f64>().is_ok() => Some(Flt(
+                DecimalOrInf::Decimal(Decimal::new(s.parse::<f64>().unwrap())),
+            )),
+            _ => panic!(
+                "log record {} at tp={}: column {} value {:?} is incompatible with signature type {:?}",
+                name, tp, idx, cst, typ
+            ),
+        };
+        if let Some(c) = coerced {
+            *cst = c;
+        }
+    }
 }
 
 pub fn parser_extended_wrapper(line: &str) -> ParserReturn {
@@ -289,15 +371,26 @@ fn error_extended(input: &str) -> IResult<&str, ParserReturn, nom::error::Error<
 }
 
 fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
+    // C1 parser aside: the old grammar skipped to the first W/w anywhere in
+    // the line, so ANY unparseable line containing "watermark"+digits was
+    // treated as a watermark — and watermarks drive capability downgrades
+    // and state GC. Accept only the documented shapes: an optional
+    // step-counter prefix (`12'`), an optional `>`, the keyword, the number,
+    // an optional `<` — and nothing else on the line.
     let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = opt(take_until("W")).parse(remaining)?;
-    let (remaining, _) = opt(take_until("w")).parse(remaining)?;
+    let (remaining, _) = opt(digit1).parse(remaining)?;
+    let (remaining, _) = opt(tag("'")).parse(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = opt(tag(">")).parse(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag_no_case("watermark")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, sign) = opt(tag("-")).parse(remaining)?;
     let (remaining, watermark) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = opt(tag("<")).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = eof(remaining)?;
     Ok((remaining, (Watermark(transform_number(sign, watermark)))))
 }
 
@@ -341,6 +434,15 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
         let (remaining, _) = multispace0(remaining)?;
         let (remaining, args) = many0(arguments).parse(remaining)?;
         let (remaining, _) = multispace0(remaining)?;
+        // P9: unconsumed trailing input means part of the record was not
+        // understood; reject the record instead of silently truncating it
+        // (a truncated record is a wrong-arity fact that never matches).
+        if !remaining.is_empty() {
+            return Err(nom::Err::Error(nom::error::Error::new(
+                remaining,
+                nom::error::ErrorKind::Eof,
+            )));
+        }
         let x = ParserReturn::Data(
             tp.parse::<usize>().unwrap(),
             ts,
@@ -348,6 +450,12 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
         );
         Ok((remaining, x))
     } else {
+        if !remaining.is_empty() {
+            return Err(nom::Err::Error(nom::error::Error::new(
+                remaining,
+                nom::error::ErrorKind::Eof,
+            )));
+        }
         let x = ParserReturn::Data(
             tp.parse::<usize>().unwrap(),
             ts,
@@ -364,12 +472,80 @@ fn arguments(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = opt(char(',')).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = alphanumeric0(remaining)?;
+    // P9: keys are alphanumeric plus `_` — with `alphanumeric0`, snake_case
+    // keys stopped the key scan at `_` and silently truncated the record.
+    let (remaining, _) = take_while(|c: char| c.is_alphanumeric() || c == '_')(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, args) = alt((number, string, unknown)).parse(remaining)?;
+    let (remaining, args) = csv_value(remaining)?;
     Ok((remaining, Arg::Cst(args)))
+}
+
+/// P10: value parser for CSV record arguments. Unlike the tuple-value parsers
+/// below (which must stop at `)` because they parse `(a,b,c)` result tuples),
+/// a CSV value is terminated only by `,` or end of line — `)` is ordinary
+/// content. A value that opens with a quote must be a well-formed quoted
+/// string: an unterminated quote is a parse error for the whole record
+/// instead of a Str value that silently keeps the quote character.
+fn csv_value(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    if remaining.starts_with('\'') {
+        csv_single_quotes(remaining)
+    } else if remaining.starts_with('"') {
+        csv_double_quotes(remaining)
+    } else {
+        alt((constant_number, csv_number, no_quotes)).parse(remaining)
+    }
+}
+
+fn csv_single_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = tag("'")(s)?;
+    // the closing quote is a `'` followed (after spaces) by `,` or end of line
+    let mut end_idx = None;
+    for (i, c) in remaining.char_indices() {
+        if c == '\'' {
+            let after = remaining[i + 1..].trim_start();
+            if after.is_empty() || after.starts_with(',') {
+                end_idx = Some(i);
+                break;
+            }
+        }
+    }
+    let Some(end_idx) = end_idx else {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            s,
+            nom::error::ErrorKind::Tag,
+        )));
+    };
+    let content = &remaining[..end_idx];
+    let remaining = &remaining[end_idx + 1..];
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, Str(content.to_string())))
+}
+
+fn csv_double_quotes(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = tag("\"")(s)?;
+    // content is verbatim: no whitespace stripping inside the quotes
+    let (remaining, content) = take_until("\"")(remaining)?;
+    let (remaining, _) = tag("\"")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, Str(content.to_string())))
+}
+
+fn csv_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining_after, n) = digit1(remaining)?;
+    let (remaining_after, _) = multispace0(remaining_after)?;
+    // CSV values are terminated by `,` or end of line only (`)` is content)
+    if remaining_after.is_empty() || remaining_after.starts_with(',') {
+        Ok((remaining_after, Int(n.parse::<i64>().unwrap())))
+    } else {
+        Err(nom::Err::Error(nom::error::Error::new(
+            s,
+            nom::error::ErrorKind::Digit,
+        )))
+    }
 }
 
 fn arg_cst(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
@@ -580,6 +756,112 @@ mod tests {
     }
 
     #[test]
+    fn snake_case_keys() {
+        // P9: `_` is a legal key character; these records used to silently
+        // collapse into truncated (here zero-argument) facts.
+        let t = parser_extended("A, tp=0, ts=0, my_x=1, my_y=two").unwrap();
+        assert_eq!(
+            Data(
+                0,
+                Some(0),
+                Fact(
+                    "A".to_string(),
+                    vec![Cst(Int(1)), Cst(Str("two".to_string()))]
+                )
+            ),
+            t.1
+        );
+    }
+
+    #[test]
+    fn trailing_unconsumed_input_is_an_error() {
+        // P9: a record with un-parseable leftovers is rejected, not truncated.
+        let t = parser_extended("A, tp=0, ts=0 x0=5").unwrap();
+        assert!(matches!(t.1, ParserReturn::Error(_)));
+        let t = parser_extended("A, tp=0, ts=0, x0='a' junk").unwrap();
+        assert!(matches!(t.1, ParserReturn::Error(_)));
+    }
+
+    #[test]
+    fn unterminated_quote_is_an_error() {
+        // P10: an opening quote without a closing quote is an error instead
+        // of a Str value that keeps the quote character.
+        let t = parser_extended("A, tp=0, ts=0, x0=\"abc").unwrap();
+        assert!(matches!(t.1, ParserReturn::Error(_)));
+        let t = parser_extended("A, tp=0, ts=0, x0='abc").unwrap();
+        assert!(matches!(t.1, ParserReturn::Error(_)));
+    }
+
+    #[test]
+    fn single_quote_value_with_parenthesis() {
+        // P10: `')` inside a single-quoted value is content, not a terminator.
+        let t = parser_extended("A, tp=0, ts=0, x0='a') b', x1=2").unwrap();
+        assert_eq!(
+            Data(
+                0,
+                Some(0),
+                Fact(
+                    "A".to_string(),
+                    vec![Cst(Str("a') b".to_string())), Cst(Int(2))]
+                )
+            ),
+            t.1
+        );
+    }
+
+    #[test]
+    fn double_quote_value_preserves_leading_whitespace() {
+        // P10: the double-quote path used to strip whitespace after the
+        // opening quote while the single-quote path preserved it.
+        let t = parser_extended("A, tp=0, ts=0, x0=\" a\"").unwrap();
+        assert_eq!(
+            Data(
+                0,
+                Some(0),
+                Fact("A".to_string(), vec![Cst(Str(" a".to_string()))])
+            ),
+            t.1
+        );
+    }
+
+    #[test]
+    fn signature_coercion() {
+        // P8: a digit-only value in a STRING column is coerced back to Str.
+        use crate::parser::csv_parser::apply_signature_to_fact;
+        use crate::parser::signature_parser::SigType::STRING;
+        let mut f = Fact(
+            "A".to_string(),
+            vec![Cst(Int(7)), Cst(Str("x".to_string()))],
+        );
+        apply_signature_to_fact(&mut f, &[("A".to_string(), vec![STRING, STRING])], 0);
+        assert_eq!(
+            Fact(
+                "A".to_string(),
+                vec![Cst(Str("7".to_string())), Cst(Str("x".to_string()))]
+            ),
+            f
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "incompatible")]
+    fn signature_mismatch_panics() {
+        use crate::parser::csv_parser::apply_signature_to_fact;
+        use crate::parser::signature_parser::SigType::INT;
+        let mut f = Fact("A".to_string(), vec![Cst(Str("abc".to_string()))]);
+        apply_signature_to_fact(&mut f, &[("A".to_string(), vec![INT])], 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "argument")]
+    fn signature_arity_mismatch_panics() {
+        use crate::parser::csv_parser::apply_signature_to_fact;
+        use crate::parser::signature_parser::SigType::INT;
+        let mut f = Fact("A".to_string(), vec![Cst(Int(1))]);
+        apply_signature_to_fact(&mut f, &[("A".to_string(), vec![INT, INT])], 0);
+    }
+
+    #[test]
     fn tuple_test() {
         let tmp = tuples_cst("(1,2,3)").unwrap().1;
         assert_eq!(vec![Int(1), (Int(2)), (Int(3))], tmp[0]);
@@ -664,8 +946,17 @@ mod tests {
         tmp1 = parse_watermark_extended(">WATErMARK 100<").unwrap();
         assert_eq!(tmp1.1, Watermark(100));
 
-        tmp1 = parse_watermark_extended("dasdfafagfsfdsad>WATErMARK 100<").unwrap();
-        assert_eq!(tmp1.1, Watermark(100));
+        // Originally pinned the loose behavior (arbitrary junk before the
+        // keyword parsed as a watermark) — superseded by the C1 fix: a
+        // watermark line must BE a watermark line, because watermarks drive
+        // capability downgrades and state GC. Junk-prefixed and
+        // junk-suffixed shapes now fall through to ParserReturn::Error.
+        assert!(parse_watermark_extended("dasdfafagfsfdsad>WATErMARK 100<").is_err());
+        assert!(parse_watermark_extended(">WATERMARK 100< trailing junk").is_err());
+        // Malformed data line mentioning the keyword must NOT become a
+        // watermark (pre-fix it silently did, mis-advancing finality).
+        let wrapped = crate::parser::csv_parser::parser_extended_wrapper("A tp=1 ts=2 watermark 7");
+        assert!(matches!(wrapped, ParserReturn::Error(_)));
     }
 
     #[test]

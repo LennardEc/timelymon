@@ -255,6 +255,11 @@ pub fn clean_up(
             |fs| fs.prev_tp,
         );
         subs.parked.retain(|p| p.tp >= frontier_tp);
+        // Fold the surviving parked minimum back into min_tp (see drain core
+        // comment; parked is sorted by tp).
+        if let Some(p) = subs.parked.first() {
+            subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+        }
         !subs.satisfactions.is_empty() || !subs.parked.is_empty()
     });
 

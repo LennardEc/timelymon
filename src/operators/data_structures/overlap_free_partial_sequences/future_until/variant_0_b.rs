@@ -124,7 +124,13 @@ fn insert_alpha_compute_sat(
 ) -> Option<usize> {
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
     let up_low = up_ts.saturating_sub(interval.get_raw_end());
-    if up_low >= low_ts {
+    // Zero-width escape hatch (mirrors the a_b sibling's `up_ts == low_ts`
+    // arm): when the timestamp is exact and the window collapses (UNTIL[0,0],
+    // or the subtraction saturated at ts 0), equal-timestamp positions below
+    // the beta are still valid outputs — query [up_low, up_ts] degenerates to
+    // the exact-ts run.
+    let valid = (up_low < low_ts) || (up_ts == low_ts);
+    if !valid {
         return None;
     }
     match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {

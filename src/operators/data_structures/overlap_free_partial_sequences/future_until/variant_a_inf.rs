@@ -64,9 +64,20 @@ fn insert_beta_compute_sat(
         if low_ts < interval.get_start() && up_ts < interval.get_start() {
             return None;
         }
-        match obs_seq.associated_upper_bound_ts(low_ts.saturating_sub(interval.get_start())) {
-            InfinityIntervalsReturn::Literal(up) | InfinityIntervalsReturn::Interval(_, up) => up,
-            InfinityIntervalsReturn::Empty => tp,
+        if low_ts < interval.get_start() {
+            // The beta's ts-uncertainty straddles the interval start: the
+            // window anchor is unresolved, so park it (sentinel out_up == tp
+            // makes overlap_a_inf return init == false) until the timestamp
+            // resolves — exactly what the a_b sibling does. Computing from
+            // the saturated bound emits positions that are not yet
+            // definitively inside [a,*).
+            tp
+        } else {
+            match obs_seq.associated_upper_bound_ts(low_ts - interval.get_start()) {
+                InfinityIntervalsReturn::Literal(up)
+                | InfinityIntervalsReturn::Interval(_, up) => up,
+                InfinityIntervalsReturn::Empty => tp,
+            }
         }
     } else {
         tp
@@ -259,6 +270,11 @@ pub fn clean_up(
                 |beta| beta.current_tp < gap_tp,
                 |fs| fs.prev_tp,
             );
+            // Fold the parked minimum back into min_tp (see drain core comment;
+            // parked is sorted by tp).
+            if let Some(p) = subs.parked.first() {
+                subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+            }
 
             !subs.satisfactions.is_empty() || !subs.parked.is_empty()
         });

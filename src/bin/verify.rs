@@ -26,7 +26,10 @@ use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ooomonitor::parser::csv_parser::Segment::Epoch;
-use ooomonitor::parser::csv_parser::{parse_file_to_segments, parse_verimon_results, Segment};
+use ooomonitor::parser::csv_parser::{
+    apply_signature_to_segments, parse_file_to_segments, parse_verimon_results, Segment,
+};
+use ooomonitor::parser::signature_parser::{parse_signature, PredSig};
 use ooomonitor::parser::formula_syntax_tree::{Arg, Constant, Formula};
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
 use ooomonitor::tools::shared_functions::write_data_file;
@@ -34,7 +37,7 @@ use ooomonitor::tools::shared_types::InputMode;
 use ooomonitor::tools::shared_types::InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
 use ooomonitor::types::TDataTime::TimePoint;
 use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime};
-use ooomonitor::{create_dataflow, parse_formula};
+use ooomonitor::{check_monitorable, create_dataflow, parse_formula};
 use rand::prelude::SliceRandom;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -419,8 +422,11 @@ fn monpoly_tuple(fact: &Formula) -> (String, String) {
 /// position, so tp indices in the oracle line up with TimelyMon's), tuples
 /// grouped per predicate. Gap timepoints are emitted as bare `@ts` lines to
 /// keep the numbering aligned.
-fn csv_to_monpoly_log(csv: &PathBuf, out: &PathBuf) {
-    let segments = parse_file_to_segments(csv.clone());
+fn csv_to_monpoly_log(csv: &PathBuf, out: &PathBuf, sig_preds: &[PredSig]) {
+    let mut segments = parse_file_to_segments(csv.clone());
+    // P8: let the signature govern column types on the oracle side too, so
+    // string columns render quoted in the generated MonPoly log.
+    apply_signature_to_segments(&mut segments, sig_preds);
     let mut per_tp: BTreeMap<usize, (usize, Vec<(String, String)>)> = BTreeMap::new();
     let mut last_ts = 0usize;
     for seg in &segments {
@@ -503,7 +509,9 @@ fn ensure_oracle(cfg: &Config) -> PathBuf {
                 .join(format!("converted_{:016x}.mlog", cache_key(cfg)));
             if !converted.exists() || cfg.gen_oracle {
                 println!("oracle: converting {} to MonPoly log format...", cfg.log.display());
-                csv_to_monpoly_log(&cfg.log, &converted);
+                let sig_preds =
+                    parse_signature(cfg.sig.to_string_lossy().to_string()).unwrap_or_default();
+                csv_to_monpoly_log(&cfg.log, &converted, &sig_preds);
             }
             converted
         }
@@ -620,8 +628,13 @@ fn input_preprocessing(
     rng: &mut StdRng,
     replay: Option<&Vec<usize>>,
     delay_params: (f64, f64),
+    sig_preds: &[PredSig],
 ) -> (Vec<Segment>, Option<Vec<usize>>) {
-    let raw_data = parse_file_to_segments(path_data.clone());
+    let mut raw_data = parse_file_to_segments(path_data.clone());
+    // P8: reconcile per-record type inference with the declared signature
+    // (numeric-looking values in string columns must be strings, etc.).
+    apply_signature_to_segments(&mut raw_data, sig_preds);
+    let raw_data = raw_data;
     let synth_delay = mode_name == "delay";
     if InOrder == mode || (Delay == mode && !synth_delay) {
         return (raw_data, None);
@@ -724,6 +737,7 @@ struct RunOutcome {
 
 fn run_once(
     policy: &str,
+    sig: Option<String>,
     inputs: Vec<Segment>,
     workers: usize,
     mode: InputMode,
@@ -745,7 +759,15 @@ fn run_once(
                     parse_formula(&policy),
                     stream,
                     time_stream,
-                    default_options(),
+                    {
+                        // Thread the signature into the dataflow's type system
+                        // so the monitored side type-checks exactly what the
+                        // oracle sees; with plain default_options() every
+                        // sig-dependent compilation path ran untyped.
+                        let mut options = default_options();
+                        options.set_signature_file(sig.clone());
+                        options
+                    },
                 );
 
                 let (probe, output) = output.probe();
@@ -1100,6 +1122,12 @@ fn apply_unbounded_translation(mut cfg: Config) -> Config {
 
 fn main() {
     let cfg = apply_unbounded_translation(resolve_config(ProgArgs::from_args()));
+    // P6 gate: cfg.formula is the exact string later fed to run_once; reject
+    // it here (die = clean stderr + exit 2) instead of panicking inside the
+    // timely worker mid-matrix.
+    if let Err(reason) = check_monitorable(&parse_formula(&cfg.formula)) {
+        die(&format!("formula is not monitorable: {reason}"));
+    }
     fs::create_dir_all(&cfg.report_dir)
         .unwrap_or_else(|e| die(&format!("cannot create {}: {e}", cfg.report_dir.display())));
 
@@ -1147,6 +1175,7 @@ fn main() {
     );
     let mut reports: Vec<RunReport> = Vec::new();
     let mut all_pass = true;
+    let sig_preds = parse_signature(cfg.sig.to_string_lossy().to_string()).unwrap_or_default();
 
     'matrix: for (mode_name, mode) in &cfg.modes {
         for run in 0..cfg.runs {
@@ -1161,8 +1190,16 @@ fn main() {
                 &mut rng,
                 replay.as_ref(),
                 (cfg.delay_mean, cfg.delay_std),
+                &sig_preds,
             );
-            let outcome = run_once(&cfg.formula, inputs, cfg.workers, mode.clone(), cfg.step_batch);
+            let outcome = run_once(
+                &cfg.formula,
+                Some(cfg.sig.to_string_lossy().into_owned()),
+                inputs,
+                cfg.workers,
+                mode.clone(),
+                cfg.step_batch,
+            );
             let diffs = if cfg.perf_only {
                 Vec::new()
             } else {

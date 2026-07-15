@@ -50,9 +50,26 @@ pub fn compute_beta(
             }
         }
 
-        let mut offset = 0;
-        for (index, new_low, new_high) in remove {
-            let seq = beta.parked.remove(index - offset);
+        // Single-pass drain: `remove` holds strictly ascending parked
+        // indices, so one retain pass extracts the matched entries
+        // (FutureSeqA is Copy) and compacts the vec in O(n) — same removed
+        // set, same survivor order, same ascending emission order as the old
+        // remove(index - offset) loop. insert_into_satisfactions_a only
+        // touches beta.satisfactions, never beta.parked, so extracting first
+        // is behaviorally identical to the old interleaving.
+        let mut extracted = Vec::with_capacity(remove.len());
+        let mut hit = 0;
+        let mut pos = 0;
+        beta.parked.retain(|p| {
+            let matched = hit < remove.len() && remove[hit].0 == pos;
+            if matched {
+                hit += 1;
+                extracted.push(*p);
+            }
+            pos += 1;
+            !matched
+        });
+        for ((_, new_low, new_high), seq) in remove.into_iter().zip(extracted) {
             let sat = FutureSatA {
                 prev_tp: seq.tp,
                 current_tp: seq.tp,
@@ -62,7 +79,6 @@ pub fn compute_beta(
             };
 
             result.push((tuple.clone(), insert_into_satisfactions_a(beta, sat)));
-            offset += 1;
         }
 
         let mut updates = Vec::new();
@@ -156,7 +172,12 @@ fn compute_sats(
                 } else {
                     let lower = if new_low >= low { new_low } else { low };
                     let upper = if new_high > up { up } else { new_high };
-                    Some((lower, upper))
+                    // Empty intersection (the alpha-free run starts above the
+                    // window's upper output bound, lower > upper): reject like
+                    // the a_b sibling's `(lower <= upper)` guard instead of
+                    // handing an inverted pair to insert_into_satisfactions_a /
+                    // update_loop_neg_a, and keep the parked beta retriable.
+                    (lower <= upper).then_some((lower, upper))
                 }
             }
             _ => None,

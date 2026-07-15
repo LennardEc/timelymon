@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
 use crate::parser::formula_syntax_tree::Formula::*;
@@ -377,16 +377,18 @@ fn multi_temporal_inner(expr: Expr, min_depth: usize, max_depth: usize) -> Expr 
     }
 }
 
-#[allow(unused)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RecSafety {
-    U,
-    P,
-    NF,
-    A,
+    U,  // Unused
+    P,  // PastRec
+    NF, // NonFutuRec
+    A,  // AnyRec
 }
 
-#[allow(unused)]
 impl RecSafety {
+    /// VeriMon `times_rec_safety` (Safety.thy): composition of recursion
+    /// contexts. Unused annihilates, then AnyRec dominates, then PastRec;
+    /// NonFutuRec is the identity.
     fn combine(lhs: RecSafety, rhs: RecSafety) -> RecSafety {
         match (lhs, rhs) {
             (RecSafety::U, _) | (_, RecSafety::U) => RecSafety::U,
@@ -396,6 +398,7 @@ impl RecSafety {
         }
     }
 
+    /// VeriMon `sup_rec_safety`: least upper bound in U < P < NF < A.
     fn least_upper_bound(lhs: RecSafety, rhs: RecSafety) -> RecSafety {
         match (lhs, rhs) {
             (RecSafety::A, _) | (_, RecSafety::A) => RecSafety::A,
@@ -406,142 +409,557 @@ impl RecSafety {
     }
 }
 
-#[allow(unused)]
-fn slp(name: String, arity: usize, expr: Expr) -> RecSafety {
+/// The `memL I 0` factor of VeriMon's `safe_letpast` Since/Once cases: a
+/// past-temporal operator whose interval includes 0 still reaches the current
+/// time point (NonFutuRec); with a lower bound > 0 it is strictly past
+/// (PastRec).
+fn since_factor(interval: &TimeInterval) -> RecSafety {
+    if interval.get_start() == 0 {
+        RecSafety::NF
+    } else {
+        RecSafety::P
+    }
+}
+
+/// VeriMon `safe_letpast` (MFODL_Monitor_Devel Safety.thy:268-295): how the
+/// predicate `name/arity` may recursively occur in `expr`.
+fn slp(name: &str, arity: usize, expr: &Expr) -> RecSafety {
     match expr {
+        FULL | EMPTY | Error(_) => RecSafety::U,
+        VarEquals(_, _, _) | Expr::Equals(_, _, _) => RecSafety::U,
         Expr::Fact(f_n, f_args) => {
-            if f_n == name && arity == f_args.len() {
+            if f_n.as_str() == name && arity == f_args.len() {
                 RecSafety::NF
             } else {
                 RecSafety::U
             }
         }
-        Project(_, sub_expr) | Expr::Not(sub_expr) => slp(name, arity, *sub_expr),
+        Project(_, sub) | Expr::Not(sub) => slp(name, arity, sub),
+        // Filter/Extend conjuncts are `phi AND <constraint>`; the constraint
+        // itself contributes Unused, so the sub-expression decides. (The
+        // dormant version returned Unused WITHOUT recursing, hiding
+        // recursion behind any filter.)
+        Filter(_, _, sub, _) | NegFilter(_, _, sub) | ExtendVar(_, _, sub)
+        | ExtendVal(_, _, sub) => slp(name, arity, sub),
         Antijoin(lhs, rhs) | UnionJoin(lhs, rhs) | Join(lhs, rhs) => {
-            RecSafety::least_upper_bound(slp(name.clone(), arity, *lhs), slp(name, arity, *rhs))
+            RecSafety::least_upper_bound(slp(name, arity, lhs), slp(name, arity, rhs))
         }
         Expr::NegSince(lhs, rhs, interval) | Expr::Since(lhs, rhs, interval) => {
             RecSafety::least_upper_bound(
-                slp(name.clone(), arity, *lhs),
-                RecSafety::combine(
-                    slp(name, arity, *rhs),
-                    if interval.get_start() == 0 {
-                        RecSafety::NF
-                    } else {
-                        RecSafety::P
-                    },
-                ),
+                slp(name, arity, lhs),
+                RecSafety::combine(since_factor(interval), slp(name, arity, rhs)),
             )
         }
         Expr::NegUntil(lhs, rhs, _) | Expr::Until(lhs, rhs, _) => RecSafety::combine(
             RecSafety::A,
-            RecSafety::least_upper_bound(slp(name.clone(), arity, *lhs), slp(name, arity, *rhs)),
+            RecSafety::least_upper_bound(slp(name, arity, lhs), slp(name, arity, rhs)),
         ),
-        Expr::Once(lhs, interval) => RecSafety::least_upper_bound(
-            if interval.get_start() == 0 {
-                RecSafety::NF
-            } else {
-                RecSafety::P
-            },
-            slp(name, arity, *lhs),
+        // ONCE I phi == TRUE SINCE I phi: the interval factor MULTIPLIES the
+        // sub-result (the dormant lub wrongly forced NF/P even when the
+        // predicate does not occur at all).
+        Expr::Once(sub, interval) => {
+            RecSafety::combine(since_factor(interval), slp(name, arity, sub))
+        }
+        Expr::Eventually(sub, _) | Expr::Next(sub, _) => {
+            RecSafety::combine(RecSafety::A, slp(name, arity, sub))
+        }
+        Expr::Prev(sub, _) => RecSafety::combine(RecSafety::P, slp(name, arity, sub)),
+        // Aggregations recurse into the aggregated sub-expression
+        // (safe_letpast Agg case, Safety.thy:284); the fused temporal
+        // variants inherit the corresponding temporal case.
+        Expr::Aggregation(_, _, _, _, sub) => slp(name, arity, sub),
+        OnceAgg(_, _, _, _, sub, interval) => {
+            RecSafety::combine(since_factor(interval), slp(name, arity, sub))
+        }
+        EventuallyAgg(_, _, _, _, sub, _) => {
+            RecSafety::combine(RecSafety::A, slp(name, arity, sub))
+        }
+        SinceAgg(_, _, _, _, lhs, rhs, interval) => RecSafety::least_upper_bound(
+            slp(name, arity, lhs),
+            RecSafety::combine(since_factor(interval), slp(name, arity, rhs)),
         ),
-        Expr::Eventually(lhs, _) => RecSafety::combine(RecSafety::A, slp(name, arity, *lhs)),
-        Expr::LetSimple(pred, args, lhs, rhs) => RecSafety::least_upper_bound(
-            RecSafety::combine(
-                slp(name.clone(), arity, *lhs),
-                slp(name.clone(), arity, *rhs.clone()),
-            ),
-            if pred == name && arity == args.len() {
+        UntilAgg(_, _, _, _, lhs, rhs, _) => RecSafety::combine(
+            RecSafety::A,
+            RecSafety::least_upper_bound(slp(name, arity, lhs), slp(name, arity, rhs)),
+        ),
+        // safe_letpast p (Let e phi psi) =
+        //   (safe_letpast (e,nfv phi) psi * safe_letpast p phi)
+        //   lub (if p = (e,nfv phi) then Unused else safe_letpast p psi)
+        Expr::LetSimple(pred, args, inner, body) => {
+            let shadowed = pred.as_str() == name && arity == args.len();
+            RecSafety::least_upper_bound(
+                RecSafety::combine(slp(pred, args.len(), body), slp(name, arity, inner)),
+                if shadowed {
+                    RecSafety::U
+                } else {
+                    slp(name, arity, body)
+                },
+            )
+        }
+        // safe_letpast p (LetPast e phi psi) = (if p = (e,nfv phi) then Unused
+        //   else (safe_letpast (e,nfv phi) psi * safe_letpast p phi)
+        //        lub safe_letpast p psi)
+        Expr::LetPast(pred, args, inner, body) => {
+            if pred.as_str() == name && arity == args.len() {
                 RecSafety::U
             } else {
-                slp(name, arity, *rhs)
-            },
-        ),
-        Expr::LetPast(pred, args, lhs, rhs) => RecSafety::least_upper_bound(
-            if pred == name && arity == args.len() {
-                RecSafety::U
-            } else {
-                RecSafety::combine(
-                    slp(name.clone(), arity, *rhs.clone()),
-                    slp(name.clone(), arity, *lhs),
+                RecSafety::least_upper_bound(
+                    RecSafety::combine(slp(pred, args.len(), body), slp(name, arity, inner)),
+                    slp(name, arity, body),
                 )
-            },
-            slp(name, arity, *rhs),
+            }
+        }
+        // Only produced by later optimization passes (the gate runs on the
+        // unoptimized plan); be conservative.
+        MultiTemporal(_, sub) => RecSafety::combine(RecSafety::A, slp(name, arity, sub)),
+        TemporalConnectiveJoin(_, _, lhs, rhs)
+        | TemporalConnectiveUnion(_, _, lhs, rhs)
+        | TemporalConnectiveAntiJoin(_, _, lhs, rhs) => RecSafety::combine(
+            RecSafety::A,
+            RecSafety::least_upper_bound(slp(name, arity, lhs), slp(name, arity, rhs)),
         ),
-        Expr::Next(lhs, _) => RecSafety::combine(RecSafety::A, slp(name, arity, *lhs)),
-        Expr::Prev(lhs, _) => RecSafety::combine(RecSafety::P, slp(name, arity, *lhs)),
-        VarEquals(_, _, _)
-        | ExtendVar(_, _, _)
-        | ExtendVal(_, _, _)
-        | Filter(_, _, _, _)
-        | NegFilter(_, _, _)
-        | Expr::Equals(_, _, _) => RecSafety::U,
-        // aggregation => slp(name, arity, *lhs)
-        _ => {
-            panic!("safe let past (slp) hits default case")
-        }
     }
 }
 
-// assume: all not's are already in the Operator AntiJoin, NegSince/Unitl, NegFilter
-//         join was already seperated into filter, extend, etc
-//         functions are optimized, no true or false might be in let tbc todo
-#[allow(unused)]
-fn monitorable(expr: Expr) -> bool {
+/// VeriMon LETPAST condition (Safety.thy:661):
+///   safe_letpast (p, nfv phi) phi <= PastRec
+/// i.e. every recursive occurrence of the bound predicate in its own
+/// definition must be strictly past-guarded.
+fn check_let_past(name: &str, arity: usize, inner: &Expr) -> Result<(), String> {
+    match slp(name, arity, inner) {
+        RecSafety::U | RecSafety::P => Ok(()),
+        RecSafety::NF => Err(format!(
+            "LETPAST rule (VeriMon Rec_safety): the recursive predicate {name}/{arity} can refer to itself at the current time point; every recursive occurrence must be strictly past-guarded (e.g. under PREVIOUS, or under ONCE/SINCE with a lower interval bound > 0)"
+        )),
+        RecSafety::A => Err(format!(
+            "LETPAST rule (VeriMon Rec_safety): the recursive predicate {name}/{arity} occurs under a future operator (NEXT/UNTIL/EVENTUALLY); LETPAST recursion may only refer to the strict past"
+        )),
+    }
+}
+
+/// Free variables of a plan expression. (`free_variables_expr` in the parser
+/// module predates the full Expr type and returns wrong results for LET,
+/// Filter/Extend and aggregation nodes; the gate needs the exact MFOTL fv.)
+fn fv_expr(expr: &Expr) -> BTreeSet<String> {
+    fn arg_var(arg: &Arg, out: &mut BTreeSet<String>) {
+        if let Arg::Var(v) = arg {
+            out.insert(v.clone());
+        }
+    }
+    let mut out = BTreeSet::new();
     match expr {
-        // if lhs intersect rhs = {} it is carthesian product or ()
-        Join(lhs, rhs) => monitorable(*lhs) && monitorable(*rhs),
-        UnionJoin(lhs, rhs) => {
-            let lhs_fv = free_variables_expr(*lhs.clone());
-            let rhs_fv = free_variables_expr(*rhs.clone());
-            let x = lhs_fv == rhs_fv;
-            x && monitorable(*lhs) && monitorable(*rhs)
+        FULL | EMPTY | Error(_) => {}
+        Expr::Fact(_, args) => {
+            for a in args {
+                arg_var(a, &mut out);
+            }
         }
-        Antijoin(lhs, rhs) => {
-            let lhs_fv = free_variables_expr(*lhs.clone());
-            let rhs_fv = free_variables_expr(*rhs.clone());
-            let is_subset_eq = rhs_fv.is_subset(&mut lhs_fv.clone()) || rhs_fv == lhs_fv;
-            is_subset_eq && monitorable(*lhs) && monitorable(*rhs)
-        }
-
-        Expr::LetSimple(_, _args, lhs, rhs) | Expr::LetPast(_, _args, lhs, rhs) => {
-            let lhs_fv = free_variables_expr(*lhs.clone());
-            let rhs_fv = free_variables_expr(*rhs.clone());
-            let is_subset_eq = rhs_fv.is_subset(&mut lhs_fv.clone()) || rhs_fv == lhs_fv;
-            is_subset_eq && monitorable(*lhs) && monitorable(*rhs)
-        }
-
-        Expr::NegSince(lhs, rhs, _)
-        | Expr::NegUntil(lhs, rhs, _)
+        Expr::Not(sub) => out = fv_expr(sub),
+        Join(lhs, rhs)
+        | UnionJoin(lhs, rhs)
+        | Antijoin(lhs, rhs)
         | Expr::Since(lhs, rhs, _)
-        | Expr::Until(lhs, rhs, _) => {
-            let lhs_fv = free_variables_expr(*lhs.clone());
-            let rhs_fv = free_variables_expr(*rhs.clone());
-            let is_sub = lhs_fv.is_subset(&mut rhs_fv.clone());
-            is_sub && monitorable(*lhs) && monitorable(*rhs)
+        | Expr::Until(lhs, rhs, _)
+        | Expr::NegSince(lhs, rhs, _)
+        | Expr::NegUntil(lhs, rhs, _) => {
+            out = fv_expr(lhs);
+            out.append(&mut fv_expr(rhs));
         }
-
-        Expr::Once(sub, _) | Expr::Eventually(sub, _) | Expr::Next(sub, _) | Expr::Prev(sub, _) => {
-            monitorable(*sub)
+        TemporalConnectiveJoin(_, _, lhs, rhs)
+        | TemporalConnectiveUnion(_, _, lhs, rhs)
+        | TemporalConnectiveAntiJoin(_, _, lhs, rhs) => {
+            out = fv_expr(lhs);
+            out.append(&mut fv_expr(rhs));
         }
+        Expr::Once(sub, _) | Expr::Eventually(sub, _) | Expr::Next(sub, _)
+        | Expr::Prev(sub, _) => out = fv_expr(sub),
+        MultiTemporal(_, sub) => out = fv_expr(sub),
+        Expr::Equals(var, val, _) => {
+            out.insert(var.clone());
+            arg_var(val, &mut out);
+        }
+        VarEquals(var, val, _) => {
+            out.insert(var.clone());
+            arg_var(val, &mut out);
+        }
+        Filter(var, val, sub, _) => {
+            out = fv_expr(sub);
+            out.insert(var.clone());
+            arg_var(val, &mut out);
+        }
+        NegFilter(var, val, sub) => {
+            out = fv_expr(sub);
+            out.insert(var.clone());
+            arg_var(val, &mut out);
+        }
+        ExtendVar(src, new_var, sub) => {
+            out = fv_expr(sub);
+            out.insert(src.clone());
+            out.insert(new_var.clone());
+        }
+        ExtendVal(var, _, sub) => {
+            out = fv_expr(sub);
+            out.insert(var.clone());
+        }
+        Project(vars, sub) => {
+            out = fv_expr(sub);
+            for v in vars {
+                out.remove(v);
+            }
+        }
+        // fv(LET p(..) = phi IN psi) = fv(psi): the binder closes over phi.
+        Expr::LetSimple(_, _, _, body) | Expr::LetPast(_, _, _, body) => out = fv_expr(body),
+        // fv of an aggregation: the group-by variables plus the result.
+        Expr::Aggregation(res, _, _, group_by, _)
+        | OnceAgg(res, _, _, group_by, _, _)
+        | EventuallyAgg(res, _, _, group_by, _, _) => {
+            out.insert(res.clone());
+            for g in group_by {
+                out.insert(g.clone());
+            }
+        }
+        SinceAgg(res, _, _, group_by, _, _, _) | UntilAgg(res, _, _, group_by, _, _, _) => {
+            out.insert(res.clone());
+            for g in group_by {
+                out.insert(g.clone());
+            }
+        }
+    }
+    out
+}
 
-        Project(_, sub) => monitorable(*sub),
-        Expr::Equals(_, _, _)
-        | Expr::Fact(_, _)
-        | VarEquals(_, _, _)
-        | ExtendVar(_, _, _)
-        | ExtendVal(_, _, _)
-        | Filter(_, _, _, _)
-        | NegFilter(_, _, _) => true,
-
-        //Expr::Not(sub) => monitorable(*sub),
-        _ => false,
+fn fmt_vars(vs: &BTreeSet<String>) -> String {
+    if vs.is_empty() {
+        "{}".to_string()
+    } else {
+        format!("{{{}}}", vs.iter().cloned().collect::<Vec<_>>().join(", "))
     }
 }
 
-#[allow(unused)]
-fn check_let_past(_expr: Expr) -> bool {
-    false
+/// VeriMon safe_formula (Agg): the aggregated term and every group-by
+/// variable must be free in the sub-expression, and the result variable must
+/// be fresh.
+fn check_agg(
+    result_var: &str,
+    term_var: &str,
+    group_by: &[String],
+    sub_fv: &BTreeSet<String>,
+) -> Result<(), String> {
+    if !sub_fv.contains(term_var) {
+        return Err(format!(
+            "aggregation rule: aggregated variable {term_var} does not occur free in the aggregated subformula (its free variables are {})",
+            fmt_vars(sub_fv)
+        ));
+    }
+    for g in group_by {
+        if !sub_fv.contains(g.as_str()) {
+            return Err(format!(
+                "aggregation rule: group-by variable {g} does not occur free in the aggregated subformula (its free variables are {})",
+                fmt_vars(sub_fv)
+            ));
+        }
+    }
+    if sub_fv.contains(result_var) {
+        return Err(format!(
+            "aggregation rule: result variable {result_var} must not occur free in the aggregated subformula"
+        ));
+    }
+    Ok(())
+}
+
+/// The monitorable fragment (VeriMon `safe_formula`, Safety.thy:640-700),
+/// checked on the UNOPTIMIZED evaluation plan — i.e. after the parser's
+/// desugaring (IMPLIES/EQUIV/ALWAYS/HISTORICALLY/FORALL all reduce to
+/// negation shapes) but before `optimize_evaluation_plan`, whose catch-all
+/// would otherwise turn unhandled shapes into a runtime panic (P6).
+///
+/// Deliberate deviation from MonPoly: NO bounded-future restriction —
+/// TimelyMon monitors [a,*) future intervals via gap-based finality.
+/// Deliberate restrictions beyond VeriMon: bare negation is rejected even
+/// when closed (the engine has no Not operator), and a comparison whose
+/// filtered variable is unbound is rejected instead of compiled to a vacuous
+/// filter.
+///
+/// Children are checked before local rules, so messages point at the
+/// innermost violation and printed subformulas never contain Error nodes.
+fn monitorable(expr: &Expr) -> Result<(), String> {
+    match expr {
+        FULL | EMPTY | Expr::Fact(_, _) | VarEquals(_, _, _) => Ok(()),
+
+        Expr::Equals(var, val, bin_op) => {
+            if bin_op.as_str() == "=" && matches!(val.as_ref(), Arg::Cst(_)) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "comparison rule: standalone `{var} {bin_op} {val}` is not monitorable — a comparison that is not conjoined with a formula binding its variables must be an assignment `x = <constant>`"
+                ))
+            }
+        }
+
+        Expr::Not(sub) => {
+            monitorable(sub)?;
+            Err(format!(
+                "negation rule: bare `NOT {}` is not monitorable — negation is only supported as `a AND (NOT b)` with fv(b) a subset of fv(a), `(NOT a) SINCE/UNTIL b`, or an `x != c` filter; note that IMPLIES, EQUIV, ALWAYS, HISTORICALLY/PAST_ALWAYS and FORALL desugar to such unsupported negations",
+                print_expression_as_mfotl(*sub.clone())
+            ))
+        }
+
+        Join(lhs, rhs) => {
+            monitorable(lhs)?;
+            monitorable(rhs)
+        }
+
+        UnionJoin(lhs, rhs) => {
+            monitorable(lhs)?;
+            monitorable(rhs)?;
+            let lfv = fv_expr(lhs);
+            let rfv = fv_expr(rhs);
+            if lfv == rfv {
+                Ok(())
+            } else {
+                Err(format!(
+                    "OR rule: both sides of OR must have exactly the same free variables; left {} has {}, right {} has {}",
+                    print_expression_as_mfotl(*lhs.clone()),
+                    fmt_vars(&lfv),
+                    print_expression_as_mfotl(*rhs.clone()),
+                    fmt_vars(&rfv)
+                ))
+            }
+        }
+
+        Antijoin(lhs, rhs) => {
+            monitorable(lhs)?;
+            monitorable(rhs)?;
+            let lfv = fv_expr(lhs);
+            let rfv = fv_expr(rhs);
+            if rfv.is_subset(&lfv) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "AND NOT rule: the negated side's free variables must be a subset of the positive side's; the positive side binds {}, the negated side {} has {}",
+                    fmt_vars(&lfv),
+                    print_expression_as_mfotl(*rhs.clone()),
+                    fmt_vars(&rfv)
+                ))
+            }
+        }
+
+        Expr::Since(lhs, rhs, _)
+        | Expr::Until(lhs, rhs, _)
+        | Expr::NegSince(lhs, rhs, _)
+        | Expr::NegUntil(lhs, rhs, _) => {
+            monitorable(lhs)?;
+            monitorable(rhs)?;
+            let lfv = fv_expr(lhs);
+            let rfv = fv_expr(rhs);
+            if lfv.is_subset(&rfv) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "SINCE/UNTIL rule: the left side's free variables must be a subset of the right side's; left {} has {}, right has {}",
+                    print_expression_as_mfotl(*lhs.clone()),
+                    fmt_vars(&lfv),
+                    fmt_vars(&rfv)
+                ))
+            }
+        }
+
+        Expr::Once(sub, _) | Expr::Eventually(sub, _) | Expr::Next(sub, _)
+        | Expr::Prev(sub, _) => monitorable(sub),
+
+        Project(vars, sub) => {
+            monitorable(sub)?;
+            let sfv = fv_expr(sub);
+            for v in vars {
+                if !sfv.contains(v) {
+                    return Err(format!(
+                        "EXISTS rule: bound variable {v} does not occur free in the body {} (its free variables are {})",
+                        print_expression_as_mfotl(*sub.clone()),
+                        fmt_vars(&sfv)
+                    ));
+                }
+            }
+            Ok(())
+        }
+
+        Filter(var, val, sub, bin_op) => {
+            monitorable(sub)?;
+            let sfv = fv_expr(sub);
+            let mut unbound = Vec::new();
+            if !sfv.contains(var) {
+                unbound.push(var.clone());
+            }
+            if let Arg::Var(v) = val {
+                if !sfv.contains(v) {
+                    unbound.push(v.clone());
+                }
+            }
+            if unbound.is_empty() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "comparison rule: `{var} {bin_op} {val}` uses variable(s) {} that are not bound by the conjoined formula (its free variables are {})",
+                    unbound.join(", "),
+                    fmt_vars(&sfv)
+                ))
+            }
+        }
+
+        NegFilter(var, val, sub) => {
+            monitorable(sub)?;
+            let sfv = fv_expr(sub);
+            let mut unbound = Vec::new();
+            if !sfv.contains(var) {
+                unbound.push(var.clone());
+            }
+            if let Arg::Var(v) = val {
+                if !sfv.contains(v) {
+                    unbound.push(v.clone());
+                }
+            }
+            if unbound.is_empty() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "comparison rule: `{var} != {val}` uses variable(s) {} that are not bound by the conjoined formula (its free variables are {})",
+                    unbound.join(", "),
+                    fmt_vars(&sfv)
+                ))
+            }
+        }
+
+        ExtendVar(src, new_var, sub) => {
+            monitorable(sub)?;
+            let sfv = fv_expr(sub);
+            if sfv.contains(src) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "comparison rule: `{src} = {new_var}` has no bound operand — neither variable occurs in the conjoined formula (its free variables are {}); a variable-to-variable equality must copy from a bound variable",
+                    fmt_vars(&sfv)
+                ))
+            }
+        }
+
+        ExtendVal(_, _, sub) => monitorable(sub),
+
+        Expr::LetSimple(name, args, inner, body) | Expr::LetPast(name, args, inner, body) => {
+            monitorable(inner)?;
+            monitorable(body)?;
+            let mut binder = BTreeSet::new();
+            for a in args {
+                match a {
+                    Arg::Var(v) => {
+                        if !binder.insert(v.clone()) {
+                            return Err(format!(
+                                "LET rule: the binder {name}({}) repeats the variable {v}; binder arguments must be distinct variables",
+                                format_record_args(args.clone())
+                            ));
+                        }
+                    }
+                    Arg::Cst(c) => {
+                        return Err(format!(
+                            "LET rule: the binder {name}({}) contains the constant {c}; binder arguments must be distinct variables",
+                            format_record_args(args.clone())
+                        ));
+                    }
+                }
+            }
+            let ifv = fv_expr(inner);
+            if binder != ifv {
+                return Err(format!(
+                    "LET rule (VeriMon): the binder of {name} must list exactly the free variables of its definition; the binder is {}, the definition has {}",
+                    fmt_vars(&binder),
+                    fmt_vars(&ifv)
+                ));
+            }
+            if let Expr::LetPast(..) = expr {
+                check_let_past(name, args.len(), inner)?;
+            }
+            Ok(())
+        }
+
+        Expr::Aggregation(result_var, _, term_var, group_by, sub) => {
+            monitorable(sub)?;
+            check_agg(result_var, term_var, group_by, &fv_expr(sub))
+        }
+        OnceAgg(result_var, _, term_var, group_by, sub, _)
+        | EventuallyAgg(result_var, _, term_var, group_by, sub, _) => {
+            monitorable(sub)?;
+            check_agg(result_var, term_var, group_by, &fv_expr(sub))
+        }
+        SinceAgg(result_var, _, term_var, group_by, lhs, rhs, _)
+        | UntilAgg(result_var, _, term_var, group_by, lhs, rhs, _) => {
+            monitorable(lhs)?;
+            monitorable(rhs)?;
+            let lfv = fv_expr(lhs);
+            let rfv = fv_expr(rhs);
+            if !lfv.is_subset(&rfv) {
+                return Err(format!(
+                    "SINCE/UNTIL rule (inside an aggregation): the left side's free variables {} must be a subset of the right side's {}",
+                    fmt_vars(&lfv),
+                    fmt_vars(&rfv)
+                ));
+            }
+            let tfv: BTreeSet<String> = lfv.union(&rfv).cloned().collect();
+            check_agg(result_var, term_var, group_by, &tfv)
+        }
+
+        // Only produced by later optimization passes; the gate runs on the
+        // unoptimized plan, so just recurse.
+        MultiTemporal(_, sub) => monitorable(sub),
+        TemporalConnectiveJoin(_, _, lhs, rhs)
+        | TemporalConnectiveUnion(_, _, lhs, rhs)
+        | TemporalConnectiveAntiJoin(_, _, lhs, rhs) => {
+            monitorable(lhs)?;
+            monitorable(rhs)
+        }
+
+        Error(msg) => Err(msg.clone()),
+    }
+}
+
+/// Surface `FormulaError` nodes the parser embeds in the syntax tree (e.g.
+/// EQUIV desugaring into a conjunction of two negations) before plan
+/// generation, so the gate reports the parser's own message.
+fn first_formula_error(f: &Formula) -> Option<String> {
+    match f {
+        Formula::FormulaError(msg) => Some(msg.clone()),
+        Formula::Not(sub)
+        | Formula::Exists(_, sub)
+        | Formula::Once(sub, _)
+        | Formula::Eventually(sub, _)
+        | Formula::Next(sub, _)
+        | Formula::Prev(sub, _)
+        | Formula::Aggregation(_, _, _, _, sub) => first_formula_error(sub),
+        Formula::Conj(lhs, rhs)
+        | Formula::Disj(lhs, rhs)
+        | Formula::AntiConj(lhs, rhs)
+        | Formula::Since(lhs, rhs, _)
+        | Formula::Until(lhs, rhs, _)
+        | Formula::NegSince(lhs, rhs, _)
+        | Formula::NegUntil(lhs, rhs, _)
+        | Formula::LetSimple(_, _, lhs, rhs)
+        | Formula::LetPast(_, _, lhs, rhs) => {
+            first_formula_error(lhs).or_else(|| first_formula_error(rhs))
+        }
+        _ => None,
+    }
+}
+
+/// P6 gate — returns a human-readable reason when `policy` is outside the
+/// monitorable fragment (JACM-2015 safe-range fragment / VeriMon
+/// `safe_formula` + `Rec_safety` for LETPAST, WITHOUT MonPoly's
+/// bounded-future restriction). Called by the `timelymon` and `verify`
+/// binaries before any dataflow is constructed, so unmonitorable input is a
+/// clean error (exit 2) instead of a worker panic deep in plan construction.
+pub fn check_monitorable(policy: &Formula) -> Result<(), String> {
+    if let Some(msg) = first_formula_error(policy) {
+        return Err(format!(
+            "the formula did not parse into a valid syntax tree: {msg}"
+        ));
+    }
+    monitorable(&generate_evaluation_plan(policy))
 }
 
 impl fmt::Display for Expr {
@@ -1145,25 +1563,37 @@ pub fn build_assignment(f: Formula) -> Expr {
             let lhs_expr = build_assignment(*lhs.clone());
             match *rhs.clone() {
                 Formula::Equals(var, val, bin_op) => {
-                    let val_is_data = match *val.clone() {
-                        Arg::Cst(_) => true,
-                        Arg::Var(_) => false,
-                    };
-                    // reorder val and var, if necessary
-                    if fv.contains(&Arg::Var(var.clone())) && val_is_data {
-                        build_filter(var, *val, lhs_expr, bin_op)
-                    } else {
-                        if fv.contains(&val) {
-                            build_filter(var, *val, lhs_expr, bin_op)
-                        } else {
-                            if let Arg::Var(var2) = *val {
-                                build_extend_var(var, var2, lhs_expr)
+                    let var_bound = fv.contains(&Arg::Var(var.clone()));
+                    match *val.clone() {
+                        Arg::Cst(c) => {
+                            if var_bound {
+                                // bound comparison: filter with the operator applied
+                                build_filter(var, *val, lhs_expr, bin_op)
+                            } else if bin_op == "=" {
+                                // safe-range assignment: var := c
+                                build_extend_val(var, c, lhs_expr)
                             } else {
-                                if let Arg::Cst(v) = *val {
-                                    build_extend_val(var, v, lhs_expr)
-                                } else {
-                                    unreachable!()
-                                }
+                                // Not safe-range: flows to the P6 gate as a plan
+                                // Error so both binaries reject cleanly (exit 2)
+                                // instead of panicking mid-planning.
+                                Error(format!(
+                                    "comparison rule: `{var} {bin_op} {c:?}` — `{var}` is not bound by the left conjunct (free variables {fv:?}); a non-equality comparison over an unbound variable denotes an infinite relation"
+                                ))
+                            }
+                        }
+                        Arg::Var(var2) => {
+                            let val_bound = fv.contains(&Arg::Var(var2.clone()));
+                            let op_is_eq = bin_op == "=";
+                            match (var_bound, val_bound) {
+                                // both sides bound: comparison filter with the operator
+                                (true, true) => build_filter(var, *val, lhs_expr, bin_op),
+                                // exactly one side bound + equality: safe-range assignment
+                                // ExtendVar(a, b) copies the existing column a into a NEW column b
+                                (true, false) if op_is_eq => build_extend_var(var, var2, lhs_expr),
+                                (false, true) if op_is_eq => build_extend_var(var2, var, lhs_expr),
+                                _ => Error(format!(
+                                    "comparison rule: `{var} {bin_op} {var2}` (left conjunct free variables {fv:?}) — both sides must be bound, unless it is an equality with exactly one bound side (a safe-range assignment)"
+                                )),
                             }
                         }
                     }
@@ -1176,12 +1606,27 @@ pub fn build_assignment(f: Formula) -> Expr {
         }
         Disj(lhs, rhs) => build_union(build_assignment(*lhs), build_assignment(*rhs)),
         AntiConj(lhs, rhs) => match *rhs {
-            Formula::Equals(var, val, _) => {
+            Formula::Equals(var, val, bin_op) => {
                 let fv = free_variables(*lhs.clone());
-                if fv.contains(&Arg::Var(var.clone())) {
-                    build_neg_filter(var, *val, build_assignment(*lhs))
-                } else {
-                    panic!("Variable of Negative Filter must be in lhs\nLHS free variables {:?} does not contain {:?}", fv, var)
+                let val_bound = match &*val {
+                    Arg::Cst(_) => true,
+                    Arg::Var(v2) => fv.contains(&Arg::Var(v2.clone())),
+                };
+                if !fv.contains(&Arg::Var(var.clone())) || !val_bound {
+                    return Error(format!(
+                        "comparison rule: `NOT ({var} {bin_op} {val})` — every variable of a negated comparison must be bound by the positive conjunct (free variables {fv:?})"
+                    ));
+                }
+                let lhs_expr = build_assignment(*lhs);
+                match bin_op.as_str() {
+                    // NOT (x = t): dedicated negated-equality filter
+                    "=" => build_neg_filter(var, *val, lhs_expr),
+                    // NOT (x op t): filter with the complement operator
+                    "<" => build_filter(var, *val, lhs_expr, ">=".to_string()),
+                    "<=" => build_filter(var, *val, lhs_expr, ">".to_string()),
+                    ">" => build_filter(var, *val, lhs_expr, "<=".to_string()),
+                    ">=" => build_filter(var, *val, lhs_expr, "<".to_string()),
+                    other => panic!("Unknown comparison operator `{other}` under negation"),
                 }
             }
             _ => build_antijoin(build_assignment(*lhs), build_assignment(*rhs)),
@@ -1237,7 +1682,10 @@ pub fn build_assignment(f: Formula) -> Expr {
                 }
             }
         }
-        _ => Error("build assignment missing case".to_string()),
+        _ => Error(format!(
+            "unsupported construct reached plan generation: {:?}",
+            f
+        )),
     }
 }
 

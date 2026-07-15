@@ -215,7 +215,7 @@ fn update_time_sats(
             results.push(new_beta.highest_out + 1..next_succ.lowest_out);
             new_beta.tp = next_succ.tp;
             new_beta.highest_out = next_succ.highest_out;
-            new_beta.seq = next_succ.seq;
+            new_beta.seq = new_beta.seq.max(next_succ.seq);
         }
 
         if new_beta.highest_out < new_highest && new_highest <= new_beta.seq {
@@ -239,6 +239,12 @@ fn time_update(
         .then(|| insert_alpha_compute_sat(obs_seq, interval, sat.tp))
         .flatten()
         .filter(|&new_up| new_up > sat.highest_out)
+        // An output range can never extend past the contiguous alpha reach
+        // (`sat.seq`): uncapped, update_time_sats' remove_loop_past_generic
+        // absorbs successor runs across alpha gaps and emits the bridging
+        // range as (spurious) verdicts. Mirrors the cap the alpha-insert
+        // path (insert_alpha_sats_update_multiple) already applies.
+        .map(|new_up| new_up.min(sat.seq))
 }
 
 pub fn clean_up(

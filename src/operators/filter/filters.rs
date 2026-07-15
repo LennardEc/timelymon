@@ -52,13 +52,21 @@ impl<'scope> FilterOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             _ => unreachable!(),
         };
 
-        let lhs_indices = get_var_indices(&attrs, var);
+        let lhs_indices = get_var_indices(&attrs, var.clone());
+        assert!(
+            !lhs_indices.is_empty(),
+            "Filter references column `{var}` which is missing from the input attributes {attrs:?}: the constraint would be silently dropped (`.all()` over no indices is vacuously true)"
+        );
         let output = match val {
             Arg::Cst(x) => {
                 self.filter(move |(val, _)| variable_comp_value(val, &x, &lhs_indices, bin_op_fn))
             }
             Arg::Var(x) => {
-                let rhs_indices = get_var_indices(&attrs, x);
+                let rhs_indices = get_var_indices(&attrs, x.clone());
+                assert!(
+                    !rhs_indices.is_empty(),
+                    "Filter references column `{x}` which is missing from the input attributes {attrs:?}"
+                );
                 self.filter(move |(val, _)| {
                     variable_comp_variable(val, &rhs_indices, &lhs_indices, bin_op_fn)
                 })
@@ -74,13 +82,21 @@ impl<'scope> FilterOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         var: String,
         val: Arg,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let lhs_indices = get_var_indices(&attrs, var);
+        let lhs_indices = get_var_indices(&attrs, var.clone());
+        assert!(
+            !lhs_indices.is_empty(),
+            "Negated filter references column `{var}` which is missing from the input attributes {attrs:?}: the constraint would invert to `keep everything`"
+        );
         let output = match val {
             Arg::Cst(x) => {
                 self.filter(move |(val, _)| !variable_eq_value(val, x.clone(), &lhs_indices))
             }
             Arg::Var(x) => {
-                let rhs_indices = get_var_indices(&attrs, x);
+                let rhs_indices = get_var_indices(&attrs, x.clone());
+                assert!(
+                    !rhs_indices.is_empty(),
+                    "Negated filter references column `{x}` which is missing from the input attributes {attrs:?}"
+                );
                 self.filter(move |(val, _)| !variable_eq_variable(val, &rhs_indices, &lhs_indices))
             }
         };

@@ -178,7 +178,12 @@ pub enum OverlapType {
 
 fn find_join_index_inner(tmp: &Vec<Intervals>, k: Intervals) -> AdjResultJoin {
     let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
+    // `len as i64 - 1` (not `(len - 1) as i64`): an empty vector yields -1 and
+    // the loop is skipped (-> NoResult/Ignore) instead of a usize underflow
+    // (debug panic). Reachable: a fresh sequence has satisfactions = [] with
+    // min = max = 0, so join() ranges touching 0 pass the pre-filter. Mirrors
+    // the safe form in shared_functions.rs::find_insert_index_inner.
+    let mut end = tmp.len() as i64 - 1;
     while start <= end {
         let mid = (start + end) / 2;
         match compare_join_adj(&tmp[mid as usize], k) {
@@ -404,7 +409,7 @@ pub fn overlap(join: Intervals, existing: Intervals) -> TransmissionRange {
 #[cfg(test)]
 mod test {
     use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{
-        SatisfactionSequence, SatisfactionSequenceData,
+        find_join_index, JoinPlacing, SatisfactionSequence, SatisfactionSequenceData,
     };
     use crate::operators::data_structures::satisfaction_sequence::shared_functions::range_to_transmission_range;
     use crate::types::Intervals::{Interval, Literal};
@@ -904,5 +909,34 @@ Result [Multiple(4, 5), Multiple(7, 8), Multiple(10, 13), Single(15)]
 
         let res = x.join(&vec![TransmissionRange::Multiple(0, 15)]);
         println!("{:?}", res);
+    }
+
+    // S17 regression: find_join_index_inner used `(len - 1) as i64`, which
+    // underflowed on an empty satisfaction vector (debug panic).
+    #[test]
+    fn find_join_index_on_empty_returns_ignore() {
+        let empty: Vec<crate::types::Intervals> = vec![];
+        assert!(matches!(
+            find_join_index(&empty, Literal(0)),
+            JoinPlacing::Ignore
+        ));
+        assert!(matches!(
+            find_join_index(&empty, Interval(0, 4)),
+            JoinPlacing::Ignore
+        ));
+    }
+
+    // Production repro shape: init_satisfaction_sequence() starts with
+    // satisfactions = [] and min = max = 0, so a join range touching 0 passes
+    // the min/max pre-filter and hits the binary search on the empty vector.
+    #[test]
+    fn join_on_empty_initial_sequence_returns_nothing() {
+        let mut x = SatisfactionSequenceData {
+            satisfactions: vec![],
+            min: 0,
+            max: 0,
+        };
+        assert!(x.join(&vec![TransmissionRange::Single(0)]).is_empty());
+        assert!(x.join(&vec![TransmissionRange::Multiple(0, 3)]).is_empty());
     }
 }

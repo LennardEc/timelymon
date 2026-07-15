@@ -1,4 +1,3 @@
-use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::{
@@ -15,7 +14,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_next::vari
     clean_up, next_general_insert, next_general_update,
 };
 use crate::operators::data_structures::overlap_free_sequences::types::{
-    FutureSat0, FutureSatA, FutureSatAInf, NextSat, SatBoundsCommon,
+    FutureSat0, FutureSatA, FutureSatAInf, NextSat,
 };
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
     impl_multi_temporal_delegate, new_min_tp_0, new_min_tp_a,
@@ -346,15 +345,6 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) {
         (self.min_tp.unwrap_or(0), self.max_tp.unwrap_or(0), 1)
-    }
-}
-
-#[inline]
-fn _inner_new_min_tp<S: SatBoundsCommon>(fst: Option<&S>, prev_min: Option<usize>) -> Option<usize> {
-    if let Some(fs) = fst {
-        min_tp(prev_min, fs.low_tp())
-    } else {
-        prev_min
     }
 }
 

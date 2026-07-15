@@ -18,6 +18,9 @@ pub fn insert_beta_variant_0_inf(
     tp: usize,
     stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
+    // A fresh (out-of-order) beta below the scan cursor is live and must be
+    // rescanned by compute_beta; lower the cursor to keep it in scan range.
+    betas.scan_cursor = betas.scan_cursor.min(tp);
     insert_beta_neg_0(&mut betas.subscribers, tuple, tp, stats)
 }
 
@@ -30,6 +33,7 @@ pub fn compute_beta(
         &mut betas.subscribers,
         &mut betas.satisfactions,
         alpha_frontier,
+        Some(&mut betas.scan_cursor),
         stats,
         |_, intervals| Some(intervals),
         |anti_interval| match anti_interval {

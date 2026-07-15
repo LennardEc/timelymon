@@ -48,6 +48,10 @@ pub trait OverlapFreePartialSequencesPast {
 pub struct NegativeBetaAlphaSequence0Inf {
     pub(crate) satisfactions: AntiPartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSats0>,
+    /// Frontier-finality scan cursor: entries with max(tp, highest_out)
+    /// below this are permanently alpha-hole-capped (see compute_beta_neg_0)
+    /// and skipped by the satisfaction scan. Lowered on beta inserts.
+    pub(crate) scan_cursor: usize,
 }
 
 pub struct NegativeBetaAlphaSequence0A {
@@ -130,6 +134,7 @@ pub fn init_overlap_free_partial_neg_since(
             Box::new(NegativeBetaAlphaSequence0Inf {
                 satisfactions: AntiPartialSequence::empty(),
                 subscribers: HashMap::new(),
+                scan_cursor: 0,
             })
         } else {
             Box::new(NegativeBetaAlphaSequence0A {

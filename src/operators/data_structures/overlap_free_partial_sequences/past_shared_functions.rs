@@ -67,7 +67,7 @@ pub fn perform_alpha_merge_updates_0(
             results.push(new_beta.highest_out + 1..next_succ.lowest_out);
             new_beta.tp = next_succ.tp;
             new_beta.highest_out = next_succ.highest_out;
-            new_beta.seq = next_succ.seq;
+            new_beta.seq = max(new_beta.seq, next_succ.seq);
         }
 
         if new_beta.highest_out < new_highest {
@@ -249,6 +249,11 @@ pub fn insert_into_satisfactions(betas: &mut PastSats0, sat: PastSat0) -> Vec<Ra
 fn insert_handle_pred(betas: &mut PastSats0, sat: PastSat0, index: usize) -> Vec<Range<usize>> {
     let pred = &mut betas.satisfactions[index];
     pred.tp = max(sat.tp, pred.tp);
+    // The merged run must keep the strongest alpha-reach anchor: dropping the
+    // fresh sat's seq leaves seq < tp (beta-on-alpha-gap merge) and the
+    // relevant_sats_* connect test `seq + 1 >= lower` then skips the run for
+    // the very next alpha, losing all verdicts derivable via this beta.
+    pred.seq = max(pred.seq, sat.seq);
     let range = pred.highest_out + 1..sat.highest_out + 1;
     pred.highest_out = max(pred.highest_out, sat.highest_out);
     vec![range]
@@ -268,6 +273,7 @@ fn insert_handle_succ(betas: &mut PastSats0, sat: PastSat0, index: usize) -> Vec
     {
         ranges.push(succ.highest_out + 1..next_succ.lowest_out);
         succ.tp = next_succ.tp;
+        succ.seq = max(succ.seq, next_succ.seq);
         succ.highest_out = next_succ.highest_out;
     }
 
@@ -276,6 +282,7 @@ fn insert_handle_succ(betas: &mut PastSats0, sat: PastSat0, index: usize) -> Vec
         succ.highest_out = sat.highest_out;
     }
 
+    succ.seq = max(succ.seq, sat.seq);
     betas.satisfactions[index] = succ;
     ranges
 }
@@ -299,6 +306,7 @@ fn insert_handle_pred_succ(
         res.push(curr_succ.highest_out + 1..next_succ.lowest_out);
         curr_succ.highest_out = next_succ.highest_out;
         curr_succ.tp = next_succ.tp;
+        curr_succ.seq = max(curr_succ.seq, next_succ.seq);
     }
 
     if sat.highest_out > curr_succ.highest_out {
@@ -309,6 +317,7 @@ fn insert_handle_pred_succ(
     }
 
     new_elem.tp = curr_succ.tp;
+    new_elem.seq = max(new_elem.seq, max(curr_succ.seq, sat.seq));
 
     let insert_idx = pred_index.min(betas.satisfactions.len());
     betas.satisfactions.insert(insert_idx, new_elem);
@@ -454,13 +463,13 @@ pub fn insert_into_satisfactions_a(sats: &mut PastSatsA, sat: PastSatA) -> Vec<R
     } else if !pred_overlap && succ_overlap {
         insert_handle_succ_a(sats, sat, opt_succ.unwrap())
     } else {
-        insert_handle_pred_succ_a(sats, sat.highest_out, opt_pred.unwrap(), opt_succ.unwrap())
+        insert_handle_pred_succ_a(sats, sat, opt_pred.unwrap(), opt_succ.unwrap())
     }
 }
 
 fn insert_handle_pred_succ_a(
     betas: &mut PastSatsA,
-    highest: usize,
+    sat: PastSatA,
     pred_index: usize,
     succ_index: usize,
 ) -> Vec<Range<usize>> {
@@ -469,22 +478,25 @@ fn insert_handle_pred_succ_a(
 
     let mut res = vec![new_elem.highest_out + 1..succ.lowest_out];
 
-    let remove_stack = remove_loop_past_generic(&mut betas.satisfactions, pred_index, highest).0;
+    let remove_stack =
+        remove_loop_past_generic(&mut betas.satisfactions, pred_index, sat.highest_out).0;
     let mut curr_succ = remove_stack[0].clone();
     for next_succ in remove_stack.iter().skip(1) {
         res.push(curr_succ.highest_out + 1..next_succ.lowest_out);
         curr_succ.highest_out = next_succ.highest_out;
         curr_succ.current_tp = next_succ.current_tp;
+        curr_succ.seq = max(curr_succ.seq, next_succ.seq);
     }
 
-    if curr_succ.highest_out < highest {
-        res.push(curr_succ.highest_out + 1..highest + 1);
-        new_elem.highest_out = highest;
+    if curr_succ.highest_out < sat.highest_out {
+        res.push(curr_succ.highest_out + 1..sat.highest_out + 1);
+        new_elem.highest_out = sat.highest_out;
     } else {
         new_elem.highest_out = curr_succ.highest_out;
     };
 
     new_elem.current_tp = max(curr_succ.current_tp, new_elem.current_tp);
+    new_elem.seq = max(new_elem.seq, max(curr_succ.seq, sat.seq));
 
     let insert_idx = pred_index.min(betas.satisfactions.len());
     betas.satisfactions.insert(insert_idx, new_elem);
@@ -501,6 +513,7 @@ fn insert_handle_pred_a(betas: &mut PastSatsA, sat: PastSatA, index: usize) -> V
     }
 
     pred.current_tp = max(pred.current_tp, sat.current_tp);
+    pred.seq = max(pred.seq, sat.seq);
 
     if pred.highest_out < sat.highest_out {
         res.push(pred.highest_out + 1..sat.highest_out + 1);
@@ -524,8 +537,11 @@ fn insert_handle_succ_a(betas: &mut PastSatsA, sat: PastSatA, index: usize) -> V
     {
         ranges.push(succ.highest_out + 1..next_succ.lowest_out);
         succ.current_tp = next_succ.current_tp;
+        succ.seq = max(succ.seq, next_succ.seq);
         succ.highest_out = next_succ.highest_out;
     }
+
+    succ.seq = max(succ.seq, sat.seq);
 
     if succ.current_tp < sat.current_tp {
         ranges.push(succ.highest_out + 1..sat.highest_out + 1);
@@ -611,6 +627,7 @@ pub(crate) fn compute_beta_neg_0<T, F>(
     subscribers: &mut HashMap<Vec<Constant>, PastSats0>,
     alpha_sats: &mut AntiPartialSequence,
     alpha_frontier: usize,
+    cursor: Option<&mut usize>,
     stats: &mut RangeStats,
     mut make_update: F,
     mut extract: impl FnMut(T) -> usize,
@@ -619,6 +636,21 @@ where
     T: Clone,
     F: FnMut(usize, AntiIntervals) -> Option<T>,
 {
+    // Frontier-finality scan cursor (0_inf only; 0_b passes None because its
+    // make_update consults obs_seq, whose answers refine as timestamps
+    // resolve). The anti-sequence only ever punches alpha holes and alpha
+    // data below the frontier is complete, so after a pass at frontier F
+    // every scanned entry ends with lower = max(tp, highest_out) either at
+    // F - 1 (frontier-capped, still live) or hole-capped: alpha holds at
+    // lower + 1 < F, permanently, so past_from_to(lower + 1, _) is None on
+    // every later pass. Skipping entries with lower < cursor is therefore
+    // output-equivalent. Sole exception: a merge that swallowed a successor
+    // whose own pending update was dropped by the index-matching loop leaves
+    // a live entity below F - 1; update_loop_neg_0 reports that, and the
+    // cursor is not advanced on such a pass (the entity is rescanned next
+    // pass, exactly as the current code relies on).
+    let skip_below = cursor.as_ref().map_or(0, |c| **c);
+    let mut any_dropped = false;
     let mut result = Vec::new();
     for (tuple, beta) in subscribers.iter_mut() {
         let (old_min, old_max, old_len) = (
@@ -627,7 +659,14 @@ where
             beta.satisfactions.len(),
         );
         let mut updates = Vec::new();
-        for (index, b) in beta.satisfactions.iter().enumerate() {
+        // Entries are sorted with pairwise-disjoint ascending output ranges
+        // and ascending tp, so max(tp, highest_out) is monotone and the dead
+        // prefix is a true prefix: resume via partition_point (a VALUE
+        // cursor, immune to index shifts from merges and cleanup drains).
+        let start = beta
+            .satisfactions
+            .partition_point(|b| max(b.tp, b.highest_out) < skip_below);
+        for (index, b) in beta.satisfactions.iter().enumerate().skip(start) {
             let lower = max(b.tp, b.highest_out);
             if lower >= alpha_frontier {
                 break;
@@ -641,7 +680,8 @@ where
             };
             updates.push((index, update));
         }
-        let res = update_loop_neg_0(beta, updates, &mut extract);
+        let (res, dropped) = update_loop_neg_0(beta, updates, &mut extract);
+        any_dropped |= dropped;
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
@@ -659,6 +699,11 @@ where
             new_len,
         );
     }
+    if let Some(c) = cursor {
+        if !any_dropped {
+            *c = max(*c, alpha_frontier.saturating_sub(1));
+        }
+    }
     result
 }
 
@@ -666,10 +711,11 @@ fn update_loop_neg_0<T: Clone>(
     sats: &mut PastSats0,
     updates: Vec<(usize, T)>,
     extract: &mut impl FnMut(T) -> usize,
-) -> Vec<Range<usize>> {
+) -> (Vec<Range<usize>>, bool) {
     if updates.is_empty() {
-        return vec![];
+        return (vec![], false);
     }
+    let mut dropped = false;
 
     let number_of_updates = updates.len() - 1;
     let mut update_counter = 0;
@@ -698,6 +744,11 @@ fn update_loop_neg_0<T: Clone>(
         while update_counter <= number_of_updates {
             let pending_index = updates[update_counter].0;
             if pending_index > beta_index && pending_index <= removed_up_to {
+                // The swallowed successor had its own pending update whose
+                // potential is not fully applied this pass; the merged entity
+                // can sit below frontier-1 while still live, so the caller
+                // must not advance the frontier-finality cursor.
+                dropped = true;
                 update_counter += 1;
             } else {
                 break;
@@ -717,7 +768,7 @@ fn update_loop_neg_0<T: Clone>(
             new_beta.highest_out = new_highest;
         }
     }
-    results
+    (results, dropped)
 }
 
 /// Shared negative-Since compute_beta for the a-lower-bound variants (a_b / a_inf),
@@ -757,9 +808,27 @@ where
             remove.push((index, new_low, new_up));
         }
 
-        let mut offset = 0;
-        for (index, new_low, new_high) in remove {
-            let seq = beta.parked.remove(index - offset);
+        // Single-pass drain: `remove` holds strictly ascending parked
+        // indices, so one retain pass extracts the matched entries (PastSeqA
+        // is Copy) and compacts the vec in O(n) — same removed set, same
+        // survivor order, and the same ascending emission order as the old
+        // remove(index - offset) loop, without its O(n) shift per removal.
+        // insert_into_satisfactions_a only touches beta.satisfactions, so
+        // extracting first and inserting after is behaviorally identical to
+        // the old interleaving.
+        let mut extracted = Vec::with_capacity(remove.len());
+        let mut hit = 0;
+        let mut pos = 0;
+        beta.parked.retain(|p| {
+            let matched = hit < remove.len() && remove[hit].0 == pos;
+            if matched {
+                hit += 1;
+                extracted.push(*p);
+            }
+            pos += 1;
+            !matched
+        });
+        for ((_, new_low, new_high), seq) in remove.into_iter().zip(extracted) {
             let sat = PastSatA {
                 prev_tp: seq.tp,
                 current_tp: seq.tp,
@@ -768,7 +837,6 @@ where
                 seq: seq.seq,
             };
             result.push((tuple.clone(), insert_into_satisfactions_a(beta, sat)));
-            offset += 1;
         }
 
         let mut updates = Vec::new();
@@ -807,4 +875,99 @@ where
         );
     }
     result
+}
+
+#[cfg(test)]
+mod insert_merge_seq_tests {
+    use super::*;
+
+    // Regression for the 2026-07-15 missing-verdict bug: every insert_handle_*
+    // merge must fold the merging sat's (and any absorbed successor's) `seq`
+    // with max. Dropping it left merged runs with seq < tp whenever a beta
+    // landed on an alpha gap adjacent to the predecessor's output range, and
+    // the relevant_sats_* connect test `seq + 1 >= lower` then skipped the run
+    // for every later alpha — permanently losing all verdicts derivable via
+    // that beta (repro: data/Regression/since_0b_beta_on_alpha_gap.csv).
+    //
+    // NOTE: PastSat0::eq compares only `tp`, so assert fields individually.
+
+    fn sats0(v: Vec<PastSat0>) -> PastSats0 {
+        PastSats0 { satisfactions: v, min_tp: None, max_tp: None }
+    }
+
+    // The repro state: pred is the beta@0 run with alphas up to 3 (alpha gap
+    // at 4), the fresh sat is beta@4 whose own alpha reach is 4. Adjacency
+    // (3 + 1 == 4) routes into insert_handle_pred.
+    #[test]
+    fn pred_merge_keeps_fresh_sats_seq() {
+        let mut betas = sats0(vec![PastSat0 { tp: 0, lowest_out: 0, seq: 3, highest_out: 3 }]);
+        let ranges = insert_into_satisfactions(
+            &mut betas,
+            PastSat0 { tp: 4, lowest_out: 4, seq: 4, highest_out: 4 },
+        );
+        assert_eq!(ranges, vec![4..5]);
+        assert_eq!(betas.satisfactions.len(), 1);
+        let run = &betas.satisfactions[0];
+        assert_eq!((run.tp, run.lowest_out, run.highest_out), (4, 0, 4));
+        // Pre-fix this stayed 3 (< tp): the run never connected to alpha 5.
+        assert_eq!(run.seq, 4);
+        assert!(run.seq >= run.tp, "merged run must keep seq >= tp");
+    }
+
+    // Succ merge: the fresh sat's alpha reach (8) exceeds the successor
+    // run's (6); the merged run must adopt it.
+    #[test]
+    fn succ_merge_keeps_fresh_sats_seq() {
+        let mut betas = sats0(vec![PastSat0 { tp: 6, lowest_out: 5, seq: 6, highest_out: 6 }]);
+        let ranges = insert_into_satisfactions(
+            &mut betas,
+            PastSat0 { tp: 2, lowest_out: 2, seq: 8, highest_out: 4 },
+        );
+        assert_eq!(ranges, vec![2..5]);
+        assert_eq!(betas.satisfactions.len(), 1);
+        let run = &betas.satisfactions[0];
+        assert_eq!((run.tp, run.lowest_out, run.highest_out), (6, 2, 6));
+        assert_eq!(run.seq, 8);
+    }
+
+    // Succ merge absorbing a further successor: the absorb loop must carry
+    // the absorbed run's seq (9), not leave the first successor's (3).
+    #[test]
+    fn succ_absorb_loop_carries_absorbed_seq() {
+        let mut betas = sats0(vec![
+            PastSat0 { tp: 3, lowest_out: 3, seq: 3, highest_out: 3 },
+            PastSat0 { tp: 8, lowest_out: 6, seq: 9, highest_out: 8 },
+        ]);
+        let ranges = insert_into_satisfactions(
+            &mut betas,
+            PastSat0 { tp: 1, lowest_out: 1, seq: 7, highest_out: 7 },
+        );
+        assert_eq!(ranges, vec![1..3, 4..6]);
+        assert_eq!(betas.satisfactions.len(), 1);
+        let run = &betas.satisfactions[0];
+        assert_eq!((run.tp, run.lowest_out, run.highest_out), (8, 1, 8));
+        assert_eq!(run.seq, 9);
+        assert!(run.seq >= run.tp, "merged run must keep seq >= tp");
+    }
+
+    // Bridging merge (pred + succ): the surviving element adopts the
+    // successor chain's tp, so it must adopt its seq as well.
+    #[test]
+    fn pred_succ_bridge_carries_succ_seq() {
+        let mut betas = sats0(vec![
+            PastSat0 { tp: 0, lowest_out: 0, seq: 1, highest_out: 1 },
+            PastSat0 { tp: 4, lowest_out: 3, seq: 6, highest_out: 6 },
+        ]);
+        let ranges = insert_into_satisfactions(
+            &mut betas,
+            PastSat0 { tp: 2, lowest_out: 2, seq: 2, highest_out: 2 },
+        );
+        assert_eq!(ranges, vec![2..3]);
+        assert_eq!(betas.satisfactions.len(), 1);
+        let run = &betas.satisfactions[0];
+        assert_eq!((run.tp, run.lowest_out, run.highest_out), (4, 0, 6));
+        // Pre-fix this stayed 1 (the removed pred's seq): seq < tp again.
+        assert_eq!(run.seq, 6);
+        assert!(run.seq >= run.tp, "merged run must keep seq >= tp");
+    }
 }

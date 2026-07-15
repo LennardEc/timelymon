@@ -484,7 +484,17 @@ impl OperatorOptions {
     pub fn get_check(&self) -> bool {
         self.check
     }
-    pub fn get_samples(&self) -> usize { self.samples.unwrap_or(0) }
+    /// Number of random tp->ts pairs pre-fed to the dataflow's time stream
+    /// before the file-mode segment loop (`--tssamples`). Defaults to 1000,
+    /// the value that was hardcoded before the flag existed; a refactor made
+    /// this `unwrap_or(0)`, silently turning the warm-up into a no-op. The
+    /// sampled pairs are a subset of what the segment loop feeds inline
+    /// anyway (verdict-neutral on logs with inline timestamps); the warm-up
+    /// only makes tp->ts knowledge available to temporal operators earlier.
+    /// `--tssamples 0` disables it explicitly.
+    pub fn get_samples(&self) -> usize {
+        self.samples.unwrap_or(1000)
+    }
     pub fn get_batch_delimiter(&self) -> String {
         self.batch_delimiter.clone()
     }
@@ -544,7 +554,9 @@ impl OperatorOptions {
     }
     pub fn set_signature_file(&mut self, path: Option<String>) {
         if path.is_none() {
-            println!("No valid signature, fall back to default Type System");
+            // stderr, not stdout: stdout is the verdict contract (WhyMyMon
+            // consumes it in output mode 1).
+            eprintln!("No valid signature, fall back to default Type System");
         }
         self.signature_file = path;
     }
@@ -700,7 +712,24 @@ fn extract_base(plan: Expr, x: &mut Vec<Expr>) {
             extract_base(*rhs, x)
         }
 
-        Expr::LetPast(name, args, alpha, beta) | Expr::LetSimple(name, args, alpha, beta) => {
+        Expr::LetPast(name, args, alpha, beta) => {
+            // Recursive Let: same-name+arity uses inside BOTH alpha and beta
+            // are bound occurrences (the recursion), not base predicates.
+            // Leaving alpha unfiltered fabricated a phantom base predicate for
+            // every LETPAST (signature-lookup panic when a sig file is given,
+            // phantom-typed recursion otherwise).
+            let mut tmp_res = Vec::new();
+            extract_base(*alpha, &mut tmp_res);
+            extract_base(*beta, &mut tmp_res);
+            tmp_res.retain(|expr| match expr {
+                Expr::Fact(n, vs) => !(*n == name && vs.len() == args.len()),
+                _ => true,
+            });
+            x.append(&mut tmp_res);
+        }
+        Expr::LetSimple(name, args, alpha, beta) => {
+            // Non-recursive Let: alpha's same-name uses refer to the OUTER
+            // predicate and stay; only beta's bound uses are filtered.
             let mut tmp_res = Vec::new();
             extract_base(*alpha, x);
             extract_base(*beta, &mut tmp_res);

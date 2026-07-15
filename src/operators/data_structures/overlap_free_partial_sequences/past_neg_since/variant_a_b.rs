@@ -131,6 +131,13 @@ pub fn clean_up_a_b(
             },
             |fs| fs.prev_tp,
         );
+        // Fold the parked minimum back into min_tp (see drain core comment;
+        // parked is sorted by tp). Required for the operator's min_tp()
+        // quick-reject: a parked entry below the alpha frontier must keep
+        // min_tp low enough that compute_sats still runs and unparks it.
+        if let Some(p) = subs.parked.first() {
+            subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+        }
         !subs.satisfactions.is_empty() || !subs.parked.is_empty()
     });
     let verdict = if beta_alpha.subscribers.is_empty() {

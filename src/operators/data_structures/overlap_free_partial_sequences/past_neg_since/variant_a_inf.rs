@@ -89,6 +89,12 @@ pub fn clean_up_a_inf(
                 |sub| sub.current_tp < frontier_tp && sub.highest_out < frontier_tp,
                 |fs| fs.prev_tp,
             );
+            // Fold the parked minimum back into min_tp (see drain core comment;
+            // parked is sorted by tp) — keeps the operator's min_tp()
+            // quick-reject sound for parked entries below the alpha frontier.
+            if let Some(p) = subs.parked.first() {
+                subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+            }
             !subs.satisfactions.is_empty() || !subs.parked.is_empty()
         });
         if beta_alpha.subscribers.is_empty() {

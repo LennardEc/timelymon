@@ -499,10 +499,14 @@ impl fmt::Display for Formula {
             LetSimple(name, args, alpha, beta) => {
                 let mut tmp: String = String::new();
                 tmp.push_str(&name);
-                for i in 0..(args.len() - 1) {
-                    tmp.push_str(&args[i].to_string());
-                    tmp.push(',');
+                tmp.push('(');
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        tmp.push(',');
+                    }
+                    tmp.push_str(&a.to_string());
                 }
+                tmp.push(')');
                 tmp.push_str(&(*alpha).to_string());
                 tmp.push_str(&(*beta).to_string());
                 str.push_str(&bracket_string(tmp))
@@ -510,10 +514,14 @@ impl fmt::Display for Formula {
             LetPast(name, args, alpha, beta) => {
                 let mut tmp: String = String::new();
                 tmp.push_str(&name);
-                for i in 0..(args.len() - 1) {
-                    tmp.push_str(&args[i].to_string());
-                    tmp.push(',');
+                tmp.push('(');
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        tmp.push(',');
+                    }
+                    tmp.push_str(&a.to_string());
                 }
+                tmp.push(')');
                 tmp.push_str(&(*alpha).to_string());
                 tmp.push_str(&(*beta).to_string());
                 str.push_str(&bracket_string(tmp))
@@ -674,14 +682,16 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             l.append(&mut r);
             return l;
         }
-        CstFact(var, _) => {
+        // A CstFact is fully ground (all arguments are constants): no free variables.
+        // The first field is the fact NAME, not a variable.
+        CstFact(_, _) => BTreeSet::new(),
+        // fv(x op t) = {x}, plus t itself when t is a variable.
+        Equals(var, val, _) => {
             let mut l = BTreeSet::new();
             l.insert(Arg::Var(var));
-            return l;
-        }
-        Equals(_, val, _) => {
-            let mut l = BTreeSet::new();
-            l.insert(*val);
+            if let Arg::Var(_) = *val {
+                l.insert(*val);
+            }
             return l;
         }
         Exists(v, f) => {

@@ -3,7 +3,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::anti_part
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
 use crate::timeunits::TimeInterval;
-use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::operators::data_structures::types::CompressedUpdateVariantab;
 use crate::operators::data_structures::types::CompressedUpdateVariantab::{
     Compressed, Uncompressed,
@@ -74,21 +73,34 @@ pub fn compressed_updates_past_ab(
                 .collect();
             off_set_decompressed += count;
 
-            if let Some(succ) = betas.satisfactions.get_mut(final_ind) {
+            let succ_opt = betas.satisfactions.get_mut(final_ind);
+            // Unreachable by construction: a Compressed(first..last) segment
+            // drains only original indices first..last, so the segment's own
+            // last member always survives at final_ind (see
+            // collect_compressed_intervals_ab). If this ever fired, the
+            // drained runs would be lost AND a dangling pending update would
+            // index out of bounds later in perform_time_updates_a.
+            debug_assert!(
+                succ_opt.is_some(),
+                "compressed segment without survivor at index {}",
+                final_ind
+            );
+            if let Some(succ) = succ_opt {
                 let mut first = remove_stack[0].clone();
                 for sat in remove_stack.iter().skip(1) {
                     decompression_results.push(first.highest_out + 1..sat.lowest_out);
                     first.current_tp = sat.current_tp;
                     first.highest_out = sat.highest_out;
-                    first.seq = sat.seq;
+                    first.seq = max(first.seq, sat.seq);
                 }
 
                 decompression_results.push(first.highest_out + 1..succ.lowest_out);
                 succ.prev_tp = first.prev_tp;
                 succ.lowest_out = first.lowest_out;
-            }
+                succ.seq = max(succ.seq, first.seq);
 
-            pending_updates.push((final_ind, new_highest));
+                pending_updates.push((final_ind, new_highest));
+            }
         } else {
             if let Uncompressed(index, new_highest) = pending_updates_decompress[ind].clone() {
                 pending_updates.push((index.saturating_sub(off_set_decompressed), new_highest));
@@ -118,7 +130,19 @@ pub fn compressed_updates_future_ab(
                 .collect();
             off_set_decompressed += count;
 
-            if let Some(succ) = betas.satisfactions.get_mut(final_ind) {
+            let succ_opt = betas.satisfactions.get_mut(final_ind);
+            // Unreachable by construction: a Compressed(first..last) segment
+            // drains only original indices first..last, so the segment's own
+            // last member always survives at final_ind (see
+            // collect_compressed_intervals_ab). If this ever fired, the
+            // drained runs would be lost AND a dangling pending update would
+            // index out of bounds later in perform_time_updates_a.
+            debug_assert!(
+                succ_opt.is_some(),
+                "compressed segment without survivor at index {}",
+                final_ind
+            );
+            if let Some(succ) = succ_opt {
                 let mut first = remove_stack[0].clone();
                 for sat in remove_stack.iter().skip(1) {
                     decompression_results.push(first.highest_out + 1..sat.lowest_out);
@@ -129,10 +153,14 @@ pub fn compressed_updates_future_ab(
                 decompression_results.push(first.highest_out + 1..succ.lowest_out);
                 succ.prev_tp = first.prev_tp;
                 succ.lowest_out = first.lowest_out;
+                // Future family: seq is the BACKWARD alpha-reach anchor
+                // (seq <= lowest_out; smaller = stronger) and the deepest
+                // drained member's seq IS the minimum here — do NOT mirror
+                // the past twin's max fold.
                 succ.seq = first.seq;
-            }
 
-            pending_updates.push((final_ind, new_highest));
+                pending_updates.push((final_ind, new_highest));
+            }
         } else {
             if let Uncompressed(index, new_highest) = pending_updates_decompress[ind].clone() {
                 pending_updates.push((index.saturating_sub(off_set_decompressed), new_highest));
@@ -204,7 +232,14 @@ pub fn drain_expired_sats_prefix<S>(
             let _ = satisfactions.drain(..=up);
             stats.register_modified();
             if let Some(first) = satisfactions.first() {
-                *min_tp_field = min_tp(*min_tp_field, new_min_src(first));
+                // Exact recompute: anchors ascend across the run list and the
+                // drained prefix held the lowest ones, so the first survivor's
+                // anchor IS the minimum over the surviving satisfactions.
+                // (min-ing with the stale pre-drain value meant min_tp could
+                // never rise after GC — S19.) A-shape callers fold their live
+                // `parked` minimum back in right after this returns, since
+                // min_tp also covers parked entries there.
+                *min_tp_field = Some(new_min_src(first));
             }
             let (n_min, n_max, n_n) = (
                 min_tp_field.unwrap_or(0),
@@ -396,4 +431,80 @@ pub fn update_time_sats_a_skeleton<Sats, Sat>(
 
     results.append(&mut decompression_results);
     results
+}
+
+#[cfg(test)]
+mod compressed_updates_seq_tests {
+    use super::*;
+    use crate::operators::data_structures::overlap_free_partial_sequences::types::{
+        FutureSatA, PastSatA,
+    };
+
+    // The compressed drain path is unreachable under the verify harness
+    // (time and alpha for a tp always arrive together, so per-run time
+    // updates never chain); these tests are the only gate exercising it.
+
+    #[test]
+    fn future_compressed_drain_keeps_deepest_seq_not_max() {
+        // Future family: seq is the BACKWARD contiguous-alpha anchor
+        // (seq <= lowest_out); the merged run must inherit the deepest
+        // drained member's (prev_tp, lowest_out, seq) triple. A max-fold
+        // (blind copy of the 2026-07-15 past fix) would yield seq = 8 with
+        // lowest_out = 2, permanently blocking downward extension via the
+        // max(new_low, sat.seq) caps.
+        let mut betas = FutureSatsA {
+            satisfactions: vec![
+                FutureSatA { prev_tp: 2, current_tp: 3, seq: 1, lowest_out: 2, highest_out: 3 },
+                FutureSatA { prev_tp: 5, current_tp: 6, seq: 5, lowest_out: 5, highest_out: 6 },
+                FutureSatA { prev_tp: 9, current_tp: 10, seq: 8, lowest_out: 9, highest_out: 12 },
+            ],
+            parked: vec![],
+            min_tp: None,
+            max_tp: None,
+        };
+        let (pending, gaps) =
+            compressed_updates_future_ab(vec![(0, 2, 4), (1, 4, 8), (2, 8, 12)], &mut betas);
+
+        assert_eq!(pending, vec![(0, 2..12)]);
+        assert_eq!(gaps, vec![4..5, 7..9]);
+        assert_eq!(betas.satisfactions.len(), 1);
+        let run = &betas.satisfactions[0];
+        assert_eq!(
+            (run.prev_tp, run.current_tp, run.lowest_out, run.highest_out),
+            (2, 10, 2, 12)
+        );
+        assert_eq!(run.seq, 1, "must keep the deepest member's seq, never a max-fold");
+        assert!(run.seq <= run.lowest_out, "future invariant seq <= lowest_out");
+    }
+
+    #[test]
+    fn past_compressed_drain_max_folds_seq() {
+        // Past family (2026-07-15 fix): seq is the FORWARD contiguous-alpha
+        // reach; the merged run must carry max over all drained members and
+        // the survivor. The largest seq (13) sits on a drained middle member:
+        // the pre-fix dead-store code left 12, a plain first-member overwrite
+        // would leave 4, a min-fold 4.
+        let mut betas = PastSatsA {
+            satisfactions: vec![
+                PastSatA { prev_tp: 2, current_tp: 3, lowest_out: 2, seq: 4, highest_out: 3 },
+                PastSatA { prev_tp: 5, current_tp: 6, lowest_out: 5, seq: 13, highest_out: 6 },
+                PastSatA { prev_tp: 9, current_tp: 10, lowest_out: 9, seq: 12, highest_out: 12 },
+            ],
+            parked: vec![],
+            min_tp: None,
+            max_tp: None,
+        };
+        let (pending, gaps) =
+            compressed_updates_past_ab(vec![(0, 2, 4), (1, 4, 8), (2, 8, 12)], &mut betas);
+
+        assert_eq!(pending, vec![(0, 2..12)]);
+        assert_eq!(gaps, vec![4..5, 7..9]);
+        assert_eq!(betas.satisfactions.len(), 1);
+        let run = &betas.satisfactions[0];
+        assert_eq!(
+            (run.prev_tp, run.current_tp, run.lowest_out, run.highest_out),
+            (2, 10, 2, 12)
+        );
+        assert_eq!(run.seq, 13, "max-fold over drained members and survivor");
+    }
 }

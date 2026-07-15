@@ -279,23 +279,26 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
                             if let TimePoint(tp) = time.time() {
-                                if let Literal(current_ts) =
-                                    obs_seq.associated_interval_ts_exact(*tp, *tp, Future)
-                                {
-                                    let upper_bound = interval.get_raw_end();
-                                    if !interval.is_infinite() && upper_bound <= current_ts {
-                                        let cut_off = current_ts - upper_bound;
-                                        match obs_seq
-                                            .associated_interval_ts_exact(cut_off, cut_off, Future)
-                                        {
-                                            Literal(a)
-                                            | InfinityIntervalsReturn::Interval(a, _) => {
-                                                if let Some(cap) = cap.as_mut() {
-                                                    cap.downgrade(&TimePoint(a));
+                                // Resolve the notified TIMEPOINT's TIMESTAMP and derive
+                                // the tp-domain release bound with safe_cut_off (the same
+                                // domain-correct chain the GC uses): the first timepoint
+                                // whose ts == ts(tp) - b, clamped to the frontier. No
+                                // future input (all at ts >= ts(tp)) can produce a verdict
+                                // below it, and every verdict at or above it stays
+                                // emittable at or above the bound. Guard forward-only:
+                                // notification drain order is not contractually monotone,
+                                // and skipping a downgrade is always safe.
+                                if !interval.is_infinite() {
+                                    if let Some(bound) =
+                                        safe_cut_off(*tp, interval.get_raw_end(), &mut obs_seq)
+                                    {
+                                        if let Some(cap) = cap.as_mut() {
+                                            if let TimePoint(cap_tp) = cap.time() {
+                                                if *cap_tp < bound {
+                                                    cap.downgrade(&TimePoint(bound));
                                                 }
                                             }
-                                            _ => {}
-                                        };
+                                        }
                                     }
                                 }
                             }
@@ -843,46 +846,38 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     }
                                 }
                             }
-                        } else if let Literal(current_ts) =
-                            obs_seq.associated_interval_ts_exact(tp, tp, Future)
+                        } else if let Some(a) =
+                            safe_cut_off(tp, interval.get_raw_end(), &mut obs_seq)
                         {
-                            let upper_bound = interval.get_raw_end();
-                            if upper_bound <= current_ts {
-                                let cut_off = current_ts - upper_bound;
-                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future)
-                                {
-                                    // `a` is the first position with ts == cut_off: a later
-                                    // beta with a tied timestamp still reaches its window
-                                    // edge, so release only strictly below it.
-                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _)
-                                        if a > 0 =>
-                                    {
-                                        let bound = a - 1;
-                                        aggreg.retain(|tup, agg| {
-                                            CleanUp::Keep
-                                                == agg.release(bound, tup.clone(), &mut results)
-                                        });
+                            // `a` is the first position with ts == ts(tp) - b, resolved
+                            // in the correct domain (tp -> ts, then ts -> first tp) by
+                            // safe_cut_off and clamped to the frontier: a later beta with
+                            // a tied timestamp still reaches its window edge, so release
+                            // only strictly below it.
+                            if a > 0 {
+                                let bound = a - 1;
+                                aggreg.retain(|tup, agg| {
+                                    CleanUp::Keep
+                                        == agg.release(bound, tup.clone(), &mut results)
+                                });
 
-                                        if let Some(cap) = cap.as_mut() {
-                                            if !results.is_empty() {
-                                                let lowest_tp = results
-                                                    .iter()
-                                                    .map(|(_, vec)| vec[0].start())
-                                                    .min()
-                                                    .unwrap();
-                                                let mut send_result =
-                                                    results.drain().collect::<Vec<(
-                                                        Valuation,
-                                                        Vec<TransmissionRange>,
-                                                    )>>(
-                                                    );
-                                                output
-                                                    .session(&cap.delayed(&TimePoint(lowest_tp)))
-                                                    .give_container(&mut send_result);
-                                            }
-                                        }
+                                if let Some(cap) = cap.as_mut() {
+                                    if !results.is_empty() {
+                                        let lowest_tp = results
+                                            .iter()
+                                            .map(|(_, vec)| vec[0].start())
+                                            .min()
+                                            .unwrap();
+                                        let mut send_result =
+                                            results.drain().collect::<Vec<(
+                                                Valuation,
+                                                Vec<TransmissionRange>,
+                                            )>>(
+                                            );
+                                        output
+                                            .session(&cap.delayed(&TimePoint(lowest_tp)))
+                                            .give_container(&mut send_result);
                                     }
-                                    _ => {}
                                 }
                             }
                         }
@@ -934,23 +929,19 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
                             if let TimePoint(tp) = time.time() {
-                                if let Literal(current_ts) =
-                                    obs_seq.associated_interval_ts_exact(*tp, *tp, Future)
-                                {
-                                    let upper_bound = interval.get_raw_end();
-                                    if !interval.is_infinite() && upper_bound <= current_ts {
-                                        let cut_off = current_ts - upper_bound;
-                                        match obs_seq
-                                            .associated_interval_ts_exact(cut_off, cut_off, Future)
-                                        {
-                                            Literal(a)
-                                            | InfinityIntervalsReturn::Interval(a, _) => {
-                                                if let Some(cap) = cap.as_mut() {
-                                                    cap.downgrade(&TimePoint(a));
+                                // Domain-correct tp bound via safe_cut_off (see
+                                // until_finite); forward-only downgrade.
+                                if !interval.is_infinite() {
+                                    if let Some(bound) =
+                                        safe_cut_off(*tp, interval.get_raw_end(), &mut obs_seq)
+                                    {
+                                        if let Some(cap) = cap.as_mut() {
+                                            if let TimePoint(cap_tp) = cap.time() {
+                                                if *cap_tp < bound {
+                                                    cap.downgrade(&TimePoint(bound));
                                                 }
                                             }
-                                            _ => {}
-                                        };
+                                        }
                                     }
                                 }
                             }
@@ -1502,49 +1493,47 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         time_frontier.frontier().as_option(),
                         data_frontier.frontier().as_option(),
                     ]) {
-                        if let Literal(current_ts) =
-                            obs_seq.associated_interval_ts_exact(tp, tp, Future)
-                        {
-                            let upper_bound = interval.get_raw_end();
-                            if !interval.is_infinite() && upper_bound <= current_ts {
-                                let cut_off = current_ts - upper_bound;
-                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future)
-                                {
-                                    // `a` is the first position with ts == cut_off: a later
-                                    // beta with a tied timestamp still reaches its window
-                                    // edge, so release only strictly below it.
-                                    Literal(a) | InfinityIntervalsReturn::Interval(a, _)
-                                        if a > 0 =>
-                                    {
-                                        let bound = a - 1;
-                                        aggreg.retain(|tup, agg| {
-                                            CleanUp::Keep
-                                                == agg.release(bound, tup.clone(), &mut results)
-                                        });
+                        if !interval.is_infinite() {
+                            if let Some(a) =
+                                safe_cut_off(tp, interval.get_raw_end(), &mut obs_seq)
+                            {
+                                // `a` is the first position with ts == ts(tp) - b, resolved
+                                // in the correct domain (tp -> ts, then ts -> first tp) by
+                                // safe_cut_off and clamped to the frontier: a later beta
+                                // with a tied timestamp still reaches its window edge, so
+                                // release only strictly below it. Downgrade forward-only.
+                                if a > 0 {
+                                    let bound = a - 1;
+                                    aggreg.retain(|tup, agg| {
+                                        CleanUp::Keep
+                                            == agg.release(bound, tup.clone(), &mut results)
+                                    });
 
-                                        if let Some(cap) = cap.as_mut() {
-                                            if !results.is_empty() {
-                                                let lowest_tp = results
-                                                    .iter()
-                                                    .map(|(_, vec)| vec[0].start())
-                                                    .min()
-                                                    .unwrap();
-                                                let mut send_result =
-                                                    results.drain().collect::<Vec<(
-                                                        Valuation,
-                                                        Vec<TransmissionRange>,
-                                                    )>>(
-                                                    );
-                                                output
-                                                    .session(&cap.delayed(&TimePoint(lowest_tp)))
-                                                    .give_container(&mut send_result);
+                                    if let Some(cap) = cap.as_mut() {
+                                        if !results.is_empty() {
+                                            let lowest_tp = results
+                                                .iter()
+                                                .map(|(_, vec)| vec[0].start())
+                                                .min()
+                                                .unwrap();
+                                            let mut send_result =
+                                                results.drain().collect::<Vec<(
+                                                    Valuation,
+                                                    Vec<TransmissionRange>,
+                                                )>>(
+                                                );
+                                            output
+                                                .session(&cap.delayed(&TimePoint(lowest_tp)))
+                                                .give_container(&mut send_result);
+                                        }
+
+                                        if let TimePoint(cap_tp) = cap.time() {
+                                            if *cap_tp < a {
+                                                cap.downgrade(&TimePoint(a));
                                             }
-
-                                            cap.downgrade(&TimePoint(a));
                                         }
                                     }
-                                    _ => {}
-                                };
+                                }
                             }
                         }
                     }
@@ -1774,59 +1763,61 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
                             let frontier_tp = time.time().unwrap();
-                            if let Literal(current_ts) = obs_seq.associated_interval_ts_exact(
-                                frontier_tp,
-                                frontier_tp,
-                                Future,
-                            ) {
-                                let upper_bound = if interval.is_infinite() {
-                                    interval.get_start()
-                                } else {
-                                    interval.get_raw_end()
-                                };
-
+                            if !interval.is_infinite() {
+                                // Finite window: resolve ts(frontier_tp) and derive the
+                                // tp-domain bound via safe_cut_off (domain-correct chain);
+                                // downgrade forward-only, a no-op is always safe.
+                                if let Some(bound) = safe_cut_off(
+                                    frontier_tp,
+                                    interval.get_raw_end(),
+                                    &mut obs_seq,
+                                ) {
+                                    if let Some(cap) = cap.as_mut() {
+                                        if let TimePoint(cap_tp) = cap.time() {
+                                            if *cap_tp < bound {
+                                                cap.downgrade(&TimePoint(bound));
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if let Literal(current_ts) = obs_seq
+                                .associated_interval_ts_exact(frontier_tp, frontier_tp, Future)
+                            {
+                                let upper_bound = interval.get_start();
                                 if upper_bound <= current_ts {
                                     let cut_off = current_ts - upper_bound;
                                     match obs_seq
                                         .associated_interval_ts_exact(cut_off, cut_off, Future)
                                     {
-                                        Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-                                            if interval.is_infinite() {
-                                                let mut gaps: Vec<usize> =
-                                                    Vec::with_capacity(alphas.len());
-                                                let mut no_gap = false;
-                                                alphas.iter_mut().for_each(|(_, pseq)| {
-                                                    if let Some(gap) = pseq.has_gap(frontier_tp) {
-                                                        gaps.push(gap)
-                                                    } else {
-                                                        no_gap = true
-                                                    }
-                                                });
-
-                                                // Only the minimum gap across keys is safe, and
-                                                // a later key can report a lower gap, so never
-                                                // move the capability backwards. No fallback for
-                                                // an empty key map: with no alpha state at all,
-                                                // future betas can still emit at old positions.
-                                                let min_gap = if !no_gap && !gaps.is_empty() {
-                                                    gaps.iter().min()
+                                        Literal(_) | InfinityIntervalsReturn::Interval(_, _) => {
+                                            let mut gaps: Vec<usize> =
+                                                Vec::with_capacity(alphas.len());
+                                            let mut no_gap = false;
+                                            alphas.iter_mut().for_each(|(_, pseq)| {
+                                                if let Some(gap) = pseq.has_gap(frontier_tp) {
+                                                    gaps.push(gap)
                                                 } else {
-                                                    None
-                                                };
-                                                if let Some(min_gap) = min_gap {
-                                                    if let Some(cap) = cap.as_mut() {
-                                                        if let TimePoint(cap_tp) = cap.time() {
-                                                            if cap_tp < min_gap {
-                                                                cap.downgrade(&TimePoint(
-                                                                    *min_gap,
-                                                                ));
-                                                            }
+                                                    no_gap = true
+                                                }
+                                            });
+
+                                            // Only the minimum gap across keys is safe, and
+                                            // a later key can report a lower gap, so never
+                                            // move the capability backwards. No fallback for
+                                            // an empty key map: with no alpha state at all,
+                                            // future betas can still emit at old positions.
+                                            let min_gap = if !no_gap && !gaps.is_empty() {
+                                                gaps.iter().min()
+                                            } else {
+                                                None
+                                            };
+                                            if let Some(min_gap) = min_gap {
+                                                if let Some(cap) = cap.as_mut() {
+                                                    if let TimePoint(cap_tp) = cap.time() {
+                                                        if cap_tp < min_gap {
+                                                            cap.downgrade(&TimePoint(*min_gap));
                                                         }
                                                     }
-                                                }
-                                            } else {
-                                                if let Some(cap) = cap.as_mut() {
-                                                    cap.downgrade(&TimePoint(a));
                                                 }
                                             }
                                         }

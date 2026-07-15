@@ -1,4 +1,3 @@
-use crate::operators::data_structures::shared_functionalities::min_tp;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervals, ObservationSequence,
@@ -20,7 +19,7 @@ use crate::operators::data_structures::overlap_free_sequences::past_prev::varian
     prev_general_insert, prev_general_update,
 };
 use crate::operators::data_structures::overlap_free_sequences::types::{
-    PastSat0, PastSatA, PastSatAInf, PrevSatA, SatBoundsCommon,
+    PastSat0, PastSatA, PastSatAInf, PrevSatA,
 };
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
     impl_multi_temporal_delegate, new_min_tp_0, new_min_tp_a,
@@ -406,15 +405,6 @@ fn extract_ts(ii: InfinityIntervals) -> Option<usize> {
         Some(ts)
     } else {
         None
-    }
-}
-
-#[inline]
-fn _inner_new_min_tp<S: SatBoundsCommon>(fst: Option<&S>, prev_min: Option<usize>) -> Option<usize> {
-    if let Some(fs) = fst {
-        min_tp(prev_min, fs.low_tp())
-    } else {
-        prev_min
     }
 }
 

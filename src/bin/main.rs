@@ -16,7 +16,7 @@ use ooomonitor::dataflow_constructor::evaluation_plan_generator::variable_orderi
 use ooomonitor::operators::support::support_operators::format_record_ref;
 use ooomonitor::types::TDataTime::TimePoint;
 use ooomonitor::types::{flatten_transmission_ranges, OperatorOptions, TDataTime, Valuation};
-use ooomonitor::{create_dataflow, generate_evaluation_plan, parse_formula, Formula};
+use ooomonitor::{check_monitorable, create_dataflow, generate_evaluation_plan, parse_formula, Formula};
 use rand::RngExt;
 use std::path::PathBuf;
 use structopt::StructOpt;
@@ -26,8 +26,10 @@ use timely::dataflow::operators::vec::UnorderedInput;
 use timely::dataflow::operators::Probe;
 
 use ooomonitor::parser::csv_parser::{
-    parse_file_to_segments, parser_extended_wrapper, ParserReturn, Segment,
+    apply_signature_to_fact, apply_signature_to_segments, parse_file_to_segments,
+    parser_extended_wrapper, ParserReturn, Segment,
 };
+use ooomonitor::parser::signature_parser::parse_signature;
 
 #[derive(Debug, StructOpt)]
 #[structopt(
@@ -46,53 +48,65 @@ pub struct ProgArgs {
     workers: usize,
 
     /// check the formula and return
-    #[structopt(short, long)]
+    #[structopt(short = "c", long)]
     check: bool,
 
-    ///Signature file
-    #[structopt(short = "sig", long)]
+    /// Signature file, e.g. data/Linear/sig.sig (short flag is `-s`; the
+    /// step size is `-S`, capital)
+    #[structopt(short = "s", long)]
     sig_file: Option<String>,
 
     /// Save output to file
     #[structopt(short = "o", long)]
     output_file: Option<String>,
 
-    /// write to file (0), print to stdin (1), batched print to stdin (2) or disregard input (3)
-    #[structopt(short, long, default_value = "0")]
+    /// write to file, or stdout when no --output-file is given (0), print to
+    /// stdout (1), batched print to stdout (2) or disregard output (3)
+    #[structopt(short = "m", long, default_value = "0")]
     mode_out_put: usize,
 
     /// Number of events that cause a computation step
     #[structopt(short = "S", long, default_value = "1000")]
     step: usize,
 
-    /// Batched output: number of outputs grouped together when -o 2 is set
+    /// Batched output: number of outputs grouped together when -m 2 is set
     #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
 
-    /// initial clean up threshold Future
+    /// initial clean up threshold Future: GC is attempted once the fraction of
+    /// the tracked mean state range lying at-or-below the elapsed frontier
+    /// exceeds this value in [0, 1) (0.0 = eager, near 1.0 = lazy); the
+    /// threshold then self-tunes by --clean-up-step
     #[structopt(long, default_value = "0.1")]
     future_temporal_clean_up: f64,
 
-    /// initial clean up threshold Past
+    /// initial clean up threshold Past: same fraction-outdated semantics as
+    /// --future-temporal-clean-up
     #[structopt(long, default_value = "0.1")]
     past_temporal_clean_up: f64,
 
-    /// initial clean up threshold Relational
+    /// initial clean up threshold Relational: same fraction-outdated semantics
+    /// as --future-temporal-clean-up
     #[structopt(long, default_value = "0.1")]
     relational_clean_up: f64,
 
-    /// dynamic update of the clean-up threshold
+    /// dynamic update of the clean-up threshold: step by which the
+    /// fraction-outdated threshold self-adjusts after useful/useless clean-up
+    /// passes (adaptive threshold is capped at 0.95)
     #[structopt(long = "clean-up-step", default_value = "0.025")]
     clean_up_step: f64,
 
     /// inject latency markers (online experiments only)
-    #[structopt(short, long)]
+    #[structopt(short = "l", long)]
     latency_marker: bool,
 
     #[structopt(short = "B", long)]
     batch_delimiter: Option<String>,
 
-    #[structopt(short = "ts-samples", long)]
+    /// Number of random tp->ts pairs pre-fed to the dataflow before the
+    /// segment loop in file mode (timestamp warm-up); defaults to 1000,
+    /// capped at the number of segments; 0 disables the warm-up
+    #[structopt(short = "t", long)]
     tssamples: Option<usize>,
 }
 
@@ -103,6 +117,19 @@ fn main() {
     let policy = args.policy;
     let some_path_data = args.file;
     let sig_file = args.sig_file;
+
+    // C3 guard: older docs showed `-s` as the step flag, but `-s` is the
+    // signature file (step is `-S`), so `-s 1` silently set a bogus
+    // signature path that parse_signature then silently failed on. A
+    // non-existent signature path is far more likely a flag mix-up than a
+    // real input — warn on stderr (non-fatal, behavior unchanged).
+    if let Some(p) = &sig_file {
+        if !std::path::Path::new(p).exists() {
+            eprintln!(
+                "warning: signature file `{p}` does not exist (note: -s/--sig-file is the signature file; the step size is -S/--step)"
+            );
+        }
+    }
 
     options.set_signature_file(sig_file);
     options.set_workers(args.workers);
@@ -122,9 +149,14 @@ fn main() {
     options.set_clean_up_step(args.clean_up_step);
 
     let out_put_mode = match args.mode_out_put {
-        0 | 1 | 2 => args.mode_out_put,
+        // 3 (disregard output) is documented in the README and legal.
+        0..=3 => args.mode_out_put,
         _ => {
-            println!("Passed output mode is invalid!");
+            // stderr, not stdout: the stdout stream is the verdict contract.
+            eprintln!(
+                "warning: output mode {} is invalid, disregarding output",
+                args.mode_out_put
+            );
             3
         }
     };
@@ -139,6 +171,14 @@ fn main() {
         policy
     };
 
+    // P6 gate: reject unmonitorable formulas up front with a readable reason
+    // and exit code 2, instead of a timely-worker panic (which pre-fix even
+    // exited with code 0) deep inside dataflow construction.
+    if let Err(reason) = check_monitorable(&parse_formula(&new_policy)) {
+        eprintln!("error: formula is not monitorable: {reason}");
+        std::process::exit(2);
+    }
+
     if args.check {
         let expr = generate_evaluation_plan(&parse_formula(&new_policy.clone()));
         let vars = variable_ordering(expr);
@@ -151,7 +191,7 @@ fn main() {
         return;
     }
 
-    // todo check if formula is monitorable
+    // (monitorability checked above)
 
     let (res, tp_to_ts) = if let Some(path_data) = some_path_data {
         let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
@@ -169,33 +209,55 @@ fn main() {
     if res.is_empty() {
         return;
     }
-    let Some(file_name) = options.get_output_file() else {
-        return;
-    };
-    if let Ok(file) = File::create(file_name) {
-        let mut buff = BufWriter::new(file);
-        res.iter().for_each(|(tp, flow)| {
-            let out = flow
-                .iter()
-                .flat_map(|val| {
-                    if val.is_empty() {
-                        None
-                    } else {
-                        Some(format_record_ref(val))
-                    }
-                })
-                .collect::<Vec<String>>()
-                .join(" ");
 
-            let ts = tp_to_ts
-                .get(&tp)
-                .map(|v| v.to_string())
-                .unwrap_or_else(|| "?".to_string());
-            let res = format!("@{ts} (time point {tp}): {}\n", out);
-            let _ = buff.write(res.as_bytes());
-        });
-    } else {
-        println!("Error file Opening File")
+    // C2: deterministic output — the collected result map iterates in
+    // HashMap order, which changes from run to run; emit verdicts sorted by
+    // time point (the README documents mode-0 output as sorted).
+    let mut res = res;
+    res.sort_unstable_by_key(|(tp, _)| *tp);
+
+    let mut rendered = String::with_capacity(res.len() * 32);
+    for (tp, flow) in &res {
+        let out = flow
+            .iter()
+            .flat_map(|val| {
+                if val.is_empty() {
+                    None
+                } else {
+                    Some(format_record_ref(val))
+                }
+            })
+            .collect::<Vec<String>>()
+            .join(" ");
+
+        let ts = tp_to_ts
+            .get(tp)
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "?".to_string());
+        rendered.push_str(&format!("@{ts} (time point {tp}): {}\n", out));
+    }
+
+    let write_result = match options.get_output_file() {
+        // C2: `-m 0` without `-o` used to compute everything and print
+        // NOTHING, silently; fall back to stdout (with a note on stderr) so
+        // the default invocation is not a silent no-op.
+        None => {
+            eprintln!(
+                "note: output mode 0 without --output-file: writing verdicts to stdout"
+            );
+            let mut out = io::stdout();
+            out.write_all(rendered.as_bytes()).and_then(|()| out.flush())
+        }
+        // C2: write_all instead of write (which may write only a prefix) and
+        // surfaced IO errors instead of `let _ =` swallowing them.
+        Some(file_name) => File::create(&file_name).and_then(|file| {
+            let mut buff = BufWriter::new(file);
+            buff.write_all(rendered.as_bytes()).and_then(|()| buff.flush())
+        }),
+    };
+    if let Err(e) = write_result {
+        eprintln!("error: cannot write verdict output: {e}");
+        std::process::exit(1);
     }
 }
 
@@ -211,6 +273,11 @@ fn execute_with_latency_markers(
 
     let output_mode = options.get_output_mode();
     let batch_delimiter = options.get_batch_delimiter();
+    // P8: if a signature is loaded, its column types govern parsed values.
+    let sig_preds = options
+        .get_signature_file()
+        .and_then(parse_signature)
+        .unwrap_or_default();
 
     let x = timely::execute(
         timely::Config::process(options.get_workers()),
@@ -238,34 +305,44 @@ fn execute_with_latency_markers(
                 });
 
             if worker.index() == 0 {
+                let mut guard = SourceGuard::new();
                 for line_res in io::stdin().lines() {
                     if let Ok(lines) = line_res {
                         // split lines separated by # here and then call a step after
                         for line in lines.split(&batch_delimiter) {
                             match parser_extended_wrapper(line) {
-                                ParserReturn::Data(tp, ts, val) => {
-                                    if ts.is_some() {
-                                        if !tp_to_ts.contains_key(&tp) {
-                                            time_input
-                                                .activate()
-                                                .session(&time_cap.delayed(&TimePoint(tp)))
-                                                .give(ts.unwrap());
-                                            tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                ParserReturn::Data(tp, ts, mut val) => {
+                                    if guard.admit_fact(tp) {
+                                        apply_signature_to_fact(&mut val, &sig_preds, tp);
+                                        if ts.is_some() {
+                                            if !tp_to_ts.contains_key(&tp) {
+                                                time_input
+                                                    .activate()
+                                                    .session(&time_cap.delayed(&TimePoint(tp)))
+                                                    .give(ts.unwrap());
+                                                tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                            }
                                         }
+                                        input
+                                            .activate()
+                                            .session(&cap.delayed(&TimePoint(tp)))
+                                            .give(val);
                                     }
-                                    input
-                                        .activate()
-                                        .session(&cap.delayed(&TimePoint(tp)))
-                                        .give(val);
                                     event_count += 1;
                                 }
                                 ParserReturn::Watermark(wm) => {
                                     let t = if wm < 0 { 0 } else { wm as usize };
-                                    cap.downgrade(&TimePoint(t));
-                                    time_cap.downgrade(&TimePoint(t));
+                                    if guard.admit_watermark(t) {
+                                        cap.downgrade(&TimePoint(t));
+                                        time_cap.downgrade(&TimePoint(t));
+                                    }
                                     event_count += 1;
                                 }
                                 ParserReturn::Error(_s) => {
+                                    // P9/P10: report instead of silently skipping
+                                    if !line.trim().is_empty() {
+                                        eprintln!("warning: cannot parse input line: `{}`", line);
+                                    }
                                     event_count += 1;
                                 }
                             }
@@ -275,6 +352,7 @@ fn execute_with_latency_markers(
                         println!("Event count {event_count}");
                     }
                 }
+                guard.report();
 
                 if output_mode == 0 {
                     for tp_ts in tp_to_ts {
@@ -324,6 +402,11 @@ fn execute_from_stdin(
     let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
 
     let output_mode = options.get_output_mode();
+    // P8: if a signature is loaded, its column types govern parsed values.
+    let sig_preds = options
+        .get_signature_file()
+        .and_then(parse_signature)
+        .unwrap_or_default();
 
     let x = timely::execute(
         timely::Config::process(options.get_workers()),
@@ -352,24 +435,28 @@ fn execute_from_stdin(
                 });
 
             if worker.index() == 0 {
+                let mut guard = SourceGuard::new();
                 for line_res in io::stdin().lines() {
                     if let Ok(line) = line_res {
                         match parser_extended_wrapper(&line) {
-                            ParserReturn::Data(tp, ts, val) => {
-                                if ts.is_some() {
-                                    if !tp_to_ts.contains_key(&tp) {
-                                        time_input
-                                            .activate()
-                                            .session(&time_cap.delayed(&TimePoint(tp)))
-                                            .give(ts.unwrap());
-                                        tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                            ParserReturn::Data(tp, ts, mut val) => {
+                                if guard.admit_fact(tp) {
+                                    apply_signature_to_fact(&mut val, &sig_preds, tp);
+                                    if ts.is_some() {
+                                        if !tp_to_ts.contains_key(&tp) {
+                                            time_input
+                                                .activate()
+                                                .session(&time_cap.delayed(&TimePoint(tp)))
+                                                .give(ts.unwrap());
+                                            tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                        }
                                     }
-                                }
 
-                                input
-                                    .activate()
-                                    .session(&cap.delayed(&TimePoint(tp)))
-                                    .give(val);
+                                    input
+                                        .activate()
+                                        .session(&cap.delayed(&TimePoint(tp)))
+                                        .give(val);
+                                }
                                 if options.get_step() == 1 {
                                     worker.step();
                                 } else {
@@ -378,12 +465,16 @@ fn execute_from_stdin(
                             }
                             ParserReturn::Watermark(wm) => {
                                 let t = if wm < 0 { 0 } else { wm as usize };
-                                cap.downgrade(&TimePoint(t));
-                                time_cap.downgrade(&TimePoint(t));
+                                if guard.admit_watermark(t) {
+                                    cap.downgrade(&TimePoint(t));
+                                    time_cap.downgrade(&TimePoint(t));
+                                }
                                 worker.step();
                             }
                             ParserReturn::Error(s) => {
-                                println!("Parser Error: {}", s);
+                                // stderr, not stdout: the stdout stream is the
+                                // verdict contract (WhyMyMon consumes it).
+                                eprintln!("Parser Error: {}", s);
                             }
                         }
                     }
@@ -394,6 +485,7 @@ fn execute_from_stdin(
                     }
                 }
                 worker.step();
+                guard.report();
 
                 if output_mode == 0 {
                     for tp_ts in tp_to_ts {
@@ -472,7 +564,14 @@ fn execute_from_file(
 
             // Send data and step the workers
             if worker.index() == 0 {
-                let segments = parse_file_to_segments(path_data.clone());
+                let mut segments = parse_file_to_segments(path_data.clone());
+                // P8: reconcile per-record type inference with the declared
+                // signature before feeding the dataflow.
+                if let Some(sig_path) = options.get_signature_file() {
+                    if let Some(sig_preds) = parse_signature(sig_path) {
+                        apply_signature_to_segments(&mut segments, &sig_preds);
+                    }
+                }
                 let total_length = segments.len();
 
                 let n = options.get_samples().min(total_length); // Specify the number of random indices you want
@@ -496,29 +595,43 @@ fn execute_from_file(
                     }
                 }
 
+                let mut guard = SourceGuard::new();
                 for segs in segments {
                     match segs {
                         Segment::Epoch(wm) => {
                             let t = if wm < 0 { 0 } else { wm as usize };
-                            time_cap.downgrade(&TimePoint(t));
-                            cap.downgrade(&TimePoint(t));
+                            if guard.admit_watermark(t) {
+                                time_cap.downgrade(&TimePoint(t));
+                                cap.downgrade(&TimePoint(t));
+                            }
                             worker.step();
                         }
                         Segment::Seg(tp, ts, val) => {
-                            if ts.is_some() {
-                                if !tp_to_ts.contains_key(&tp) {
-                                    time_input
-                                        .activate()
-                                        .session(&time_cap.delayed(&TimePoint(tp)))
-                                        .give(ts.unwrap());
-                                    tp_to_ts.entry(tp).or_insert(ts.unwrap());
-                                }
+                            // parse_file_to_segments emits an empty carrier
+                            // segment before each Epoch when no data arrived
+                            // since the last watermark — nothing to feed (its
+                            // ts is always a duplicate of the non-empty
+                            // segment that introduced it), and warning about
+                            // it as a dropped fact would mislead.
+                            if val.is_empty() {
+                                continue;
                             }
-                            threshold += val.len();
-                            input
-                                .activate()
-                                .session(&cap.delayed(&TimePoint(tp)))
-                                .give_iterator(val.into_iter());
+                            if guard.admit_fact(tp) {
+                                if ts.is_some() {
+                                    if !tp_to_ts.contains_key(&tp) {
+                                        time_input
+                                            .activate()
+                                            .session(&time_cap.delayed(&TimePoint(tp)))
+                                            .give(ts.unwrap());
+                                        tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                    }
+                                }
+                                threshold += val.len();
+                                input
+                                    .activate()
+                                    .session(&cap.delayed(&TimePoint(tp)))
+                                    .give_iterator(val.into_iter());
+                            }
                         }
                     }
 
@@ -529,6 +642,7 @@ fn execute_from_file(
                 }
 
                 worker.step();
+                guard.report();
 
                 if output_mode == 0 {
                     for tp_ts in tp_to_ts {
@@ -565,4 +679,106 @@ fn execute_from_file(
     }
 
     (vec![], HashMap::new())
+}
+
+/// C1: input-side monotonicity guard. A timely capability can neither be
+/// downgraded backward nor open a session below its time, so a regressing
+/// `>WATERMARK n<` line or a fact at a tp below the last watermark would
+/// panic the whole monitor from inside the source loop. The stream contract
+/// leaves exactly one lossless-impossible choice: monotonize regressing
+/// watermarks and drop late facts, each with a stderr warning.
+struct SourceGuard {
+    watermark: usize,
+    ignored_watermarks: usize,
+    dropped_facts: usize,
+}
+
+/// Per-kind cap on individual warnings; violations keep being counted and the
+/// end-of-source summary reports totals (a broken producer can emit millions
+/// of bad lines — one unbuffered stderr write per line is a DoS on ourselves).
+const SOURCE_GUARD_WARN_CAP: usize = 20;
+
+impl SourceGuard {
+    fn new() -> Self {
+        SourceGuard { watermark: 0, ignored_watermarks: 0, dropped_facts: 0 }
+    }
+
+    /// Watermark line (already clamped to usize): true = safe to downgrade to.
+    fn admit_watermark(&mut self, t: usize) -> bool {
+        if t < self.watermark {
+            self.ignored_watermarks += 1;
+            if self.ignored_watermarks <= SOURCE_GUARD_WARN_CAP {
+                eprintln!(
+                    "warning: regressing watermark {t} (current watermark {}) — ignored",
+                    self.watermark
+                );
+                if self.ignored_watermarks == SOURCE_GUARD_WARN_CAP {
+                    eprintln!(
+                        "warning: further regressing watermarks will be counted silently"
+                    );
+                }
+            }
+            false
+        } else {
+            self.watermark = t;
+            true
+        }
+    }
+
+    /// Fact at `tp`: true = safe to feed; false = below the watermark, drop.
+    fn admit_fact(&mut self, tp: usize) -> bool {
+        if tp < self.watermark {
+            self.dropped_facts += 1;
+            if self.dropped_facts <= SOURCE_GUARD_WARN_CAP {
+                eprintln!(
+                    "warning: fact at tp {tp} arrived below watermark {} — dropped",
+                    self.watermark
+                );
+                if self.dropped_facts == SOURCE_GUARD_WARN_CAP {
+                    eprintln!("warning: further late facts will be counted silently");
+                }
+            }
+            false
+        } else {
+            true
+        }
+    }
+
+    /// End-of-source summary; silent when nothing was refused.
+    fn report(&self) {
+        if self.ignored_watermarks > 0 || self.dropped_facts > 0 {
+            eprintln!(
+                "source guard: {} regressing watermark(s) ignored, {} late fact(s) dropped",
+                self.ignored_watermarks, self.dropped_facts
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod source_guard_tests {
+    use super::SourceGuard;
+
+    #[test]
+    fn regressing_watermark_is_ignored_and_state_keeps_max() {
+        let mut g = SourceGuard::new();
+        assert!(g.admit_watermark(5));
+        assert!(!g.admit_watermark(3), "regression must be refused");
+        assert!(g.admit_watermark(5), "equal watermark is a legal no-op downgrade");
+        assert!(g.admit_watermark(8));
+        assert_eq!(g.ignored_watermarks, 1);
+        // the refused 3 must not have lowered the guard
+        assert!(!g.admit_fact(7));
+    }
+
+    #[test]
+    fn facts_below_watermark_drop_at_or_above_pass() {
+        let mut g = SourceGuard::new();
+        assert!(g.admit_fact(0), "no watermark yet: everything passes");
+        assert!(g.admit_watermark(4));
+        assert!(!g.admit_fact(3), "below the watermark would panic delayed()");
+        assert!(g.admit_fact(4), "equal to the watermark is legal");
+        assert!(g.admit_fact(9));
+        assert_eq!(g.dropped_facts, 1);
+    }
 }
