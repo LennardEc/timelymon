@@ -12,7 +12,9 @@ use std::io;
 use std::io::{BufWriter, Read, Write};
 use std::println;
 
-use ooomonitor::dataflow_constructor::evaluation_plan_generator::variable_ordering;
+use ooomonitor::dataflow_constructor::evaluation_plan_generator::{
+    optimize_evaluation_plan, route_merged, variable_ordering,
+};
 use ooomonitor::operators::support::support_operators::format_record_ref;
 use ooomonitor::types::TDataTime::TimePoint;
 use ooomonitor::types::{flatten_transmission_ranges, OperatorOptions, TDataTime, Valuation};
@@ -108,6 +110,14 @@ pub struct ProgArgs {
     /// capped at the number of segments; 0 disables the warm-up
     #[structopt(short = "t", long)]
     tssamples: Option<usize>,
+
+    /// EXPERIMENTAL: route eligible AND / OR / AND-NOT shapes whose sides are
+    /// unary temporal operators (ONCE / EVENTUALLY) to the merged
+    /// TemporalConnective operators (fused evaluation: the temporal side's
+    /// satisfactions are probed in place instead of being transmitted).
+    /// Default off; off is guaranteed plan-identical to previous behavior.
+    #[structopt(long = "merged-connectives")]
+    merged_connectives: bool,
 }
 
 fn main() {
@@ -147,6 +157,7 @@ fn main() {
     options.set_past_temporal_clean_up(args.past_temporal_clean_up);
     options.set_relational_clean_up(args.relational_clean_up);
     options.set_clean_up_step(args.clean_up_step);
+    options.set_merged_connectives(args.merged_connectives);
 
     let out_put_mode = match args.mode_out_put {
         // 3 (disregard output) is documented in the README and legal.
@@ -181,13 +192,21 @@ fn main() {
 
     if args.check {
         let expr = generate_evaluation_plan(&parse_formula(&new_policy.clone()));
-        let vars = variable_ordering(expr);
+        let vars = variable_ordering(expr.clone());
         if vars.is_empty() {
             println!("Order of free variables: ()")
         } else {
             let s = vars.join(", ");
             println!("Order of free variables: ({})", s);
         }
+        // The plan create_dataflow will actually lower: post-optimize, post
+        // merged-connective routing (route_merged is a pure no-op unless
+        // --merged-connectives is set, so without the flag this is exactly
+        // today's optimized plan). Debug formatting on purpose:
+        // print_expression_as_mfotl has no arms for the merged nodes and
+        // panics on them via its catch-all.
+        let routed = route_merged(optimize_evaluation_plan(expr), &options);
+        println!("Routed plan: {:?}", routed);
         return;
     }
 

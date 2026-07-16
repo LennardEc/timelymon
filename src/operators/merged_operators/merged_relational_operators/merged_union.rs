@@ -1,3 +1,23 @@
+//! Merged temporal-connective UNION (fused `lhs OR rhs`): each side's verdict
+//! ranges are merged through a per-key dedupe stash (SatisfactionSequence);
+//! the sides never probe each other's state.
+//!
+//! Progress story (capability discipline):
+//! - ONE retained capability; downgrades bounded by NotificatorWithMemory
+//!   over ALL THREE frontiers -> SafeCleanUp (max future reach of the two
+//!   sides), applied FORWARD-ONLY.
+//! - Infinite FUTURE sides pin the capability until EOS (SafeCleanUp None),
+//!   mirroring eventually_infinite; the planner should not route
+//!   EVENTUALLY[a,*) sides here.
+//! - No operator-level parking: `results` drains before the downgrade each
+//!   activation, so no parked-min clamp is needed.
+//! - GC: per-side and INDEPENDENT (no cross-probing, unlike the merged
+//!   join/anti-join); skipped on the EOS activation so parked state survives
+//!   to the flush. KNOWN OPEN ITEM: the dedupe stash itself is never GC'd
+//!   (assessment backlog vii).
+//! - EOS: a full-range update_time converts still-parked satisfactions on
+//!   both sides, routes them through the dedupe stash and emits BEFORE the
+//!   capability is dropped and BEFORE any downgrade.
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
@@ -190,34 +210,45 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
                     });
 
-                    if let Some(tp) = lhs_state_cleaner.highest_tp(
-                        vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
-                        ],
-                        lhs_interval,
-                        &mut obs_seq,
-                    ) {
-                        lhs_state.retain(|_, seq| {
-                            CleanUp::Keep
-                                == seq.cleaning_up(tp, &mut obs_seq, &mut lhs_state_cleaner)
-                        });
-                    }
+                    let eos = [&lhs_frontier, &rhs_frontier, &time_frontier]
+                        .iter()
+                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
 
-                    if let Some(tp) = rhs_state_cleaner.highest_tp(
-                        vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
-                        ],
-                        rhs_interval,
-                        &mut obs_seq,
-                    ) {
-                        rhs_state.retain(|_, seq| {
-                            CleanUp::Keep
-                                == seq.cleaning_up(tp, &mut obs_seq, &mut rhs_state_cleaner)
-                        })
+                    // Union never cross-probes one side's state with the other side's
+                    // emissions (results flow through the dedupe stash only), so the
+                    // two sides keep INDEPENDENT GC bounds — unlike the merged join /
+                    // anti-join, whose sides must be min-coupled. Skipped on the EOS
+                    // activation so still-parked state survives to the flush below.
+                    if !eos {
+                        if let Some(tp) = lhs_state_cleaner.highest_tp(
+                            vec![
+                                lhs_frontier.frontier().as_option(),
+                                rhs_frontier.frontier().as_option(),
+                                time_frontier.frontier().as_option(),
+                            ],
+                            lhs_interval,
+                            &mut obs_seq,
+                        ) {
+                            lhs_state.retain(|_, seq| {
+                                CleanUp::Keep
+                                    == seq.cleaning_up(tp, &mut obs_seq, &mut lhs_state_cleaner)
+                            });
+                        }
+
+                        if let Some(tp) = rhs_state_cleaner.highest_tp(
+                            vec![
+                                lhs_frontier.frontier().as_option(),
+                                rhs_frontier.frontier().as_option(),
+                                time_frontier.frontier().as_option(),
+                            ],
+                            rhs_interval,
+                            &mut obs_seq,
+                        ) {
+                            rhs_state.retain(|_, seq| {
+                                CleanUp::Keep
+                                    == seq.cleaning_up(tp, &mut obs_seq, &mut rhs_state_cleaner)
+                            })
+                        }
                     }
 
                     if !results.is_empty() {
@@ -234,6 +265,61 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
                     }
 
+                    if eos {
+                        if cap.is_some() {
+                            // End of stream: final knowledge — convert still-parked
+                            // satisfactions on both sides (full-range update emits only
+                            // NEW satisfactions; trait-level analogue of until_finite's
+                            // flush_parked) and route them through the dedupe stash.
+                            // Runs BEFORE the downgrade below: the notificator's
+                            // all-None EOS answer is the highest registered tp and
+                            // would strand these emissions below the capability.
+                            let full_range = 0..highest_tp + 1;
+                            lhs_state.iter_mut().for_each(|(key, alpha)| {
+                                let vals = alpha.update_time(&mut obs_seq, full_range.clone());
+                                if !vals.is_empty() {
+                                    if !stash.contains_key(key) {
+                                        stash.insert(key.clone(), init_satisfaction_sequence());
+                                    }
+                                    let res = stash.get_mut(key).unwrap().insert(vals);
+                                    transmission_ranges_to_result(key.clone(), res, &mut results);
+                                }
+                            });
+                            rhs_state.iter_mut().for_each(|(key, alpha)| {
+                                let vals = alpha.update_time(&mut obs_seq, full_range.clone());
+                                if !vals.is_empty() {
+                                    let key = reorder_attributes(key.clone(), &rhs_key_indices);
+                                    if !stash.contains_key(&key) {
+                                        stash.insert(key.clone(), init_satisfaction_sequence());
+                                    }
+                                    let res = stash.get_mut(&key).unwrap().insert(vals);
+                                    transmission_ranges_to_result(key.clone(), res, &mut results);
+                                }
+                            });
+                            if !results.is_empty() {
+                                let lowest_tp = results
+                                    .iter()
+                                    .map(|(_, vec)| vec[0].start())
+                                    .min()
+                                    .unwrap();
+                                let mut send_result = results
+                                    .drain()
+                                    .map(|(tup, data)| (tup, data))
+                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                if let Some(capas) = cap.as_mut() {
+                                    output
+                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                        .give_container(&mut send_result);
+                                }
+                            }
+                        }
+                        cap = None;
+                    }
+
+                    // Forward-only downgrade (same guard as until_finite/until_agg):
+                    // safe_cut_off's first-carrier lookup can move backwards under
+                    // partially resolved timestamp ties even though the notificator is
+                    // monotone; a backwards downgrade panics in timely.
                     if let Some(tp) = notificator.highest_tp(vec![
                         lhs_frontier.frontier().as_option(),
                         rhs_frontier.frontier().as_option(),
@@ -241,16 +327,13 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                     ]) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
-                                capability.downgrade(&TimePoint(tp));
+                                if let TimePoint(cap_tp) = capability.time() {
+                                    if *cap_tp < tp {
+                                        capability.downgrade(&TimePoint(tp));
+                                    }
+                                }
                             }
                         }
-                    }
-
-                    if [&lhs_frontier, &rhs_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
-                        cap = None;
                     }
                 }
             },

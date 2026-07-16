@@ -77,7 +77,10 @@ pub fn create_dataflow<'scope, T: Timestamp>(
     options: OperatorOptions,
 ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
     let plan = generate_evaluation_plan(&policy);
-    let optimized_plan = optimize_evaluation_plan(plan.clone());
+    // Merged-connective routing (Phase-2 revival): a pure no-op unless
+    // options.get_merged_connectives() is set, so flag-off plans stay
+    // byte-identical to the pre-revival planner output.
+    let optimized_plan = route_merged(optimize_evaluation_plan(plan.clone()), &options);
     //println!("Optimized plan: {:?}", optimized_plan);
     //println!("EXPR: {}", print_expression_as_mfotl(optimized_plan.clone()));
 

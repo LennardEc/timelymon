@@ -10,6 +10,7 @@ use crate::operators::aggregation::aggregation::get_group_by_indices;
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_types::MergedTemporalOperator;
 use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
+use crate::types::OperatorOptions;
 
 #[derive(Debug, PartialEq, Eq, Clone, Ord, PartialOrd, Hash)]
 pub enum Expr {
@@ -1393,6 +1394,276 @@ pub fn optimize_evaluation_plan(plan: Expr) -> Expr {
     optimize_cases(plan)
 }
 
+/// Phase-2 merged-operator revival (2026-07): flag-gated routing pass for the
+/// TemporalConnective{Join,Union,AntiJoin} family.
+///
+/// create_dataflow calls this right after optimize_evaluation_plan. With
+/// `--merged-connectives` OFF (the default) it is a PURE NO-OP -- the plan is
+/// returned untouched, so flag-off plans are byte-identical to the
+/// pre-revival planner output (guarded by route_merged_flag_off_is_identity).
+///
+/// With the flag ON it rewrites exactly the conjunction / disjunction /
+/// anti-join shapes the historical in-optimize productions covered before
+/// they were disabled in four waves (3d92e690 2025-10-22, 0f3a1784
+/// 2026-01-26, c3cf7856 2026-04-11, 19276a26/b66ea8a2 2026-04-16): a side
+/// that is a unary ONCE / EVENTUALLY becomes a PastOp / FutureOp leg, any
+/// other side a BaseOp leg. The TemporalConnective* lowering arms in
+/// dataflow_constructor.rs are live code, so this planner pass is the only
+/// enablement needed for the connectives.
+///
+/// Deliberately NOT hosted here: the MultiTemporal tower pass
+/// (`multi_temporal()`). Its operator predates the capability/notificator
+/// architecture (never downgrades, no cleaner, quadratic replay) and stays
+/// uncalled until its own revival phase.
+pub fn route_merged(plan: Expr, options: &OperatorOptions) -> Expr {
+    if !options.get_merged_connectives() {
+        return plan;
+    }
+    route_merged_connectives(plan)
+}
+
+/// Bottom-up rewrite mirroring optimize_evaluation_plan's recursion skeleton:
+/// recurse only where optimize_cases recurses (Join / UnionJoin / Antijoin,
+/// Since / Until / NegSince / NegUntil, Once / Eventually / Next / Prev,
+/// Project, LetSimple) and treat as leaves exactly what optimize_cases
+/// treats as leaves (Fact, Filter / NegFilter, ExtendVar / ExtendVal, the
+/// aggregation nodes, LetPast, Equals / VarEquals, FULL / EMPTY). The pass
+/// therefore fires on exactly the shapes the disabled productions could have
+/// fired on -- no new shapes. Match-arm ORDER inside the connective arms is
+/// load-bearing and copied from the historical productions: the four
+/// temporal-temporal pairings first, then the base-temporal orientations.
+// Routing contract (repair-lane item 3): infinite-FUTURE sides (EVENTUALLY
+// [a,*)) are NOT routed to a fused leg -- SafeCleanUp pins the capability
+// until EOS for them (no sound mid-stream bound exists), which is safe but
+// operationally degenerate (unbounded state, all output at EOS). The match
+// guards below make such sides fall through to the mixed arms, where they
+// stay UNFUSED (lowered separately, fed as a BaseOp input) while a bounded
+// co-side still fuses. Infinite-PAST sides (ONCE[0,*)) stay routable: their
+// safe bound is the plain frontier.
+
+// OPEN BUG (2026-07-16, found during the fused delay-miss investigation):
+// fused anti-joins with an EVENTUALLY leg produce spurious verdicts even
+// in-order ('B AND NOT (EVENTUALLY [1,7] A)' fused: 30 verdict tps vs the
+// oracle's 9; unfused passes). Future legs are gated out of AntiJoin routing
+// until that operator path is investigated; ONCE-based anti-joins are
+// unaffected (0/20 failing sweeps). See data/OpenBugs/README.md.
+fn merged_antijoin_future_leg_routable(_interval: &TimeInterval) -> bool {
+    false
+}
+
+fn route_merged_connectives(expr: Expr) -> Expr {
+    match expr {
+        Join(lhs, rhs) => {
+            match (route_merged_connectives(*lhs), route_merged_connectives(*rhs)) {
+                (Expr::Once(lhs, lhs_t), Expr::Once(rhs, rhs_t)) => TemporalConnectiveJoin(
+                    OperatorTyp::PastOp(lhs_t),
+                    OperatorTyp::PastOp(rhs_t),
+                    lhs,
+                    rhs,
+                ),
+                (Expr::Eventually(lhs, lhs_t), Expr::Once(rhs, rhs_t)) if !lhs_t.is_infinite() => TemporalConnectiveJoin(
+                    OperatorTyp::FutureOp(lhs_t),
+                    OperatorTyp::PastOp(rhs_t),
+                    lhs,
+                    rhs,
+                ),
+                (Expr::Once(lhs, lhs_t), Expr::Eventually(rhs, rhs_t)) if !rhs_t.is_infinite() => TemporalConnectiveJoin(
+                    OperatorTyp::PastOp(lhs_t),
+                    OperatorTyp::FutureOp(rhs_t),
+                    lhs,
+                    rhs,
+                ),
+                (Expr::Eventually(lhs, lhs_t), Expr::Eventually(rhs, rhs_t)) if !lhs_t.is_infinite() && !rhs_t.is_infinite() => {
+                    TemporalConnectiveJoin(
+                        OperatorTyp::FutureOp(lhs_t),
+                        OperatorTyp::FutureOp(rhs_t),
+                        lhs,
+                        rhs,
+                    )
+                }
+                (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnectiveJoin(
+                    OperatorTyp::BaseOp,
+                    OperatorTyp::PastOp(rhs_t),
+                    Box::new(lhs),
+                    rhs,
+                ),
+                (lhs, Expr::Eventually(rhs, rhs_t)) if !rhs_t.is_infinite() => TemporalConnectiveJoin(
+                    OperatorTyp::BaseOp,
+                    OperatorTyp::FutureOp(rhs_t),
+                    Box::new(lhs),
+                    rhs,
+                ),
+                (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveJoin(
+                    OperatorTyp::PastOp(lhs_t),
+                    OperatorTyp::BaseOp,
+                    lhs,
+                    Box::new(rhs),
+                ),
+                (Expr::Eventually(lhs, lhs_t), rhs) if !lhs_t.is_infinite() => TemporalConnectiveJoin(
+                    OperatorTyp::FutureOp(lhs_t),
+                    OperatorTyp::BaseOp,
+                    lhs,
+                    Box::new(rhs),
+                ),
+                (lhs, rhs) => Join(Box::new(lhs), Box::new(rhs)),
+            }
+        }
+        UnionJoin(lhs, rhs) => {
+            match (route_merged_connectives(*lhs), route_merged_connectives(*rhs)) {
+                (Expr::Once(lhs, lhs_t), Expr::Once(rhs, rhs_t)) => TemporalConnectiveUnion(
+                    OperatorTyp::PastOp(lhs_t),
+                    OperatorTyp::PastOp(rhs_t),
+                    lhs,
+                    rhs,
+                ),
+                (Expr::Eventually(lhs, lhs_t), Expr::Once(rhs, rhs_t)) if !lhs_t.is_infinite() => TemporalConnectiveUnion(
+                    OperatorTyp::FutureOp(lhs_t),
+                    OperatorTyp::PastOp(rhs_t),
+                    lhs,
+                    rhs,
+                ),
+                (Expr::Once(lhs, lhs_t), Expr::Eventually(rhs, rhs_t)) if !rhs_t.is_infinite() => TemporalConnectiveUnion(
+                    OperatorTyp::PastOp(lhs_t),
+                    OperatorTyp::FutureOp(rhs_t),
+                    lhs,
+                    rhs,
+                ),
+                (Expr::Eventually(lhs, lhs_t), Expr::Eventually(rhs, rhs_t)) if !lhs_t.is_infinite() && !rhs_t.is_infinite() => {
+                    TemporalConnectiveUnion(
+                        OperatorTyp::FutureOp(lhs_t),
+                        OperatorTyp::FutureOp(rhs_t),
+                        lhs,
+                        rhs,
+                    )
+                }
+                (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnectiveUnion(
+                    OperatorTyp::BaseOp,
+                    OperatorTyp::PastOp(rhs_t),
+                    Box::new(lhs),
+                    rhs,
+                ),
+                (lhs, Expr::Eventually(rhs, rhs_t)) if !rhs_t.is_infinite() => TemporalConnectiveUnion(
+                    OperatorTyp::BaseOp,
+                    OperatorTyp::FutureOp(rhs_t),
+                    Box::new(lhs),
+                    rhs,
+                ),
+                (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveUnion(
+                    OperatorTyp::PastOp(lhs_t),
+                    OperatorTyp::BaseOp,
+                    lhs,
+                    Box::new(rhs),
+                ),
+                (Expr::Eventually(lhs, lhs_t), rhs) if !lhs_t.is_infinite() => TemporalConnectiveUnion(
+                    OperatorTyp::FutureOp(lhs_t),
+                    OperatorTyp::BaseOp,
+                    lhs,
+                    Box::new(rhs),
+                ),
+                (lhs, rhs) => UnionJoin(Box::new(lhs), Box::new(rhs)),
+            }
+        }
+        Antijoin(lhs, rhs) => {
+            match (route_merged_connectives(*lhs), route_merged_connectives(*rhs)) {
+                (Expr::Once(lhs, lhs_t), Expr::Once(rhs, rhs_t)) => TemporalConnectiveAntiJoin(
+                    OperatorTyp::PastOp(lhs_t),
+                    OperatorTyp::PastOp(rhs_t),
+                    lhs,
+                    rhs,
+                ),
+                (Expr::Eventually(lhs, lhs_t), Expr::Once(rhs, rhs_t)) if merged_antijoin_future_leg_routable(&lhs_t) => {
+                    TemporalConnectiveAntiJoin(
+                        OperatorTyp::FutureOp(lhs_t),
+                        OperatorTyp::PastOp(rhs_t),
+                        lhs,
+                        rhs,
+                    )
+                }
+                (Expr::Once(lhs, lhs_t), Expr::Eventually(rhs, rhs_t)) if merged_antijoin_future_leg_routable(&rhs_t) => {
+                    TemporalConnectiveAntiJoin(
+                        OperatorTyp::PastOp(lhs_t),
+                        OperatorTyp::FutureOp(rhs_t),
+                        lhs,
+                        rhs,
+                    )
+                }
+                (Expr::Eventually(lhs, lhs_t), Expr::Eventually(rhs, rhs_t)) if merged_antijoin_future_leg_routable(&lhs_t)
+                        && merged_antijoin_future_leg_routable(&rhs_t) => {
+                    TemporalConnectiveAntiJoin(
+                        OperatorTyp::FutureOp(lhs_t),
+                        OperatorTyp::FutureOp(rhs_t),
+                        lhs,
+                        rhs,
+                    )
+                }
+                (lhs, Expr::Once(rhs, rhs_t)) => TemporalConnectiveAntiJoin(
+                    OperatorTyp::BaseOp,
+                    OperatorTyp::PastOp(rhs_t),
+                    Box::new(lhs),
+                    rhs,
+                ),
+                (lhs, Expr::Eventually(rhs, rhs_t)) if merged_antijoin_future_leg_routable(&rhs_t) => TemporalConnectiveAntiJoin(
+                    OperatorTyp::BaseOp,
+                    OperatorTyp::FutureOp(rhs_t),
+                    Box::new(lhs),
+                    rhs,
+                ),
+                (Expr::Once(lhs, lhs_t), rhs) => TemporalConnectiveAntiJoin(
+                    OperatorTyp::PastOp(lhs_t),
+                    OperatorTyp::BaseOp,
+                    lhs,
+                    Box::new(rhs),
+                ),
+                (Expr::Eventually(lhs, lhs_t), rhs) if merged_antijoin_future_leg_routable(&lhs_t) => TemporalConnectiveAntiJoin(
+                    OperatorTyp::FutureOp(lhs_t),
+                    OperatorTyp::BaseOp,
+                    lhs,
+                    Box::new(rhs),
+                ),
+                (lhs, rhs) => Antijoin(Box::new(lhs), Box::new(rhs)),
+            }
+        }
+
+        Expr::Once(lhs, interval) => Expr::Once(Box::new(route_merged_connectives(*lhs)), interval),
+        Expr::Eventually(lhs, interval) => {
+            Expr::Eventually(Box::new(route_merged_connectives(*lhs)), interval)
+        }
+        Expr::Next(lhs, interval) => Expr::Next(Box::new(route_merged_connectives(*lhs)), interval),
+        Expr::Prev(lhs, interval) => Expr::Prev(Box::new(route_merged_connectives(*lhs)), interval),
+        Project(vals, rhs) => Project(vals, Box::new(route_merged_connectives(*rhs))),
+        Expr::Since(lhs, rhs, interval) => Expr::Since(
+            Box::new(route_merged_connectives(*lhs)),
+            Box::new(route_merged_connectives(*rhs)),
+            interval,
+        ),
+        Expr::Until(lhs, rhs, interval) => Expr::Until(
+            Box::new(route_merged_connectives(*lhs)),
+            Box::new(route_merged_connectives(*rhs)),
+            interval,
+        ),
+        Expr::NegSince(lhs, rhs, interval) => Expr::NegSince(
+            Box::new(route_merged_connectives(*lhs)),
+            Box::new(route_merged_connectives(*rhs)),
+            interval,
+        ),
+        Expr::NegUntil(lhs, rhs, interval) => Expr::NegUntil(
+            Box::new(route_merged_connectives(*lhs)),
+            Box::new(route_merged_connectives(*rhs)),
+            interval,
+        ),
+        Expr::LetSimple(pred, args, lhs, rhs) => Expr::LetSimple(
+            pred,
+            args,
+            Box::new(route_merged_connectives(*lhs)),
+            Box::new(route_merged_connectives(*rhs)),
+        ),
+
+        // Leaves, and anything optimize_cases does not recurse into, pass
+        // through untouched.
+        other => other,
+    }
+}
+
 fn contains_fact(fact_name: String, args: Vec<Arg>, expr: Expr) -> bool {
     fn contains_fact_inner(fact: Expr, expr: Expr) -> bool {
         match expr {
@@ -1798,6 +2069,90 @@ mod tests {
         let actual = generate_evaluation_plan(&f);
 
         assert_eq!(expected, actual);
+    }
+
+    /// FLAG-OFF GUARD (merged-operator revival Phase 2): with
+    /// --merged-connectives absent, route_merged must be a pure no-op --
+    /// produced plans stay byte-identical to today's planner output. The set
+    /// covers all six candidate connective shapes (incl. an unbounded ONCE
+    /// side), a nested Linear-preset join, a SINCE preset (no production
+    /// exists) and a pure relational triangle.
+    #[test]
+    fn route_merged_flag_off_is_identity() {
+        use crate::types::OperatorOptions;
+        let formulas = [
+            "B(x0,x1) AND (ONCE [0,7] A(x0,x1))",
+            "B(x0,x1) AND (EVENTUALLY [1,7] A(x0,x1))",
+            "(ONCE [0,4] A(x0,x1)) AND (EVENTUALLY [0,4] B(x0,x1))",
+            "B(x0,x1) AND (NOT ONCE [0,7] A(x0,x1))",
+            "(ONCE [0,4] A(x0,x1)) OR (EVENTUALLY [0,4] B(x0,x1))",
+            "B(x0,x1) AND (ONCE [0,*) A(x0,x1))",
+            "B(x0,x1) AND (EVENTUALLY [0,*) A(x0,x1))",
+            "((ONCE [0,7] A(a,b)) AND B(b,c)) AND (ONCE [0,7] C(c,d))",
+            "EXISTS b. (EXISTS a. A(a,b) SINCE [0,20) B(b,c)) SINCE [0,20) C(c,d)",
+            "(A(a,b) AND B(b,c)) AND C(c,a)",
+        ];
+        let options = OperatorOptions::new(); // merged_connectives defaults off
+        assert!(!options.get_merged_connectives());
+        for f in formulas {
+            let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(f)));
+            assert_eq!(
+                route_merged(plan.clone(), &options),
+                plan,
+                "flag-off route_merged must be a no-op for {f}"
+            );
+        }
+    }
+
+    /// Flag ON: the six candidate connective shapes route to the expected
+    /// TemporalConnective nodes; shapes without a production (SINCE, pure
+    /// relational joins) stay untouched even with the flag set.
+    #[test]
+    fn route_merged_flag_on_routes_connective_shapes() {
+        use crate::types::OperatorOptions;
+        let mut options = OperatorOptions::new();
+        options.set_merged_connectives(true);
+        let route = |f: &str| {
+            route_merged(
+                optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(f))),
+                &options,
+            )
+        };
+
+        match route("B(x0,x1) AND (ONCE [0,7] A(x0,x1))") {
+            TemporalConnectiveJoin(OperatorTyp::BaseOp, OperatorTyp::PastOp(_), _, _) => {}
+            other => panic!("expected TemporalConnectiveJoin(BaseOp, PastOp), got {other:?}"),
+        }
+        match route("B(x0,x1) AND (ONCE [0,*) A(x0,x1))") {
+            TemporalConnectiveJoin(OperatorTyp::BaseOp, OperatorTyp::PastOp(_), _, _) => {}
+            other => panic!("expected TemporalConnectiveJoin(BaseOp, PastOp[0,*)), got {other:?}"),
+        }
+        match route("B(x0,x1) AND (EVENTUALLY [1,7] A(x0,x1))") {
+            TemporalConnectiveJoin(OperatorTyp::BaseOp, OperatorTyp::FutureOp(_), _, _) => {}
+            other => panic!("expected TemporalConnectiveJoin(BaseOp, FutureOp), got {other:?}"),
+        }
+        match route("(ONCE [0,4] A(x0,x1)) AND (EVENTUALLY [0,4] B(x0,x1))") {
+            TemporalConnectiveJoin(OperatorTyp::PastOp(_), OperatorTyp::FutureOp(_), _, _) => {}
+            other => panic!("expected TemporalConnectiveJoin(PastOp, FutureOp), got {other:?}"),
+        }
+        match route("(ONCE [0,4] A(x0,x1)) OR (EVENTUALLY [0,4] B(x0,x1))") {
+            TemporalConnectiveUnion(OperatorTyp::PastOp(_), OperatorTyp::FutureOp(_), _, _) => {}
+            other => panic!("expected TemporalConnectiveUnion(PastOp, FutureOp), got {other:?}"),
+        }
+        match route("B(x0,x1) AND (NOT ONCE [0,7] A(x0,x1))") {
+            TemporalConnectiveAntiJoin(OperatorTyp::BaseOp, OperatorTyp::PastOp(_), _, _) => {}
+            other => panic!("expected TemporalConnectiveAntiJoin(BaseOp, PastOp), got {other:?}"),
+        }
+
+        // No production exists for SINCE or purely relational joins: the plan
+        // must come back untouched even with the flag on.
+        for f in [
+            "EXISTS b. (EXISTS a. A(a,b) SINCE [0,20) B(b,c)) SINCE [0,20) C(c,d)",
+            "(A(a,b) AND B(b,c)) AND C(c,a)",
+        ] {
+            let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(f)));
+            assert_eq!(route_merged(plan.clone(), &options), plan, "{f} must not route");
+        }
     }
 
     #[test]

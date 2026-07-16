@@ -167,6 +167,13 @@ pub struct ProgArgs {
     /// tuples for ooo-tuple/delay).
     #[structopt(long)]
     step_batch: Option<usize>,
+
+    /// Route eligible AND / OR / AND-NOT shapes to the merged
+    /// TemporalConnective operators in the monitored TimelyMon run (the
+    /// VeriMon oracle side is unaffected). Enables fused-vs-oracle
+    /// differentials for the merged-operator revival.
+    #[structopt(long = "merged-connectives")]
+    merged_connectives: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -234,6 +241,7 @@ struct Config {
     max_diff_vals: usize,
     keep_going: bool,
     step_batch: Option<usize>,
+    merged_connectives: bool,
     oracle: Option<PathBuf>,
     gen_oracle: bool,
     verimon_log: Option<PathBuf>,
@@ -352,6 +360,7 @@ fn resolve_config(args: ProgArgs) -> Config {
         max_diff_vals: args.max_diff_vals,
         keep_going: args.keep_going,
         step_batch: args.step_batch,
+        merged_connectives: args.merged_connectives,
         oracle: args.oracle,
         gen_oracle: args.gen_oracle,
         verimon_log,
@@ -825,6 +834,7 @@ fn run_once(
     workers: usize,
     mode: InputMode,
     step_batch: Option<usize>,
+    merged_connectives: bool,
 ) -> RunOutcome {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -849,6 +859,7 @@ fn run_once(
                         // sig-dependent compilation path ran untyped.
                         let mut options = default_options();
                         options.set_signature_file(sig.clone());
+                        options.set_merged_connectives(merged_connectives);
                         options
                     },
                 );
@@ -1289,6 +1300,7 @@ fn main() {
                 cfg.workers,
                 mode.clone(),
                 cfg.step_batch,
+                cfg.merged_connectives,
             );
             let diffs = if cfg.perf_only {
                 Vec::new()

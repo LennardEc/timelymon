@@ -416,6 +416,7 @@ pub struct OperatorOptions {
     check: bool,
     batch_delimiter: String,
     min_max_depth: (usize, usize),
+    merged_connectives: bool,
     future_temporal_clean_up: f64,
     past_temporal_clean_up: f64,
     relational_clean_up: f64,
@@ -438,6 +439,7 @@ impl OperatorOptions {
             check: false,
             batch_delimiter: String::from("#"),
             min_max_depth: (1, 5),
+            merged_connectives: false,
             future_temporal_clean_up: 0.1,
             past_temporal_clean_up: 0.001,
             relational_clean_up: 0.1,
@@ -459,6 +461,7 @@ impl OperatorOptions {
             check: self.check.clone(),
             batch_delimiter: self.batch_delimiter.clone(),
             min_max_depth: self.min_max_depth.clone(),
+            merged_connectives: self.merged_connectives,
             future_temporal_clean_up: self.future_temporal_clean_up.clone(),
             past_temporal_clean_up: self.past_temporal_clean_up.clone(),
             relational_clean_up: self.relational_clean_up.clone(),
@@ -474,6 +477,15 @@ impl OperatorOptions {
     }
     pub fn get_min_max_depth(&self) -> (usize, usize) {
         self.min_max_depth.clone()
+    }
+    /// Phase-2 merged-operator revival flag (`--merged-connectives`): when
+    /// set, route_merged() rewrites eligible AND / OR / AND-NOT shapes whose
+    /// sides are unary ONCE / EVENTUALLY into the fused
+    /// TemporalConnective{Join,Union,AntiJoin} operators. Default off; off is
+    /// guaranteed plan-identical to the unflagged planner (route_merged is a
+    /// pure no-op then). MultiTemporal towers are NOT covered by this flag.
+    pub fn get_merged_connectives(&self) -> bool {
+        self.merged_connectives
     }
     pub fn get_output_batch(&self) -> usize {
         self.output_batch
@@ -532,6 +544,9 @@ impl OperatorOptions {
     }
     pub fn set_min_max_depth(&mut self, min_max: (usize, usize)) {
         self.min_max_depth = min_max
+    }
+    pub fn set_merged_connectives(&mut self, on: bool) {
+        self.merged_connectives = on;
     }
     pub fn set_output_batch(&mut self, output_batch: usize) {
         self.output_batch = output_batch;

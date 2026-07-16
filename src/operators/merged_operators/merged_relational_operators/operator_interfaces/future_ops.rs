@@ -93,8 +93,13 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
         }
 
         let mut casted_data = inner_cast(&self.satisfactions);
-        let tp_min = self.min_tp.unwrap_or(0usize);
-        let tp_max = self.max_tp.unwrap_or(0usize);
+        // Exact stored-coverage bounds (see past_ops BetaSatisfaction0):
+        // clean_up resets min_tp to the first surviving entry's beta tp,
+        // which for EVENTUALLY sits ABOVE the satisfaction interval start
+        // (satisfied positions precede the beta), so a late co-side probe
+        // below it was silently skipped despite stored coverage.
+        let tp_min = self.satisfactions.first().map_or(0usize, |s| s.lowest);
+        let tp_max = self.satisfactions.last().map_or(0usize, |s| s.highest);
 
         temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
     }
@@ -135,11 +140,19 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
-        let mut casted_data = vec![if self.lowest != self.highest {
-            Intervals::Interval(self.lowest, self.highest)
+        // Guard the uninitialized state: without it a key with no beta yet
+        // reads as a phantom satisfaction at tp 0 (Literal(0)) — a
+        // false-positive join verdict (uniform with BetaSatisfactionAInf
+        // below, which guards on `initialized`).
+        let mut casted_data = if self.init {
+            vec![if self.lowest != self.highest {
+                Intervals::Interval(self.lowest, self.highest)
+            } else {
+                Intervals::Literal(self.lowest)
+            }]
         } else {
-            Intervals::Literal(self.lowest)
-        }];
+            vec![]
+        };
         let tp_min = self.min_tp.unwrap_or(0usize);
         let tp_max = self.max_tp.unwrap_or(0usize);
 
@@ -199,8 +212,13 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
         }
 
         let mut casted_data = inner_cast(&self.satisfactions);
-        let tp_min = self.min_tp.unwrap_or(0usize);
-        let tp_max = self.max_tp.unwrap_or(0usize);
+        // Exact stored-coverage bounds — this is the EVENTUALLY[1,7] delay
+        // failure (tp 127 / key (7,8) on t11_rand): clean_up set min_tp to
+        // the surviving betas' lowest_tp (128) while the stored satisfaction
+        // interval was (46,127), so the late base-side probe at 127 was
+        // skipped by the range.end() < tp_min guard.
+        let tp_min = self.satisfactions.first().map_or(0usize, |s| s.lowest);
+        let tp_max = self.satisfactions.last().map_or(0usize, |s| s.highest);
 
         temporal_inner_join(&mut casted_data, tp_min, tp_max, ranges)
     }
@@ -422,5 +440,20 @@ impl TemporalAntiJoinBeta for FutureAntiJoinBeta {
 
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) {
         self.temporal_logic.min_max_len()
+    }
+}
+
+#[cfg(test)]
+mod merged_future_join_wrapper_tests {
+    use super::*;
+    use crate::timeunits::TS;
+
+    // Regression: EVENTUALLY[0,*) entries with no beta yet read as a phantom
+    // satisfaction at tp 0 (Literal(0)) — a false-positive join verdict.
+    #[test]
+    fn uninitialized_eventually_0_inf_entry_probes_empty() {
+        let mut seq = init_eventually_merged_connectives(TimeInterval::new(0, TS::INFINITY));
+        let res = seq.join_wrapper(&vec![TransmissionRange::Multiple(0, 5)]);
+        assert!(res.is_empty());
     }
 }

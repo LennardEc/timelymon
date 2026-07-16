@@ -41,6 +41,20 @@ pub fn temporal_inner_join(
     results
 }
 
+/// Coupled GC cut for the merged join/anti-join: each side's stored
+/// satisfaction intervals are probed by the OPPOSITE side's emissions, whose
+/// floor is governed by the co-side's interval — so state may only be dropped
+/// up to a bound BOTH sides' cleaners declared safe. A side with no safe
+/// bound (infinite future interval, or an adaptive cleaner that has not
+/// triggered) vetoes cleanup of both sides; for infinite future sides this
+/// mirrors eventually_infinite, which runs without GC.
+pub fn joint_clean_up_cut(lhs: Option<usize>, rhs: Option<usize>) -> Option<usize> {
+    match (lhs, rhs) {
+        (Some(lhs_tp), Some(rhs_tp)) => Some(lhs_tp.min(rhs_tp)),
+        _ => None,
+    }
+}
+
 pub struct SafeCleanUp {
     lhs: OperatorTyp,
     rhs: OperatorTyp,
@@ -51,6 +65,19 @@ impl SafeCleanUp {
         SafeCleanUp { lhs, rhs }
     }
 
+    /// Capability bound for the merged connectives: the notificator's
+    /// frontier timepoint, pulled back by the MAX future reach of the two
+    /// sides via the domain-correct safe_cut_off (tp -> ts -> first-carrier
+    /// tp, clamped to the frontier). Returns None — NO downgrade — whenever a
+    /// side is an infinite FUTURE operator: a beta at any later timestamp can
+    /// still satisfy any earlier position (for a fresh key, from tp 0), so no
+    /// mid-stream bound exists and the capability stays pinned until the EOS
+    /// flush, exactly like the standalone eventually_infinite operator. The
+    /// planner must not route EVENTUALLY[a,*) sides to the merged connectives
+    /// for this reason (ONCE[0,*) is fine: the past-only path returns the
+    /// plain frontier). Callers must apply the result with a FORWARD-ONLY
+    /// guard: the first-carrier lookup can move backwards under partially
+    /// resolved timestamp ties.
     pub fn safe_clean_up(
         &mut self,
         frontier_tp: usize,
@@ -98,5 +125,77 @@ impl SafeCleanUp {
         } else {
             Some(frontier_tp)
         }
+    }
+}
+
+#[cfg(test)]
+mod safe_clean_up_and_gc_cut_tests {
+    use super::*;
+    use crate::operators::data_structures::observation_sequence::TimeSeq;
+    use crate::timeunits::TS;
+
+    fn obs_identity(n: usize) -> ObservationSequence {
+        let mut o = ObservationSequence::init();
+        for i in 0..=n {
+            o.insert(i, i);
+        }
+        o
+    }
+
+    #[test]
+    fn past_past_bound_is_frontier() {
+        let mut scu = SafeCleanUp::init(
+            OperatorTyp::PastOp(TimeInterval::new(0, TS::FINITE(7))),
+            OperatorTyp::BaseOp,
+        );
+        let mut o = obs_identity(20);
+        assert_eq!(scu.safe_clean_up(10, &mut o), Some(10));
+    }
+
+    // Mirrors safe_cut_off's steady-state fixture: frontier 10, max reach 7 ->
+    // first carrier of ts 3 is tp 3.
+    #[test]
+    fn finite_future_bound_is_reach_adjusted() {
+        let mut scu = SafeCleanUp::init(
+            OperatorTyp::BaseOp,
+            OperatorTyp::FutureOp(TimeInterval::new(1, TS::FINITE(7))),
+        );
+        let mut o = obs_identity(20);
+        assert_eq!(scu.safe_clean_up(10, &mut o), Some(3));
+    }
+
+    // Documented pin: infinite FUTURE sides admit no mid-stream capability
+    // bound (a later beta can satisfy any earlier position for a fresh key);
+    // the capability stays until the EOS flush, like eventually_infinite.
+    #[test]
+    fn infinite_future_side_pins_the_capability() {
+        let mut scu = SafeCleanUp::init(
+            OperatorTyp::PastOp(TimeInterval::new(0, TS::FINITE(7))),
+            OperatorTyp::FutureOp(TimeInterval::new(0, TS::INFINITY)),
+        );
+        let mut o = obs_identity(20);
+        assert_eq!(scu.safe_clean_up(10, &mut o), None);
+    }
+
+    // R9 core: the coupled GC cut is the MIN of the per-side safe bounds; a
+    // missing bound on either side vetoes cleanup of both (previously the
+    // lhs_tp < rhs_tp skew branch cleaned NOTHING, so any future-lhs
+    // anti-join never GC'd at all).
+    #[test]
+    fn joint_cut_is_min_and_none_vetoes() {
+        assert_eq!(joint_clean_up_cut(Some(12), Some(19)), Some(12));
+        assert_eq!(joint_clean_up_cut(Some(19), Some(12)), Some(12));
+        assert_eq!(joint_clean_up_cut(None, Some(19)), None);
+        assert_eq!(joint_clean_up_cut(Some(19), None), None);
+    }
+
+    #[test]
+    fn two_future_sides_use_max_reach() {
+        let mut scu = SafeCleanUp::init(
+            OperatorTyp::FutureOp(TimeInterval::new(0, TS::FINITE(3))),
+            OperatorTyp::FutureOp(TimeInterval::new(1, TS::FINITE(7))),
+        );
+        let mut o = obs_identity(20);
+        assert_eq!(scu.safe_clean_up(10, &mut o), Some(3));
     }
 }

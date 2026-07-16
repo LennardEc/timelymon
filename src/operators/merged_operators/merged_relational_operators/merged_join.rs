@@ -1,8 +1,38 @@
+//! Merged temporal-connective JOIN (fused `lhs AND rhs` where each side is a
+//! plain subformula, ONCE, or EVENTUALLY): both sides' satisfaction sets are
+//! held as compact interval sequences and probed in place; nothing is
+//! re-exchanged between the fused operators.
+//!
+//! Progress story (capability discipline):
+//! - ONE retained capability per operator. Every downgrade bound comes from
+//!   NotificatorWithMemory over ALL THREE input frontiers (time + both data
+//!   inputs), pulled back through SafeCleanUp (safe_cut_off with the MAX
+//!   future reach of the two sides), and is applied FORWARD-ONLY.
+//! - Infinite FUTURE sides admit no mid-stream bound (a later beta can
+//!   satisfy any earlier position; a fresh key emits from tp 0): SafeCleanUp
+//!   returns None and the capability stays pinned until EOS, mirroring
+//!   eventually_infinite. The planner should not route EVENTUALLY[a,*) sides
+//!   here (ONCE[0,*) is fine: its bound is the plain frontier).
+//! - The operator itself parks nothing: `results` is fully drained before the
+//!   downgrade in the same activation and the shared sequences emit eagerly
+//!   when ts knowledge completes, so no parked-min clamp is needed (contrast
+//!   until_agg's lowest_pending_tp).
+//! - GC: the two sides are MIN-COUPLED (joint_clean_up_cut) because each
+//!   side's stored intervals are probed by the OTHER side's emissions; a side
+//!   with no safe bound (infinite future) vetoes GC of both, like
+//!   eventually_infinite which runs without GC.
+//! - EOS: a full-range update_time converts still-parked satisfactions on
+//!   both sides, cross-probes and emits BEFORE the capability is dropped and
+//!   BEFORE any downgrade (the notificator's all-None EOS answer is the
+//!   highest registered tp); GC is skipped on the EOS activation so parked
+//!   state survives to the flush.
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::merged_operators::merged_relational_operators::shared_functions::SafeCleanUp;
+use crate::operators::merged_operators::merged_relational_operators::shared_functions::{
+    joint_clean_up_cut, SafeCleanUp,
+};
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_functions::{
     operator_typ_to_state_cleaner, unfold_operator_typ, unfold_operator_typ_nested,
@@ -57,7 +87,6 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
         rhs_operator: OperatorTyp,
         options: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        println!("In merged");
         let (new_attrs, lhs_key_indices, rhs_key_indices) =
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -204,24 +233,6 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     });
 
-                    if let Some(tp) = rhs_state_cleaner.highest_tp(
-                        vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
-                        ],
-                        rhs_interval,
-                        &mut obs_seq,
-                    ) {
-                        rhs_state.retain(|_, inner| {
-                            inner.retain(|_, seq| {
-                                CleanUp::Keep
-                                    == seq.cleaning_up(tp, &mut obs_seq, &mut rhs_state_cleaner)
-                            });
-                            !inner.is_empty()
-                        })
-                    }
-
                     rhs_input.for_each_time(|time, data| {
                         rhs_state_cleaner.register_time(time.time().clone());
                         notificator.register_time_point(time.time().unwrap());
@@ -266,22 +277,62 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     });
 
-                    if let Some(tp) = lhs_state_cleaner.highest_tp(
-                        vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
-                        ],
-                        lhs_interval,
-                        &mut obs_seq,
-                    ) {
-                        lhs_state.retain(|_, inner| {
-                            inner.retain(|_, seq| {
-                                CleanUp::Keep
-                                    == seq.cleaning_up(tp, &mut obs_seq, &mut lhs_state_cleaner)
+                    let eos = [&lhs_frontier, &rhs_frontier, &time_frontier]
+                        .iter()
+                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+
+                    // Coupled GC: each side's stored satisfaction intervals are probed
+                    // by the OPPOSITE side's emissions (join_with_ohs), whose floor is
+                    // set by the co-side's future reach, not this side's own interval.
+                    // Clean both sides to the MIN of the two per-side safe bounds; if
+                    // either side has no safe bound (infinite future side: any later
+                    // beta can still satisfy any earlier position), clean neither —
+                    // eventually_infinite runs without GC for the same reason. Skipped
+                    // on the EOS activation so still-parked state survives to the
+                    // flush below.
+                    if !eos {
+                        let lhs_fr = lhs_frontier.frontier();
+                        let rhs_fr = rhs_frontier.frontier();
+                        let time_fr = time_frontier.frontier();
+                        let clean_basis = vec![
+                            lhs_fr.as_option(),
+                            rhs_fr.as_option(),
+                            time_fr.as_option(),
+                        ];
+                        let lhs_opt = lhs_state_cleaner.highest_tp(
+                            clean_basis.clone(),
+                            lhs_interval,
+                            &mut obs_seq,
+                        );
+                        let rhs_opt = rhs_state_cleaner.highest_tp(
+                            clean_basis,
+                            rhs_interval,
+                            &mut obs_seq,
+                        );
+                        if let Some(cut) = joint_clean_up_cut(lhs_opt, rhs_opt) {
+                            lhs_state.retain(|_, inner| {
+                                inner.retain(|_, seq| {
+                                    CleanUp::Keep
+                                        == seq.cleaning_up(
+                                            cut,
+                                            &mut obs_seq,
+                                            &mut lhs_state_cleaner,
+                                        )
+                                });
+                                !inner.is_empty()
                             });
-                            !inner.is_empty()
-                        });
+                            rhs_state.retain(|_, inner| {
+                                inner.retain(|_, seq| {
+                                    CleanUp::Keep
+                                        == seq.cleaning_up(
+                                            cut,
+                                            &mut obs_seq,
+                                            &mut rhs_state_cleaner,
+                                        )
+                                });
+                                !inner.is_empty()
+                            });
+                        }
                     }
 
                     if !results.is_empty() {
@@ -298,6 +349,78 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     }
 
+                    if eos {
+                        if cap.is_some() {
+                            // End of stream: final knowledge — convert still-parked
+                            // satisfactions on both sides with a full-range update (the
+                            // shared sequences emit only NEW satisfactions, so this is
+                            // the trait-level analogue of until_finite's flush_parked)
+                            // and cross-probe; the second flush sees the first side's
+                            // conversions, covering new-new pairs. Runs BEFORE the
+                            // downgrade below: the notificator's all-None EOS answer is
+                            // the highest registered tp and would strand these
+                            // emissions below the capability.
+                            let full_range = 0..highest_tp + 1;
+                            lhs_state.iter_mut().for_each(|(key, alphas)| {
+                                alphas.iter_mut().for_each(|(non_key, alpha)| {
+                                    let vals =
+                                        alpha.update_time(&mut obs_seq, full_range.clone());
+                                    join_with_ohs(
+                                        key,
+                                        non_key,
+                                        vals,
+                                        lhs_key_indices.clone(),
+                                        Lhs,
+                                        &mut rhs_state,
+                                    )
+                                    .into_iter()
+                                    .for_each(|(tup, val)| {
+                                        transmission_ranges_to_result(tup, val, &mut results);
+                                    });
+                                });
+                            });
+                            rhs_state.iter_mut().for_each(|(key, alphas)| {
+                                alphas.iter_mut().for_each(|(non_key, alpha)| {
+                                    let vals =
+                                        alpha.update_time(&mut obs_seq, full_range.clone());
+                                    join_with_ohs(
+                                        key,
+                                        non_key,
+                                        vals,
+                                        lhs_key_indices.clone(),
+                                        Rhs,
+                                        &mut lhs_state,
+                                    )
+                                    .into_iter()
+                                    .for_each(|(tup, val)| {
+                                        transmission_ranges_to_result(tup, val, &mut results);
+                                    });
+                                });
+                            });
+                            if !results.is_empty() {
+                                let lowest_tp = results
+                                    .iter()
+                                    .map(|(_, vec)| vec[0].start())
+                                    .min()
+                                    .unwrap();
+                                let mut send_result = results
+                                    .drain()
+                                    .map(|(tup, data)| (tup, data))
+                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                if let Some(capas) = cap.as_mut() {
+                                    output
+                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                        .give_container(&mut send_result);
+                                }
+                            }
+                        }
+                        cap = None;
+                    }
+
+                    // Forward-only downgrade (same guard as until_finite/until_agg):
+                    // safe_cut_off's first-carrier lookup can move backwards under
+                    // partially resolved timestamp ties even though the notificator is
+                    // monotone; a backwards downgrade panics in timely.
                     if let Some(tp) = notificator.highest_tp(vec![
                         lhs_frontier.frontier().as_option(),
                         rhs_frontier.frontier().as_option(),
@@ -305,16 +428,13 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     ]) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
-                                capability.downgrade(&TimePoint(tp));
+                                if let TimePoint(cap_tp) = capability.time() {
+                                    if *cap_tp < tp {
+                                        capability.downgrade(&TimePoint(tp));
+                                    }
+                                }
                             }
                         }
-                    }
-
-                    if [&lhs_frontier, &rhs_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
-                        cap = None;
                     }
                 }
             },
@@ -435,21 +555,6 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     });
 
-                    if let Some(tp) = rhs_state_cleaner.highest_tp(
-                        vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
-                        ],
-                        rhs_interval,
-                        &mut obs_seq,
-                    ) {
-                        rhs_state.retain(|_, seq| {
-                            CleanUp::Keep
-                                == seq.cleaning_up(tp, &mut obs_seq, &mut rhs_state_cleaner)
-                        });
-                    }
-
                     rhs_input.for_each_time(|time, data| {
                         rhs_state_cleaner.register_time(time.time().clone());
                         notificator.register_time_point(time.time().unwrap());
@@ -477,19 +582,43 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     });
 
-                    if let Some(tp) = lhs_state_cleaner.highest_tp(
-                        vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
-                        ],
-                        lhs_interval,
-                        &mut obs_seq,
-                    ) {
-                        lhs_state.retain(|_, seq| {
-                            CleanUp::Keep
-                                == seq.cleaning_up(tp, &mut obs_seq, &mut lhs_state_cleaner)
-                        });
+                    let eos = [&lhs_frontier, &rhs_frontier, &time_frontier]
+                        .iter()
+                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+
+                    // Coupled GC — see the non-eq variant for the rationale (cross-side
+                    // probing sets each side's retention floor; an infinite future side
+                    // vetoes GC of both). Skipped at EOS so parked state survives to
+                    // the flush.
+                    if !eos {
+                        let lhs_fr = lhs_frontier.frontier();
+                        let rhs_fr = rhs_frontier.frontier();
+                        let time_fr = time_frontier.frontier();
+                        let clean_basis = vec![
+                            lhs_fr.as_option(),
+                            rhs_fr.as_option(),
+                            time_fr.as_option(),
+                        ];
+                        let lhs_opt = lhs_state_cleaner.highest_tp(
+                            clean_basis.clone(),
+                            lhs_interval,
+                            &mut obs_seq,
+                        );
+                        let rhs_opt = rhs_state_cleaner.highest_tp(
+                            clean_basis,
+                            rhs_interval,
+                            &mut obs_seq,
+                        );
+                        if let Some(cut) = joint_clean_up_cut(lhs_opt, rhs_opt) {
+                            lhs_state.retain(|_, seq| {
+                                CleanUp::Keep
+                                    == seq.cleaning_up(cut, &mut obs_seq, &mut lhs_state_cleaner)
+                            });
+                            rhs_state.retain(|_, seq| {
+                                CleanUp::Keep
+                                    == seq.cleaning_up(cut, &mut obs_seq, &mut rhs_state_cleaner)
+                            });
+                        }
                     }
 
                     if !results.is_empty() {
@@ -506,6 +635,46 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     }
 
+                    if eos {
+                        if cap.is_some() {
+                            // End of stream flush — see the non-eq variant. Runs BEFORE
+                            // the downgrade below.
+                            let full_range = 0..highest_tp + 1;
+                            lhs_state.iter_mut().for_each(|(key, alpha)| {
+                                let vals = alpha.update_time(&mut obs_seq, full_range.clone());
+                                let val = join_with_ohs_eq(key, vals, &mut rhs_state);
+                                for (k, v) in val {
+                                    transmission_ranges_to_result(k, v, &mut results);
+                                }
+                            });
+                            rhs_state.iter_mut().for_each(|(key, alpha)| {
+                                let vals = alpha.update_time(&mut obs_seq, full_range.clone());
+                                let val = join_with_ohs_eq(key, vals, &mut lhs_state);
+                                for (k, v) in val {
+                                    transmission_ranges_to_result(k, v, &mut results);
+                                }
+                            });
+                            if !results.is_empty() {
+                                let lowest_tp = results
+                                    .iter()
+                                    .map(|(_, vec)| vec[0].start())
+                                    .min()
+                                    .unwrap();
+                                let mut send_result = results
+                                    .drain()
+                                    .map(|(tup, data)| (tup, data))
+                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                if let Some(capas) = cap.as_mut() {
+                                    output
+                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                        .give_container(&mut send_result);
+                                }
+                            }
+                        }
+                        cap = None;
+                    }
+
+                    // Forward-only downgrade — see the non-eq variant.
                     if let Some(tp) = notificator.highest_tp(vec![
                         lhs_frontier.frontier().as_option(),
                         rhs_frontier.frontier().as_option(),
@@ -513,16 +682,13 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     ]) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
-                                capability.downgrade(&TimePoint(tp));
+                                if let TimePoint(cap_tp) = capability.time() {
+                                    if *cap_tp < tp {
+                                        capability.downgrade(&TimePoint(tp));
+                                    }
+                                }
                             }
                         }
-                    }
-
-                    if [&lhs_frontier, &rhs_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
-                        cap = None;
                     }
                 }
             },

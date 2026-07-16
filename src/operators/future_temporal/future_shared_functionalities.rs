@@ -93,6 +93,21 @@ pub(crate) fn eventually_relevant_range_a_b_special(
     }
 }
 
+pub(crate) fn eventually_relevant_range_a_inf_special(
+    ts: usize,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+    tp: usize,
+) -> Option<Range<usize>> {
+    // Interval-carrying twin of eventually_relevant_range_a_inf for the merged
+    // connectives' RelevantRangeFunction signature (covers [0,*) too). The
+    // bounded *_special variants must NOT be used for infinite intervals:
+    // get_raw_end() maps INFINITY to 0, inverting the queried window
+    // [ts + a, ts + 0] so the fallback returned the empty tp..tp range and
+    // out-of-order time repair never fired (the T1 family).
+    eventually_relevant_range_a_inf(ts + interval.get_start(), obs_seq, tp)
+}
+
 pub(crate) fn safe_cut_off(
     tp: usize,
     upper_bound: usize,
