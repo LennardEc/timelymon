@@ -181,11 +181,55 @@ fn handle_eventually_time_0_b(
 ) -> Option<usize> {
     let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(beta_tp)?;
     let up_low = up_ts.saturating_sub(interval.get_raw_end());
-    if up_low >= low_ts {
+    // Zero-width escape hatch (mirrors future_until variant_0_b): when the
+    // timestamp is exact and the window collapses (EVENTUALLY[0,0], or the
+    // subtraction saturated at ts 0), equal-timestamp positions below the
+    // beta are still valid outputs; fall through to the exact-ts query.
+    // Some(beta_tp) (no downward extension) is only the right answer while
+    // the timestamp is unresolved (low_ts < up_ts).
+    if up_low >= low_ts && up_ts != low_ts {
         return Some(beta_tp);
     }
     match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
         Literal(a) | Interval(a, _) => Some(a),
         InfinityIntervalsReturn::Empty => None,
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::handle_eventually_time_0_b;
+    use crate::operators::data_structures::observation_sequence::InfinityIntervals::{InfInterval, Interval, Literal};
+    use crate::operators::data_structures::observation_sequence::ObservationSequence;
+    use crate::timeunits::{TimeInterval, TS};
+
+    // Sibling of the NegUntil 0_b zero-width hatch (2026-07-16): resolved
+    // collapse must fall through to the exact-ts query, not short-circuit.
+    #[test]
+    fn eventually_saturated_ts0_extends_down() {
+        let mut obs = ObservationSequence::from_flat(vec![
+            Literal(0, 0), Literal(1, 0), Literal(2, 0), InfInterval(3, 0),
+        ]);
+        let interval = TimeInterval::new(0, TS::new(7));
+        assert_eq!(Some(0), handle_eventually_time_0_b(2, &mut obs, interval));
+    }
+
+    #[test]
+    fn eventually_zero_zero_extends_down() {
+        let mut obs = ObservationSequence::from_flat(vec![
+            Literal(0, 5), Literal(1, 5), Literal(2, 5), InfInterval(3, 5),
+        ]);
+        let interval = TimeInterval::new(0, TS::new(0));
+        assert_eq!(Some(0), handle_eventually_time_0_b(2, &mut obs, interval));
+    }
+
+    // Unresolved timestamp keeps the conservative no-extension answer.
+    #[test]
+    fn eventually_unresolved_keeps_conservative_answer() {
+        let mut obs = ObservationSequence::from_flat(vec![
+            Literal(0, 0), Interval(1, 2, 0, 3), Literal(3, 3), InfInterval(4, 3),
+        ]);
+        let interval = TimeInterval::new(0, TS::new(7));
+        assert_eq!(Some(2), handle_eventually_time_0_b(2, &mut obs, interval));
     }
 }

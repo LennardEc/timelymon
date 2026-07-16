@@ -368,16 +368,29 @@ fn resolve_config(args: ProgArgs) -> Config {
 
 fn cache_key(cfg: &Config) -> u64 {
     // FNV-1a over the identifying inputs; stable across runs, no extra deps.
+    // The log CONTENT is part of the key: hashing paths alone silently
+    // reused a stale oracle whenever a trace file was regenerated in place
+    // (observed 2026-07-16 while minimizing soak failures: a rewritten
+    // log diffed against the previous content's verdicts).
     let mut h: u64 = 0xcbf29ce484222325;
+    let log_content = fs::read(&cfg.log).unwrap_or_default();
+    let verimon_content = cfg
+        .verimon_log
+        .as_ref()
+        .map(|p| fs::read(p).unwrap_or_default())
+        .unwrap_or_default();
+    let verimon_path = cfg
+        .verimon_log
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
     for bytes in [
         cfg.monpoly_formula.as_bytes(),
         cfg.sig.to_string_lossy().as_bytes(),
         cfg.log.to_string_lossy().as_bytes(),
-        cfg.verimon_log
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default()
-            .as_bytes(),
+        log_content.as_slice(),
+        verimon_path.as_bytes(),
+        verimon_content.as_slice(),
     ] {
         for b in bytes {
             h ^= *b as u64;
@@ -417,6 +430,25 @@ fn monpoly_tuple(fact: &Formula) -> (String, String) {
     }
 }
 
+/// First timestamp regression in tp order, as (prev_tp, prev_ts, tp, ts).
+/// MFOTL traces require non-decreasing timestamps; VeriMon aborts on the
+/// first regression ("ERROR: Out of order timestamp"), which silently
+/// truncates the oracle at that point.
+fn first_ts_regression(
+    per_tp: &BTreeMap<usize, (usize, Vec<(String, String)>)>,
+) -> Option<(usize, usize, usize, usize)> {
+    let mut prev: Option<(usize, usize)> = None;
+    for (tp, (ts, _)) in per_tp {
+        if let Some((ptp, pts)) = prev {
+            if *ts < pts {
+                return Some((ptp, pts, *tp, *ts));
+            }
+        }
+        prev = Some((*tp, *ts));
+    }
+    None
+}
+
 /// Convert a TimelyMon CSV log into MonPoly log format so VeriMon can read
 /// it: one `@ts` line per timepoint (MonPoly numbers timepoints by line
 /// position, so tp indices in the oracle line up with TimelyMon's), tuples
@@ -441,6 +473,18 @@ fn csv_to_monpoly_log(csv: &PathBuf, out: &PathBuf, sig_preds: &[PredSig]) {
     }
     if per_tp.is_empty() {
         die(&format!("log {} parsed to zero data segments", csv.display()));
+    }
+    // Soak-generated "tied_blocks" traces used to carry decreasing
+    // timestamps; VeriMon aborts on the first regression and the truncated
+    // oracle then reported every later TimelyMon verdict as spurious in all
+    // modes (18 of the 25 soak_20260716 FAILs). Reject the trace up front
+    // with the offending location instead of wasting a VeriMon run.
+    if let Some((ptp, pts, tp, ts)) = first_ts_regression(&per_tp) {
+        die(&format!(
+            "log {} is not a valid MFOTL trace: timestamp decreases from {pts} \
+             (tp {ptp}) to {ts} (tp {tp}); VeriMon cannot generate an oracle for it",
+            csv.display()
+        ));
     }
 
     let max_tp = *per_tp.keys().last().unwrap();
@@ -541,6 +585,18 @@ fn ensure_oracle(cfg: &Config) -> PathBuf {
     if !err.trim().is_empty() {
         eprintln!("verimon stderr: {}", err.trim());
     }
+    // A VeriMon failure mid-log leaves stdout truncated at the failure point;
+    // caching it would poison this (formula, sig, log) key with an oracle
+    // missing verdicts, and every later comparison then fails spuriously
+    // (the soak_20260716 tied_blocks incidents). Refuse to cache.
+    if !out.status.success() {
+        die(&format!(
+            "VeriMon failed ({}); refusing to cache a truncated oracle. \
+             First stderr line: {}",
+            out.status,
+            err.lines().next().unwrap_or("<no stderr>")
+        ));
+    }
     write_data_file(out, cache.to_string_lossy().to_string(), "".to_string(), false);
     if !cache.exists() {
         die("VeriMon produced no oracle output");
@@ -635,6 +691,33 @@ fn input_preprocessing(
     // (numeric-looking values in string columns must be strings, etc.).
     apply_signature_to_segments(&mut raw_data, sig_preds);
     let raw_data = raw_data;
+    // Malformed-input guard: MFOTL requires non-decreasing timestamps in
+    // timepoint order. The 2026-07-16 soak generated regressing timestamps
+    // (tied_blocks divisor redrawn per tp); VeriMon aborts mid-log on such
+    // input (truncated oracle => meaningless diffs) and the monitor's
+    // ts-arithmetic assumptions collapse (capability panics even in-order).
+    // Fail fast with a diagnosable error instead. Sorting by tp keeps the
+    // check correct for pre-delayed logs whose FILE order is shuffled.
+    {
+        let mut pairs: Vec<(usize, usize)> = raw_data
+            .iter()
+            .filter_map(|seg| match seg {
+                Segment::Seg(tp, Some(ts), _) => Some((*tp, *ts)),
+                _ => None,
+            })
+            .collect();
+        pairs.sort_unstable();
+        for w in pairs.windows(2) {
+            let ((tp_a, ts_a), (tp_b, ts_b)) = (w[0], w[1]);
+            if ts_b < ts_a {
+                die(&format!(
+                    "input log is not timestamp-monotone: tp {tp_a} has ts {ts_a} \
+                     but tp {tp_b} has ts {ts_b} (MFOTL requires non-decreasing \
+                     timestamps; the VeriMon oracle aborts mid-log on such input)"
+                ));
+            }
+        }
+    }
     let synth_delay = mode_name == "delay";
     if InOrder == mode || (Delay == mode && !synth_delay) {
         return (raw_data, None);
@@ -845,7 +928,9 @@ fn run_once(
 }
 
 // ---------------------------------------------------------------------------
-// Diff engine: multiset comparison per timepoint, structured for
+// Diff engine: per-timepoint SET comparison (MFOTL relations are sets;
+// duplicate input fact lines legitimately yield duplicate verdict copies in
+// the dataflow, which must not read as spurious), structured for
 // investigation instead of a bare boolean.
 // ---------------------------------------------------------------------------
 
@@ -873,9 +958,14 @@ struct RunReport {
 }
 
 fn counts(vals: &[Vec<Constant>]) -> HashMap<&Vec<Constant>, usize> {
+    // Set semantics: MFOTL relations are sets. TimelyMon may emit the same
+    // verdict valuation more than once at a tp when the input carries
+    // duplicate fact lines (soak traces do so deliberately); MonPoly dedupes
+    // on input. Cap every multiplicity at 1 so only genuine set differences
+    // count as missing or spurious.
     let mut m: HashMap<&Vec<Constant>, usize> = HashMap::new();
     for v in vals {
-        *m.entry(v).or_insert(0) += 1;
+        m.entry(v).or_insert(1);
     }
     m
 }
@@ -1269,4 +1359,45 @@ fn main() {
     let passed = reports.iter().filter(|r| r.pass).count();
     println!("\n{passed}/{} runs passed — report: {}", reports.len(), json_path.display());
     std::process::exit(if all_pass { 0 } else { 1 });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converter_grouping_gap_fill_and_duplicates() {
+        let dir = std::env::temp_dir();
+        let csv = dir.join("verify_converter_test_in.csv");
+        let out = dir.join("verify_converter_test_out.mlog");
+        fs::write(
+            &csv,
+            "A, tp=0, ts=0, x0=7, x1=8\n\
+             A, tp=0, ts=0, x0=7, x1=8\n\
+             B, tp=0, ts=0, x0=1, x1=2\n\
+             A, tp=0, ts=0, x0=4, x1=2\n\
+             >WATERMARK 0<\n\
+             B, tp=2, ts=5, x0=7, x1=8\n\
+             >WATERMARK 2<\n",
+        )
+        .unwrap();
+        csv_to_monpoly_log(&csv, &out, &[]);
+        let got = fs::read_to_string(&out).unwrap();
+        // tp 0: tuples grouped per predicate in first-appearance order,
+        // duplicate lines preserved verbatim (MonPoly dedupes on its side);
+        // tp 1 is a gap: a bare @ts line carrying the last known ts keeps
+        // MonPoly's line-position tp numbering aligned; watermarks ignored.
+        assert_eq!(got, "@0 A(7,8)(7,8)(4,2) B(1,2)\n@0\n@5 B(7,8)\n");
+    }
+
+    #[test]
+    fn ts_regression_is_detected_and_located() {
+        let mut per_tp: BTreeMap<usize, (usize, Vec<(String, String)>)> = BTreeMap::new();
+        per_tp.insert(0, (0, Vec::new()));
+        per_tp.insert(3, (2, Vec::new()));
+        per_tp.insert(5, (1, Vec::new()));
+        assert_eq!(first_ts_regression(&per_tp), Some((3, 2, 5, 1)));
+        per_tp.insert(5, (2, Vec::new()));
+        assert_eq!(first_ts_regression(&per_tp), None);
+    }
 }

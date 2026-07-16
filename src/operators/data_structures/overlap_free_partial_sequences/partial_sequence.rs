@@ -285,6 +285,20 @@ impl PartialSequence {
         }
 
         let val = self.satisfactions[index].minimum_of();
+        if val > inclusive_bound {
+            // The run found lies strictly ABOVE the queried bound. Under
+            // out-of-order delivery the region (bound, val) is beyond the
+            // caller's frontier and may still receive satisfactions, so
+            // `val - 1` overclaims: a beta anchored in that region is still
+            // live (2026-07-16 soak: the until [a,inf) capability panic
+            // 27 to 22 via the notificator min-gap, and the since [0,b]
+            // tie-block delay misses via the gap-gated beta drop in
+            // clean_up). Every caller passes a frontier-passed tp, so only
+            // the bound itself is provably dead — matching the
+            // `index == len` and cleaned-up-empty branches (and the
+            // already-clamped anti_partial_sequence::has_gap).
+            return Some(inclusive_bound);
+        }
         (val != 0).then(|| val - 1)
     }
 
@@ -397,12 +411,24 @@ mod test {
         assert_eq!(Some(11), p.has_gap(11));
         assert_eq!(Some(4), p.has_gap(10));
         assert_eq!(Some(4), p.has_gap(5));
-        assert_eq!(Some(4), p.has_gap(3));
+        assert_eq!(Some(3), p.has_gap(3));
 
         assert_eq!(Some(11), p.has_gap(12));
         assert_eq!(Some(11), p.has_gap(13));
         assert_eq!(Some(21), p.has_gap(21));
         assert_eq!(Some(11), p.has_gap(11));
+    }
+
+    #[test]
+    fn has_gap_run_above_bound_clamps_to_bound() {
+        // OOO arrival: a run strictly above the queried (frontier-passed)
+        // bound must not certify deadness beyond the bound (2026-07-16 soak:
+        // until capability panic 27->22; since tie-block delay misses).
+        let mut p = PartialSequence::empty();
+        p.satisfactions = vec![Literal(24)];
+        assert_eq!(Some(19), p.has_gap(19)); // old code wrongly said Some(23)
+        assert_eq!(Some(23), p.has_gap(23)); // coincidence case: unchanged
+        assert_eq!(Some(23), p.has_gap(24)); // bound inside the run: unchanged
     }
 
     #[test]

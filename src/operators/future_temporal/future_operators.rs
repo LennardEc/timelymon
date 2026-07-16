@@ -1044,7 +1044,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let (new_min, new_max, new_n) = sats.min_max_len();
                                 state_cleaner
                                     .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
-                                ranges_to_result(tup.clone(), vals, &mut results);
+                                if !vals.is_empty() {
+                                    ranges_to_result(tup.clone(), vals, &mut results);
+                                }
                             });
                         }
 
@@ -1204,7 +1206,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     state_cleaner.update_range(
                                         old_min, old_max, new_min, new_max, old_n, new_n,
                                     );
-                                    ranges_to_result(tup.clone(), vals, &mut results);
+                                    if !vals.is_empty() {
+                                        ranges_to_result(tup.clone(), vals, &mut results);
+                                    }
                                 });
                             }
                         }
@@ -1325,11 +1329,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             }
 
                             betas.iter_mut().for_each(|(tup, beta)| {
-                                ranges_to_result(
-                                    tup.clone(),
-                                    beta.update(&mut obs_seq, 0..0),
-                                    &mut results,
-                                );
+                                let vals = beta.update(&mut obs_seq, 0..0);
+                                if !vals.is_empty() {
+                                    ranges_to_result(tup.clone(), vals, &mut results);
+                                }
                             });
                         }
                     });
