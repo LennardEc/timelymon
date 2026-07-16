@@ -95,32 +95,28 @@ pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
     return false;
 }
 
+/// `(ts, interval)`-signature adapter for the a>0 finite-window ONCE
+/// aggregation operators (`once_agg`/`once_agg_let_past` select their range
+/// function by interval shape, so all `_special` variants share one
+/// signature). The bound derivation matches the non-agg call sites of
+/// [`once_relevant_range_a_b`]; the query is delegated so the T11 full-rescan
+/// fallback applies here too. The historical private copy fell back to the
+/// point selector `tp..tp` when the window could not be resolved (OOO
+/// incomplete-knowledge states), skipping re-examination of stale runs:
+/// differentially confirmed missing AND spurious aggregation verdicts on
+/// `z <- SUM x; y (ONCE [2,6] A(x,y))` under ooo-tuple
+/// (data/Aggregation/once_agg_ab_oootuple.order).
 pub fn once_relevant_range_a_b_special(
     ts: usize,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
     tp: usize,
 ) -> Option<Range<usize>> {
-    let mut range = Some(tp..tp);
     let a = interval.get_start();
     let lower = if a > ts { None } else { Some(ts - a) };
     let b = interval.get_raw_end();
     let upper = if b > ts { None } else { Some(ts - b) };
-
-    if lower.is_some() && upper.is_some() {
-        match obs_seq.associated_interval_ts_exact(upper.unwrap(), lower.unwrap(), Past) {
-            Literal(a) => range = Some(build_range(a..a + 1, tp)),
-            InfinityIntervalsReturn::Interval(a, b) => range = Some(build_range(a..b + 1, tp)),
-            _ => {}
-        }
-    } else if lower.is_some() {
-        match obs_seq.associated_upper_bound_ts(lower.unwrap()) {
-            Literal(a) => range = Some(build_range(0..a + 1, tp)),
-            InfinityIntervalsReturn::Interval(a, b) => range = Some(build_range(a..b + 1, tp)),
-            _ => {}
-        }
-    };
-    range
+    once_relevant_range_a_b(lower, upper, obs_seq, tp)
 }
 
 pub fn once_relevant_range_0_b_special(
@@ -198,6 +194,22 @@ mod fallback_tests {
         assert_eq!(
             once_relevant_range_a_b(None, None, &mut obs, 7),
             relevant_range_since_a_b(None, None, &mut obs, 7)
+        );
+    }
+
+    /// The `(ts, interval)` adapter used by the a>0 ONCE aggregation
+    /// operators must share the same full-rescan fallback (it historically
+    /// kept the pre-T11 point selector `tp..tp`).
+    #[test]
+    fn special_unresolved_window_falls_back_to_full_rescan() {
+        use crate::TS;
+        let mut obs = ObservationSequence::init();
+        // Interval start above the timestamp: `lower == None`, obs_seq never
+        // queried -- the selector must still be the sound full rescan.
+        let interval = TimeInterval::new(2, TS::FINITE(6));
+        assert_eq!(
+            once_relevant_range_a_b_special(1, interval, &mut obs, 7),
+            Some(0..7)
         );
     }
 }

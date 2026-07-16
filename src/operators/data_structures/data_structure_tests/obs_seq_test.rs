@@ -1316,4 +1316,35 @@ mod test_obs_seq {
         assert_eq!(inside_tp(&InfInterval(1, 1), 1), true);
         assert_eq!(inside_tp(&InfInterval(10, 10), 10), true);
     }
+
+    #[test]
+    fn assoc_lower_bound_crosses_pinned_gap_in_tied_run() {
+        // Bug 3 Defect 1 (data/OpenBugs README, 2026-07-15): the equal-ts run
+        // {14,15,17}@17 is split by the unresolved tp-16 gap pinned at
+        // [17,17]; the smallest resolved tp with ts >= 17 is 14. The pre-fix
+        // retreat loop stopped at the first gap Interval even when its low_ts
+        // bound already pinned every tp inside it at >= the query — parked
+        // betas then never revived (missing SINCE [a,*) verdicts).
+        let intervals = vec![
+            Literal(0, 0),
+            Interval(1, 12, 0, 16),
+            Literal(13, 16),
+            Literal(14, 17),
+            Literal(15, 17),
+            Interval(16, 16, 17, 17),
+            Literal(17, 17),
+            InfInterval(18, 17),
+        ];
+        let mut obs = ObservationSequence::from_flat(intervals);
+        // Pre-fix: 17 (retreat stopped at the pinned gap) or 15.
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(14),
+            obs.associated_lower_bound_ts(17)
+        );
+        // Below-the-run query is unaffected (gap low_ts 0 < 16: no crossing).
+        assert_eq!(
+            InfinityIntervalsReturn::Literal(13),
+            obs.associated_lower_bound_ts(16)
+        );
+    }
 }

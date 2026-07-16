@@ -56,6 +56,11 @@ enum AggrIntervalReturn {
 pub struct GroupAggregationSeqs {
     sats: Vec<AggrInterval>,
     aggregation_func: AggFunc,
+    /// Highest tp ever passed to `release`: released tps are final, so
+    /// (re-)insertions at or below this bound are discarded — a recreated
+    /// group entry would be drained by the next `release` call and emit a
+    /// second z-value for an already-released (tp, group).
+    released_up_to: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -71,11 +76,25 @@ impl GroupAggregationSeqs {
         GroupAggregationSeqs {
             sats: Vec::with_capacity(2),
             aggregation_func: agg_fn,
+            released_up_to: None,
         }
     }
 
     pub fn range_insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
         for range in ranges {
+            // Released tps are final: clamp away the part of the range that
+            // `release` has already emitted (no-op unless an upstream layer
+            // violates its exactly-once/pre-frontier emission contract).
+            let range = match self.released_up_to {
+                None => range,
+                Some(rel) => match range {
+                    Single(a) if a <= rel => continue,
+                    Multiple(_, b) if b <= rel => continue,
+                    Multiple(a, b) if a <= rel && rel + 1 == b => Single(b),
+                    Multiple(a, b) if a <= rel => Multiple(rel + 1, b),
+                    other => other,
+                },
+            };
             //println!("==========\n  Before extend {:?}", self.sats);
             match find_relevant_interval(&self.sats, range.clone()) {
                 Position::Inside(start_ind, upper_ind) => {
@@ -139,6 +158,14 @@ impl GroupAggregationSeqs {
 
     pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) {
         self.range_insert(cst, ranges_to_transmission_range(ranges));
+    }
+
+    /// Lowest timepoint still parked in this group's aggregate sequence
+    /// (`sats` is kept sorted by position). Aggregation operators must never
+    /// downgrade their capability past this position: parked aggregates are
+    /// emitted later (release / EOS release_all) at their own timepoint.
+    pub fn lowest_pending_tp(&self) -> Option<usize> {
+        self.sats.first().map(|aggr| aggr.lower())
     }
 
     pub fn release_all(
@@ -239,6 +266,12 @@ impl GroupAggregationSeqs {
                 }
             }
         }
+        // Record the point of no return: everything <= up_to has now been
+        // emitted exactly once for this group.
+        self.released_up_to = Some(match self.released_up_to {
+            Some(old) => old.max(up_to),
+            None => up_to,
+        });
         if self.sats.is_empty() {
             CleanUp::CleanUp
         } else {
@@ -600,7 +633,7 @@ fn merge_one(
                             res.push(Interval(start, end, agg));
 
                             let post_fix = if end + 1 == b {
-                                Point(end, old)
+                                Point(b, old)
                             } else {
                                 Interval(end + 1, b, old)
                             };
@@ -1137,5 +1170,73 @@ mod test {
         let expected_med = Constant::Flt(DecimalOrInf::Decimal(Decimal::new(1.0)));
         let correct = vec![(vec![expected_med], vec![Single(0)])];
         assert_eq!(correct, debug_result(&mut aggreg.sats));
+    }
+
+    // Regression for the 2026-07-16 agg fixes (data/OpenBugs README Bugs 5a/6).
+
+    // Bug 5a: an insert strictly inside an existing interval whose uncovered
+    // suffix is exactly ONE tp must emit Point(b, old), not Point(end, old) --
+    // the pre-fix arm wrote the stale aggregate to tp `end` (overlapping the
+    // updated entry) and silently dropped it from tp `b`.
+    #[test]
+    fn strictly_inside_single_tp_suffix_keeps_old_at_b() {
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+        aggreg.insert(Int(1), vec![2..8usize]);
+        aggreg.insert(Int(8), vec![5..7usize]);
+        let correct = vec![
+            (vec![Int(1)], vec![Multiple(2, 4)]),
+            (vec![Int(9)], vec![Multiple(5, 6)]),
+            (vec![Int(1)], vec![Single(7)]),
+        ];
+        assert_eq!(correct, debug_result(&mut aggreg.sats));
+    }
+
+    // released_up_to defense: released tps are final -- inserts at/below the
+    // release watermark are discarded, straddling ranges are truncated, and a
+    // one-tp remainder becomes Single(b) (never a degenerate Multiple(x,x)).
+    #[test]
+    fn released_up_to_clamps_late_inserts() {
+        use std::collections::HashMap;
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+        aggreg.insert(Int(5), vec![1..4usize]);
+        assert_eq!(aggreg.lowest_pending_tp(), Some(1));
+
+        let mut res = HashMap::new();
+        let _ = aggreg.release(2, vec![Int(1)], &mut res);
+        assert_eq!(aggreg.lowest_pending_tp(), Some(3));
+
+        // fully below the watermark: discarded
+        aggreg.insert(Int(7), vec![1..3usize]);
+        assert_eq!(vec![(vec![Int(5)], vec![Single(3)])], debug_result(&mut aggreg.sats));
+
+        // straddling: truncated to the unreleased part [3,4]
+        aggreg.insert(Int(7), vec![2..5usize]);
+        assert_eq!(
+            vec![
+                (vec![Int(12)], vec![Single(3)]),
+                (vec![Int(7)], vec![Single(4)]),
+            ],
+            debug_result(&mut aggreg.sats)
+        );
+
+        // straddling with a ONE-tp remainder: must arrive as Single(3)
+        aggreg.insert(Int(2), vec![2..4usize]);
+        assert_eq!(
+            vec![
+                (vec![Int(14)], vec![Single(3)]),
+                (vec![Int(7)], vec![Single(4)]),
+            ],
+            debug_result(&mut aggreg.sats)
+        );
+    }
+
+    // Bug 6 support: the capability clamp reads the lowest parked position.
+    #[test]
+    fn lowest_pending_tp_tracks_first_position() {
+        let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+        assert_eq!(aggreg.lowest_pending_tp(), None);
+        aggreg.insert(Int(3), vec![7..9usize]);
+        aggreg.insert(Int(3), vec![2..3usize]);
+        assert_eq!(aggreg.lowest_pending_tp(), Some(2));
     }
 }

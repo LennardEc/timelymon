@@ -675,6 +675,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                            // End-of-stream flush needs the highest registered tp
+                            // (see since_agg): unregistered => releases up to 0 only.
+                            notifier.register_time_point(tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
                             highest_tp = max(highest_tp, tp);
@@ -925,6 +928,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
+                    // Hoisted out of the per-notification closure: aggreg is
+                    // not mutated inside the loop, and the scan is O(#groups).
+                    let parked_min = aggreg
+                        .values()
+                        .filter_map(|agg| agg.lowest_pending_tp())
+                        .min();
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
@@ -935,6 +944,22 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     if let Some(bound) =
                                         safe_cut_off(*tp, interval.get_raw_end(), &mut obs_seq)
                                     {
+                                        // Unlike until_finite, verdicts here are not
+                                        // emitted where they are computed: they park in
+                                        // `aggreg` until a release round drains them at
+                                        // their own timepoint, and the release block is
+                                        // gated on safe_cut_off resolving at the
+                                        // notifier high (Empty when ts(high) - b has no
+                                        // carrier => release skipped) while this loop
+                                        // resolves per notified tp. Never downgrade past
+                                        // the lowest parked aggregate position, or the
+                                        // later release / EOS release_all emission
+                                        // panics in delayed() (reverse-mode repro on
+                                        // agg_ab_small.csv: cap 4 vs parked tp 1).
+                                        let bound = match parked_min {
+                                            Some(parked_min) => bound.min(parked_min),
+                                            None => bound,
+                                        };
                                         if let Some(cap) = cap.as_mut() {
                                             if let TimePoint(cap_tp) = cap.time() {
                                                 if *cap_tp < bound {

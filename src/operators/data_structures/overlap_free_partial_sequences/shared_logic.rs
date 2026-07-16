@@ -385,6 +385,23 @@ pub fn update_time_sats_a_skeleton<Sats, Sat>(
     perform: impl Fn(&mut Sats, Vec<(usize, Range<usize>)>) -> Vec<Range<usize>>,
     insert_sat: impl Fn(&mut Sats, Sat) -> Vec<Range<usize>>,
 ) -> Vec<Range<usize>> {
+    // Bail when the caller found no alpha interval at/after (past) or
+    // at/before (future) the arriving tp (get_suffix/get_prefix == None).
+    // For PARKED betas this skip is complete -- not just an optimization --
+    // under the feeder contract that a tp's timestamp reaches time_input
+    // at-or-before the tp's first data tuple (verify.rs run_once feeds ts
+    // with the first-arriving tuple per tp; bin/main.rs feeds ts directly
+    // before each segment; operators drain time_input before lhs/rhs).
+    // Every output candidate of a parked beta lies inside its contiguous
+    // alpha reach, so all timestamps needed to decide its window are exact
+    // by the time the LAST key event (beta insert or alpha insert) is
+    // processed, and that event's own scan unparks and emits. A time event
+    // beyond the key's alpha region only carries bounds about tps outside
+    // the output range and can never be the sole completer (adjudicated
+    // NOT-A-BUG with differential fuzz + adversarial replays, 2026-07-15).
+    // If a feeder ever delivers timestamps decoupled from (after) first
+    // data, revisit this bail AND the resolved a>0 parked selector in
+    // relevant_range_since_a_b, which excludes the beta's own tp.
     let Some(new_interval) = new_interval_op else {
         return Vec::new();
     };

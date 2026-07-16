@@ -258,11 +258,18 @@ fn unpark_sats(
             continue;
         };
 
-        let not_relevant = sat.tp >= sat.seq;
-        let not_connects = sat.seq < lower && sat.seq + 1 != lower;
-        let below = sat.seq >= upper;
-
-        if (not_connects || below) && not_relevant {
+        // Skip on EITHER condition, mirroring variant_a_b's unpark guard: a
+        // non-connecting interval must never fold into `seq` (that fabricates
+        // alpha reach across a gap), and an interval entirely below the
+        // recorded reach (`seq > upper`) carries no new information — the old
+        // AND-guard let both through for any parked beta with tp < seq,
+        // producing inverted runs (highest_out below lowest_out) whose next
+        // time update emitted from highest_out + 1, i.e. below the window
+        // start (spurious verdicts at and before the beta's own tp).
+        // `seq == upper` stays scannable so a later timestamp refinement can
+        // still open the window for this beta.
+        let not_connects = (sat.seq < lower && sat.seq + 1 != lower) || sat.seq > upper;
+        if not_connects {
             continue;
         }
 
@@ -281,7 +288,13 @@ fn unpark_sats(
             current_tp: sat.tp,
             lowest_out: adj_new_low,
             seq: sat.seq,
-            highest_out: upper,
+            // [lowest_out, highest_out] is the emitted range and everything in
+            // [adj_new_low, seq] is proven (ts monotone at or past new_low,
+            // alphas contiguous from the beta up to seq). Post-guard seq always
+            // equals `upper` here, so this is value-identical to the old
+            // `upper` on every surviving path — but it can never go below
+            // lowest_out even if the guard drifts.
+            highest_out: sat.seq,
         });
         to_remove.push(index);
     }

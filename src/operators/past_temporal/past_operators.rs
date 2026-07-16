@@ -671,6 +671,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
+                            // The end-of-stream flush releases up to the highest
+                            // REGISTERED tp (NotificatorWithMemory falls back to 0
+                            // otherwise): without this, reverse/OOO tails were lost
+                            // -- reverse delivery emitted zero verdicts.
+                            notifier.register_time_point(tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
                             let a = interval.get_start();
@@ -839,7 +844,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         },
                     );
 
-                    if [&time_frontier, &lhs_frontier]
+                    // The frontier-driven release above needs ALL THREE frontiers
+                    // (notifier.highest_tp only fires the EOS flush once every input
+                    // has closed); dropping the capability when only time+lhs are
+                    // closed silently discards the entire unreleased tail if rhs
+                    // closes in a later activation (reverse mode: all verdicts).
+                    if [&time_frontier, &lhs_frontier, &rhs_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
@@ -931,6 +941,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             time_notifier.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             minimal_beta_cap
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                            // End-of-stream flush needs the highest registered tp
+                            // (see since_agg): unregistered => releases up to 0 only.
+                            notifier.register_time_point(tp);
 
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
@@ -1116,7 +1129,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
-                    if [&time_frontier, &lhs_frontier]
+                    // Keep the capability until every frontier feeding the
+                    // notifier-driven release has closed (see since_agg): the EOS
+                    // flush otherwise falls back to minimal_beta_cap, whose retained
+                    // capability may be stale or absent after reset_if.
+                    if [&time_frontier, &lhs_frontier, &rhs_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
@@ -1848,6 +1865,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             minimal_beta_cap
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                            // End-of-stream flush needs the highest registered tp
+                            // (see since_agg): unregistered => releases up to 0 only.
+                            notifier.register_time_point(tp);
 
                             highest_tp = max(highest_tp, tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
@@ -1975,7 +1995,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
-                    if [&time_frontier]
+                    // Match once_agg: the notifier-driven release uses BOTH the time
+                    // and data frontiers, so the capability must survive until both
+                    // have closed or the EOS flush loses its primary emission path.
+                    if [&time_frontier, &data_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {

@@ -559,13 +559,20 @@ fn insert_handle_succ_a(betas: &mut PastSatsA, sat: PastSatA, index: usize) -> V
     ranges
 }
 
+/// Returns the emitted ranges plus a `dropped` flag: true iff a merge
+/// swallowed a successor that had its own pending update. That update's
+/// extension is NOT applied this pass, so the caller must rescan to a
+/// fixpoint before the state counts as fully extended below the frontier
+/// (compute_beta_neg_a does; see the 0-shape twin for the frontier-jump
+/// failure this prevents).
 pub fn update_loop_a(
     sats: &mut PastSatsA,
     pending_updates: Vec<(usize, usize, usize)>,
-) -> Vec<Range<usize>> {
+) -> (Vec<Range<usize>>, bool) {
     if pending_updates.is_empty() {
-        return vec![];
+        return (vec![], false);
     }
+    let mut dropped = false;
 
     let number_of_updates = pending_updates.len() - 1;
     let mut update_counter = 0;
@@ -591,6 +598,9 @@ pub fn update_loop_a(
         while update_counter <= number_of_updates {
             let pending_index = pending_updates[update_counter].0;
             if pending_index > beta_index && pending_index <= removed_up_to {
+                // The swallowed successor's own pending extension is dropped
+                // this pass; report it so the caller rescans to a fixpoint.
+                dropped = true;
                 update_counter += 1;
             } else {
                 break;
@@ -615,7 +625,7 @@ pub fn update_loop_a(
             new_beta.highest_out = new_highest;
         }
     }
-    results
+    (results, dropped)
 }
 
 /// Shared negative-Since compute_beta for the 0-lower-bound variants (0_b / 0_inf).
@@ -647,10 +657,9 @@ where
     // output-equivalent. Sole exception: a merge that swallowed a successor
     // whose own pending update was dropped by the index-matching loop leaves
     // a live entity below F - 1; update_loop_neg_0 reports that, and the
-    // cursor is not advanced on such a pass (the entity is rescanned next
-    // pass, exactly as the current code relies on).
+    // per-tuple fixpoint loop below immediately rescans until no pending
+    // update is dropped, restoring the invariant within this call.
     let skip_below = cursor.as_ref().map_or(0, |c| **c);
-    let mut any_dropped = false;
     let mut result = Vec::new();
     for (tuple, beta) in subscribers.iter_mut() {
         let (old_min, old_max, old_len) = (
@@ -658,30 +667,50 @@ where
             beta.max_tp.unwrap_or(0),
             beta.satisfactions.len(),
         );
-        let mut updates = Vec::new();
-        // Entries are sorted with pairwise-disjoint ascending output ranges
-        // and ascending tp, so max(tp, highest_out) is monotone and the dead
-        // prefix is a true prefix: resume via partition_point (a VALUE
-        // cursor, immune to index shifts from merges and cleanup drains).
-        let start = beta
-            .satisfactions
-            .partition_point(|b| max(b.tp, b.highest_out) < skip_below);
-        for (index, b) in beta.satisfactions.iter().enumerate().skip(start) {
-            let lower = max(b.tp, b.highest_out);
-            if lower >= alpha_frontier {
+        // Scan + apply to a FIXPOINT within this call: when an extension
+        // merges away a successor that had its own pending update,
+        // update_loop_neg_0 drops that update and reports it (`dropped`).
+        // Deferring the redo to a later invocation is unsound under frontier
+        // jumps (reverse delivery is one 0 -> EOS jump): the retained
+        // capability is released and clean_up_0_b's gap-gated drain runs
+        // before any rescan, silently losing the swallowed anchor's verdicts
+        // (missing tp4-6 on data/OpenBugs/t12_min.csv), or a post-EOS rescan
+        // emits with `cap = None` and panics. Rescanning re-reads only alpha
+        // absence below alpha_frontier - evidence that is already complete -
+        // so extra passes can never over-claim; each pass is equivalent to
+        // one more invocation at a stationary frontier. Termination: a
+        // dropped pass strictly shrank beta.satisfactions (>= 1 successor
+        // merged away), so at most len() passes run.
+        let mut res = Vec::new();
+        loop {
+            let mut updates = Vec::new();
+            // Entries are sorted with pairwise-disjoint ascending output ranges
+            // and ascending tp, so max(tp, highest_out) is monotone and the dead
+            // prefix is a true prefix: resume via partition_point (a VALUE
+            // cursor, immune to index shifts from merges and cleanup drains).
+            let start = beta
+                .satisfactions
+                .partition_point(|b| max(b.tp, b.highest_out) < skip_below);
+            for (index, b) in beta.satisfactions.iter().enumerate().skip(start) {
+                let lower = max(b.tp, b.highest_out);
+                if lower >= alpha_frontier {
+                    break;
+                }
+
+                let Some(intervals) = alpha_sats.past_from_to(lower + 1, alpha_frontier) else {
+                    continue;
+                };
+                let Some(update) = make_update(b.tp, intervals) else {
+                    continue;
+                };
+                updates.push((index, update));
+            }
+            let (pass_res, dropped) = update_loop_neg_0(beta, updates, &mut extract);
+            res.extend(pass_res);
+            if !dropped {
                 break;
             }
-
-            let Some(intervals) = alpha_sats.past_from_to(lower + 1, alpha_frontier) else {
-                continue;
-            };
-            let Some(update) = make_update(b.tp, intervals) else {
-                continue;
-            };
-            updates.push((index, update));
         }
-        let (res, dropped) = update_loop_neg_0(beta, updates, &mut extract);
-        any_dropped |= dropped;
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
@@ -700,9 +729,10 @@ where
         );
     }
     if let Some(c) = cursor {
-        if !any_dropped {
-            *c = max(*c, alpha_frontier.saturating_sub(1));
-        }
+        // Every per-tuple loop above ran to a no-drop fixpoint, so the
+        // swallowed-pending-update exception to frontier-finality cannot
+        // survive this call and the cursor may always advance.
+        *c = max(*c, alpha_frontier.saturating_sub(1));
     }
     result
 }
@@ -839,24 +869,39 @@ where
             result.push((tuple.clone(), insert_into_satisfactions_a(beta, sat)));
         }
 
-        let mut updates = Vec::new();
-        for (index, b) in beta.satisfactions.iter().enumerate() {
-            let lower = max(b.current_tp, b.highest_out);
-            if lower >= alpha_frontier {
+        // Scan + apply to a fixpoint within this call (same reasoning as the
+        // 0-shape compute_beta_neg_0): a dropped pending update leaves a
+        // merged run under-extended below the frontier, and under a frontier
+        // jump no later invocation can still emit for it (capability
+        // released) nor will it survive GC's gap-gated drain. Rescanning
+        // re-reads only alpha absence below alpha_frontier (complete
+        // evidence), so extra passes cannot over-claim; a dropped pass
+        // strictly shrank beta.satisfactions, so at most len() passes run.
+        let mut res = Vec::new();
+        loop {
+            let mut updates = Vec::new();
+            for (index, b) in beta.satisfactions.iter().enumerate() {
+                let lower = max(b.current_tp, b.highest_out);
+                if lower >= alpha_frontier {
+                    break;
+                }
+                let Some(intervals) = alpha_sats.past_from_to(lower + 1, alpha_frontier) else {
+                    continue;
+                };
+                let Some((new_low, new_high)) =
+                    time_update_neg(b.prev_tp, b.current_tp, intervals, interval, obs_seq, &compute_sats)
+                else {
+                    continue;
+                };
+                updates.push((index, new_low, new_high));
+            }
+
+            let (pass_res, dropped) = update_loop_a(beta, updates);
+            res.extend(pass_res);
+            if !dropped {
                 break;
             }
-            let Some(intervals) = alpha_sats.past_from_to(lower + 1, alpha_frontier) else {
-                continue;
-            };
-            let Some((new_low, new_high)) =
-                time_update_neg(b.prev_tp, b.current_tp, intervals, interval, obs_seq, &compute_sats)
-            else {
-                continue;
-            };
-            updates.push((index, new_low, new_high));
         }
-
-        let res = update_loop_a(beta, updates);
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
@@ -969,5 +1014,44 @@ mod insert_merge_seq_tests {
         // Pre-fix this stayed 1 (the removed pred's seq): seq < tp again.
         assert_eq!(run.seq, 6);
         assert!(run.seq >= run.tp, "merged run must keep seq >= tp");
+    }
+
+    fn satsa(v: Vec<PastSatA>) -> PastSatsA {
+        PastSatsA { satisfactions: v, parked: vec![], min_tp: None, max_tp: None }
+    }
+
+    // Bug 4 twin (2026-07-15): a pending extension that bridges into a
+    // successor which ALSO has a pending update must report dropped=true so
+    // compute_beta_neg_a rescans to a fixpoint within the same invocation —
+    // the deferred-rescan design lost verdicts under frontier jumps (the
+    // rescan never came: capability released + GC drained the
+    // under-extended run in the same invocation).
+    #[test]
+    fn update_loop_a_reports_dropped_on_swallowed_pending_update() {
+        let mut sats = satsa(vec![
+            PastSatA { prev_tp: 1, current_tp: 1, lowest_out: 1, seq: 1, highest_out: 1 },
+            PastSatA { prev_tp: 3, current_tp: 3, lowest_out: 3, seq: 3, highest_out: 3 },
+            PastSatA { prev_tp: 7, current_tp: 7, lowest_out: 7, seq: 7, highest_out: 7 },
+        ]);
+        // (index, new_lowest, new_highest): extending run0 to 2 is adjacent to
+        // run1 (lowest_out 3) -> run1 swallowed together with its pending (1,3,6).
+        let (ranges, dropped) = update_loop_a(&mut sats, vec![(0, 1, 2), (1, 3, 6)]);
+        assert!(dropped, "swallowed successor's pending update must be reported");
+        assert_eq!(ranges, vec![2..3]);
+        assert_eq!(sats.satisfactions.len(), 2);
+        assert_eq!(sats.satisfactions[0].current_tp, 3);
+        assert_eq!(sats.satisfactions[0].highest_out, 3);
+    }
+
+    #[test]
+    fn update_loop_a_no_drop_on_disjoint_updates() {
+        let mut sats = satsa(vec![
+            PastSatA { prev_tp: 1, current_tp: 1, lowest_out: 1, seq: 1, highest_out: 1 },
+            PastSatA { prev_tp: 7, current_tp: 7, lowest_out: 7, seq: 7, highest_out: 7 },
+        ]);
+        let (ranges, dropped) = update_loop_a(&mut sats, vec![(0, 1, 3), (1, 7, 8)]);
+        assert!(!dropped);
+        assert_eq!(ranges, vec![2..4, 8..9]);
+        assert_eq!(sats.satisfactions.len(), 2);
     }
 }

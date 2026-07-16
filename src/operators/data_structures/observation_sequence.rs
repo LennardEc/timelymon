@@ -1157,25 +1157,37 @@ impl TimeSeq for ObservationSequence {
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
         let view = GlobalView::new(&self.chunks);
         let ind = find_index_ts_g(&view, ts).unwrap_or(0);
+        // Retreat for the exact-hit arms: the lower bound is the smallest
+        // RESOLVED tp with ts(tp) >= `ts`. Under OOO resolution the equal-ts
+        // Literal run can be interleaved with unresolved gap Intervals whose
+        // low_ts bound already pins every tp inside them at >= `ts` (a gap's
+        // ts range is [low_ts, up_ts] by ts monotonicity); such gaps are
+        // crossed without becoming the answer. Stopping at the first gap
+        // instead returned a too-high tp, which permanently parked
+        // SINCE/ONCE [a,*) betas whose alpha reach ends between the true
+        // bound and the gap (OOO verdict loss).
+        let retreat = |mut best: usize, mut i: usize| -> usize {
+            while i > 0 {
+                match *view.get(i - 1) {
+                    Literal(a2, b2) if b2 == ts => {
+                        best = a2;
+                        i -= 1;
+                    }
+                    Interval(_, _, low_ts2, _) if low_ts2 >= ts => {
+                        i -= 1;
+                    }
+                    _ => break,
+                }
+            }
+            best
+        };
         match *view.get(ind) {
             Literal(tp, a) => {
                 if a == ts {
                     // Exact hit: the binary search may land on any Literal of a
-                    // run of equal timestamps; the lower bound is the smallest
-                    // resolved tp with ts(tp) >= ts, so retreat over the run.
-                    let mut best = tp;
-                    let mut i = ind;
-                    while i > 0 {
-                        if let Literal(a2, b2) = *view.get(i - 1) {
-                            if b2 == ts {
-                                best = a2;
-                                i -= 1;
-                                continue;
-                            }
-                        }
-                        break;
-                    }
-                    return InfinityIntervalsReturn::Literal(best);
+                    // run of equal timestamps; retreat over the run (crossing
+                    // pinned gaps) to its smallest resolved tp.
+                    return InfinityIntervalsReturn::Literal(retreat(tp, ind));
                 }
             }
             Interval(tp, _, a, _) => {
@@ -1183,19 +1195,7 @@ impl TimeSeq for ObservationSequence {
                     // The gap's low_ts ties with the query, so the Literal run
                     // ending at tp-1 (index ind-1) sits exactly at `ts`; retreat
                     // over it to the run's smallest tp, mirroring the Literal arm.
-                    let mut best = tp - 1;
-                    let mut i = ind;
-                    while i > 0 {
-                        if let Literal(a2, b2) = *view.get(i - 1) {
-                            if b2 == ts {
-                                best = a2;
-                                i -= 1;
-                                continue;
-                            }
-                        }
-                        break;
-                    }
-                    return InfinityIntervalsReturn::Literal(best);
+                    return InfinityIntervalsReturn::Literal(retreat(tp - 1, ind));
                 }
             }
             _ => {}
@@ -1641,43 +1641,38 @@ pub(crate) mod flat_oracle {
 
         fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
             let ind = find_index_ts(&self.observations, ts).unwrap_or(0);
-            match self.observations[ind] {
+            let obs = &self.observations;
+            // Mirrors the chunked impl: retreat to the smallest resolved tp of
+            // the equal-ts run, crossing unresolved gaps whose low_ts bound
+            // already pins every tp inside them at >= `ts`.
+            let retreat = |mut best: usize, mut i: usize| -> usize {
+                while i > 0 {
+                    match obs[i - 1] {
+                        Literal(a2, b2) if b2 == ts => {
+                            best = a2;
+                            i -= 1;
+                        }
+                        Interval(_, _, low_ts2, _) if low_ts2 >= ts => {
+                            i -= 1;
+                        }
+                        _ => break,
+                    }
+                }
+                best
+            };
+            match obs[ind] {
                 Literal(tp, a) => {
                     if a == ts {
                         // Exact hit: retreat over a run of equal timestamps to the
                         // smallest resolved tp with ts(tp) >= ts (mirrors chunked impl).
-                        let mut best = tp;
-                        let mut i = ind;
-                        while i > 0 {
-                            if let Literal(a2, b2) = self.observations[i - 1] {
-                                if b2 == ts {
-                                    best = a2;
-                                    i -= 1;
-                                    continue;
-                                }
-                            }
-                            break;
-                        }
-                        return InfinityIntervalsReturn::Literal(best);
+                        return InfinityIntervalsReturn::Literal(retreat(tp, ind));
                     }
                 }
                 Interval(tp, _, a, _) => {
                     if ind > 0 && a > 0 && a == ts && tp > 0 {
                         // Gap low_ts ties with the query: retreat over the tied
                         // Literal run ending at tp-1 (mirrors chunked impl).
-                        let mut best = tp - 1;
-                        let mut i = ind;
-                        while i > 0 {
-                            if let Literal(a2, b2) = self.observations[i - 1] {
-                                if b2 == ts {
-                                    best = a2;
-                                    i -= 1;
-                                    continue;
-                                }
-                            }
-                            break;
-                        }
-                        return InfinityIntervalsReturn::Literal(best);
+                        return InfinityIntervalsReturn::Literal(retreat(tp - 1, ind));
                     }
                 }
                 _ => {}
