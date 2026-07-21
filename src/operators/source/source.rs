@@ -10,7 +10,7 @@ use crate::types::TDataTime::TimePoint;
 use crate::types::TransmissionRange::Single;
 use crate::Expr;
 use crate::Formula;
-use std::collections::{HashMap, HashSet};
+use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use std::iter;
 use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::operators::FrontierNotificator;
@@ -29,7 +29,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
         self,
         blue_print: Vec<(Vec<SigType>, Expr)>,
     ) -> HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, TDataTime>)> {
-        let mut expr_to_output = HashMap::new();
+        let mut expr_to_output = HashMap::default();
         // Hash the full fact (name + argument constants) so tuples of one
         // predicate spread across workers; identical duplicates still co-locate,
         // which is all the per-worker dedup below relies on. Keyed consumers
@@ -37,7 +37,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
         let exchange = Exchange::new(move |event: &Formula| calculate_hash(event));
 
         if blue_print.is_empty() {
-            return HashMap::new();
+            return HashMap::default();
         }
 
         // initialize all prints
@@ -45,7 +45,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
         let mut new_blue_prints: HashMap<
             String,
             HashMap<usize, (Vec<(Expr, usize)>, Vec<(Expr, usize)>)>,
-        > = HashMap::new();
+        > = HashMap::default();
         let mut expr_to_id = Vec::new();
         let mut i = 0usize;
 
@@ -85,7 +85,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                         i += 1;
                     }
                 } else {
-                    let mut inner_map = HashMap::new();
+                    let mut inner_map = HashMap::default();
                     inner_map.insert(
                         args.len(),
                         if is_simple_mode(args.clone()) {
@@ -134,7 +134,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
             move |_cap, _info| {
                 let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
                 let mut dedup: Vec<HashMap<usize, HashSet<Formula>>> =
-                    Vec::from_iter(iter::repeat_with(HashMap::new).take(i));
+                    Vec::from_iter(iter::repeat_with(HashMap::default).take(i));
 
                 move |(input, input_frontier), mut outputs| {
                     input.for_each_time(|time, data| {
@@ -170,7 +170,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                                                             .give((tmp, vec![Single(*tp)]));
                                                     }
                                                 } else {
-                                                    let mut tmp1 = HashSet::with_capacity(8);
+                                                    let mut tmp1 = HashSet::with_capacity_and_hasher(8, Default::default());
                                                     tmp1.insert(d.clone());
                                                     stash.insert(*tp, tmp1);
                                                     outputs[*output_id]
@@ -184,7 +184,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                                             if let Some(mapping) =
                                                 match_vars(args.clone(), vec.clone())
                                             {
-                                                let mut duplicates: HashSet<&Arg> = HashSet::new();
+                                                let mut duplicates: HashSet<&Arg> = HashSet::default();
                                                 let mut new_vars: Vec<Constant> =
                                                     Vec::with_capacity(vec.len());
                                                 for arg in args {
@@ -220,7 +220,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                                                                 ));
                                                         }
                                                     } else {
-                                                        let mut tmp = HashSet::with_capacity(8);
+                                                        let mut tmp = HashSet::with_capacity_and_hasher(8, Default::default());
                                                         tmp.insert(d.clone());
                                                         stash.insert(*tp, tmp);
                                                         outputs[*output_id]
@@ -277,7 +277,7 @@ pub fn complex_but_equal(new: Vec<Arg>, old: Vec<Arg>) -> bool {
 }
 
 fn create_signature(new: Vec<Arg>) -> Vec<Signature> {
-    let mut new_dups: HashMap<Arg, usize> = HashMap::new();
+    let mut new_dups: HashMap<Arg, usize> = HashMap::default();
     let mut new_signature = Vec::with_capacity(new.len());
     for (index, arg) in new.iter().enumerate() {
         if new_dups.contains_key(arg) {
@@ -297,7 +297,7 @@ fn create_signature(new: Vec<Arg>) -> Vec<Signature> {
 }
 
 pub fn is_simple_mode(args: Vec<Arg>) -> bool {
-    let mut duplicates = HashSet::with_capacity(args.len());
+    let mut duplicates = HashSet::with_capacity_and_hasher(args.len(), Default::default());
     let mut no_duplicate = true;
     let mut no_constant = true;
 
@@ -349,7 +349,7 @@ pub fn match_vars(ts: Vec<Arg>, ds: Vec<Arg>) -> Option<HashMap<Arg, Arg>> {
         return Some(mapping);
     }
 
-    return match match_vars_internal_iter(ts, ds.clone(), &mut HashMap::with_capacity(ds.len())) {
+    return match match_vars_internal_iter(ts, ds.clone(), &mut HashMap::with_capacity_and_hasher(ds.len(), Default::default())) {
         None => None,
         Some(res) => Some(res.clone()),
     };

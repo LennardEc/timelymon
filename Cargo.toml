@@ -7,6 +7,13 @@ rust-version = "1.84.1"
 [profile.release]
 debug = true
 
+[features]
+# Arms once_finite's expiry-agenda shadow oracle in release builds (always on
+# under cfg(test)): skipped keys additionally run update() and assert the
+# no-op contract, so a skip-predicate bug fails loudly instead of silently
+# changing emissions.
+agenda_shadow = []
+
 [dependencies]
 timely = "0.29.0"
 

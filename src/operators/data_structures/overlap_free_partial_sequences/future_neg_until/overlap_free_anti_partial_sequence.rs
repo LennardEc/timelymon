@@ -14,7 +14,7 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 
 pub trait OverlapFreePartialSequencesFuture {
@@ -389,13 +389,13 @@ pub fn init_overlap_free_future_neg_until(
         if interval.is_infinite() {
             Box::new(NegativeBetaAlphaSequence0Inf {
                 satisfactions: AntiPartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 scan_cursor: 0,
             })
         } else {
             Box::new(NegativeBetaAlphaSequence0A {
                 satisfactions: AntiPartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 interval,
             })
         }
@@ -403,13 +403,13 @@ pub fn init_overlap_free_future_neg_until(
         if interval.is_infinite() {
             Box::new(NegativeBetaAlphaSequenceAInf {
                 satisfactions: AntiPartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 interval,
             })
         } else {
             Box::new(NegativeBetaAlphaSequenceAB {
                 satisfactions: AntiPartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 interval,
             })
         }

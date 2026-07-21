@@ -1,4 +1,4 @@
-use std::collections::{HashMap};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::fmt::{Debug, Formatter};
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrInterval::{DefaultInfInterval, DefaultInterval, DefaultPoint, Interval, Point};
@@ -650,7 +650,7 @@ fn compare(interval: &AggrInterval, time_point: usize) -> i8 {
 
 #[cfg(test)]
 mod test {
-    use std::collections::{HashMap};
+    use crate::building_blocks::fast_hash::FastMap as HashMap;
     use itertools::Itertools;
     use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::{AggrInterval, NoGroupAggregationSeqs};
     use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrInterval::{DefaultInfInterval, DefaultInterval, DefaultPoint, Interval, Point};
@@ -819,13 +819,13 @@ mod test {
             (vec![Int(0)], vec![Single(25)]),
         ];
 
-        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
+        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
         aggreg.release(10usize, &mut res);
         assert_eq!(correct1, debug_result(&mut aggreg.sats));
         println!("{:?}", res);
 
         let correct1 = vec![(vec![Int(0)], vec![Single(28)])];
-        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
+        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
         aggreg.release(27usize, &mut res);
         assert_eq!(correct1, debug_result(&mut aggreg.sats));
         println!("{:?}", res);

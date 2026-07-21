@@ -109,16 +109,34 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
     ) -> MonitorStream<'scope, TDataTime> {
         let peers = self.scope().peers() as u64;
 
-        let group_by_indices = if side == LHS {
-            get_group_by_indices(&lhs_attrs, &group_by)
-        } else {
-            get_group_by_indices(&rhs_attrs, &group_by)
-        };
+        let side_attrs = if side == LHS { lhs_attrs } else { rhs_attrs };
+        let group_by_indices = get_group_by_indices(side_attrs, &group_by);
         let is_rhs = side == RHS;
+
+        // Can this side project EVERY group-by variable? Monitorability gives
+        // fv(lhs) subset-of fv(rhs) and group_by subset-of fv(rhs), so the RHS
+        // always can; the LHS may not (e.g. group by x in
+        // `z <- SUM y; x ((EXISTS w. B(w,y)) SINCE [2,6] A(x,y))`, whose LHS
+        // has only y).
+        //
+        // get_group_by_indices SILENTLY SKIPS variables it cannot find, so a
+        // partial projection used to hash to a TRUNCATED key: every tuple of
+        // this side went to one worker while the other side spread by group
+        // value, the two never met, and the operator emitted NOTHING at
+        // peers > 1 -- silent, total verdict loss with no panic and no diff
+        // signal under single-worker testing.
+        //
+        // A tuple that lacks a group-by variable can legitimately join
+        // partners in MANY groups at once, so no single destination is
+        // correct: it must reach every worker. Broadcasting stays sound
+        // because the OTHER side is still routed by group value, so each
+        // group lives on exactly one worker and every verdict is still
+        // produced exactly once.
+        let projection_is_total = group_by.iter().all(|g| side_attrs.contains(g));
 
         let output = self
             .flat_map(move |(tuple, ranges)| {
-                let range = if tuple.is_empty() && is_rhs {
+                let range = if (tuple.is_empty() && is_rhs) || !projection_is_total {
                     0..peers
                 } else {
                     let hash = calculate_hash(&split_keys_ref(&tuple, &group_by_indices));

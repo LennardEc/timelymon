@@ -10,7 +10,7 @@ use crate::timeunits::TimeInterval;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use std::cmp::max;
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::iter::zip;
 use std::ops::Range;
 use timely::dataflow::channels::pact::Pipeline;
@@ -48,7 +48,7 @@ impl<'scope> MultiTemporalOperator<'scope, TDataTime> for MonitorStream<'scope, 
         let (mut top_level_state, interval, seq_constructor, relevant_range_fn, truncate_fn) =
             init_temporal(operator, init_interval);
         let mut top_level_results: HashMap<Valuation, Vec<TransmissionRange>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
 
         let mut sub_level_operators = zip(operators, intervals)
             .into_iter()
@@ -181,7 +181,7 @@ fn process_pipe(
     ts_stack: &Vec<(usize, usize)>,
     _highest_tp: usize,
 ) -> HashMap<Valuation, Vec<TransmissionRange>> {
-    let mut results = HashMap::new();
+    let mut results = HashMap::default();
     let (state, interval, seq_constructor, relevant_range_fn, truncate_fn) = op;
 
     // add ts

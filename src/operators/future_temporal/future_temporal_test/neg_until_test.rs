@@ -389,6 +389,44 @@ mod test {
         }
     }
 
+    // Bug 12 (RESOLVED for this test 2026-07-18): this 720x720 sweep
+    // (518,400 timely instantiations) used to wedge non-deterministically and
+    // was #[ignore]d. Investigation, so nobody redoes it:
+    //
+    //  * NOT input-order dependent. With TIMELYMON_NUPROG=1 (needs
+    //    --nocapture; libtest swallows stderr for non-failing tests) seven
+    //    wedges landed at sweep indices 2409 / 4220 / 6783 / 48513 / 91361 /
+    //    112942 / 224601 and one run completed all 518,400. An INTERLEAVING
+    //    race, not a bad permutation.
+    //
+    //  * NOT a retained capability. A probe that fires only when all three
+    //    inputs are drained while the operator still holds its capability
+    //    logged ZERO hits at a caught wedge, refuting the obvious hypothesis.
+    //
+    //  * It is MULTI-WORKER TEARDOWN. A full sample of a caught wedge shows
+    //    three threads: main in libtest, the test thread in
+    //    WorkerGuards::drop -> join, and ONE timely worker (work-0) parked in
+    //    step_or_park -- work-1 has EXITED. One worker finishes and leaves;
+    //    the survivor waits forever on progress from a departed peer. No
+    //    panic, so the worker-panic abort hook cannot catch it.
+    //
+    //  * Decisive control: NUM_WORKERS = 1 completes all 518,400
+    //    instantiations 3/3, while 2 workers wedged 7/8 (mean ~70k). Interval
+    //    type only modulates the rate: the same data with a FINITE interval
+    //    pushed the wedge out to ~404k instead of ~70k, so the infinite arm's
+    //    has_gap veto is an aggravator, not the cause.
+    //
+    // FIX: pin THIS test to a single worker. It sweeps feeding ORDERS, which
+    // is orthogonal to parallel distribution, so single-worker keeps all the
+    // coverage it was written for -- and recovers 518,400 permutations that
+    // were fully disabled while it was #[ignore]d. Multi-worker distribution
+    // stays covered by the sibling property tests (still NUM_WORKERS) and by
+    // baseline.py / the soaks at --workers 6.
+    //
+    // The underlying teardown race is NOT a monitor defect and is filed as
+    // Bug 12 (OpenBugs): it needs ~70k rapid create/destroy cycles of whole
+    // timely runtimes to appear, which production never does (one runtime per
+    // process; thousands of multi-worker runs this session, zero wedges).
     #[test]
     fn test_neg_until_property3() {
         //alphas
@@ -469,9 +507,20 @@ mod test {
         ];
 
         let time_interval = TimeInterval::new(0, TS::INFINITY);
+        // Wedge-hunt instrumentation (env-gated, off by default): prints the
+        // sweep index before each instantiation so a hang identifies the
+        // permutation it died on. TIMELYMON_NUPROG=1 to enable.
+        let nuprog = std::env::var_os("TIMELYMON_NUPROG").is_some();
+        let mut nu_i: usize = 0;
         for rhs in permuts.clone() {
             for lhs in permuts.clone() {
-                test_negative_until_property(
+                if nuprog {
+                    eprintln!("[NUPROG] i={} rhs={:?} lhs={:?}", nu_i, rhs, lhs);
+                    use std::io::Write;
+                    let _ = std::io::stderr().flush();
+                }
+                nu_i += 1;
+                test_negative_until_property_w(
                     data_lhs.clone(),
                     data_rhs.clone(),
                     lhs_attrs.clone(),
@@ -481,6 +530,7 @@ mod test {
                     rhs.clone(),
                     lhs.clone(),
                     time_interval,
+                    1, // Bug 12: pinned single-worker (see note above)
                 );
             }
         }
@@ -497,9 +547,37 @@ mod test {
         new_order_rhs: Vec<usize>,
         time_interval: TimeInterval,
     ) {
+        test_negative_until_property_w(
+            data_lhs,
+            data_rhs,
+            lhs_attrs,
+            rhs_attrs,
+            times,
+            expected,
+            new_order_lhs,
+            new_order_rhs,
+            time_interval,
+            NUM_WORKERS,
+        )
+    }
+
+    /// `workers` is explicit because one caller must pin it to 1 -- see the
+    /// Bug 12 note on test_neg_until_property3.
+    fn test_negative_until_property_w(
+        data_lhs: Vec<Vec<StreamData>>,
+        data_rhs: Vec<Vec<StreamData>>,
+        lhs_attrs: Vec<String>,
+        rhs_attrs: Vec<String>,
+        times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
+        new_order_lhs: Vec<usize>,
+        new_order_rhs: Vec<usize>,
+        time_interval: TimeInterval,
+        workers: usize,
+    ) {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
+        timely::execute(timely::Config::process(workers), move |worker| {
             let send = send.lock().unwrap().clone();
 
             let (

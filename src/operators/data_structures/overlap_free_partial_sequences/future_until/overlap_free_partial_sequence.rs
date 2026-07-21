@@ -1,3 +1,7 @@
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
+    until_band_edge, until_band_rejects,
+};
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::AGENDA_EDGE_UNBOUNDED;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
@@ -11,7 +15,7 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 
 pub trait OverlapFreePartialSequencesFuture {
@@ -48,6 +52,29 @@ pub trait OverlapFreePartialSequencesFuture {
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
+
+    /// Relevance ceiling in the same tp axis as insert_time's relevant range.
+    /// Contract (PO-U3): if band_reject(l, u) is false, agenda_edge() >= l.
+    /// Default keeps non-opted-in impls (Inf variants) in every candidate set.
+    fn agenda_edge(&self) -> usize {
+        AGENDA_EDGE_UNBOUNDED
+    }
+    /// True ONLY if insert_time(_, l..u, tp, stats) provably returns vec![]
+    /// with zero structure mutation, zero obs_seq access and no parked
+    /// release; its only suppressed effects are per-subscriber old==new
+    /// stats brackets, and NONE when the alpha sequence or subscriber map is
+    /// empty (PO-U2). Default never skips.
+    fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
+        false
+    }
+    /// The (min_tp, max_tp, len) triple — IN THAT ORDER, NOT
+    /// get_information's (len, min, max) — that the time sweep's FIRST
+    /// subscriber stats bracket would use on this key, or None when the
+    /// sweep would write no stats at all. Consumed by the operator's
+    /// watchlist seeding (PO-U5).
+    fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
+        None
+    }
 }
 
 pub fn init_overlap_free_partial_future(
@@ -57,12 +84,12 @@ pub fn init_overlap_free_partial_future(
         if interval.get_start() == 0 {
             Box::new(BetaAlphaSequence0Inf {
                 satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
             })
         } else {
             Box::new(BetaAlphaSequenceAInf {
                 satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 interval,
             })
         }
@@ -70,14 +97,16 @@ pub fn init_overlap_free_partial_future(
         if interval.get_start() == 0 {
             Box::new(BetaAlphaSequence0 {
                 satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 interval,
+                tp_ceiling: 0,
             })
         } else {
             Box::new(BetaAlphaSequenceA {
                 satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 interval,
+                tp_ceiling: 0,
             })
         }
     }
@@ -87,6 +116,10 @@ pub struct BetaAlphaSequence0 {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSats0>,
     pub(crate) interval: TimeInterval,
+    // Agenda ceiling (PO-U1): >= every subscriber anchor tp. Monotone-raise,
+    // stale-high safe. Any NEW writer minting a subscriber anchor MUST
+    // max-fold this ceiling, or the until agenda silently over-skips.
+    pub(crate) tp_ceiling: usize,
 }
 
 pub struct BetaAlphaSequence0Inf {
@@ -201,6 +234,34 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
+
+    fn agenda_edge(&self) -> usize {
+        until_band_edge(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.tp_ceiling,
+        )
+    }
+
+    fn band_reject(&self, lower: usize, _upper: usize) -> bool {
+        until_band_rejects(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.tp_ceiling,
+            lower,
+        )
+    }
+
+    fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
+        if self.satisfactions.is_empty() {
+            return None;
+        }
+        // 0_b sweep skip closure is |_| false: first FastMap subscriber.
+        self.subscribers
+            .iter()
+            .next()
+            .map(|(_, s)| (s.min_tp.unwrap_or(0), s.max_tp.unwrap_or(0), s.satisfactions.len()))
+    }
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
@@ -262,6 +323,10 @@ pub struct BetaAlphaSequenceA {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSatsA>,
     pub(crate) interval: TimeInterval,
+    // Agenda ceiling (PO-U1): >= every subscriber anchor (current_tp /
+    // parked tp). Monotone-raise, stale-high safe. Any NEW writer minting an
+    // anchor MUST max-fold this ceiling (see also insert_into_sats_0/a).
+    pub(crate) tp_ceiling: usize,
 }
 
 pub struct BetaAlphaSequenceAInf {
@@ -322,6 +387,35 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
+    }
+
+    fn agenda_edge(&self) -> usize {
+        until_band_edge(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.tp_ceiling,
+        )
+    }
+
+    fn band_reject(&self, lower: usize, _upper: usize) -> bool {
+        until_band_rejects(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.tp_ceiling,
+            lower,
+        )
+    }
+
+    fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
+        if self.satisfactions.is_empty() {
+            return None;
+        }
+        // Mirror of the a_b sweep skip closure: first subscriber with a
+        // non-empty satisfactions-or-parked band.
+        self.subscribers
+            .iter()
+            .find(|(_, s)| !(s.satisfactions.is_empty() && s.parked.is_empty()))
+            .map(|(_, s)| (s.min_tp.unwrap_or(0), s.max_tp.unwrap_or(0), s.satisfactions.len()))
     }
 }
 

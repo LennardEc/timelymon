@@ -26,6 +26,9 @@ pub fn insert_beta_variant(
 ) -> Vec<Range<usize>> {
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
+    // Agenda ceiling fold (PO-S1): covers seq init incl. the OOO `seq = tp`
+    // fallback.
+    beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(sat.seq);
     insert_into_sats_0(&mut beta_alpha.subscribers, valuation, sat, stats)
 }
 
@@ -60,6 +63,12 @@ pub fn insert_alpha_variant(
         .into_iter()
         .filter_map(|range| beta_alpha.satisfactions.range_insert(range))
         .collect();
+
+    // Agenda ceiling fold (PO-S1): each merged interval's upper is the exact
+    // bound of the guarded `sat.seq = upper` raise below.
+    for iv in &new_intervals {
+        beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(iv.flatten().1);
+    }
 
     let interval = beta_alpha.interval;
     insert_alpha_subscribers_generic(

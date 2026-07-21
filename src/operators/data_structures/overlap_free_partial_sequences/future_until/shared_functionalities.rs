@@ -3,7 +3,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_sh
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::types::{Intervals, Valuation};
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA, FutureSeqA};

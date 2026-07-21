@@ -23,7 +23,7 @@ use crate::types::{
 };
 use std::cmp::min;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::{Antichain, Timestamp};
@@ -95,9 +95,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
         // shared-key -> non-key -> SatisfactionSequence
         let mut lhs_stash: HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
         let mut rhs_stash: HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
 
         let output_stream = self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Join", |_, _| {
             let mut lhs_state_cleaner = RelationalStateCleaner::init(
@@ -203,9 +203,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut lhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
         let mut rhs_stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
 
         let output_stream = self.binary_frontier(
             rhs_stream,
@@ -289,7 +289,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
         let mut stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
 
         let output_stream =
             self.binary_frontier(rhs_stream, Pipeline, Pipeline, "Union", |_, _| {
@@ -351,7 +351,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
 
         let output_stream = self.binary_frontier(
             rhs_stream,
@@ -421,9 +421,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> =
-            HashMap::new();
+            HashMap::default();
         let mut beta_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceBeta>> =
-            HashMap::new();
+            HashMap::default();
 
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
@@ -621,7 +621,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 Box<dyn AntiSatisfactionSequenceAlpha>,
                 Box<dyn AntiSatisfactionSequenceBeta>,
             ),
-        > = HashMap::new();
+        > = HashMap::default();
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
 
@@ -790,10 +790,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let mut new_attrs = lhs_attrs.clone();
         new_attrs.append(&mut rhs_attrs.clone());
 
-        let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::new();
-        let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::new();
+        let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
+        let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let output_stream = self.binary_frontier(
             rhs_stream,
@@ -809,7 +809,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             for tp in flatten_transmission_ranges(ranges) {
                                 if lhs_stash
                                     .entry(tp)
-                                    .or_insert_with(|| HashSet::new())
+                                    .or_insert_with(|| HashSet::default())
                                     .insert(lhs_key.clone())
                                 {
                                     if let Some(rhs_vals) = rhs_stash.get(&tp) {
@@ -838,7 +838,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             for tp in flatten_transmission_ranges(ranges) {
                                 if rhs_stash
                                     .entry(tp)
-                                    .or_insert_with(|| HashSet::new())
+                                    .or_insert_with(|| HashSet::default())
                                     .insert(rhs_key.clone())
                                 {
                                     if let Some(lhs_vals) = lhs_stash.get(&tp) {
@@ -972,7 +972,7 @@ pub fn insert_into_nested_stash(
     stash: &mut HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>>,
     stats: &mut RelationalStateCleaner,
 ) -> Vec<TransmissionRange> {
-    let inner_map = stash.entry(key).or_insert_with(HashMap::new);
+    let inner_map = stash.entry(key).or_insert_with(HashMap::default);
     insert_into_shallow_stash(non_key, input_ranges, inner_map, stats)
 }
 

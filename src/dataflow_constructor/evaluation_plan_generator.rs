@@ -1441,14 +1441,16 @@ pub fn route_merged(plan: Expr, options: &OperatorOptions) -> Expr {
 // co-side still fuses. Infinite-PAST sides (ONCE[0,*)) stay routable: their
 // safe bound is the plain frontier.
 
-// OPEN BUG (2026-07-16, found during the fused delay-miss investigation):
-// fused anti-joins with an EVENTUALLY leg produce spurious verdicts even
-// in-order ('B AND NOT (EVENTUALLY [1,7] A)' fused: 30 verdict tps vs the
-// oracle's 9; unfused passes). Future legs are gated out of AntiJoin routing
-// until that operator path is investigated; ONCE-based anti-joins are
-// unaffected (0/20 failing sweeps). See data/OpenBugs/README.md.
-fn merged_antijoin_future_leg_routable(_interval: &TimeInterval) -> bool {
-    false
+// Bug 7 (2026-07-16, FIXED): fused anti-joins with an EVENTUALLY leg emitted
+// spurious verdicts even in-order ('B AND NOT (EVENTUALLY [1,7] A)' fused:
+// 30 verdict tps vs the oracle's 9). merged_anti_join parked/unparked its
+// alpha emissions against the RAW rhs tp frontier, which for a future rhs
+// does not certify absence (the witness A@j, j > i, may still be in flight).
+// The operator now parks against the rhs DECIDABILITY frontier (window
+// closure via safe_cut_off), mirroring the join contract: finite future
+// legs are routable, infinite ones stay unfused (no mid-stream bound).
+fn merged_antijoin_future_leg_routable(interval: &TimeInterval) -> bool {
+    !interval.is_infinite()
 }
 
 fn route_merged_connectives(expr: Expr) -> Expr {

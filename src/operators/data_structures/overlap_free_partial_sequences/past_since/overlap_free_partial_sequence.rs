@@ -2,8 +2,10 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{
-    inner_past_a_min_tp, inner_past_min_tp, PastSats0, PastSatsA,
+    inner_past_a_min_tp, inner_past_min_tp, since_band_edge, since_band_rejects, PastSats0,
+    PastSatsA,
 };
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::AGENDA_EDGE_UNBOUNDED;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{
     variant_0_b, variant_0_inf, variant_a_b, variant_a_inf,
 };
@@ -11,7 +13,7 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 
 pub trait OverlapFreePartialSequencesPast {
@@ -43,6 +45,28 @@ pub trait OverlapFreePartialSequencesPast {
     ) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn min_tp(self: &mut Self) -> Option<usize>;
+    /// Relevance ceiling in the same axis as insert_time's relevant range.
+    /// Contract (PO-S3): if band_reject(l, u) is false, agenda_edge() >= l.
+    /// Default keeps non-opted-in impls in every candidate set.
+    fn agenda_edge(&self) -> usize {
+        AGENDA_EDGE_UNBOUNDED
+    }
+    /// True ONLY if insert_time(_, l..u, tp, stats) provably returns vec![]
+    /// with zero structure mutation and zero obs_seq access; its only
+    /// suppressed effects are per-subscriber old==new stats brackets, and
+    /// NONE when the alpha sequence or subscriber map is empty (PO-S2).
+    /// Default never skips.
+    fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
+        false
+    }
+    /// The (min_tp, max_tp, len) triple — IN THAT ORDER, NOT
+    /// get_information's (len, min, max) — that the time sweep's FIRST
+    /// subscriber stats bracket would use on this key, or None when the
+    /// sweep would write no stats at all (alpha-empty bail / no bracketable
+    /// subscriber). Consumed by the operator's watchlist seeding (PO-S5).
+    fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
+        None
+    }
 }
 
 pub fn init_overlap_free_partial_since(
@@ -53,27 +77,29 @@ pub fn init_overlap_free_partial_since(
         if is_infinite {
             Box::new(BetaAlphaSequence0Inf {
                 satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
             })
         } else {
             Box::new(BetaAlphaSequence0 {
                 satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 interval,
+                seq_ceiling: 0,
             })
         }
     } else {
         if is_infinite {
             Box::new(BetaAlphaSequenceAInf {
                 satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 interval,
             })
         } else {
             Box::new(BetaAlphaSequenceA {
                 satisfactions: PartialSequence::empty(),
-                subscribers: HashMap::new(),
+                subscribers: HashMap::default(),
                 interval,
+                seq_ceiling: 0,
             })
         }
     }
@@ -83,6 +109,11 @@ pub struct BetaAlphaSequence0 {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSats0>,
     pub(crate) interval: TimeInterval,
+    // Agenda ceiling (PO-S1): >= every `seq` across every subscriber's
+    // satisfactions. Monotone-raise, stale-high safe (clean_up never
+    // lowers it). Any NEW writer of a subscriber `.seq` MUST max-fold this
+    // ceiling, or the since agenda silently over-skips (missed emissions).
+    pub(crate) seq_ceiling: usize,
 }
 
 pub struct BetaAlphaSequence0Inf {
@@ -194,6 +225,36 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
     fn min_tp(self: &mut Self) -> Option<usize> {
         inner_past_min_tp(&mut self.subscribers)
     }
+
+    fn agenda_edge(&self) -> usize {
+        since_band_edge(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.seq_ceiling,
+        )
+    }
+
+    fn band_reject(&self, lower: usize, _upper: usize) -> bool {
+        since_band_rejects(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.seq_ceiling,
+            lower,
+        )
+    }
+
+    fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
+        if self.satisfactions.is_empty() {
+            // The sweep bails before any stats bracket.
+            return None;
+        }
+        // a=0 brackets every subscriber (skip closure |_| false): the first
+        // FastMap-iterated one seeds.
+        self.subscribers
+            .iter()
+            .next()
+            .map(|(_, s)| (s.min_tp.unwrap_or(0), s.max_tp.unwrap_or(0), s.satisfactions.len()))
+    }
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
@@ -252,6 +313,11 @@ pub struct BetaAlphaSequenceA {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, PastSatsA>,
     pub(crate) interval: TimeInterval,
+    // Agenda ceiling (PO-S1): >= every `seq` across every subscriber's
+    // satisfactions AND parked entries. Monotone-raise, stale-high safe.
+    // Any NEW writer of a subscriber/parked `.seq` MUST max-fold this
+    // ceiling, or the since agenda silently over-skips (missed emissions).
+    pub(crate) seq_ceiling: usize,
 }
 
 pub struct BetaAlphaSequenceAInf {
@@ -309,6 +375,35 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
 
     fn min_tp(self: &mut Self) -> Option<usize> {
         inner_past_a_min_tp(&mut self.subscribers)
+    }
+
+    fn agenda_edge(&self) -> usize {
+        since_band_edge(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.seq_ceiling,
+        )
+    }
+
+    fn band_reject(&self, lower: usize, _upper: usize) -> bool {
+        since_band_rejects(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.seq_ceiling,
+            lower,
+        )
+    }
+
+    fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
+        if self.satisfactions.is_empty() {
+            return None;
+        }
+        // Mirror of update_time_variant's skip closure: the first subscriber
+        // with a non-empty satisfactions-or-parked band brackets first.
+        self.subscribers
+            .iter()
+            .find(|(_, s)| !(s.satisfactions.is_empty() && s.parked.is_empty()))
+            .map(|(_, s)| (s.min_tp.unwrap_or(0), s.max_tp.unwrap_or(0), s.satisfactions.len()))
     }
 }
 

@@ -8,7 +8,7 @@ mod tests {
     use crate::types::Valuation;
     use crate::types::{flatten_transmission_ranges, TDataTime};
     use crate::Formula;
-    use std::collections::HashMap;
+    use crate::building_blocks::fast_hash::FastMap as HashMap;
     use std::collections::HashSet;
     use timely::dataflow::operators::capture::Event;
     use timely::dataflow::operators::vec::UnorderedInput;
@@ -1322,7 +1322,7 @@ mod tests {
         let ts = vec![Var("x".to_string())];
         let tuple = vec![Cst(Int(12))];
         assert_eq!(
-            Some(HashMap::from([(Var("x".to_string()), Cst(Int(12)))])),
+            Some(HashMap::from_iter([(Var("x".to_string()), Cst(Int(12)))])),
             match_vars(ts, tuple)
         );
 
@@ -1330,7 +1330,7 @@ mod tests {
         let ts = vec![Var("x".to_string()), Var("x".to_string())];
         let tuple = vec![Cst(Int(12)), Cst(Int(12))];
         assert_eq!(
-            Some(HashMap::from([(Var("x".to_string()), Cst(Int(12)))])),
+            Some(HashMap::from_iter([(Var("x".to_string()), Cst(Int(12)))])),
             match_vars(ts, tuple)
         );
 
@@ -1343,7 +1343,7 @@ mod tests {
         let ts = vec![Var("x".to_string()), Var("x".to_string())];
         let tuple = vec![Cst(Str("xx".to_string())), Cst(Str("xx".to_string()))];
         assert_eq!(
-            Some(HashMap::from([(
+            Some(HashMap::from_iter([(
                 Var("x".to_string()),
                 Cst(Str("xx".to_string()))
             )])),
@@ -1363,7 +1363,7 @@ mod tests {
             Cst(Str("ypsilon".to_string())),
         ];
         assert_eq!(
-            Some(HashMap::from([
+            Some(HashMap::from_iter([
                 (Var("y".to_string()), Cst(Str("ypsilon".to_string()))),
                 (Var("x".to_string()), Cst(Int(12)))
             ])),
@@ -1430,7 +1430,7 @@ mod tests {
         .unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
-        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
+        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::default();
         for event in recv {
             if let Event::Messages(_time, data) = event {
                 for (val, tps) in data {
@@ -1534,7 +1534,7 @@ mod tests {
 
         timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
             let send = send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, _time_cap, _probe) = worker
+            let (mut input, cap, mut time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let ((time_input, time_cap), time_stream) =
                         scope.new_unordered_input::<usize>();
@@ -1556,9 +1556,13 @@ mod tests {
                 let next_epoch = times[round].0;
 
                 if worker.index() == 0 {
+                    // The time input must use ITS OWN capability: timely's
+                    // session validity check is a debug_assert, so feeding it
+                    // the data input's cap passed silently in release for
+                    // years and panics only in debug builds.
                     time_input
                         .activate()
-                        .session(&cap.delayed(&TimePoint(next_epoch)))
+                        .session(&time_cap.delayed(&TimePoint(next_epoch)))
                         .give(times[round].1);
                     let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
                     input
@@ -1573,7 +1577,7 @@ mod tests {
         .unwrap();
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
-        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
+        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::default();
         for event in recv {
             if let Event::Messages(_time, data) = event {
                 for (val, tps) in data {
@@ -1779,7 +1783,7 @@ mod tests {
         })
         .unwrap();
 
-        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
+        let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::default();
         for event in recv {
             if let Event::Messages(_time, data) = event {
                 for (val, tps) in data {

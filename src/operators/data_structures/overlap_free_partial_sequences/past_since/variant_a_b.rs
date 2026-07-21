@@ -24,6 +24,9 @@ pub fn insert_beta_variant(
 ) -> Vec<Range<usize>> {
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let (sat, init) = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
+    // Agenda ceiling fold (PO-S1): covers both the live insert and the parked
+    // PastSeqA { seq: sat.seq, .. } analogue.
+    beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(sat.seq);
     insert_into_sats_a(&mut beta_alpha.subscribers, valuation, sat, init, stats)
 }
 
@@ -58,6 +61,12 @@ pub fn insert_alpha_variant(
         .into_iter()
         .filter_map(|range| beta_alpha.satisfactions.range_insert(range))
         .collect();
+
+    // Agenda ceiling fold (PO-S1): each merged interval's upper bounds the
+    // `max(upper, seq)` raise and the unpark raise downstream.
+    for iv in &new_intervals {
+        beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(iv.flatten().1);
+    }
 
     let interval = beta_alpha.interval;
     insert_alpha_subscribers_generic(
@@ -155,6 +164,13 @@ pub fn update_time_variant(
     }
 
     let new_interval_op = beta_alpha.satisfactions.get_suffix(tp);
+    // Agenda ceiling fold (PO-S1c): provably redundant — every alpha-interval
+    // upper was already folded at insert_alpha (induction over range_insert
+    // returns; clean_up only truncates lower bounds) — but kept as defense
+    // against future writers so the shadow oracle's edge-equality stays sound.
+    if let Some(iv) = new_interval_op {
+        beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(iv.flatten().1);
+    }
     let interval = beta_alpha.interval;
     update_time_subscribers(
         &mut beta_alpha.subscribers,

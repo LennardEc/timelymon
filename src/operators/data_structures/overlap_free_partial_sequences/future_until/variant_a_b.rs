@@ -24,6 +24,10 @@ pub fn insert_beta_variant(
     if tp == 0 {
         return vec![];
     };
+    // Agenda ceiling fold (PO-U1): unconditional — folding a beta that
+    // insert_beta_compute_sat subsequently drops leaves the ceiling
+    // stale-HIGH, a bounded perf leak and never a correctness issue.
+    beta_alpha.tp_ceiling = beta_alpha.tp_ceiling.max(tp);
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     if let Some((sat, init)) =
         insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp)

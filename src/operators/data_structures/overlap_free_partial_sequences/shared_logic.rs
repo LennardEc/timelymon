@@ -8,7 +8,7 @@ use crate::operators::data_structures::types::CompressedUpdateVariantab::{
     Compressed, Uncompressed,
 };
 use std::cmp::{max, min};
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::types::{Intervals, Valuation};

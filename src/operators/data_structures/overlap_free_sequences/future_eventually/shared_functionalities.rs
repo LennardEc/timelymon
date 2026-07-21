@@ -1,3 +1,4 @@
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::band_rejects;
 use crate::operators::data_structures::overlap_free_sequences::types::{
     FutureSat0, FutureSatA, FutureSatBounds, SatBoundsCommon,
 };
@@ -12,14 +13,10 @@ pub fn range_generic<T: SatBoundsCommon>(
     min_opt: Option<usize>,
     max_opt: Option<usize>,
 ) -> (Option<usize>, Option<usize>) {
-    if betas.is_empty() {
+    // Same-code factoring as the past_once twin: the agenda's band_reject IS
+    // this prefix, so skip-is-noop holds by construction (PO-E1/E2).
+    if band_rejects(betas, min_opt, max_opt, lower, upper) {
         return (None, None);
-    }
-
-    if let (Some(min_val), Some(max_val)) = (min_opt, max_opt) {
-        if upper < min_val || lower > max_val {
-            return (None, None);
-        }
     }
 
     if T::use_binary_search_range() {

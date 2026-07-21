@@ -19,6 +19,39 @@ pub struct FutureSatsA {
     pub(crate) max_tp: Option<usize>,
 }
 
+/// O(1) key-level fast-reject for the positive-until agenda. Given the
+/// ceiling invariant (PO-U1: tp_ceiling >= every subscriber anchor —
+/// FutureSat0.tp / FutureSatA.current_tp / parked FutureSeqA.tp), `true`
+/// implies relevant_sats_0 / relevant_sats_a / relevant_seqs_a below all
+/// return None for Interval(lower, _): admission requires anchor >= lower
+/// (STRICT, no +1 — the future selectors' `sat.tp < lower` skip, unlike the
+/// past family's seq+1 connect). The emptiness arms are the structures' own
+/// bail lines. The seq/upper break axis is deliberately unused.
+#[inline]
+pub fn until_band_rejects(
+    alpha_seq_empty: bool,
+    subscribers_empty: bool,
+    tp_ceiling: usize,
+    lower: usize,
+) -> bool {
+    alpha_seq_empty || subscribers_empty || lower > tp_ceiling
+}
+
+/// Index slot matching until_band_rejects: an E such that every query with
+/// `lower > E` is rejected. Contract (PO-U3): !reject(l, _) => edge >= l.
+#[inline]
+pub fn until_band_edge(
+    alpha_seq_empty: bool,
+    subscribers_empty: bool,
+    tp_ceiling: usize,
+) -> usize {
+    if alpha_seq_empty || subscribers_empty {
+        0
+    } else {
+        tp_ceiling
+    }
+}
+
 pub fn relevant_sats_0(sats: &[FutureSat0], relevant_range: Intervals) -> Option<(usize, usize)> {
     if sats.is_empty() {
         return None;
@@ -266,6 +299,61 @@ mod relevant_search_tests {
                             oracle_inf(&tps, iv.minimum_of()).map(|l| (l, seqsa.len())),
                             relevant_seqs_inf(&seqsa, iv)
                         );
+                    }
+                }
+            }
+        }
+    }
+
+    // PO-U2/PO-U3 property grid for the until agenda predicate: a rejecting
+    // ceiling must make all three finite selectors answer None (admission is
+    // anchor >= lower, strict), and a non-rejecting one must satisfy the
+    // superset lemma edge >= lower. Stale-HIGH ceilings must stay sound.
+    #[test]
+    fn until_band_predicate_properties() {
+        let mut lcg = Lcg(0x0b71);
+        for _ in 0..600 {
+            let runs = gen_runs(&mut lcg);
+            let bound = runs.iter().map(|&(tp, _)| tp).max().unwrap_or(0) + 3;
+            let exact_ceiling = runs.iter().map(|&(tp, _)| tp).max().unwrap_or(0);
+            let stale_high = exact_ceiling + (lcg.next() % 5);
+
+            let sats0: Vec<FutureSat0> = runs
+                .iter()
+                .map(|&(tp, seq)| FutureSat0 { tp, seq, lowest_out: 0, highest_out: 0 })
+                .collect();
+            let satsa: Vec<FutureSatA> = runs
+                .iter()
+                .map(|&(tp, seq)| FutureSatA {
+                    prev_tp: tp,
+                    current_tp: tp,
+                    seq,
+                    lowest_out: 0,
+                    highest_out: 0,
+                })
+                .collect();
+            let seqsa: Vec<FutureSeqA> =
+                runs.iter().map(|&(tp, seq)| FutureSeqA { tp, seq }).collect();
+
+            for ceiling in [exact_ceiling, stale_high] {
+                for lower in 0..=bound {
+                    for subs_empty in [false, true] {
+                        let rejects =
+                            until_band_rejects(runs.is_empty(), subs_empty, ceiling, lower);
+                        if rejects && !runs.is_empty() && !subs_empty {
+                            for upper in lower..=bound {
+                                let iv = Intervals::Interval(lower, upper);
+                                assert_eq!(relevant_sats_0(&sats0, iv), None);
+                                assert_eq!(relevant_sats_a(&satsa, iv), None);
+                                assert_eq!(relevant_seqs_a(&seqsa, iv), None);
+                            }
+                        }
+                        if !rejects {
+                            assert!(
+                                until_band_edge(runs.is_empty(), subs_empty, ceiling) >= lower,
+                                "superset lemma: edge >= lower when not rejected"
+                            );
+                        }
                     }
                 }
             }

@@ -19,7 +19,8 @@ extern crate rand;
 extern crate structopt;
 extern crate timely;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
+use ooomonitor::building_blocks::fast_hash::FastMap as HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -30,7 +31,7 @@ use ooomonitor::parser::csv_parser::{
     apply_signature_to_segments, parse_file_to_segments, parse_verimon_results, Segment,
 };
 use ooomonitor::parser::signature_parser::{parse_signature, PredSig};
-use ooomonitor::parser::formula_syntax_tree::{Arg, Constant, Formula};
+use ooomonitor::parser::formula_syntax_tree::{Arg, Constant, DecimalOrInf, Formula};
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
 use ooomonitor::tools::shared_functions::write_data_file;
 use ooomonitor::tools::shared_types::InputMode;
@@ -506,7 +507,7 @@ fn csv_to_monpoly_log(csv: &PathBuf, out: &PathBuf, sig_preds: &[PredSig]) {
                 next_known_ts = *ts;
                 // group tuples per predicate, first-appearance order
                 let mut order: Vec<String> = Vec::new();
-                let mut grouped: HashMap<String, String> = HashMap::new();
+                let mut grouped: HashMap<String, String> = HashMap::default();
                 for (name, tuple) in facts {
                     if !grouped.contains_key(name) {
                         order.push(name.clone());
@@ -617,11 +618,16 @@ fn ensure_oracle(cfg: &Config) -> PathBuf {
 /// An empty oracle makes every comparison vacuous — historically several
 /// bundled configurations "passed" this way for years. Make it unmissable.
 fn warn_if_vacuous(expected: &HashMap<usize, Vec<Vec<Constant>>>) {
-    if expected.is_empty() {
+    // Count TUPLES, not timepoint keys. A parse failure inside a verdict line
+    // leaves the tp key bound to an EMPTY vector, so a fully degraded oracle
+    // used to report "N timepoints with verdicts" and look healthy -- exactly
+    // how the float-blind parser hid a 100% oracle loss (Defect A).
+    let tuples: usize = expected.values().map(|v| v.len()).sum();
+    if expected.is_empty() || tuples == 0 {
         println!(
-            "\n  ⚠ WARNING: the oracle contains ZERO verdicts — every run below passes\n\
-             vacuously. Widen the intervals, change the log, or check the formula\n\
-             if you expected satisfactions.\n"
+            "\n  ⚠ WARNING: the oracle contains ZERO verdict TUPLES — every run\n\
+             below passes vacuously. Widen the intervals, change the log, check\n\
+             the formula, or check that the oracle actually PARSED (csv_parser).\n"
         );
     }
 }
@@ -917,7 +923,7 @@ fn run_once(
     let elapsed_s = exec_start.elapsed().as_secs_f64();
 
     let mut tuples = 0;
-    let mut actual: HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
+    let mut actual: HashMap<usize, Vec<Vec<Constant>>> = HashMap::default();
     for event in recv {
         if let Event::Messages(_time, data) = event {
             for (val, tps) in data {
@@ -968,15 +974,36 @@ struct RunReport {
     diffs: Vec<TpDiff>,
 }
 
-fn counts(vals: &[Vec<Constant>]) -> HashMap<&Vec<Constant>, usize> {
+/// MonPoly's printer is lossy on floats: it renders 7.0 as the bare token `7`,
+/// textually indistinguishable from the integer 7. A single oracle line can
+/// even carry both renderings in the SAME column (e.g. "(4,2) (4.5,1)"), which
+/// proves the column is float-typed and that integral floats print without a
+/// point. The oracle text therefore cannot carry the Int/Flt distinction, so
+/// verdicts must be compared by numeric value, not by constructor.
+fn norm_cst(c: &Constant) -> Constant {
+    match c {
+        Constant::Flt(DecimalOrInf::Decimal(d)) => {
+            let f = d.clone().reverse();
+            if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
+                Constant::Int(f as i64)
+            } else {
+                c.clone()
+            }
+        }
+        _ => c.clone(),
+    }
+}
+
+fn counts(vals: &[Vec<Constant>]) -> HashMap<Vec<Constant>, &Vec<Constant>> {
     // Set semantics: MFOTL relations are sets. TimelyMon may emit the same
     // verdict valuation more than once at a tp when the input carries
     // duplicate fact lines (soak traces do so deliberately); MonPoly dedupes
-    // on input. Cap every multiplicity at 1 so only genuine set differences
-    // count as missing or spurious.
-    let mut m: HashMap<&Vec<Constant>, usize> = HashMap::new();
+    // on input. Keep one entry per valuation so only genuine set differences
+    // count as missing or spurious. The KEY is numerically normalized
+    // (norm_cst); the value keeps the original rendering for diff samples.
+    let mut m: HashMap<Vec<Constant>, &Vec<Constant>> = HashMap::default();
     for v in vals {
-        m.entry(v).or_insert(1);
+        m.entry(v.iter().map(norm_cst).collect()).or_insert(v);
     }
     m
 }
@@ -1000,23 +1027,21 @@ fn diff_results(
 
         let mut missing = Vec::new();
         let mut missing_total = 0;
-        for (val, &ec) in exp.iter() {
-            let ac = act.get(*val).copied().unwrap_or(0);
-            if ec > ac {
-                missing_total += ec - ac;
+        for (key, orig) in exp.iter() {
+            if !act.contains_key(key) {
+                missing_total += 1;
                 if missing.len() < sample_cap {
-                    missing.push(format!("{:?}", val));
+                    missing.push(format!("{:?}", orig));
                 }
             }
         }
         let mut spurious = Vec::new();
         let mut spurious_total = 0;
-        for (val, &ac) in act.iter() {
-            let ec = exp.get(*val).copied().unwrap_or(0);
-            if ac > ec {
-                spurious_total += ac - ec;
+        for (key, orig) in act.iter() {
+            if !exp.contains_key(key) {
+                spurious_total += 1;
                 if spurious.len() < sample_cap {
-                    spurious.push(format!("{:?}", val));
+                    spurious.push(format!("{:?}", orig));
                 }
             }
         }
@@ -1222,6 +1247,20 @@ fn apply_unbounded_translation(mut cfg: Config) -> Config {
 }
 
 fn main() {
+    // Same worker-panic escalation as the timelymon binary (Bug 8): a dead
+    // timely worker wedges the survivors into a permanent hang; abort so the
+    // harness records a crash instead of a timeout.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default_hook(info);
+        let is_worker = std::thread::current()
+            .name()
+            .map_or(false, |n| n.starts_with("timely:work"));
+        if is_worker {
+            std::process::abort();
+        }
+    }));
+
     let cfg = apply_unbounded_translation(resolve_config(ProgArgs::from_args()));
     // P6 gate: cfg.formula is the exact string later fed to run_once; reject
     // it here (die = clean stderr + exit 2) instead of panicking inside the
@@ -1248,11 +1287,12 @@ fn main() {
 
     let (oracle_path, expected) = if cfg.perf_only {
         println!("perf-only: skipping oracle and verdict comparison\n");
-        (PathBuf::from("<perf-only>"), HashMap::new())
+        (PathBuf::from("<perf-only>"), HashMap::default())
     } else {
         let p = ensure_oracle(&cfg);
         let e = parse_verimon_results(p.to_string_lossy().to_string(), (false, 0));
-        println!("oracle:   {} timepoints with verdicts\n", e.len());
+        let tuples: usize = e.values().map(|v| v.len()).sum();
+        println!("oracle:   {} timepoints, {} tuples\n", e.len(), tuples);
         warn_if_vacuous(&e);
         (p, e)
     };

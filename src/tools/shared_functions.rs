@@ -4,7 +4,7 @@ use crate::parser::csv_parser::{
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::Valuation;
 use itertools::Itertools;
-use std::collections::{HashMap, HashSet};
+use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::iter::zip;
@@ -58,11 +58,11 @@ pub fn verify_results(
             if act.len() != exp.len() {
                 res.push((act.clone(), exp.clone()));
                 println!("@{tp} -> actual {} != expected {}", act.len(), exp.len());
-                let mut actual = HashSet::new();
+                let mut actual = HashSet::default();
                 for a in act {
                     actual.insert(a.clone());
                 }
-                let mut expected = HashSet::new();
+                let mut expected = HashSet::default();
                 for e in exp {
                     expected.insert(e.clone());
                 }
@@ -82,7 +82,7 @@ pub fn verify_results(
 
         if res.len() > 0 {
             let (act, exp) = res[0].clone();
-            let mut exp_set = HashSet::new();
+            let mut exp_set = HashSet::default();
             for ex in exp {
                 exp_set.insert(ex);
             }
@@ -113,11 +113,11 @@ pub fn verify_results(
 
     for (key, values1) in actual.iter().sorted() {
         if let Some(exp_values1) = expected.get_mut(&key) {
-            let mut values = HashSet::with_capacity(values1.len());
+            let mut values = HashSet::with_capacity_and_hasher(values1.len(), Default::default());
             for v in values1 {
                 values.insert(v);
             }
-            let mut exp_values = HashSet::with_capacity(exp_values1.len());
+            let mut exp_values = HashSet::with_capacity_and_hasher(exp_values1.len(), Default::default());
             for v in exp_values1 {
                 exp_values.insert(v.clone());
             }
@@ -225,11 +225,11 @@ pub fn verify_results_collect(
                     act.len(),
                     exp.len()
                 ));
-                let mut actual = HashSet::new();
+                let mut actual = HashSet::default();
                 for a in act {
                     actual.insert(a.clone());
                 }
-                let mut expected = HashSet::new();
+                let mut expected = HashSet::default();
                 for e in exp {
                     expected.insert(e.clone());
                 }
@@ -243,7 +243,7 @@ pub fn verify_results_collect(
 
         if res.len() > 0 {
             let (act, exp) = res[0].clone();
-            let mut exp_set = HashSet::new();
+            let mut exp_set = HashSet::default();
             for ex in exp {
                 exp_set.insert(ex);
             }
@@ -280,11 +280,11 @@ pub fn verify_results_collect(
 
     for (key, values1) in actual.iter().sorted() {
         if let Some(exp_values1) = expected.get_mut(&key) {
-            let mut values = HashSet::with_capacity(values1.len());
+            let mut values = HashSet::with_capacity_and_hasher(values1.len(), Default::default());
             for v in values1 {
                 values.insert(v);
             }
-            let mut exp_values = HashSet::with_capacity(exp_values1.len());
+            let mut exp_values = HashSet::with_capacity_and_hasher(exp_values1.len(), Default::default());
             for v in exp_values1 {
                 exp_values.insert(v.clone());
             }
@@ -349,7 +349,7 @@ pub fn print_operator_result(res: HashMap<usize, Vec<Vec<Constant>>>) {
 }
 
 pub fn build_btree(actual_res: Vec<(usize, Vec<Valuation>)>) -> HashMap<usize, Vec<Vec<Constant>>> {
-    let mut btree_res = HashMap::new();
+    let mut btree_res = HashMap::default();
     actual_res.iter().for_each(|(tp, data)| {
         let mut tmp_vec = Vec::new();
         data.iter().for_each(|rec| tmp_vec.push(rec.clone()));

@@ -5,7 +5,7 @@ use crate::operators::merged_operators::types::{
 };
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, Valuation};
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 
 pub type RelevantRangeFunction =

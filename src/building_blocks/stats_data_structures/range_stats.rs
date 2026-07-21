@@ -73,6 +73,12 @@ impl RangeStats {
         }
     }
 
+    /// True iff no range is tracked (fresh or just reset): the next
+    /// update_range/insert_range call will SEED via add_range.
+    pub fn is_empty(&self) -> bool {
+        self.num_ranges == 0
+    }
+
     pub fn add_range(&mut self, min: f64, max: f64, n: usize) {
         self.n += n;
         self.num_ranges += 1;

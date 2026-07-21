@@ -11,7 +11,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::{P
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::shared_functionalities::{
     max_tp, min_tp, overlaps_or_adjacent, remove_loop_past_generic,
 };

@@ -24,6 +24,9 @@ pub fn insert_beta_variant(
     obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
+    // Agenda ceiling fold (PO-U1): the insert_beta tp is the single
+    // anchor-introduction site for this variant.
+    beta_alpha.tp_ceiling = beta_alpha.tp_ceiling.max(tp);
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
     insert_into_sats_0(&mut beta_alpha.subscribers, valuation, sat, stats)

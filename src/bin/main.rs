@@ -6,6 +6,7 @@ extern crate rand;
 extern crate structopt;
 extern crate timely;
 
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
@@ -121,6 +122,22 @@ pub struct ProgArgs {
 }
 
 fn main() {
+    // A panicking timely worker thread leaves its capabilities held forever:
+    // the surviving workers park waiting for progress that never comes and
+    // the process hangs at 0% CPU instead of failing (Bug 8 wedge). Escalate
+    // worker-thread panics to an abort so harnesses see a crash, not a
+    // timeout. The default hook still prints the panic message first.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default_hook(info);
+        let is_worker = std::thread::current()
+            .name()
+            .map_or(false, |n| n.starts_with("timely:work"));
+        if is_worker {
+            std::process::abort();
+        }
+    }));
+
     let args = ProgArgs::from_args();
     let mut options = OperatorOptions::new();
 
@@ -334,6 +351,12 @@ fn execute_with_latency_markers(
                                     if guard.admit_fact(tp) {
                                         apply_signature_to_fact(&mut val, &sig_preds, tp);
                                         if ts.is_some() {
+                                            // ts-monotonicity check (see SourceGuard). Idempotent
+                                            // per tp; driven by this ordered loop so it also covers any
+                                            // tps the file-mode warm-up pre-fed.
+                                            guard.check_ts(tp, ts.unwrap());
+                                        }
+                                        if ts.is_some() {
                                             if !tp_to_ts.contains_key(&tp) {
                                                 time_input
                                                     .activate()
@@ -461,6 +484,12 @@ fn execute_from_stdin(
                             ParserReturn::Data(tp, ts, mut val) => {
                                 if guard.admit_fact(tp) {
                                     apply_signature_to_fact(&mut val, &sig_preds, tp);
+                                    if ts.is_some() {
+                                        // ts-monotonicity check (see SourceGuard). Idempotent
+                                        // per tp; driven by this ordered loop so it also covers any
+                                        // tps the file-mode warm-up pre-fed.
+                                        guard.check_ts(tp, ts.unwrap());
+                                    }
                                     if ts.is_some() {
                                         if !tp_to_ts.contains_key(&tp) {
                                             time_input
@@ -637,6 +666,12 @@ fn execute_from_file(
                             }
                             if guard.admit_fact(tp) {
                                 if ts.is_some() {
+                                    // ts-monotonicity check (see SourceGuard). Idempotent
+                                    // per tp; driven by this ordered loop so it also covers any
+                                    // tps the file-mode warm-up pre-fed.
+                                    guard.check_ts(tp, ts.unwrap());
+                                }
+                                if ts.is_some() {
                                     if !tp_to_ts.contains_key(&tp) {
                                         time_input
                                             .activate()
@@ -706,10 +741,29 @@ fn execute_from_file(
 /// panic the whole monitor from inside the source loop. The stream contract
 /// leaves exactly one lossless-impossible choice: monotonize regressing
 /// watermarks and drop late facts, each with a stderr warning.
+///
+/// It also CHECKS (but does not enforce) timestamp-monotonicity: ts
+/// non-decreasing in tp. Unlike a regressing watermark this cannot panic, so
+/// the guard warns and counts rather than dropping — dropping or clamping
+/// would fabricate a missing or wrong verdict on input the monitor might
+/// otherwise handle. The check matters because the expiry-agenda GC lemmas
+/// (frozen-window emission-neutrality, `clean_up_ts` safety) assume ts
+/// monotone in tp; this converts that silent precondition into a loud signal
+/// when a producer violates it. The comparison is out-of-order-aware: a tp
+/// is checked against the ts of its nearest committed tp on each side, so a
+/// legitimately reordered feed (tp 5 before tp 3, both monotone in the tp/ts
+/// relation) is not flagged.
 struct SourceGuard {
     watermark: usize,
     ignored_watermarks: usize,
     dropped_facts: usize,
+    ts_violations: usize,
+    /// tp -> ts for the still-open region (tp >= watermark). Pruned below the
+    /// watermark on advance so the map stays bounded to the live window,
+    /// mirroring obs_seq's own GC; the finalized prefix is summarized by a
+    /// single `committed_max_ts` lower bound.
+    open_ts: BTreeMap<usize, usize>,
+    committed_max_ts: Option<usize>,
 }
 
 /// Per-kind cap on individual warnings; violations keep being counted and the
@@ -719,7 +773,14 @@ const SOURCE_GUARD_WARN_CAP: usize = 20;
 
 impl SourceGuard {
     fn new() -> Self {
-        SourceGuard { watermark: 0, ignored_watermarks: 0, dropped_facts: 0 }
+        SourceGuard {
+            watermark: 0,
+            ignored_watermarks: 0,
+            dropped_facts: 0,
+            ts_violations: 0,
+            open_ts: BTreeMap::new(),
+            committed_max_ts: None,
+        }
     }
 
     /// Watermark line (already clamped to usize): true = safe to downgrade to.
@@ -740,8 +801,70 @@ impl SourceGuard {
             false
         } else {
             self.watermark = t;
+            // Finalize every tp now below the watermark: fold its ts into the
+            // committed lower bound and drop the per-tp entry, keeping open_ts
+            // bounded to the live region.
+            while let Some((&tp0, _)) = self.open_ts.iter().next() {
+                if tp0 < t {
+                    let (_, ts0) = self.open_ts.pop_first().unwrap();
+                    self.committed_max_ts =
+                        Some(self.committed_max_ts.map_or(ts0, |m| m.max(ts0)));
+                } else {
+                    break;
+                }
+            }
             true
         }
+    }
+
+    /// Record `tp -> ts` and check ts is monotone in tp against the nearest
+    /// committed tp on each side. Idempotent per tp (first-seen wins, matching
+    /// the tp_to_ts feed) and a no-op below the watermark. Warns + counts on a
+    /// violation but never alters the value fed downstream (see the type doc).
+    fn check_ts(&mut self, tp: usize, ts: usize) {
+        if tp < self.watermark || self.open_ts.contains_key(&tp) {
+            return;
+        }
+        // Largest ts among committed tps with a SMALLER tp (open region plus
+        // the finalized-prefix summary), and smallest ts with a LARGER tp.
+        let lower = self
+            .open_ts
+            .range(..tp)
+            .next_back()
+            .map(|(_, &t)| t)
+            .into_iter()
+            .chain(self.committed_max_ts)
+            .max();
+        let upper = self.open_ts.range(tp + 1..).next().map(|(_, &t)| t);
+
+        let below = lower.is_some_and(|lb| ts < lb);
+        let above = upper.is_some_and(|ub| ts > ub);
+        if below || above {
+            self.ts_violations += 1;
+            if self.ts_violations <= SOURCE_GUARD_WARN_CAP {
+                let mut expected = String::new();
+                if let Some(lb) = lower {
+                    expected.push_str(&format!(">= {lb}"));
+                }
+                if let Some(ub) = upper {
+                    if !expected.is_empty() {
+                        expected.push_str(" and ");
+                    }
+                    expected.push_str(&format!("<= {ub}"));
+                }
+                eprintln!(
+                    "warning: non-monotone timestamp at tp {tp}: ts {ts} (expected \
+                     {expected}) — ts is not monotone in tp; the expiry-agenda GC \
+                     preconditions may not hold for this input"
+                );
+                if self.ts_violations == SOURCE_GUARD_WARN_CAP {
+                    eprintln!(
+                        "warning: further non-monotone timestamps will be counted silently"
+                    );
+                }
+            }
+        }
+        self.open_ts.insert(tp, ts);
     }
 
     /// Fact at `tp`: true = safe to feed; false = below the watermark, drop.
@@ -765,10 +888,11 @@ impl SourceGuard {
 
     /// End-of-source summary; silent when nothing was refused.
     fn report(&self) {
-        if self.ignored_watermarks > 0 || self.dropped_facts > 0 {
+        if self.ignored_watermarks > 0 || self.dropped_facts > 0 || self.ts_violations > 0 {
             eprintln!(
-                "source guard: {} regressing watermark(s) ignored, {} late fact(s) dropped",
-                self.ignored_watermarks, self.dropped_facts
+                "source guard: {} regressing watermark(s) ignored, {} late fact(s) dropped, \
+                 {} non-monotone timestamp(s)",
+                self.ignored_watermarks, self.dropped_facts, self.ts_violations
             );
         }
     }
@@ -799,5 +923,75 @@ mod source_guard_tests {
         assert!(g.admit_fact(4), "equal to the watermark is legal");
         assert!(g.admit_fact(9));
         assert_eq!(g.dropped_facts, 1);
+    }
+
+    #[test]
+    fn monotone_ts_in_tp_order_is_clean() {
+        let mut g = SourceGuard::new();
+        for (tp, ts) in [(0, 0), (1, 5), (2, 5), (3, 9)] {
+            g.check_ts(tp, ts);
+        }
+        assert_eq!(g.ts_violations, 0);
+    }
+
+    #[test]
+    fn out_of_order_arrival_of_monotone_relation_is_not_flagged() {
+        // The relation (tp -> ts) is monotone; only the ARRIVAL order is
+        // shuffled. An OOO-aware check must not flag this.
+        let mut g = SourceGuard::new();
+        for (tp, ts) in [(5, 50), (3, 30), (4, 40), (1, 10), (2, 20)] {
+            g.check_ts(tp, ts);
+        }
+        assert_eq!(g.ts_violations, 0, "reordered feed of a monotone relation");
+    }
+
+    #[test]
+    fn later_tp_with_earlier_ts_is_flagged() {
+        let mut g = SourceGuard::new();
+        g.check_ts(1, 10);
+        g.check_ts(2, 5); // tp 2 > tp 1 but ts 5 < 10: a genuine violation
+        assert_eq!(g.ts_violations, 1);
+    }
+
+    #[test]
+    fn earlier_tp_exceeding_a_later_committed_ts_is_flagged() {
+        // tp 4 already committed at ts 40; a late tp 2 must have ts <= 40.
+        let mut g = SourceGuard::new();
+        g.check_ts(4, 40);
+        g.check_ts(2, 99); // between nothing-below and tp4=40, 99 > 40
+        assert_eq!(g.ts_violations, 1);
+    }
+
+    #[test]
+    fn check_ts_is_idempotent_per_tp() {
+        let mut g = SourceGuard::new();
+        g.check_ts(2, 20);
+        g.check_ts(2, 20); // re-fed (file-mode warm-up + guarded loop)
+        g.check_ts(1, 10); // legitimately earlier tp, earlier ts
+        assert_eq!(g.ts_violations, 0);
+    }
+
+    #[test]
+    fn watermark_prunes_open_map_but_keeps_the_lower_bound() {
+        let mut g = SourceGuard::new();
+        g.check_ts(0, 0);
+        g.check_ts(1, 10);
+        assert!(g.admit_watermark(2)); // finalizes tp 0 and 1
+        assert!(g.open_ts.is_empty(), "finalized tps pruned from the open map");
+        assert_eq!(g.committed_max_ts, Some(10));
+        // a new tp above the watermark must still respect the committed max
+        g.check_ts(3, 5); // 5 < committed_max_ts 10: violation
+        assert_eq!(g.ts_violations, 1);
+        g.check_ts(4, 12); // fine
+        assert_eq!(g.ts_violations, 1);
+    }
+
+    #[test]
+    fn violations_below_watermark_are_ignored() {
+        let mut g = SourceGuard::new();
+        assert!(g.admit_watermark(5));
+        g.check_ts(3, 999); // tp < watermark: admit_fact already dropped it
+        assert_eq!(g.ts_violations, 0);
+        assert!(g.open_ts.is_empty());
     }
 }

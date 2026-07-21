@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use std::collections::{HashMap, HashSet};
+use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use std::iter::zip;
 
 use timely::dataflow::channels::pact::Pipeline;
@@ -97,7 +97,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
 
     let mut dataflow_constructor = DataflowConstructor {
         data_stream,
-        stream_map: HashMap::new(),
+        stream_map: HashMap::default(),
         time_stream,
         broadcast_time_stream: None,
         expr_to_base: mapping,
@@ -135,7 +135,7 @@ fn assert_standalone_equality(var: &str, arg: &Arg, bin_op: &str) {
 
 impl<'a, 'scope> DataflowConstructor<'scope> {
     fn create_stream(&mut self, plan: Expr, options: OperatorOptions) {
-        self.create_stream_from_evaluation_plan(plan, options, &mut HashMap::new());
+        self.create_stream_from_evaluation_plan(plan, options, &mut HashMap::default());
     }
 
     // Broadcast the time stream across the worker mesh once; every consumer
@@ -343,7 +343,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
 
                 if let Some((sig, output)) = self.expr_to_base.get(&plan) {
                     let mut new_attrs = Vec::new();
-                    let mut has_seen = HashSet::new();
+                    let mut has_seen = HashSet::default();
                     for arg in f_args {
                         if let Var(a) = arg {
                             if has_seen.insert(a.clone()) {
@@ -1039,7 +1039,7 @@ pub fn split_fact(f: &Expr) -> (String, Vec<Arg>) {
 }
 
 pub fn assign_d_vars(f_args: &[Arg], d_args: Vec<Constant>) -> Option<Vec<Constant>> {
-    let mut assignment: HashMap<String, Constant> = HashMap::new();
+    let mut assignment: HashMap<String, Constant> = HashMap::default();
     let mut new_d_vars = vec![];
     for (f_arg, d_arg) in zip(f_args.iter(), d_args.iter()) {
         match f_arg {

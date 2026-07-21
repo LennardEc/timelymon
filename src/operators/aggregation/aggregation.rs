@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 
 use timely::dataflow::{operators::Operator};
 use timely::dataflow::channels::pact::{Exchange, Pipeline};
@@ -47,7 +47,7 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
         let term_index = get_term_index(&attrs, term).unwrap();
 
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> =
-            HashMap::from([(vec![], GroupAggregationSeqs::init(agg_f))]);
+            HashMap::from_iter([(vec![], GroupAggregationSeqs::init(agg_f))]);
 
         let mut new_attrs = split_keys(attrs, &group_by_indices).0;
         new_attrs.insert(0, var);
@@ -88,7 +88,7 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
 
                 if let Some(cap) = min_cap {
                     if let Some(tp) = highest_tp {
-                        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
+                        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut res)
                         });
@@ -149,7 +149,7 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
 
                 if let Some(cap) = min_cap {
                     if let Some(tp) = highest_tp {
-                        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::new();
+                        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
                         aggreg.release(tp, &mut res);
                         let mut send_result = res
                             .drain()

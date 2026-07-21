@@ -1,12 +1,12 @@
 use nom::{IResult, Parser};
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
 use crate::parser::formula_syntax_tree::{build_fact_args, Arg, Constant, Formula};
 use nom::branch::alt;
 use nom::bytes::complete::{tag, tag_no_case, take_until, take_while};
-use nom::character::complete::{char, digit1, multispace0};
+use nom::character::complete::{char, digit0, digit1, multispace0};
 use nom::combinator::{eof, opt};
 use nom::multi::{many0, separated_list0};
 use std::fs::File;
@@ -170,7 +170,7 @@ pub fn parse_verimon_results(
     path: String,
     (flag, max_ts): (bool, usize),
 ) -> HashMap<usize, Vec<Vec<Constant>>> {
-    let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
+    let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::default();
     if let Ok(f) = File::open(path) {
         for line in BufReader::new(&f).lines() {
             if let Ok((_, (tp, ts, mut vec))) = parse_result_cst(&line.unwrap()) {
@@ -189,7 +189,7 @@ pub fn parse_verimon_results(
 }
 
 pub fn parse_timelymon_results(path: String) -> HashMap<usize, Vec<Vec<Constant>>> {
-    let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::new();
+    let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::default();
     if let Ok(f) = File::open(path) {
         for line in BufReader::new(&f).lines() {
             if let Ok((_, (tp, mut vec))) = parse_timely_result(&line.unwrap()) {
@@ -624,7 +624,36 @@ fn unknown(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
 
 fn number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    alt((constant_number, pure_number)).parse(remaining)
+    alt((constant_number, pure_float, pure_number)).parse(remaining)
+}
+
+/// MonPoly prints a float verdict with a decimal point only when it is not
+/// integral ("1.5"); integral floats print bare ("4"), which is unrecoverable
+/// here and is handled numerically by verify.rs's comparator instead.
+/// Without this branch a float token fell through to `no_quotes`, which ate
+/// the separator comma and made `tuples_cst` silently truncate the rest of
+/// the line -- a whole-oracle degradation that reported as "spurious".
+fn pure_float(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (rem, sign) = opt(tag("-")).parse(remaining)?;
+    let (rem, int_part) = digit1(rem)?;
+    let (rem, _) = tag(".")(rem)?;
+    let (rem, frac) = digit0(rem)?;
+    let (rem, _) = multispace0(rem)?;
+    if !(rem.is_empty() || rem.starts_with(',') || rem.starts_with(')')) {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            s,
+            nom::error::ErrorKind::Digit,
+        )));
+    }
+    let txt = format!(
+        "{}{}.{}",
+        sign.unwrap_or(""),
+        int_part,
+        if frac.is_empty() { "0" } else { frac }
+    );
+    let v: f64 = txt.parse().unwrap();
+    Ok((rem, Flt(DecimalOrInf::Decimal(Decimal::new(v)))))
 }
 
 fn constant_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
@@ -640,6 +669,10 @@ fn constant_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> 
 
 fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
+    // Negative integers were dropped by the same fall-through-and-truncate
+    // cascade as floats (Defect A/D1): without the sign branch "-3" fell to
+    // `no_quotes`, which ate the separator comma.
+    let (remaining, sign) = opt(tag("-")).parse(remaining)?;
     let (remaining_after, n) = digit1(remaining)?;
     let (remaining_after, _) = multispace0(remaining_after)?;
 
@@ -648,7 +681,8 @@ fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
         || remaining_after.starts_with(')');
 
     if is_term {
-        Ok((remaining_after, Int(n.parse::<i64>().unwrap())))
+        let txt = format!("{}{}", sign.unwrap_or(""), n);
+        Ok((remaining_after, Int(txt.parse::<i64>().unwrap())))
     } else {
         Err(nom::Err::Error(nom::error::Error::new(
             s,
@@ -664,7 +698,8 @@ mod tests {
         parse_result_cst, parse_watermark_extended, parser_extended, tuples_cst, ParserReturn,
     };
     use crate::parser::formula_syntax_tree::Arg::Cst;
-    use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+    use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
+    use crate::parser::formula_syntax_tree::{Decimal, DecimalOrInf};
     use crate::parser::formula_syntax_tree::Formula::*;
 
     #[test]
@@ -868,6 +903,29 @@ mod tests {
 
         let tmp = tuples_cst("(10,20,30)").unwrap().1;
         assert_eq!(vec![(Int(10)), (Int(20)), (Int(30))], tmp[0]);
+    }
+
+    #[test]
+    fn tuples_float_and_sign_test() {
+        // Regression (Defect A/D1+D2): floats fell through to `no_quotes`,
+        // which ate the separator comma and made tuples_cst silently TRUNCATE
+        // the rest of the line -- one float tuple deleted every tuple behind
+        // it, degrading the whole oracle while still reporting timepoints.
+        let tmp = tuples_cst("(1.5,1) (10,2)").unwrap().1;
+        assert_eq!(2, tmp.len());
+        assert_eq!(
+            vec![Flt(DecimalOrInf::Decimal(Decimal::new(1.5))), Int(1)],
+            tmp[0]
+        );
+        assert_eq!(vec![Int(10), Int(2)], tmp[1]);
+
+        // positional variant: a float in tuple 2 must not delete tuple 1
+        let tmp = tuples_cst("(4,2) (4.5,1)").unwrap().1;
+        assert_eq!(2, tmp.len());
+
+        // negative integers were dropped by the same cascade
+        let tmp = tuples_cst("(-3,1)").unwrap().1;
+        assert_eq!(vec![Int(-3), Int(1)], tmp[0]);
     }
 
     #[test]

@@ -1,19 +1,24 @@
 //! Merged temporal-connective ANTI-JOIN (fused `lhs AND NOT rhs`): alpha state
 //! is keyed by the full lhs tuple, beta state by the projected common key;
 //! alpha emissions are filtered through the beta side and PARKED against the
-//! beta (rhs) frontier, unparking when it advances (new_frontier) and at EOS.
+//! rhs FINALITY frontier (see beta_finality_frontier), unparking as it
+//! advances and at EOS.
 //!
 //! Progress story (capability discipline):
 //! - ONE retained capability; downgrades bounded by NotificatorWithMemory
 //!   over ALL THREE frontiers -> SafeCleanUp (max future reach), applied
 //!   FORWARD-ONLY.
-//! - Parked alphas always sit at/above the beta frontier (everything below it
-//!   is released eagerly at insert/unpark, which precede the downgrade in the
-//!   same activation), and every mid-stream bound is <= min-frontier - 1 <
-//!   beta frontier, so parked state can never be stranded below the
-//!   capability; no parked-min clamp is needed. The EOS flush runs BEFORE the
-//!   downgrade block because the notificator's all-None EOS answer is the
-//!   highest registered tp.
+//! - Parked alphas always sit at/above the rhs FINALITY frontier (Bug 7 fix:
+//!   the parking bound is the rhs side's decidability bound, not its raw tp
+//!   frontier; for a future rhs, absence at tp i is decidable only once both
+//!   the rhs and ts inputs have passed the whole window [ts(i)+a, ts(i)+b],
+//!   via safe_cut_off, while past/base rhs sides keep the raw frontier).
+//!   Everything below the bound is released at insert/unpark, which precede
+//!   the downgrade in the same activation, and the capability bound (max
+//!   future reach over BOTH sides) is always <= the rhs finality bound, so
+//!   parked state can never be stranded below the capability; no parked-min
+//!   clamp is needed. The EOS flush runs BEFORE the downgrade block because
+//!   the notificator's all-None EOS answer is the highest registered tp.
 //! - Infinite FUTURE sides pin the capability until EOS (SafeCleanUp None),
 //!   mirroring eventually_infinite; the planner should not route
 //!   EVENTUALLY[a,*) sides here.
@@ -29,8 +34,11 @@ use crate::building_blocks::progress_data_structures::frontiered_notificator_wit
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
-use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::NoneElapsed;
+use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{
+    AllElapsed, ElapsedUpTo, NoneElapsed,
+};
 use crate::operators::data_structures::types::CleanUp;
+use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::{
     joint_clean_up_cut, SafeCleanUp,
 };
@@ -42,13 +50,14 @@ use crate::operators::merged_operators::shared_functions::{
 use crate::operators::non_temporal_shared_functions::split_keys;
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::relational::relational_operators::{
-    beta_frontier_to_info, common_bound_variables, new_frontier,
+    beta_frontier_to_info, common_bound_variables,
 };
 use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
+use crate::timeunits::TimeInterval;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use std::cmp::max;
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::progress::{Antichain, Timestamp};
 
@@ -79,13 +88,16 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
         let lhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
         let mut obs_seq = ObservationSequence::init();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let (mut lhs_state, lhs_interval, lhs_constructor, lhs_relevant_range) =
             unfold_anti_join_alpha(lhs_operator.clone());
         let (mut rhs_state, rhs_interval, rhs_constructor, rhs_relevant_range) =
             unfold_anti_join_beta(rhs_operator.clone());
 
+        // Bug 7: a FUTURE rhs certifies absence at tp i only at window
+        // closure, not at its raw tp frontier (see beta_finality_frontier).
+        let rhs_is_future = matches!(&rhs_operator, OperatorTyp::FutureOp(_));
         let mut safe_clean_up = SafeCleanUp::init(lhs_operator.clone(), rhs_operator.clone());
         let output_stream = self.future_ternary_frontier(
             rhs_stream,
@@ -110,8 +122,13 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
                       output| {
-                    let tmp_beta_frontier =
-                        beta_frontier_to_info(rhs_frontier.frontier().as_option());
+                    // Parking bound for this activation's inserts: the
+                    // PERSISTED rhs finality frontier (last activation's
+                    // bound; monotone). Anything parked against this stale
+                    // bound is unparked further down in the SAME activation,
+                    // after the finality frontier is recomputed, and before
+                    // the flush, so emitted batches are unchanged.
+                    let tmp_beta_frontier = beta_frontier;
                     time_input.for_each_time(|time, data| {
                         lhs_state_cleaner.register_time(time.time().clone());
                         rhs_state_cleaner.register_time(time.time().clone());
@@ -213,7 +230,39 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         }
                     });
 
-                    if new_frontier(&mut beta_frontier, rhs_frontier.frontier().as_option()) {
+                    let eos = [&lhs_frontier, &rhs_frontier, &time_frontier]
+                        .iter()
+                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
+
+                    // Bug 7 fix: advance the parking frontier to the rhs
+                    // side's DECIDABILITY bound, not its raw tp frontier.
+                    // For a future rhs (EVENTUALLY[a,b]) absence at tp i is
+                    // final only once BOTH the rhs and ts inputs have passed
+                    // the whole window [ts(i)+a, ts(i)+b]; the raw frontier
+                    // passing i merely says A@<=i arrived while the witness
+                    // A@j (j > i) may still be in flight, so unparking there
+                    // claimed absence even in-order. Past/base rhs sides keep
+                    // the raw-frontier bound (their windows lie in the past).
+                    // The unpark runs UNCONDITIONALLY: inserts above parked
+                    // against the previous activation's bound and must be
+                    // released under the fresh one even when the raw frontier
+                    // did not move. Skipped at EOS: the flush below completes
+                    // the beta side FIRST and then unparks with full
+                    // knowledge (the old frontier-triggered unpark fired at
+                    // the EOS activation against a possibly incomplete beta
+                    // side).
+                    if !eos {
+                        beta_frontier = advance_beta_frontier(
+                            beta_frontier,
+                            beta_finality_frontier(
+                                rhs_is_future,
+                                rhs_interval,
+                                rhs_frontier.frontier().as_option(),
+                                time_frontier.frontier().as_option(),
+                                highest_tp,
+                                &mut obs_seq,
+                            ),
+                        );
                         anti_join_result(
                             &mut lhs_state,
                             &mut rhs_state,
@@ -236,10 +285,6 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                                 .give_container(&mut send_result);
                         }
                     }
-
-                    let eos = [&lhs_frontier, &rhs_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
 
                     // GC basis (R9 fix): ALL THREE frontiers, including the time input —
                     // with the ts stream lagging, a lhs/rhs-only basis runs ahead of
@@ -270,7 +315,21 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                             rhs_interval,
                             &mut obs_seq,
                         );
-                        if let Some(cut) = joint_clean_up_cut(lhs_opt, rhs_opt) {
+                        // Parked-alpha safety: the beta side must keep
+                        // coverage for every tp that can still be parked
+                        // (anything above the finality frontier), so the
+                        // joint cut is capped strictly below the parking
+                        // floor; with nothing certified final yet nothing
+                        // may be dropped. For past/base rhs sides the cap
+                        // is a no-op (the joint cut is already at most
+                        // min-frontier - 1, below the raw rhs frontier).
+                        let parked_safe_cut = joint_clean_up_cut(lhs_opt, rhs_opt)
+                            .and_then(|cut| match beta_frontier {
+                                AllElapsed => Some(cut),
+                                ElapsedUpTo(k) => Some(cut.min(k)),
+                                NoneElapsed => None,
+                            });
+                        if let Some(cut) = parked_safe_cut {
                             lhs_state.retain(|_, inner| {
                                 CleanUp::Keep
                                     == inner.clean_up_to_lhs(
@@ -292,6 +351,9 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
 
                     if eos {
                         if cap.is_some() {
+                            // Final knowledge: every parked alpha is decidable
+                            // now, since no further witness can ever arrive.
+                            beta_frontier = AllElapsed;
                             // End of stream: the observation sequence is final. Complete
                             // the beta side first so the alpha filter sees every beta,
                             // then convert still-parked alpha satisfactions (mirrors
@@ -361,7 +423,21 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         time_frontier.frontier().as_option(),
                     ]) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
-                            if let Some(capability) = cap.as_mut() {
+                            // Parked-floor clamp (Bug 8): every future unpark
+                            // emits at a tp strictly above the current finality
+                            // frontier, but SafeCleanUp's bound is computed
+                            // from this worker's (sharded, possibly lagging)
+                            // obs_seq and can outrun it. A cap past the floor
+                            // makes a later unpark panic in delayed(), and the
+                            // dead worker wedges the remaining workers into a
+                            // permanent hang. Clamp the target to the floor;
+                            // held-back progress is released at the EOS flush.
+                            let tp = match beta_frontier {
+                                AllElapsed => Some(tp),
+                                ElapsedUpTo(k) => Some(tp.min(k + 1)),
+                                NoneElapsed => None,
+                            };
+                            if let (Some(tp), Some(capability)) = (tp, cap.as_mut()) {
                                 if let TimePoint(cap_tp) = capability.time() {
                                     if *cap_tp < tp {
                                         capability.downgrade(&TimePoint(tp));
@@ -402,5 +478,174 @@ fn anti_join_result(
             continue;
         }
         transmission_ranges_to_result(alpha_key.clone(), join_res, results);
+    }
+}
+
+/// Monotone join of parking frontiers: the persisted bound never retreats,
+/// even when the finality computation is transiently conservative (e.g. the
+/// frontier timepoint's timestamp is not yet resolved under partial ties).
+fn advance_beta_frontier(prev: BetaFrontierInfo, new: BetaFrontierInfo) -> BetaFrontierInfo {
+    match (prev, new) {
+        (AllElapsed, _) | (_, AllElapsed) => AllElapsed,
+        (ElapsedUpTo(a), ElapsedUpTo(b)) => ElapsedUpTo(max(a, b)),
+        (ElapsedUpTo(a), NoneElapsed) => ElapsedUpTo(a),
+        (NoneElapsed, other) => other,
+    }
+}
+
+/// Decidability (finality) frontier of the rhs side: the parking bound for
+/// the anti-join's alpha emissions.
+///
+/// PAST/BASE rhs: absence at tp i is decidable once the raw rhs tp frontier
+/// passes i (the rhs window lies at or below i), so this is the plain
+/// frontier mapping, byte-identical to the pre-fix behavior for ONCE legs.
+///
+/// FUTURE rhs (EVENTUALLY[a,b], finite): absence at tp i is decidable only
+/// once no witness with ts in [ts(i)+a, ts(i)+b] can still arrive, i.e. both
+/// the rhs input and the ts input have passed a timepoint whose timestamp
+/// exceeds ts(i)+b. In the unfused pipeline this is exactly the standalone
+/// EVENTUALLY operator's output frontier (its capability is held back by
+/// safe_cut_off); the fused operator fed the RAW rhs input frontier into the
+/// same parking machinery, claiming absence at i while the witness A@j
+/// (j > i, in the window) was still in flight: Bug 7's in-order spurious
+/// verdicts. Mid-stream this is never AllElapsed for future sides; the tail
+/// windows are closed only by EOS knowledge (handled by the EOS flush).
+fn beta_finality_frontier(
+    rhs_is_future: bool,
+    rhs_interval: TimeInterval,
+    rhs_frontier: Option<&TDataTime>,
+    time_frontier: Option<&TDataTime>,
+    highest_tp: usize,
+    obs_seq: &mut ObservationSequence,
+) -> BetaFrontierInfo {
+    if !rhs_is_future {
+        return beta_frontier_to_info(rhs_frontier);
+    }
+    if rhs_interval.is_infinite() {
+        // Not routable by the planner; absence would be EOS-only.
+        return NoneElapsed;
+    }
+    // Timepoints strictly below this are fully delivered on both inputs; a
+    // closed input (None / Top) contributes all registered timepoints.
+    fn delivered_below(frontier: Option<&TDataTime>, highest_tp: usize) -> usize {
+        match frontier {
+            Some(TimePoint(tp)) => *tp,
+            None | Some(Top) => highest_tp + 1,
+        }
+    }
+    let delivered = delivered_below(rhs_frontier, highest_tp)
+        .min(delivered_below(time_frontier, highest_tp));
+    if delivered == 0 {
+        return NoneElapsed;
+    }
+    // First timepoint whose window can still admit a witness at or after the
+    // frontier timestamp; everything strictly below it is final.
+    match safe_cut_off(delivered - 1, rhs_interval.get_raw_end(), obs_seq) {
+        None | Some(0) => NoneElapsed,
+        Some(cut) => ElapsedUpTo(cut - 1),
+    }
+}
+
+#[cfg(test)]
+mod merged_anti_join_finality_tests {
+    use super::*;
+    use crate::timeunits::TS;
+
+    fn obs_identity(n: usize) -> ObservationSequence {
+        let mut o = ObservationSequence::init();
+        for i in 0..=n {
+            o.insert(i, i);
+        }
+        o
+    }
+
+    // Bug 7 core: with rhs = EVENTUALLY[1,7] and both inputs delivered up to
+    // tp 10 (identity timestamps), only tps whose whole window [ts+1, ts+7]
+    // lies below the frontier timestamp are final: safe_cut_off(9, 7) = 2,
+    // so the parking bound is ElapsedUpTo(1). The raw rhs frontier would
+    // have (wrongly) certified ElapsedUpTo(9): absence claims at tps whose
+    // witness may still arrive.
+    #[test]
+    fn future_rhs_finality_waits_for_window_closure() {
+        let mut o = obs_identity(20);
+        let f = beta_finality_frontier(
+            true,
+            TimeInterval::new(1, TS::FINITE(7)),
+            Some(&TimePoint(10)),
+            Some(&TimePoint(10)),
+            20,
+            &mut o,
+        );
+        assert!(matches!(f, ElapsedUpTo(1)), "got {:?}", f);
+    }
+
+    // Past/base rhs sides keep the raw-frontier bound (pre-fix behavior),
+    // independent of the ts frontier.
+    #[test]
+    fn past_rhs_finality_is_the_raw_frontier() {
+        let mut o = obs_identity(20);
+        let f = beta_finality_frontier(
+            false,
+            TimeInterval::new(1, TS::FINITE(7)),
+            Some(&TimePoint(10)),
+            Some(&TimePoint(3)),
+            20,
+            &mut o,
+        );
+        assert!(matches!(f, ElapsedUpTo(9)), "got {:?}", f);
+    }
+
+    // A future rhs whose input closed early is still NOT AllElapsed
+    // mid-stream: tail windows are only closed by EOS knowledge; the ts
+    // frontier bounds the computation instead.
+    #[test]
+    fn closed_future_rhs_is_bounded_by_the_ts_frontier() {
+        let mut o = obs_identity(20);
+        let f = beta_finality_frontier(
+            true,
+            TimeInterval::new(1, TS::FINITE(7)),
+            None,
+            Some(&TimePoint(10)),
+            20,
+            &mut o,
+        );
+        assert!(matches!(f, ElapsedUpTo(1)), "got {:?}", f);
+    }
+
+    // Unresolved frontier timestamp: defer (conservative), never guess.
+    #[test]
+    fn unresolved_frontier_ts_defers() {
+        let mut o = obs_identity(5);
+        let f = beta_finality_frontier(
+            true,
+            TimeInterval::new(1, TS::FINITE(7)),
+            Some(&TimePoint(10)),
+            Some(&TimePoint(10)),
+            5,
+            &mut o,
+        );
+        assert!(matches!(f, NoneElapsed), "got {:?}", f);
+    }
+
+    // The persisted parking bound never retreats, even when the finality
+    // computation is transiently conservative.
+    #[test]
+    fn parking_frontier_is_monotone() {
+        assert!(matches!(
+            advance_beta_frontier(ElapsedUpTo(5), NoneElapsed),
+            ElapsedUpTo(5)
+        ));
+        assert!(matches!(
+            advance_beta_frontier(ElapsedUpTo(5), ElapsedUpTo(3)),
+            ElapsedUpTo(5)
+        ));
+        assert!(matches!(
+            advance_beta_frontier(NoneElapsed, ElapsedUpTo(3)),
+            ElapsedUpTo(3)
+        ));
+        assert!(matches!(
+            advance_beta_frontier(ElapsedUpTo(5), AllElapsed),
+            AllElapsed
+        ));
     }
 }

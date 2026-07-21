@@ -5,6 +5,44 @@ use crate::operators::data_structures::shared_functionalities::remove_loop_past_
 use std::cmp::{max, Ordering};
 use std::ops::Range;
 
+/// A band whose bounds are not both resolved can never be skipped by the agenda.
+pub const AGENDA_EDGE_UNBOUNDED: usize = usize::MAX;
+
+/// The exact empty/fast-reject prefix of `range_generic`, factored out so the
+/// operator-level agenda skip predicate (`band_reject`) and the in-structure
+/// fast path are the same code. `true` => `range_generic(lower, upper, v,
+/// min_opt, max_opt)` returns `(None, None)` without reading any element.
+#[inline]
+pub fn band_rejects<T>(
+    v: &[T],
+    min_opt: Option<usize>,
+    max_opt: Option<usize>,
+    lower: usize,
+    upper: usize,
+) -> bool {
+    if v.is_empty() {
+        return true;
+    }
+    if let (Some(min_val), Some(max_val)) = (min_opt, max_opt) {
+        upper < min_val || lower > max_val
+    } else {
+        false
+    }
+}
+
+/// Agenda index slot matching `band_rejects`: an E such that every range with
+/// `lower > E` is rejected. Empty band => 0; unresolved bounds => unbounded.
+#[inline]
+pub fn band_edge<T>(v: &[T], min_opt: Option<usize>, max_opt: Option<usize>) -> usize {
+    if v.is_empty() {
+        return 0;
+    }
+    match (min_opt, max_opt) {
+        (Some(_), Some(mx)) => mx,
+        _ => AGENDA_EDGE_UNBOUNDED,
+    }
+}
+
 pub fn range_generic<T: SatBoundsCommon>(
     lower: usize,
     upper: usize,
@@ -12,14 +50,8 @@ pub fn range_generic<T: SatBoundsCommon>(
     min_opt: Option<usize>,
     max_opt: Option<usize>,
 ) -> (Option<usize>, Option<usize>) {
-    if betas.is_empty() {
+    if band_rejects(betas, min_opt, max_opt, lower, upper) {
         return (None, None);
-    }
-
-    if let (Some(min_val), Some(max_val)) = (min_opt, max_opt) {
-        if upper < min_val || lower > max_val {
-            return (None, None);
-        }
     }
 
     if T::use_binary_search_range() {
@@ -277,6 +309,57 @@ mod range_generic_tests {
                         "lower={lower} upper={upper} runs={:?}",
                         runs.iter().map(|r| (r.lo, r.hi)).collect::<Vec<_>>()
                     );
+                }
+            }
+        }
+    }
+
+    // PO-1/PO-2/PO-3 property grid for the agenda predicate: band_rejects
+    // must equal the old range_generic fast-reject prefix (inlined here as
+    // the oracle), a rejecting band must make range_generic answer
+    // (None, None), and a non-rejecting band must satisfy the superset
+    // lemma band_edge >= lower.
+    #[test]
+    fn band_predicate_properties() {
+        let layouts: Vec<Vec<T>> = vec![
+            vec![],
+            vec![T { lo: 3, hi: 5 }],
+            vec![T { lo: 0, hi: 0 }, T { lo: 2, hi: 4 }],
+            vec![T { lo: 1, hi: 2 }, T { lo: 4, hi: 6 }, T { lo: 9, hi: 12 }],
+        ];
+        for runs in &layouts {
+            let true_min = runs.first().map(|r| r.lo);
+            let true_max = runs.last().map(|r| r.hi);
+            let bound_cases: Vec<(Option<usize>, Option<usize>)> = vec![
+                (true_min, true_max),
+                (None, true_max),
+                (true_min, None),
+                (None, None),
+            ];
+            for (min_opt, max_opt) in bound_cases {
+                for lower in 0..15 {
+                    for upper in lower..15 {
+                        let rejects = band_rejects(runs, min_opt, max_opt, lower, upper);
+                        // Oracle: the literal old prefix.
+                        let old_prefix = runs.is_empty()
+                            || match (min_opt, max_opt) {
+                                (Some(mn), Some(mx)) => upper < mn || lower > mx,
+                                _ => false,
+                            };
+                        assert_eq!(rejects, old_prefix, "prefix equivalence");
+                        if rejects {
+                            assert_eq!(
+                                range_generic(lower, upper, runs, min_opt, max_opt),
+                                (None, None),
+                                "reject must imply empty range answer"
+                            );
+                        } else {
+                            assert!(
+                                band_edge(runs, min_opt, max_opt) >= lower,
+                                "superset lemma: edge >= lower when not rejected"
+                            );
+                        }
+                    }
                 }
             }
         }

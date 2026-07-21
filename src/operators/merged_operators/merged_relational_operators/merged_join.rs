@@ -35,8 +35,9 @@ use crate::operators::merged_operators::merged_relational_operators::shared_func
 };
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_functions::{
-    operator_typ_to_state_cleaner, unfold_operator_typ, unfold_operator_typ_nested,
-    MergedConnectiveNestedStash, MergedConnectiveStash,
+    is_lazy_once_0inf_join_side, join_constructor_connective, operator_typ_to_state_cleaner,
+    unfold_operator_typ, unfold_operator_typ_nested, MergedConnectiveNestedStash,
+    MergedConnectiveStash,
 };
 use crate::operators::non_temporal_shared_functions::split_keys;
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
@@ -49,7 +50,7 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::types::{get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use std::cmp::max;
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::progress::{Antichain, Timestamp};
 
@@ -91,12 +92,24 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
-        let (mut lhs_state, lhs_interval, lhs_constructor, lhs_relevant_range) =
+        let (mut lhs_state, lhs_interval, _, lhs_relevant_range) =
             unfold_operator_typ_nested(lhs_operator.clone());
-        let (mut rhs_state, rhs_interval, rhs_constructor, rhs_relevant_range) =
+        let (mut rhs_state, rhs_interval, _, rhs_relevant_range) =
             unfold_operator_typ_nested(rhs_operator.clone());
+        // Fused time-sweep fix: a ONCE[0,*) side has NO timestamp constraint
+        // (coverage = [lowest_beta, inf)), so it needs neither the
+        // per-time-message state sweep (O(#keys) per tp — the Nokia
+        // 'select AND ONCE[0,*) insert' superlinear regression) nor a stored
+        // coverage-highest: it gets the lazy probe/emission impl and its
+        // sweep is gated off below. All other classes keep the eager impls
+        // and their sweeps (bounded windows genuinely repair OOO timestamps).
+        // Constructor routing and sweep gate use the SAME predicate.
+        let lhs_constructor = join_constructor_connective(lhs_operator.clone(), &rhs_operator);
+        let rhs_constructor = join_constructor_connective(rhs_operator.clone(), &lhs_operator);
+        let lhs_sweeps = !is_lazy_once_0inf_join_side(&lhs_operator, &rhs_operator);
+        let rhs_sweeps = !is_lazy_once_0inf_join_side(&rhs_operator, &lhs_operator);
 
         let mut safe_clean_up = SafeCleanUp::init(lhs_operator.clone(), rhs_operator.clone());
         let output_stream = self.future_ternary_frontier(
@@ -132,6 +145,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
 
                         if let Some(relevant_range) =
                             lhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp)
+                                .filter(|_| lhs_sweeps)
                         {
                             lhs_state.iter_mut().for_each(|(key, alphas)| {
                                 alphas.iter_mut().for_each(|(non_key, alpha)| {
@@ -161,6 +175,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
 
                         if let Some(relevant_range) =
                             rhs_relevant_range(ts, rhs_interval, &mut obs_seq, tp)
+                                .filter(|_| rhs_sweeps)
                         {
                             rhs_state.iter_mut().for_each(|(key, alphas)| {
                                 alphas.iter_mut().for_each(|(non_key, alpha)| {
@@ -197,7 +212,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                             if !lhs_state.contains_key(&key) {
                                 lhs_state.insert(
                                     key.clone(),
-                                    HashMap::from([(
+                                    HashMap::from_iter([(
                                         non_key.clone(),
                                         lhs_constructor(lhs_interval),
                                     )]),
@@ -241,7 +256,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                             if !rhs_state.contains_key(&key) {
                                 rhs_state.insert(
                                     key.clone(),
-                                    HashMap::from([(
+                                    HashMap::from_iter([(
                                         non_key.clone(),
                                         rhs_constructor(rhs_interval),
                                     )]),
@@ -453,12 +468,18 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
         options: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let mut obs_seq = ObservationSequence::init();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
-        let (mut lhs_state, lhs_interval, lhs_constructor, lhs_relevant_range) =
+        let (mut lhs_state, lhs_interval, _, lhs_relevant_range) =
             unfold_operator_typ(lhs_operator.clone());
-        let (mut rhs_state, rhs_interval, rhs_constructor, rhs_relevant_range) =
+        let (mut rhs_state, rhs_interval, _, rhs_relevant_range) =
             unfold_operator_typ(rhs_operator.clone());
+        // Fused time-sweep fix — see the non-eq variant: lazy ONCE[0,*)
+        // routing plus sweep gate, driven by the same predicate.
+        let lhs_constructor = join_constructor_connective(lhs_operator.clone(), &rhs_operator);
+        let rhs_constructor = join_constructor_connective(rhs_operator.clone(), &lhs_operator);
+        let lhs_sweeps = !is_lazy_once_0inf_join_side(&lhs_operator, &rhs_operator);
+        let rhs_sweeps = !is_lazy_once_0inf_join_side(&rhs_operator, &lhs_operator);
 
         let mut safe_clean_up = SafeCleanUp::init(lhs_operator.clone(), rhs_operator.clone());
 
@@ -495,6 +516,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
 
                         if let Some(relevant_range) =
                             lhs_relevant_range(ts, lhs_interval, &mut obs_seq, tp)
+                                .filter(|_| lhs_sweeps)
                         {
                             lhs_state.iter_mut().for_each(|(key, alpha)| {
                                 let (old_min, old_max, old_n) = alpha.get_min_max_len();
@@ -512,6 +534,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
 
                         if let Some(relevant_range) =
                             rhs_relevant_range(ts, rhs_interval, &mut obs_seq, tp)
+                                .filter(|_| rhs_sweeps)
                         {
                             rhs_state.iter_mut().for_each(|(key, alpha)| {
                                 let (old_min, old_max, old_n) = alpha.get_min_max_len();

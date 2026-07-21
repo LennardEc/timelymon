@@ -1,7 +1,7 @@
 use crate::building_blocks::shared::{max_opt, min_opt};
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
@@ -81,6 +81,13 @@ impl TemporalStateCleanerSpecial {
     pub fn insert_range(&mut self, new_min: usize, new_max: usize, n: usize) {
         self.state_aggregator
             .add_range(new_min as f64, new_max as f64, n)
+    }
+
+    /// True iff the aggregator is fresh/reset (RangeStats' num_ranges == 0
+    /// seeding branch). Consumed by once_finite's seed-repair; keep the two
+    /// cross-referenced.
+    pub fn is_reset(&self) -> bool {
+        self.state_aggregator.is_empty()
     }
 
     pub fn update_range(
@@ -261,7 +268,7 @@ impl TemporalStateCleanerGeneral {
             notified_until: None,
             lowest_time_point: None,
             highest_time_point: None,
-            state_aggregators: HashMap::new(),
+            state_aggregators: HashMap::default(),
             minimal_percentage_of_outdated,
             clean_up_threshold: threshold,
             update_step,

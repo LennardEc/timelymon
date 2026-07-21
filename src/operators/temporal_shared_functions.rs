@@ -1,6 +1,6 @@
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{range_to_transmission_range, TransmissionRange, Valuation};
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 
 pub fn ranges_to_result(

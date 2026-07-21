@@ -26,7 +26,7 @@ use crate::operators::data_structures::satisfaction_sequence::satisfaction_seque
 };
 use crate::operators::data_structures::types::CleanUp;
 use std::cmp::max;
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::progress::{Antichain, Timestamp};
 
@@ -69,8 +69,8 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
         let mut stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
-            HashMap::with_capacity(8);
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let mut obs_seq = ObservationSequence::init();
 

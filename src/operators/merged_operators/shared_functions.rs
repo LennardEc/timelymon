@@ -1,4 +1,4 @@
-use std::collections::{HashMap};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
@@ -9,7 +9,7 @@ use crate::operators::data_structures::overlap_free_sequences::truncation_functi
 
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b_special, eventually_relevant_range_a_b_special, eventually_relevant_range_a_inf_special};
 use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::future_ops::{init_eventually_merged_connectives, init_future_anti_join_alpha, init_future_anti_join_beta};
-use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::past_ops::{init_once_merged_connectives, init_past_anti_join_alpha, init_past_anti_join_beta};
+use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::past_ops::{init_once_0inf_lazy_join, init_once_merged_connectives, init_past_anti_join_alpha, init_past_anti_join_beta};
 use crate::operators::merged_operators::merged_relational_operators::operator_interfaces::relational_ops::{init_anti_alpha_base_merged_connectives, init_anti_beta_base_merged_connectives, init_base_merged_connectives};
 use crate::operators::merged_operators::merged_relational_operators::shared_types::OperatorTyp;
 use crate::operators::merged_operators::shared_types::{AlphaSequenceConstructor, BetaSequenceConstructor, MergedTemporalOperator, RelevantRangeFunction, SequenceConstructor, SequenceConstructorConnective};
@@ -30,7 +30,7 @@ pub fn init_temporal(
     TruncationFunction,
 ) {
     (
-        HashMap::new(),
+        HashMap::default(),
         interval,
         constructor_temporal(operator.clone()),
         init_relevant_range_function(operator, interval),
@@ -121,6 +121,40 @@ pub fn constructor_connective(operator: OperatorTyp) -> SequenceConstructorConne
     }
 }
 
+/// Merged-JOIN interval-class predicate: `operator` runs as a LAZY ONCE[0,*)
+/// side iff it is PastOp[0,inf) and the CO-side is not itself PastOp[0,inf).
+/// A [0,*) past window has no timestamp constraint, so coverage is
+/// [lowest_beta, inf) and needs neither the per-time-message state sweep nor
+/// a stored highest; two lazy sides are excluded because their cross-probe
+/// would intersect two infinite coverages (unbounded verdict ranges) — such
+/// pairs keep BOTH sides eager. This predicate drives BOTH the constructor
+/// routing (join_constructor_connective) and the sweep gate in
+/// merged_join.rs; they must never diverge. Union and anti-join are NOT
+/// callers: they emit update_time/insert_into output directly as verdicts
+/// and always keep the eager impls.
+pub fn is_lazy_once_0inf_join_side(operator: &OperatorTyp, co_operator: &OperatorTyp) -> bool {
+    fn is_past_0inf(op: &OperatorTyp) -> bool {
+        match op {
+            OperatorTyp::PastOp(interval) => interval.is_infinite() && interval.get_start() == 0,
+            _ => false,
+        }
+    }
+    is_past_0inf(operator) && !is_past_0inf(co_operator)
+}
+
+/// Constructor routing for the merged JOIN (both variants): the lazy
+/// ONCE[0,*) impl where is_lazy_once_0inf_join_side holds, the standard
+/// eager impls everywhere else.
+pub fn join_constructor_connective(
+    operator: OperatorTyp,
+    co_operator: &OperatorTyp,
+) -> SequenceConstructorConnective {
+    if is_lazy_once_0inf_join_side(&operator, co_operator) {
+        return init_once_0inf_lazy_join;
+    }
+    constructor_connective(operator)
+}
+
 fn get_interval_connective(operator: OperatorTyp) -> TimeInterval {
     match operator {
         OperatorTyp::FutureOp(interval) => interval,
@@ -183,7 +217,7 @@ pub fn unfold_operator_typ_nested(
     RelevantRangeFunction,
 ) {
     (
-        HashMap::new(),
+        HashMap::default(),
         get_interval_connective(operator.clone()),
         constructor_connective(operator.clone()),
         init_relevant_range_connective(operator),
@@ -199,7 +233,7 @@ pub fn unfold_operator_typ(
     RelevantRangeFunction,
 ) {
     (
-        HashMap::new(),
+        HashMap::default(),
         get_interval_connective(operator.clone()),
         constructor_connective(operator.clone()),
         init_relevant_range_connective(operator),
@@ -234,7 +268,7 @@ pub fn unfold_anti_join_alpha(
     RelevantRangeFunction,
 ) {
     (
-        HashMap::new(),
+        HashMap::default(),
         get_interval_connective(operator.clone()),
         anti_join_alpha_constructor(operator.clone()),
         init_relevant_range_connective(operator),
@@ -250,7 +284,7 @@ pub fn unfold_anti_join_beta(
     RelevantRangeFunction,
 ) {
     (
-        HashMap::new(),
+        HashMap::default(),
         get_interval_connective(operator.clone()),
         anti_join_beta_constructor(operator.clone()),
         init_relevant_range_connective(operator),
@@ -302,5 +336,29 @@ mod merged_relevant_range_routing_tests {
             f(2, interval, &mut o, 2),
             eventually_relevant_range_0_b_special(2, interval, &mut o2, 2)
         );
+    }
+
+    // The lazy-ONCE[0,*) predicate is the single point the join routing and
+    // the time-sweep gate share; pin its decision table. The symmetric-false
+    // case (0Inf vs 0Inf keeps BOTH sides eager) is the sole guard against
+    // MAX-MAX interval contact in join_with_ohs.
+    #[test]
+    fn lazy_once_0inf_predicate_decision_table() {
+        let inf0 = OperatorTyp::PastOp(TimeInterval::new(0, TS::INFINITY));
+        let inf_a = OperatorTyp::PastOp(TimeInterval::new(2, TS::INFINITY));
+        let bounded = OperatorTyp::PastOp(TimeInterval::new(0, TS::FINITE(7)));
+        let base = OperatorTyp::BaseOp;
+        let fut = OperatorTyp::FutureOp(TimeInterval::new(1, TS::FINITE(7)));
+
+        assert!(is_lazy_once_0inf_join_side(&inf0, &base));
+        assert!(is_lazy_once_0inf_join_side(&inf0, &bounded));
+        assert!(is_lazy_once_0inf_join_side(&inf0, &fut));
+        // symmetric-false: both eager
+        assert!(!is_lazy_once_0inf_join_side(&inf0, &inf0));
+        // non-[0,*) classes are never lazy
+        assert!(!is_lazy_once_0inf_join_side(&inf_a, &base));
+        assert!(!is_lazy_once_0inf_join_side(&bounded, &base));
+        assert!(!is_lazy_once_0inf_join_side(&base, &inf0));
+        assert!(!is_lazy_once_0inf_join_side(&fut, &base));
     }
 }

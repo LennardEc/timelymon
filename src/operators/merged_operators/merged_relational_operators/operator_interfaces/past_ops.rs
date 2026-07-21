@@ -67,6 +67,179 @@ pub fn init_once_merged_connectives(
     }
 }
 
+/// ONCE[0,*) side specialized for the merged JOIN's cross-probe protocol.
+///
+/// A [0,*) past window imposes NO timestamp constraint (ts(i) - ts(j) >= 0 is
+/// implied by j <= i under monotone timestamps), so a key's coverage is fully
+/// determined by its lowest beta tp: position i is satisfied iff i >= lowest.
+/// The eager impl above tracks a per-key `highest` watermark that the
+/// operator's per-time-message state sweep advances key by key — O(#keys)
+/// per time point, the fused-join Nokia regression. This impl is LAZY:
+///  - `join_wrapper` answers [lowest, +inf): probes carry real, delivered
+///    positions, so no stored highest (and no sweep) is needed;
+///  - `insert_into` emits the initialization wave [first_beta, usize::MAX]
+///    (only ever INTERSECTED with the co-side's finite stored coverage in
+///    join_with_ohs, never emitted raw) and afterwards only DOWNWARD
+///    extensions [new_beta, old_lowest); upward deltas are never emitted
+///    because every position >= lowest is already probe-visible;
+///  - `update_time` is a no-op (the merged join gates the sweep off for this
+///    class; the EOS full-range flush then finds nothing to convert).
+/// Exactly-once: a pair (co-side position i, this key) is caught at the LATER
+/// of "i inserted on the co-side" (probe of [lowest, inf)) and "this side's
+/// coverage wave reaching i" (init wave, or the downward extension lowering
+/// lowest below i); the earlier event misses it by construction
+/// (uninitialized-probe guard / i not yet stored), so no duplicates, and
+/// catches never happen later than the eager sweep's.
+///
+/// NOT used when the co-side is itself ONCE[0,*) (two lazy sides would
+/// intersect two infinite coverages), and NOT used by union/anti-join, which
+/// emit update_time/insert_into output directly as verdicts — see
+/// is_lazy_once_0inf_join_side in merged_operators::shared_functions.
+pub struct BetaSatisfaction0InfLazyJoin {
+    lowest: usize,
+    initialized: bool,
+    max_tp: Option<usize>,
+}
+
+pub fn init_once_0inf_lazy_join(
+    _interval: TimeInterval,
+) -> Box<dyn TemporalSatisfactionSequence> {
+    Box::new(BetaSatisfaction0InfLazyJoin {
+        lowest: 0,
+        initialized: false,
+        max_tp: None,
+    })
+}
+
+impl TemporalSatisfactionSequence for BetaSatisfaction0InfLazyJoin {
+    fn update_time(
+        self: &mut Self,
+        _obs_seq: &mut ObservationSequence,
+        _relevant_tp: Range<usize>,
+    ) -> Vec<TransmissionRange> {
+        // Timestamp resolution can never change [0,*) past coverage.
+        vec![]
+    }
+
+    fn insert_into(
+        self: &mut Self,
+        ranges: Vec<TransmissionRange>,
+        _obs_seq: &mut ObservationSequence,
+    ) -> Vec<TransmissionRange> {
+        let new_beta = get_first_and_last(&ranges).0;
+        if !self.initialized {
+            self.initialized = true;
+            self.lowest = new_beta;
+            // Initialization wave: everything from the first beta upwards;
+            // consumed only as a probe into the co-side's finite storage.
+            vec![TransmissionRange::Multiple(new_beta, usize::MAX)]
+        } else if new_beta < self.lowest {
+            let old_lowest = self.lowest;
+            self.lowest = new_beta;
+            // Downward extension only: positions >= old_lowest are already
+            // probe-visible and were covered by the init wave.
+            if new_beta + 1 == old_lowest {
+                vec![TransmissionRange::Single(new_beta)]
+            } else {
+                vec![TransmissionRange::Multiple(new_beta, old_lowest - 1)]
+            }
+        } else {
+            // Coverage [lowest, inf) unchanged.
+            vec![]
+        }
+    }
+
+    fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
+        // Uninitialized guard as in the eager impl: no beta yet means no
+        // coverage, not a phantom satisfaction at tp 0.
+        if !self.initialized {
+            return vec![];
+        }
+        let mut casted_data = vec![Intervals::Interval(self.lowest, usize::MAX)];
+        temporal_inner_join(&mut casted_data, self.lowest, usize::MAX, ranges)
+    }
+
+    fn setting_max_tp(self: &mut Self, max_tp: usize) {
+        // Bookkeeping only (state-cleaner heuristics); coverage is lazy.
+        self.max_tp = Some(self.max_tp.map_or(max_tp, |m| m.max(max_tp)));
+    }
+
+    fn cleaning_up(
+        self: &mut Self,
+        _frontier_tp: usize,
+        _obs_seq: &mut ObservationSequence,
+        _state_cleaner: &mut StateCleaner,
+    ) -> CleanUp {
+        // Same as the eager [0,*) impl: never GC'd (a single usize pair).
+        CleanUp::Keep
+    }
+
+    fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) {
+        if self.initialized {
+            (self.lowest, self.max_tp.unwrap_or(self.lowest), 1)
+        } else {
+            (0, 0, 1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod lazy_once_0inf_join_tests {
+    use super::*;
+    use crate::operators::data_structures::observation_sequence::TimeSeq;
+    use crate::timeunits::TS;
+
+    fn obs() -> ObservationSequence {
+        let mut o = ObservationSequence::init();
+        for i in 0..=20 {
+            o.insert(i, i);
+        }
+        o
+    }
+
+    #[test]
+    fn uninitialized_lazy_entry_probes_empty_and_update_time_is_noop() {
+        let mut seq = init_once_0inf_lazy_join(TimeInterval::new(0, TS::INFINITY));
+        assert!(seq
+            .join_wrapper(&vec![TransmissionRange::Multiple(0, 5)])
+            .is_empty());
+        assert!(seq.update_time(&mut obs(), 0..10).is_empty());
+    }
+
+    #[test]
+    fn init_wave_then_downward_only_no_upward_deltas() {
+        let mut o = obs();
+        let mut seq = init_once_0inf_lazy_join(TimeInterval::new(0, TS::INFINITY));
+        // first beta at 5: one init wave [5, inf)
+        let w = seq.insert_into(vec![TransmissionRange::Single(5)], &mut o);
+        assert_eq!(w.len(), 1);
+        assert_eq!((w[0].start(), w[0].end()), (5, usize::MAX));
+        // later beta above lowest: coverage unchanged, NO upward delta
+        assert!(seq
+            .insert_into(vec![TransmissionRange::Single(9)], &mut o)
+            .is_empty());
+        // earlier beta at 2: exactly the gap [2, 4]
+        let d = seq.insert_into(vec![TransmissionRange::Single(2)], &mut o);
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].start(), d[0].end()), (2, 4));
+    }
+
+    #[test]
+    fn lazy_probe_answers_above_any_insert_time_knowledge() {
+        let mut o = obs();
+        let mut seq = init_once_0inf_lazy_join(TimeInterval::new(0, TS::INFINITY));
+        let _ = seq.insert_into(vec![TransmissionRange::Single(3)], &mut o);
+        // co-side position far above any swept/stored highest must hit
+        assert!(!seq
+            .join_wrapper(&vec![TransmissionRange::Single(1000)])
+            .is_empty());
+        // and positions below lowest must not
+        assert!(seq
+            .join_wrapper(&vec![TransmissionRange::Multiple(0, 2)])
+            .is_empty());
+    }
+}
+
 impl TemporalSatisfactionSequence for BetaSatisfaction0 {
     fn update_time(
         self: &mut Self,

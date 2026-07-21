@@ -1,5 +1,6 @@
 use std::cmp::max;
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
@@ -158,7 +159,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
 
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Hot-key index (expiry agenda). I1: exactly the keys of `alphas`,
+        // each in exactly one slot, at slot value == its current
+        // agenda_edge(). tp/seq axis only; non-destructive queries; no ts
+        // anywhere (time events regress in ts).
+        let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
+        // I2 (superset): contains every alphas key whose per-key RangeStats
+        // is empty (num_ranges == 0), pending its watchlist seeding.
+        let mut unseeded: std::collections::HashSet<Vec<Constant>> =
+            std::collections::HashSet::new();
         let mut obs_seq = ObservationSequence::init();
         let relevant_range = if interval.get_start() == 0 {
             once_relevant_range_0_b
@@ -166,7 +177,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             relevant_range_since_a_b
         };
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let summary = if interval.get_start() == 0 {
             TimePoint(0)
@@ -227,20 +238,164 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             if let Some(relevant_range) =
                                 relevant_range(lower, upper, &mut obs_seq, tp)
                             {
-                                alphas.iter_mut().for_each(|(tuple, alpha)| {
-                                    let range = state_cleaner.get_mut(tuple);
-                                    alpha
-                                        .insert_time(
+                                let lo = relevant_range.start;
+                                let hi = relevant_range.end;
+                                #[cfg(any(test, feature = "agenda_shadow"))]
+                                let mut shadow_processed: std::collections::HashSet<
+                                    Vec<Constant>,
+                                > = std::collections::HashSet::new();
+
+                                if lo == 0 {
+                                    // a>0 T11 fallback / a=0 only-lower arm:
+                                    // full rescan reproduced by construction;
+                                    // the only skips are the structure's own
+                                    // bail conditions (byte-identical work).
+                                    alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                        if alpha.band_reject(lo, hi) {
+                                            return;
+                                        }
+                                        #[cfg(any(test, feature = "agenda_shadow"))]
+                                        shadow_processed.insert(tuple.clone());
+                                        let old_u = alpha.agenda_edge();
+                                        let range = state_cleaner.get_mut(tuple);
+                                        alpha
+                                            .insert_time(
+                                                &mut obs_seq,
+                                                relevant_range.clone(),
+                                                tp,
+                                                range,
+                                            )
+                                            .into_iter()
+                                            .for_each(|(tup, vals)| {
+                                                ranges_to_result(tup, vals, &mut results);
+                                            });
+                                        let new_u = alpha.agenda_edge();
+                                        if new_u != old_u {
+                                            key_index.remove(&(old_u, tuple.clone()));
+                                            key_index.insert((new_u, tuple.clone()));
+                                        }
+                                    });
+                                } else {
+                                    hot_scratch.clear();
+                                    hot_scratch
+                                        .extend(key_index.range((lo, Vec::new())..).cloned());
+                                    #[cfg(debug_assertions)]
+                                    {
+                                        // Exhaustive under-collection audit
+                                        // (PO-S3).
+                                        let cand: std::collections::HashSet<&Vec<Constant>> =
+                                            hot_scratch.iter().map(|(_, k)| k).collect();
+                                        for (tup, alpha) in alphas.iter() {
+                                            debug_assert!(
+                                                cand.contains(tup)
+                                                    || alpha.band_reject(lo, hi),
+                                                "since agenda under-collected a key"
+                                            );
+                                        }
+                                    }
+                                    for (slot_u, key) in hot_scratch.drain(..) {
+                                        let alpha = alphas.get_mut(&key).unwrap();
+                                        if alpha.band_reject(lo, hi) {
+                                            continue;
+                                        }
+                                        #[cfg(any(test, feature = "agenda_shadow"))]
+                                        shadow_processed.insert(key.clone());
+                                        let range = state_cleaner.get_mut(&key);
+                                        alpha
+                                            .insert_time(
+                                                &mut obs_seq,
+                                                relevant_range.clone(),
+                                                tp,
+                                                range,
+                                            )
+                                            .into_iter()
+                                            .for_each(|(tup, vals)| {
+                                                ranges_to_result(tup, vals, &mut results);
+                                            });
+                                        let new_u = alpha.agenda_edge();
+                                        if new_u != slot_u {
+                                            key_index.remove(&(slot_u, key.clone()));
+                                            key_index.insert((new_u, key.clone()));
+                                        }
+                                    }
+                                }
+
+                                // Per-key seed-repair (PO-S5): replay the
+                                // sweep's seeding bracket for keys skipped
+                                // while their RangeStats is empty. Argument-
+                                // identical to the sweep's first bracket for
+                                // a no-op key (old == new triple, seeds via
+                                // update_range_general's num_ranges == 0
+                                // branch). FastMap iteration is fixed-seed
+                                // deterministic, so first_stats_triple picks
+                                // the SAME subscriber the sweep would bracket
+                                // first. Fallback if that determinism is ever
+                                // lost: GC cadence drifts but stays emission-
+                                // neutral (verdict_range_stats is trigger-
+                                // only; clean_up safety comes from the
+                                // frontier bounds) — PO-S10.
+                                unseeded.retain(|k| {
+                                    let Some(alpha) = alphas.get(k) else {
+                                        return false;
+                                    };
+                                    let stats = state_cleaner.get_mut(k);
+                                    if !stats.is_empty() {
+                                        return false;
+                                    }
+                                    match alpha.first_stats_triple() {
+                                        Some((mn, mx, n)) => {
+                                            stats.update_range_general(
+                                                mn as f64, mx as f64, mn as f64, mx as f64, n, n,
+                                            );
+                                            false
+                                        }
+                                        None => true,
+                                    }
+                                });
+
+                                #[cfg(any(test, feature = "agenda_shadow"))]
+                                {
+                                    // Shadow oracle: skipped keys re-run
+                                    // insert_time against a THROWAWAY stats
+                                    // scratch (the reject path is fully pure)
+                                    // and must prove the no-op contract.
+                                    let unprocessed: Vec<Vec<Constant>> = alphas
+                                        .keys()
+                                        .filter(|k| !shadow_processed.contains(*k))
+                                        .cloned()
+                                        .collect();
+                                    for key in unprocessed {
+                                        let alpha = alphas.get_mut(&key).unwrap();
+                                        assert!(
+                                            alpha.band_reject(lo, hi),
+                                            "shadow: unprocessed key not band-rejected"
+                                        );
+                                        let info_before = alpha.get_information(None);
+                                        let edge_before = alpha.agenda_edge();
+                                        let mut scratch =
+                                            crate::building_blocks::stats_data_structures::range_stats::RangeStats::init(0.0, 0.0);
+                                        let out = alpha.insert_time(
                                             &mut obs_seq,
                                             relevant_range.clone(),
                                             tp,
-                                            range,
-                                        )
-                                        .into_iter()
-                                        .for_each(|(tup, vals)| {
-                                            ranges_to_result(tup, vals, &mut results);
-                                        });
-                                });
+                                            &mut scratch,
+                                        );
+                                        assert!(
+                                            out.is_empty(),
+                                            "shadow: skipped since key would have emitted"
+                                        );
+                                        assert_eq!(
+                                            info_before,
+                                            alpha.get_information(None),
+                                            "shadow: skipped since key mutated state"
+                                        );
+                                        assert_eq!(
+                                            edge_before,
+                                            alpha.agenda_edge(),
+                                            "shadow: skipped since key moved its edge"
+                                        );
+                                    }
+                                }
                             }
                         }
                     });
@@ -251,13 +406,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             minimal_beta_cap
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !alphas.contains_key(&tuple) {
+                                let old_u = if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
                                     alphas.insert(
                                         tuple.clone(),
                                         init_overlap_free_partial_since(interval),
                                     );
-                                }
+                                    // w1: brand-new key; stats stay empty
+                                    // until a bracket or the watchlist seeds.
+                                    unseeded.insert(tuple.clone());
+                                    None
+                                } else {
+                                    Some(alphas.get(&tuple).unwrap().agenda_edge())
+                                };
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let range = state_cleaner.get_mut(&tuple);
@@ -266,6 +427,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     .for_each(|(tup, vals)| {
                                         ranges_to_result(tup, vals, &mut results);
                                     });
+                                // Index maintenance (I1): insert_alpha can
+                                // raise subscriber seqs and the ceiling.
+                                let new_u = alphas.get(&tuple).unwrap().agenda_edge();
+                                match old_u {
+                                    None => {
+                                        key_index.insert((new_u, tuple.clone()));
+                                    }
+                                    Some(old_u) if old_u != new_u => {
+                                        key_index.remove(&(old_u, tuple.clone()));
+                                        key_index.insert((new_u, tuple.clone()));
+                                    }
+                                    _ => {}
+                                }
                             }
                         }
                     });
@@ -278,13 +452,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
-                                if !alphas.contains_key(&key_assignments) {
+                                let old_u = if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
                                         key_assignments.clone(),
                                         init_overlap_free_partial_since(interval),
                                     );
-                                }
+                                    unseeded.insert(key_assignments.clone());
+                                    None
+                                } else {
+                                    Some(alphas.get(&key_assignments).unwrap().agenda_edge())
+                                };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let range = state_cleaner.get_mut(&key_assignments);
@@ -294,6 +472,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         pseq.insert_beta(&tuple, *tp, &mut obs_seq, range)
                                     })
                                     .collect::<Vec<Range<usize>>>();
+                                // Index maintenance (I1): insert_beta folds
+                                // the ceiling (new seq / parked entries).
+                                let new_u =
+                                    alphas.get(&key_assignments).unwrap().agenda_edge();
+                                match old_u {
+                                    None => {
+                                        key_index.insert((new_u, key_assignments.clone()));
+                                    }
+                                    Some(old_u) if old_u != new_u => {
+                                        key_index.remove(&(old_u, key_assignments.clone()));
+                                        key_index.insert((new_u, key_assignments.clone()));
+                                    }
+                                    _ => {}
+                                }
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
@@ -350,6 +542,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let _ = alphas.remove(&key);
                             state_cleaner.remove_data(&key);
                         }
+                        // w2 (PO-S5d): reset-but-surviving keys have empty
+                        // stats again; watchlist them for reseeding.
+                        for k in to_clean.iter() {
+                            if alphas.contains_key(k) {
+                                unseeded.insert(k.clone());
+                            }
+                        }
+                        // Index rebuild (I1 restore): clean_up edits bands
+                        // per key; a wholesale rebuild from survivors absorbs
+                        // every such edit.
+                        key_index.clear();
+                        for (tup, alpha) in alphas.iter() {
+                            key_index.insert((alpha.agenda_edge(), tup.clone()));
+                        }
                     }
 
                     notificator.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
@@ -363,6 +569,27 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
                         cap = None;
+                    }
+
+                    #[cfg(debug_assertions)]
+                    {
+                        // Activation-end tripwires: I1 (index coherence) and
+                        // I2 (empty-stats keys are watchlisted).
+                        debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
+                        for (tup, alpha) in alphas.iter() {
+                            debug_assert!(
+                                key_index.contains(&(alpha.agenda_edge(), tup.clone())),
+                                "I1 slot desync"
+                            );
+                        }
+                        let i2_violations: Vec<Vec<Constant>> = alphas
+                            .keys()
+                            .filter(|k| {
+                                state_cleaner.get_mut(k).is_empty() && !unseeded.contains(*k)
+                            })
+                            .cloned()
+                            .collect();
+                        debug_assert!(i2_violations.is_empty(), "I2 desync: {:?}", i2_violations);
                     }
                 }
             },
@@ -386,9 +613,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
         let mut obs_seq = ObservationSequence::init();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let top_chain = Antichain::from_elem(Top);
 
@@ -617,12 +844,23 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut obs_seq = ObservationSequence::init();
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
-            HashMap::with_capacity(8);
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Wave 3 expiry agenda (General cleaner; mirror of since_finite).
+        let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
+        // I2 (superset): keys whose per-key RangeStats is still empty.
+        let mut unseeded: std::collections::HashSet<Vec<Constant>> =
+            std::collections::HashSet::new();
+        let agenda_on = !interval.is_infinite();
+        // PO-3: many keys fold into ONE GroupAggregationSeqs, so the hot arm's
+        // index order is admissible only for commuting aggregators; Sum/Avg take
+        // the order-preserving filtered-full arm.
+        let reorder_safe = !matches!(agg_f, AggFunc::Sum | AggFunc::Avg);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::new();
+        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_start() == 0 && group_by.is_empty() {
@@ -690,7 +928,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             if let Some(relevant_range) =
                                 relevant_range(lower, upper, &mut obs_seq, tp)
                             {
-                                alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                let lo = relevant_range.start;
+                                let hi = relevant_range.end;
+                                #[cfg(any(test, feature = "agenda_shadow"))]
+                                let mut shadow_processed: std::collections::HashSet<Vec<Constant>> =
+                                    std::collections::HashSet::new();
+                                if !agenda_on || !reorder_safe || lo == 0 {
+                                    alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                        if agenda_on && alpha.band_reject(lo, hi) {
+                                            return;
+                                        }
+                                        #[cfg(any(test, feature = "agenda_shadow"))]
+                                        shadow_processed.insert(tuple.clone());
+                                        let old_u = alpha.agenda_edge();
                                     let range = state_cleaner.get_mut(tuple);
                                     alpha
                                         .insert_time(
@@ -711,7 +961,106 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                                     .insert(cst, vals);
                                             }
                                         });
-                                });
+                                        if agenda_on {
+                                            let new_u = alpha.agenda_edge();
+                                            if new_u != old_u {
+                                                key_index.remove(&(old_u, tuple.clone()));
+                                                key_index.insert((new_u, tuple.clone()));
+                                            }
+                                        }
+                                    });
+                                } else {
+                                    hot_scratch.clear();
+                                    hot_scratch.extend(key_index.range((lo, Vec::new())..).cloned());
+                                    #[cfg(debug_assertions)]
+                                    {
+                                        let cand: std::collections::HashSet<&Vec<Constant>> =
+                                            hot_scratch.iter().map(|(_, k)| k).collect();
+                                        for (t, a) in alphas.iter() {
+                                            debug_assert!(
+                                                cand.contains(t) || a.band_reject(lo, hi),
+                                                "since_agg agenda under-collected a key"
+                                            );
+                                        }
+                                    }
+                                    for (slot_u, key) in hot_scratch.drain(..) {
+                                        let alpha = alphas.get_mut(&key).unwrap();
+                                        if alpha.band_reject(lo, hi) {
+                                            continue;
+                                        }
+                                        #[cfg(any(test, feature = "agenda_shadow"))]
+                                        shadow_processed.insert(key.clone());
+                                        let tuple = &key;
+                                    let range = state_cleaner.get_mut(tuple);
+                                    alpha
+                                        .insert_time(
+                                            &mut obs_seq,
+                                            relevant_range.clone(),
+                                            tp,
+                                            range,
+                                        )
+                                        .into_iter()
+                                        .for_each(|(tup, vals)| {
+                                            if !vals.is_empty() {
+                                                let val_key =
+                                                    reorder_agg_attributes(&tup, &group_by_indices);
+                                                let cst = tup[term_index].clone();
+                                                aggreg
+                                                    .entry(val_key)
+                                                    .or_insert(GroupAggregationSeqs::init(agg_f))
+                                                    .insert(cst, vals);
+                                            }
+                                        });
+                                        let new_u = alpha.agenda_edge();
+                                        if new_u != slot_u {
+                                            key_index.remove(&(slot_u, key.clone()));
+                                            key_index.insert((new_u, key.clone()));
+                                        }
+                                    }
+                                }
+                                // Per-key seed-repair (PO-U5/PO-S5): replay the sweep's seeding
+                                // bracket for keys skipped while their RangeStats is empty.
+                                if agenda_on {
+                                    unseeded.retain(|k| {
+                                        let Some(alpha) = alphas.get(k) else {
+                                            return false;
+                                        };
+                                        let stats = state_cleaner.get_mut(k);
+                                        if !stats.is_empty() {
+                                            return false;
+                                        }
+                                        match alpha.first_stats_triple() {
+                                            Some((mn, mx, n)) => {
+                                                stats.update_range_general(
+                                                    mn as f64, mx as f64, mn as f64, mx as f64, n, n,
+                                                );
+                                                false
+                                            }
+                                            None => true,
+                                        }
+                                    });
+                                }
+                                #[cfg(any(test, feature = "agenda_shadow"))]
+                                if agenda_on {
+                                    // Shadow oracle with THROWAWAY stats (reject path is pure).
+                                    let unprocessed: Vec<Vec<Constant>> = alphas
+                                        .keys()
+                                        .filter(|k| !shadow_processed.contains(*k))
+                                        .cloned()
+                                        .collect();
+                                    for k in unprocessed {
+                                        let a = alphas.get_mut(&k).unwrap();
+                                        assert!(a.band_reject(lo, hi), "shadow: unprocessed key not rejected");
+                                        let info_before = a.get_information(None);
+                                        let edge_before = a.agenda_edge();
+                                        let mut scratch =
+                                            crate::building_blocks::stats_data_structures::range_stats::RangeStats::init(0.0, 0.0);
+                                        let out = a.insert_time(&mut obs_seq, relevant_range.clone(), tp, &mut scratch);
+                                        assert!(out.is_empty(), "shadow: skipped key emitted");
+                                        assert_eq!(info_before, a.get_information(None));
+                                        assert_eq!(edge_before, a.agenda_edge());
+                                    }
+                                }
                             }
                         }
                     });
@@ -721,13 +1070,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if let TimePoint(tp) = time.time().clone() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !alphas.contains_key(&tuple) {
+                                let old_u = if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
                                     alphas.insert(
                                         tuple.clone(),
                                         init_overlap_free_partial_since(interval),
                                     );
-                                }
+                                    unseeded.insert(tuple.clone());
+                                    None
+                                } else {
+                                    Some(alphas.get(&tuple).unwrap().agenda_edge())
+                                };
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let range = state_cleaner.get_mut(&tuple);
@@ -737,13 +1090,36 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         if !vals.is_empty() {
                                             let val_key =
                                                 reorder_agg_attributes(&tup, &group_by_indices);
-                                            let cst = tuple[term_index].clone();
+                                            // term_index indexes an RHS-shaped tuple (it is computed
+                                            // against rhs_attrs), and the group key on the line above
+                                            // already comes from `tup`. `tuple` here is the raw LHS
+                                            // valuation used as the alphas key, which is a DIFFERENT
+                                            // shape whenever lhs_attrs != rhs_attrs: that indexed the
+                                            // wrong column (silent wrong aggregate) or panicked when the
+                                            // LHS tuple was shorter. Byte-identical when the attribute
+                                            // lists coincide, which is every pre-existing fixture.
+                                            let cst = tup[term_index].clone();
                                             aggreg
                                                 .entry(val_key)
                                                 .or_insert(GroupAggregationSeqs::init(agg_f))
                                                 .insert(cst, vals);
                                         }
                                     });
+                                // Index maintenance (I1): insert_alpha can
+                                // raise the ceiling and flip emptiness.
+                                if agenda_on {
+                                    let new_u = alphas.get(&tuple).unwrap().agenda_edge();
+                                    match old_u {
+                                        None => {
+                                            key_index.insert((new_u, tuple.clone()));
+                                        }
+                                        Some(old_u) if old_u != new_u => {
+                                            key_index.remove(&(old_u, tuple.clone()));
+                                            key_index.insert((new_u, tuple.clone()));
+                                        }
+                                        _ => {}
+                                    }
+                                }
                             }
                         }
                     });
@@ -755,13 +1131,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
-                                if !alphas.contains_key(&key_assignments) {
+                                let old_u = if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_data(key_assignments.clone());
                                     alphas.insert(
                                         key_assignments.clone(),
                                         init_overlap_free_partial_since(interval),
                                     );
-                                }
+                                    unseeded.insert(key_assignments.clone());
+                                    None
+                                } else {
+                                    Some(alphas.get(&key_assignments).unwrap().agenda_edge())
+                                };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let range = state_cleaner.get_mut(&key_assignments);
@@ -778,6 +1158,23 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             .insert(cst, vals);
                                     }
                                 });
+                                // Index maintenance (I1): insert_beta folds
+                                // the ceiling.
+                                if agenda_on {
+                                    let new_u =
+                                        alphas.get(&key_assignments).unwrap().agenda_edge();
+                                    match old_u {
+                                        None => {
+                                            key_index.insert((new_u, key_assignments.clone()));
+                                        }
+                                        Some(old_u) if old_u != new_u => {
+                                            key_index
+                                                .remove(&(old_u, key_assignments.clone()));
+                                            key_index.insert((new_u, key_assignments.clone()));
+                                        }
+                                        _ => {}
+                                    }
+                                }
                             }
                         }
                     });
@@ -831,6 +1228,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let _ = alphas.remove(&key);
                             state_cleaner.remove_data(&key);
                         }
+                        if agenda_on {
+                            // w2: reset-but-surviving keys have empty stats again.
+                            for k in to_clean.iter() {
+                                if alphas.contains_key(k) {
+                                    unseeded.insert(k.clone());
+                                }
+                            }
+                            // I1 restore after clean_up.
+                            key_index.clear();
+                            for (t, a) in alphas.iter() {
+                                key_index.insert((a.agenda_edge(), t.clone()));
+                            }
+                        }
                     }
 
                     notificator.for_each(
@@ -855,6 +1265,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     {
                         cap = None;
                     }
+                    #[cfg(debug_assertions)]
+                    if agenda_on {
+                        debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
+                        for (t, a) in alphas.iter() {
+                            debug_assert!(
+                                key_index.contains(&(a.agenda_edge(), t.clone())),
+                                "I1 slot desync"
+                            );
+                        }
+                    }
+
                 }
             },
         );
@@ -879,12 +1300,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut obs_seq = ObservationSequence::init();
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
-            HashMap::with_capacity(8);
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Wave 3 expiry agenda (General cleaner; mirror of since_agg).
+        let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
+        let mut unseeded: std::collections::HashSet<Vec<Constant>> =
+            std::collections::HashSet::new();
+        let agenda_on = !interval.is_infinite();
+        // PO-3: many keys fold into ONE GroupAggregationSeqs, so the hot arm's
+        // index order is admissible only for commuting aggregators; Sum/Avg take
+        // the order-preserving filtered-full arm.
+        let reorder_safe = !matches!(agg_f, AggFunc::Sum | AggFunc::Avg);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::new();
+        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
         let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_start() == 0 {
@@ -959,7 +1390,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             if let Some(relevant_range) =
                                 relevant_range(lower, upper, &mut obs_seq, tp)
                             {
-                                alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                let lo = relevant_range.start;
+                                let hi = relevant_range.end;
+                                #[cfg(any(test, feature = "agenda_shadow"))]
+                                let mut shadow_processed: std::collections::HashSet<Vec<Constant>> =
+                                    std::collections::HashSet::new();
+                                if !agenda_on || !reorder_safe || lo == 0 {
+                                    alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                        if agenda_on && alpha.band_reject(lo, hi) {
+                                            return;
+                                        }
+                                        #[cfg(any(test, feature = "agenda_shadow"))]
+                                        shadow_processed.insert(tuple.clone());
+                                        let old_u = alpha.agenda_edge();
                                     let range = state_cleaner.get_mut(tuple);
                                     alpha
                                         .insert_time(
@@ -981,7 +1424,106 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                                     .insert(cst, vals);
                                             }
                                         });
-                                });
+                                        if agenda_on {
+                                            let new_u = alpha.agenda_edge();
+                                            if new_u != old_u {
+                                                key_index.remove(&(old_u, tuple.clone()));
+                                                key_index.insert((new_u, tuple.clone()));
+                                            }
+                                        }
+                                    });
+                                } else {
+                                    hot_scratch.clear();
+                                    hot_scratch.extend(key_index.range((lo, Vec::new())..).cloned());
+                                    #[cfg(debug_assertions)]
+                                    {
+                                        let cand: std::collections::HashSet<&Vec<Constant>> =
+                                            hot_scratch.iter().map(|(_, k)| k).collect();
+                                        for (t, a) in alphas.iter() {
+                                            debug_assert!(
+                                                cand.contains(t) || a.band_reject(lo, hi),
+                                                "since_agg_let_past agenda under-collected a key"
+                                            );
+                                        }
+                                    }
+                                    for (slot_u, key) in hot_scratch.drain(..) {
+                                        let alpha = alphas.get_mut(&key).unwrap();
+                                        if alpha.band_reject(lo, hi) {
+                                            continue;
+                                        }
+                                        #[cfg(any(test, feature = "agenda_shadow"))]
+                                        shadow_processed.insert(key.clone());
+                                        let tuple = &key;
+                                    let range = state_cleaner.get_mut(tuple);
+                                    alpha
+                                        .insert_time(
+                                            &mut obs_seq,
+                                            relevant_range.clone(),
+                                            tp,
+                                            range,
+                                        )
+                                        .into_iter()
+                                        .for_each(|(tup, vals)| {
+                                            if !vals.is_empty() {
+                                                let cst = tup[term_index].clone();
+                                                aggreg
+                                                    .entry(reorder_agg_attributes(
+                                                        &tup,
+                                                        &group_by_indices,
+                                                    ))
+                                                    .or_insert(GroupAggregationSeqs::init(agg_f))
+                                                    .insert(cst, vals);
+                                            }
+                                        });
+                                        let new_u = alpha.agenda_edge();
+                                        if new_u != slot_u {
+                                            key_index.remove(&(slot_u, key.clone()));
+                                            key_index.insert((new_u, key.clone()));
+                                        }
+                                    }
+                                }
+                                if agenda_on {
+                                    // Per-key seed-repair: replay the sweep's seeding bracket for
+                                    // keys skipped while their RangeStats is empty.
+                                    unseeded.retain(|k| {
+                                        let Some(alpha) = alphas.get(k) else {
+                                            return false;
+                                        };
+                                        let stats = state_cleaner.get_mut(k);
+                                        if !stats.is_empty() {
+                                            return false;
+                                        }
+                                        match alpha.first_stats_triple() {
+                                            Some((mn, mx, n)) => {
+                                                stats.update_range_general(
+                                                    mn as f64, mx as f64, mn as f64, mx as f64, n, n,
+                                                );
+                                                false
+                                            }
+                                            None => true,
+                                        }
+                                    });
+                                }
+                                #[cfg(any(test, feature = "agenda_shadow"))]
+                                if agenda_on {
+                                    let unprocessed: Vec<Vec<Constant>> = alphas
+                                        .keys()
+                                        .filter(|k| !shadow_processed.contains(*k))
+                                        .cloned()
+                                        .collect();
+                                    for k in unprocessed {
+                                        let a = alphas.get_mut(&k).unwrap();
+                                        assert!(a.band_reject(lo, hi), "shadow: unprocessed key not rejected");
+                                        let info_before = a.get_information(None);
+                                        let edge_before = a.agenda_edge();
+                                        let mut scratch =
+                                            crate::building_blocks::stats_data_structures::range_stats::RangeStats::init(0.0, 0.0);
+                                        let out = a.insert_time(&mut obs_seq, relevant_range.clone(), tp, &mut scratch);
+                                        assert!(out.is_empty(), "shadow: skipped key emitted");
+                                        assert_eq!(info_before, a.get_information(None));
+                                        assert_eq!(edge_before, a.agenda_edge());
+                                    }
+                                }
                             }
                         }
                     });
@@ -993,13 +1535,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             minimal_beta_cap
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !alphas.contains_key(&tuple) {
+                                let old_u = if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
-                                    alphas.insert(
+                                        alphas.insert(
                                         tuple.clone(),
                                         init_overlap_free_partial_since(interval),
-                                    );
-                                }
+                                        );
+                                    unseeded.insert(tuple.clone());
+                                    None
+                                } else {
+                                    Some(alphas.get(&tuple).unwrap().agenda_edge())
+                                };
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let range = state_cleaner.get_mut(&tuple);
@@ -1007,7 +1553,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     .into_iter()
                                     .for_each(|(tup, vals)| {
                                         if !vals.is_empty() {
-                                            let cst = tuple[term_index].clone();
+                                            // term_index indexes an RHS-shaped tuple (it is computed
+                                            // against rhs_attrs), and the group key on the line above
+                                            // already comes from `tup`. `tuple` here is the raw LHS
+                                            // valuation used as the alphas key, which is a DIFFERENT
+                                            // shape whenever lhs_attrs != rhs_attrs: that indexed the
+                                            // wrong column (silent wrong aggregate) or panicked when the
+                                            // LHS tuple was shorter. Byte-identical when the attribute
+                                            // lists coincide, which is every pre-existing fixture.
+                                            let cst = tup[term_index].clone();
                                             aggreg
                                                 .entry(reorder_agg_attributes(
                                                     &tup,
@@ -1017,7 +1571,21 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                                 .insert(cst, vals);
                                         }
                                     });
-                            }
+                                                            // Index maintenance (I1).
+                                if agenda_on {
+                                    let new_u = alphas.get(&tuple).unwrap().agenda_edge();
+                                    match old_u {
+                                        None => {
+                                            key_index.insert((new_u, tuple.clone()));
+                                        }
+                                        Some(old_u) if old_u != new_u => {
+                                            key_index.remove(&(old_u, tuple.clone()));
+                                            key_index.insert((new_u, tuple.clone()));
+                                        }
+                                        _ => {}
+                                    }
+                                }
+}
                         }
                     });
 
@@ -1029,13 +1597,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
-                                if !alphas.contains_key(&key_assignments) {
+                                let old_u = if !alphas.contains_key(&key_assignments) {
                                     state_cleaner.register_data(key_assignments.clone());
-                                    alphas.insert(
+                                        alphas.insert(
                                         key_assignments.clone(),
                                         init_overlap_free_partial_since(interval),
-                                    );
-                                }
+                                        );
+                                    unseeded.insert(key_assignments.clone());
+                                    None
+                                } else {
+                                    Some(alphas.get(&key_assignments).unwrap().agenda_edge())
+                                };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let range = state_cleaner.get_mut(&key_assignments);
@@ -1053,7 +1625,21 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             .insert(cst, vals);
                                     }
                                 });
-                            }
+                                                            // Index maintenance (I1).
+                                if agenda_on {
+                                    let new_u = alphas.get(&key_assignments).unwrap().agenda_edge();
+                                    match old_u {
+                                        None => {
+                                            key_index.insert((new_u, key_assignments.clone()));
+                                        }
+                                        Some(old_u) if old_u != new_u => {
+                                            key_index.remove(&(old_u, key_assignments.clone()));
+                                            key_index.insert((new_u, key_assignments.clone()));
+                                        }
+                                        _ => {}
+                                    }
+                                }
+}
                         }
                     });
 
@@ -1119,6 +1705,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let _ = alphas.remove(&key);
                             state_cleaner.remove_data(&key);
                         }
+                        if agenda_on {
+                            for k in to_clean.iter() {
+                                if alphas.contains_key(k) {
+                                    unseeded.insert(k.clone());
+                                }
+                            }
+                            key_index.clear();
+                            for (t, a) in alphas.iter() {
+                                key_index.insert((a.agenda_edge(), t.clone()));
+                            }
+                        }
                     }
 
                     time_notifier.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
@@ -1155,8 +1752,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            HashMap::with_capacity(8);
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let top_chain = Antichain::from_elem(Top);
 
@@ -1292,9 +1889,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Hot-key index (expiry agenda). Invariant I1: exactly the keys of
+        // `betas`, each in exactly one slot, at slot value == its current
+        // agenda_edge(). Slots live in the same tp axis as relevant ranges;
+        // no timestamps (time events may regress in ts, so a popped ts-queue
+        // would be unsound — this is a non-destructive threshold index).
+        let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
 
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_start() == 0 {
@@ -1356,18 +1960,177 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             if let Some(relevant_range) =
                                 once_relevant_range(lower, upper, &mut obs_seq, tp)
                             {
-                                betas.iter_mut().for_each(|(tup, beta_sats)| {
-                                    let (old_min, old_max, old_n) = beta_sats.min_max_len();
-                                    let vals =
-                                        beta_sats.update(&mut obs_seq, relevant_range.clone());
-                                    let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                    state_cleaner.update_range(
-                                        old_min, old_max, new_min, new_max, old_n, new_n,
-                                    );
-                                    if !vals.is_empty() {
-                                        ranges_to_result(tup.clone(), vals, &mut results);
+                                let lo = relevant_range.start;
+                                let hi = relevant_range.end;
+                                #[cfg(any(test, feature = "agenda_shadow"))]
+                                let mut shadow_processed: std::collections::HashSet<
+                                    Vec<Constant>,
+                                > = std::collections::HashSet::new();
+
+                                // Seed-repair: the full sweep's FIRST
+                                // update_range after a stats reset SEEDS the
+                                // aggregator with the first-iterated key's
+                                // triple (RangeStats::update_range's
+                                // num_ranges == 0 branch). Reproduce that
+                                // exactly so the GC trajectory stays
+                                // bit-identical even when that key is
+                                // band-rejected and skipped below. Fallback
+                                // if map-iteration determinism is ever lost:
+                                // GC cadence drifts but stays emission-
+                                // neutral (expired windows cannot gain
+                                // reach under ts-monotone input).
+                                let mut seed_front: Option<Vec<Constant>> = None;
+                                if state_cleaner.is_reset() {
+                                    if let Some((k0, s0)) = betas.iter_mut().next() {
+                                        if s0.band_reject(lo, hi) {
+                                            let (m, mx, n) = s0.min_max_len();
+                                            state_cleaner.insert_range(m, mx, n);
+                                        } else {
+                                            seed_front = Some(k0.clone());
+                                        }
                                     }
-                                });
+                                }
+
+                                if lo == 0 {
+                                    // T11 fallback / a=0 only-lower arm: full
+                                    // rescan reproduced by construction, with
+                                    // band-rejected keys skipped only when
+                                    // update() is provably its no-op path.
+                                    betas.iter_mut().for_each(|(tup, beta_sats)| {
+                                        if beta_sats.band_reject(lo, hi) {
+                                            return;
+                                        }
+                                        #[cfg(any(test, feature = "agenda_shadow"))]
+                                        shadow_processed.insert(tup.clone());
+                                        let old_u = beta_sats.agenda_edge();
+                                        let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                        let vals = beta_sats
+                                            .update(&mut obs_seq, relevant_range.clone());
+                                        let (new_min, new_max, new_n) = beta_sats.min_max_len();
+                                        state_cleaner.update_range(
+                                            old_min, old_max, new_min, new_max, old_n, new_n,
+                                        );
+                                        let new_u = beta_sats.agenda_edge();
+                                        if new_u != old_u {
+                                            key_index.remove(&(old_u, tup.clone()));
+                                            key_index.insert((new_u, tup.clone()));
+                                        }
+                                        if !vals.is_empty() {
+                                            ranges_to_result(tup.clone(), vals, &mut results);
+                                        }
+                                    });
+                                } else {
+                                    hot_scratch.clear();
+                                    hot_scratch
+                                        .extend(key_index.range((lo, Vec::new())..).cloned());
+                                    if let Some(k0) = seed_front {
+                                        // Superset lemma: a non-rejecting key
+                                        // has agenda_edge() >= lo, so k0 was
+                                        // collected; front-move it so its own
+                                        // update_range seeds first, as in the
+                                        // sweep.
+                                        if let Some(pos) =
+                                            hot_scratch.iter().position(|(_, k)| *k == k0)
+                                        {
+                                            hot_scratch.swap(0, pos);
+                                        } else {
+                                            debug_assert!(
+                                                false,
+                                                "seed key not collected (PO-3)"
+                                            );
+                                        }
+                                    }
+                                    #[cfg(debug_assertions)]
+                                    {
+                                        // Exhaustive under-collection audit
+                                        // (PO-3).
+                                        let cand: std::collections::HashSet<&Vec<Constant>> =
+                                            hot_scratch.iter().map(|(_, k)| k).collect();
+                                        for (tup, beta) in betas.iter() {
+                                            debug_assert!(
+                                                cand.contains(tup)
+                                                    || beta.band_reject(lo, hi),
+                                                "expiry agenda under-collected a key"
+                                            );
+                                        }
+                                    }
+                                    // GC-liveness heartbeat: a stats no-op
+                                    // while seed-repair exists; insurance if
+                                    // seed-repair is ever removed.
+                                    if hot_scratch.is_empty() {
+                                        if let Some((_, tup)) =
+                                            key_index.iter().next().cloned()
+                                        {
+                                            let beta_sats = betas.get_mut(&tup).unwrap();
+                                            let (mn, mx, n) = beta_sats.min_max_len();
+                                            state_cleaner.update_range(mn, mx, mn, mx, n, n);
+                                        }
+                                    }
+                                    for (slot_u, tup) in hot_scratch.drain(..) {
+                                        let beta_sats = betas.get_mut(&tup).unwrap();
+                                        if beta_sats.band_reject(lo, hi) {
+                                            continue;
+                                        }
+                                        #[cfg(any(test, feature = "agenda_shadow"))]
+                                        shadow_processed.insert(tup.clone());
+                                        let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                        let vals = beta_sats
+                                            .update(&mut obs_seq, relevant_range.clone());
+                                        let (new_min, new_max, new_n) = beta_sats.min_max_len();
+                                        state_cleaner.update_range(
+                                            old_min, old_max, new_min, new_max, old_n, new_n,
+                                        );
+                                        let new_u = beta_sats.agenda_edge();
+                                        if new_u != slot_u {
+                                            key_index.remove(&(slot_u, tup.clone()));
+                                            key_index.insert((new_u, tup.clone()));
+                                        }
+                                        if !vals.is_empty() {
+                                            ranges_to_result(tup, vals, &mut results);
+                                        }
+                                    }
+                                }
+
+                                #[cfg(any(test, feature = "agenda_shadow"))]
+                                {
+                                    // Shadow oracle: every skipped key must
+                                    // take update()'s no-op path — run it and
+                                    // prove it. In these builds skipped keys
+                                    // thus execute exactly the old sweep, so
+                                    // even a predicate bug cannot silently
+                                    // change test emissions before the assert
+                                    // fires.
+                                    let unprocessed: Vec<Vec<Constant>> = betas
+                                        .keys()
+                                        .filter(|k| !shadow_processed.contains(*k))
+                                        .cloned()
+                                        .collect();
+                                    for tup in unprocessed {
+                                        let beta_sats = betas.get_mut(&tup).unwrap();
+                                        assert!(
+                                            beta_sats.band_reject(lo, hi),
+                                            "shadow: unprocessed key not band-rejected"
+                                        );
+                                        let before = beta_sats.min_max_len();
+                                        let edge_before = beta_sats.agenda_edge();
+                                        let vals = beta_sats
+                                            .update(&mut obs_seq, relevant_range.clone());
+                                        assert!(
+                                            vals.is_empty(),
+                                            "shadow: skipped key would have emitted"
+                                        );
+                                        assert_eq!(
+                                            before,
+                                            beta_sats.min_max_len(),
+                                            "shadow: skipped key mutated min_max_len"
+                                        );
+                                        assert_eq!(
+                                            edge_before,
+                                            beta_sats.agenda_edge(),
+                                            "shadow: skipped key mutated agenda_edge"
+                                        );
+                                    }
+                                }
                             }
                         }
                     });
@@ -1379,12 +2142,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !betas.contains_key(&tuple) {
+                                let old_u = if !betas.contains_key(&tuple) {
                                     betas.insert(
                                         tuple.clone(),
                                         init_overlap_free_past_once(interval),
                                     );
-                                }
+                                    None
+                                } else {
+                                    Some(betas.get(&tuple).unwrap().agenda_edge())
+                                };
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let (old_min, old_max, old_n) = beta_sats.min_max_len();
@@ -1396,6 +2162,21 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let (new_min, new_max, new_n) = beta_sats.min_max_len();
                                 state_cleaner
                                     .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+
+                                // Index maintenance (I1): new keys enter at
+                                // their current edge; existing keys move only
+                                // when the edge changed.
+                                let new_u = beta_sats.agenda_edge();
+                                match old_u {
+                                    None => {
+                                        key_index.insert((new_u, tuple.clone()));
+                                    }
+                                    Some(old_u) if old_u != new_u => {
+                                        key_index.remove(&(old_u, tuple.clone()));
+                                        key_index.insert((new_u, tuple.clone()));
+                                    }
+                                    _ => {}
+                                }
 
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple, vals, &mut results);
@@ -1438,6 +2219,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         betas.retain(|_, beta| {
                             CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
                         });
+                        // Index rebuild (I1 restore): clean_up edits mins,
+                        // maxes and whole bands per key; a wholesale rebuild
+                        // from survivors absorbs every such edit and removes
+                        // the deletion-bookkeeping bug class. O(keys log
+                        // keys) inside a block that is already O(keys).
+                        key_index.clear();
+                        for (tup, beta) in betas.iter() {
+                            key_index.insert((beta.agenda_edge(), tup.clone()));
+                        }
                         if let InfinityIntervalsReturn::Literal(frontier_ts) =
                             obs_seq.associated_interval_tp(tp)
                         {
@@ -1462,6 +2252,18 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     {
                         cap = None;
                     }
+
+                    #[cfg(debug_assertions)]
+                    {
+                        // Activation-end tripwire for invariant I1.
+                        debug_assert_eq!(key_index.len(), betas.len(), "I1 size desync");
+                        for (tup, beta) in betas.iter() {
+                            debug_assert!(
+                                key_index.contains(&(beta.agenda_edge(), tup.clone())),
+                                "I1 slot desync"
+                            );
+                        }
+                    }
                 }
             },
         );
@@ -1469,6 +2271,52 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         (attrs.clone(), output_stream)
     }
 
+    // EXPIRY AGENDA: PERMANENTLY EXCLUDED (Wave 3). Not deferred -- no skip
+    // predicate can ever help here, because the per-tp per-key work IS the
+    // output. The cost is emission/transmission-protocol-bound, not
+    // selection-bound. Four reasons, in order of decisiveness:
+    //
+    // 1. Every live key legitimately emits, every tp. update_variant_0_inf
+    //    advances max_tp to the new tp and pushes `highest + 1 .. max + 1`
+    //    whenever max > highest, so EVERY initialized key returns a NON-EMPTY
+    //    range at EVERY time event. A skip predicate must mean "this key emits
+    //    nothing now"; that proposition is identically FALSE here. The
+    //    Theta(#satisfied keys) per-tp cost is the OUTPUT SIZE, not stale
+    //    rescanning. Contrast the finite variants, whose empty/fast-reject
+    //    prefix is exactly what band_rejects factors out
+    //    (past_once/shared_functionalities.rs).
+    //
+    // 2. [a,inf) cannot even host a predicate. update_variant_a_inf's FIRST
+    //    statement is `betas.set_max_tp(relevant_tp.end)`, ahead of the
+    //    `if !betas.initialized { return res; }` bail. Every landed agenda
+    //    depends on a skipped key being byte-unchanged; here no predicate can
+    //    be positioned before an unconditional write. And `init` is a monotone
+    //    latch, so the non-emitting population shrinks to zero -- no
+    //    steady-state benefit even if it were safe.
+    //
+    // 3. Structural corroboration. This operator constructs no state cleaner
+    //    at all, its sweep is unconditional (`tp..tp`, no relevant_range
+    //    guard), the *Inf variants override neither agenda_edge nor
+    //    band_reject (they take the never-skip trait defaults), and their
+    //    clean_up is an unconditional Keep. Nothing is ever expirable, so
+    //    there is no band to reject against and no GC cadence to preserve.
+    //
+    // 4. The real fix is an EMISSION redesign, already realised elsewhere, and
+    //    it does not transfer. BetaSatisfaction0InfLazyJoin (in
+    //    merged_relational_operators/operator_interfaces/past_ops.rs) removes
+    //    this sweep entirely: update_time returns vec![] unconditionally,
+    //    coverage is carried as the OPEN range Multiple(new_beta, usize::MAX),
+    //    and it is materialised lazily by join_wrapper's probe. It is
+    //    admissible ONLY because its consumer PROBES; the routing predicate's
+    //    note (merged_operators/shared_functions.rs) records that union and
+    //    anti-join keep the eager impls precisely because they emit directly
+    //    as verdicts. once_infinite is in exactly that class: it pushes
+    //    materialised ranges into `results` via ranges_to_result. Going lazy
+    //    here requires the DOWNSTREAM TRANSMISSION PROTOCOL to accept an
+    //    open-ended "[lo, inf) until revoked" verdict -- a protocol redesign,
+    //    outside the agenda programme, needing its own sponsor. Note also that
+    //    [a,*) has no lazy analogue at all (BetaSatisfactionAInf is still
+    //    eager on the merged path).
     fn once_infinite(
         self,
         time_stream: TimeStream<'scope, TDataTime>,
@@ -1489,9 +2337,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             1usize
         };
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
 
         let output_stream = self.past_binary_frontier(
             time_stream,
@@ -1623,11 +2471,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::new();
+        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
+        // EXPIRY AGENDA: EXCLUDED (Wave 3, by measurement). This operator bumps
+        // every receiving key's ceiling to the GLOBAL highest_tp via
+        // `set_max_tp(max(highest_tp, ...))` below, so the agenda's band
+        // predicate (`lower > max_tp`) is VACUOUS by construction: instrumented
+        // on Nokia 250K it skipped 0 keys out of 235,216,840 key-visits, and the
+        // index maintenance alone made the operator 2.7x SLOWER (22.6s -> 61.8s).
+        // The plain `once_finite` has no such call, which is exactly why the same
+        // agenda wins 44x there on identical data. Re-open only if the
+        // set_max_tp(highest_tp) contract changes. Sibling agg operators without
+        // that call DO benefit and keep their agendas (since_agg 6.9x,
+        // eventually_agg 1.17x measured).
 
         let relevant_range_fn = if interval.is_infinite() {
             once_relevant_range_0_a_inf_special
@@ -1713,6 +2572,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let (new_min, new_max, new_n) = beta.min_max_len();
                                 state_cleaner
                                     .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+
 
                                 if !vals.is_empty() {
                                     aggreg
@@ -1802,11 +2662,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
-        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::new();
+        let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
-            HashMap::with_capacity(8);
+            HashMap::with_capacity_and_hasher(8, Default::default());
+        // EXPIRY AGENDA: EXCLUDED (Wave 3, by measurement). This operator bumps
+        // every receiving key's ceiling to the GLOBAL highest_tp via
+        // `set_max_tp(max(highest_tp, ...))` below, so the agenda's band
+        // predicate (`lower > max_tp`) is VACUOUS by construction: instrumented
+        // on Nokia 250K it skipped 0 keys out of 235,216,840 key-visits, and the
+        // index maintenance alone made the operator 2.7x SLOWER (22.6s -> 61.8s).
+        // The plain `once_finite` has no such call, which is exactly why the same
+        // agenda wins 44x there on identical data. Re-open only if the
+        // set_max_tp(highest_tp) contract changes. Sibling agg operators without
+        // that call DO benefit and keep their agendas (since_agg 6.9x,
+        // eventually_agg 1.17x measured).
 
         let relevant_range_fn = if interval.is_infinite() {
             once_relevant_range_0_a_inf_special
@@ -1900,12 +2771,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             minimal_beta_cap
                                 .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !betas.contains_key(&tuple) {
+                                // Old edge sampled BEFORE set_max_tp, which
+                                // can move it (I1).
+                                let old_u = if !betas.contains_key(&tuple) {
                                     betas.insert(
                                         tuple.clone(),
                                         init_overlap_free_past_once(interval),
                                     );
-                                }
+                                    None
+                                } else {
+                                    Some(betas.get(&tuple).unwrap().agenda_edge())
+                                };
 
                                 let beta = betas.get_mut(&tuple).unwrap();
                                 beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
@@ -1918,6 +2794,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let (new_min, new_max, new_n) = beta.min_max_len();
                                 state_cleaner
                                     .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+
 
                                 if !vals.is_empty() {
                                     aggreg
@@ -2024,9 +2901,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // data structures
-        let mut alphas: HashMap<Vec<Constant>, Box<dyn operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast>> = HashMap::with_capacity(8);
+        let mut alphas: HashMap<Vec<Constant>, Box<dyn operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut obs_seq: ObservationSequence = ObservationSequence::init();
-        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity(8);
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let mut max_tp: Option<usize> = None;
 

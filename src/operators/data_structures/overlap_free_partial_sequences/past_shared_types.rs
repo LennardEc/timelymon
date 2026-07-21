@@ -2,7 +2,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::{P
 use crate::operators::data_structures::overlap_free_sequences::types::PastSatBounds;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::Intervals;
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 
 pub fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, PastSats0>) -> Option<usize> {
     subs.iter()
@@ -88,6 +88,39 @@ impl PastSatBounds for PastSatA {
 // use the verbatim pre-conversion loops as oracles on directly constructed
 // states, including seq inversions, so the scans stay correct even on
 // states no current writer produces.
+/// O(1) key-level fast-reject for the positive-since agenda. Given the
+/// ceiling invariant (PO-S1: seq_ceiling >= every `seq` across every
+/// subscriber's satisfactions AND parked entries), `true` implies
+/// relevant_sats_0 / relevant_sats_a / relevant_seqs_a all return None for
+/// Interval(lower, _): every per-entry connect test `seq + 1 >= lower`
+/// fails. The emptiness arms are the structure's own bail lines. The upper
+/// axis is deliberately absent (see EXPIRY_AGENDA_DESIGN decision record);
+/// callers pass no upper.
+#[inline]
+pub fn since_band_rejects(
+    alpha_seq_empty: bool,
+    subscribers_empty: bool,
+    seq_ceiling: usize,
+    lower: usize,
+) -> bool {
+    alpha_seq_empty || subscribers_empty || lower > seq_ceiling.saturating_add(1)
+}
+
+/// Index slot matching since_band_rejects: an E such that every query with
+/// `lower > E` is rejected. Contract (PO-S3): !reject(l, _) => edge >= l.
+#[inline]
+pub fn since_band_edge(
+    alpha_seq_empty: bool,
+    subscribers_empty: bool,
+    seq_ceiling: usize,
+) -> usize {
+    if alpha_seq_empty || subscribers_empty {
+        0
+    } else {
+        seq_ceiling.saturating_add(1)
+    }
+}
+
 pub fn relevant_sats_0(sats: &[PastSat0], relevant_range: Intervals) -> Option<(usize, usize)> {
     if sats.is_empty() {
         return None;
@@ -340,5 +373,63 @@ mod relevant_search_tests {
         // the skip set is not a prefix, which is exactly why the seq side
         // cannot be a partition_point.
         assert_eq!(relevant_sats_0(&sats, Intervals::Interval(11, 20)), Some((0, 0)));
+    }
+
+    // PO-S2/PO-S3 property grid for the since agenda predicate, over the same
+    // adversarial layouts (incl. cross-run seq inversions): a rejecting band
+    // must make all three selectors answer None, and a non-rejecting band
+    // must satisfy the superset lemma edge >= lower. Deliberately stale-HIGH
+    // ceilings must stay sound (reject only MORE conservatively... i.e. less).
+    #[test]
+    fn since_band_predicate_properties() {
+        let mut lcg = Lcg(0x51ce);
+        for _ in 0..600 {
+            let runs = gen_runs(&mut lcg);
+            let bound = runs.iter().map(|&(tp, seq)| tp.max(seq)).max().unwrap_or(0) + 3;
+            let exact_ceiling = runs.iter().map(|&(_, seq)| seq).max().unwrap_or(0);
+            let stale_high = exact_ceiling + (lcg.next() % 5);
+
+            let sats0: Vec<PastSat0> = runs
+                .iter()
+                .map(|&(tp, seq)| PastSat0 { tp, lowest_out: 0, seq, highest_out: 0 })
+                .collect();
+            let satsa: Vec<PastSatA> = runs
+                .iter()
+                .map(|&(tp, seq)| PastSatA {
+                    prev_tp: tp,
+                    current_tp: tp,
+                    lowest_out: 0,
+                    seq,
+                    highest_out: 0,
+                })
+                .collect();
+            let seqsa: Vec<PastSeqA> =
+                runs.iter().map(|&(tp, seq)| PastSeqA { tp, seq }).collect();
+
+            for ceiling in [exact_ceiling, stale_high] {
+                for lower in 0..=bound {
+                    for subs_empty in [false, true] {
+                        let rejects =
+                            since_band_rejects(runs.is_empty(), subs_empty, ceiling, lower);
+                        if rejects && !runs.is_empty() && !subs_empty {
+                            // Rejection via the ceiling arm: every selector
+                            // must answer None for any upper.
+                            for upper in lower..=bound {
+                                let iv = Intervals::Interval(lower, upper);
+                                assert_eq!(relevant_sats_0(&sats0, iv), None);
+                                assert_eq!(relevant_sats_a(&satsa, iv), None);
+                                assert_eq!(relevant_seqs_a(&seqsa, iv), None);
+                            }
+                        }
+                        if !rejects {
+                            assert!(
+                                since_band_edge(runs.is_empty(), subs_empty, ceiling) >= lower,
+                                "superset lemma: edge >= lower when not rejected"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

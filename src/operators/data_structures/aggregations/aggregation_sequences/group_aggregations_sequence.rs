@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::fmt::{Debug, Formatter};
 use std::ops::Range;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
@@ -953,7 +953,9 @@ mod test {
     use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::{AggrInterval, GroupAggregationSeqs};
     use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::AggrInterval::{Interval, Point};
     use crate::parser::formula_syntax_tree::AggFunc;
-    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
+    use crate::parser::formula_syntax_tree::DecimalOrInf;
+    use crate::parser::formula_syntax_tree::Decimal;
     use crate::types::TransmissionRange::{Multiple, Single};
     use crate::types::TransmissionType;
 
@@ -1196,12 +1198,12 @@ mod test {
     // one-tp remainder becomes Single(b) (never a degenerate Multiple(x,x)).
     #[test]
     fn released_up_to_clamps_late_inserts() {
-        use std::collections::HashMap;
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
         let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
         aggreg.insert(Int(5), vec![1..4usize]);
         assert_eq!(aggreg.lowest_pending_tp(), Some(1));
 
-        let mut res = HashMap::new();
+        let mut res = HashMap::default();
         let _ = aggreg.release(2, vec![Int(1)], &mut res);
         assert_eq!(aggreg.lowest_pending_tp(), Some(3));
 
@@ -1238,5 +1240,80 @@ mod test {
         aggreg.insert(Int(3), vec![7..9usize]);
         aggreg.insert(Int(3), vec![2..3usize]);
         assert_eq!(aggreg.lowest_pending_tp(), Some(2));
+    }
+
+    // ---- Wave 3 / PO-3: fold-order invariance of the aggregators ----
+    //
+    // The expiry agenda visits keys in key_index (edge, key) order rather than
+    // hashbrown order, and in the AGG operators many keys fold into ONE
+    // GroupAggregationSeqs, so the agenda permutes insert() calls into a shared
+    // accumulator. These tests pin exactly which aggregators tolerate that.
+
+    /// Cnt/Min/Max/Med and Sum over Int are exactly permutation-invariant, so
+    /// the agenda's hot (reordering) arm is admissible for them.
+    #[test]
+    fn agg_fold_is_permutation_invariant_for_commuting_aggregators() {
+        let vals = vec![
+            (Int(10), vec![3..10usize, 20..25]),
+            (Int(5), vec![3..10, 20..25]),
+            (Int(20), vec![5..6]),
+            (Int(100), vec![13..14]),
+        ];
+        for agg_f in [
+            AggFunc::Cnt,
+            AggFunc::Min,
+            AggFunc::Max,
+            AggFunc::Med,
+            AggFunc::Sum,
+            AggFunc::Avg,
+        ] {
+            let mut baseline: Option<Vec<TransmissionType>> = None;
+            for settings in vals.iter().permutations(vals.len()) {
+                let mut aggreg = GroupAggregationSeqs::init(agg_f);
+                for (val, ranges) in settings {
+                    aggreg.insert(val.clone(), ranges.clone());
+                }
+                let got = debug_result(&mut aggreg.sats);
+                match &baseline {
+                    None => baseline = Some(got),
+                    Some(exp) => assert_eq!(
+                        *exp, got,
+                        "{:?} must be permutation-invariant over Int inputs",
+                        agg_f
+                    ),
+                }
+            }
+        }
+    }
+
+    /// The negative twin: Sum/Avg accumulate in SumAcc::Flt(f64) as soon as any
+    /// Flt appears, and f64 addition is not associative, so permuting the fold
+    /// CAN change the result. This is the whole reason the agg agenda routes
+    /// Sum/Avg to the order-preserving filtered-full arm (`reorder_safe`). If
+    /// this test ever starts passing trivially (all permutations agreeing),
+    /// re-derive PO-3 before widening reorder_safe.
+    #[test]
+    fn float_sum_fold_is_order_sensitive() {
+        let f = |x: f64| Flt(DecimalOrInf::Decimal(Decimal::new(x)));
+        // Classic non-associative triple: (big + -big) + small != big + (-big + small)
+        let vals = vec![
+            (f(1e16), vec![3..4usize]),
+            (f(-1e16), vec![3..4]),
+            (f(1.0), vec![3..4]),
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for settings in vals.iter().permutations(vals.len()) {
+            let mut aggreg = GroupAggregationSeqs::init(AggFunc::Sum);
+            for (val, ranges) in settings {
+                aggreg.insert(val.clone(), ranges.clone());
+            }
+            seen.insert(format!("{:?}", debug_result(&mut aggreg.sats)));
+        }
+        assert!(
+            seen.len() > 1,
+            "float SUM folds agreed across permutations; if the accumulator \
+             became order-invariant, reorder_safe may be widened -- but only \
+             after re-deriving PO-3"
+        );
     }
 }

@@ -6,7 +6,7 @@ use crate::parser::signature_parser::SigType::{FLOAT, INT, STRING};
 use crate::parser::signature_parser::{parse_signature, SigType};
 use crate::Expr;
 use crate::Expr::Fact;
-use std::collections::{HashMap, HashSet};
+use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use std::iter::zip;
 
 pub struct TypeSystem {
@@ -17,7 +17,7 @@ impl TypeSystem {
     pub fn build_type_system(sig_file: Option<String>) -> Self {
         if let None = sig_file {
             return TypeSystem {
-                pred_to_sig: HashMap::new(),
+                pred_to_sig: HashMap::default(),
             };
         } else {
             if let Some(list) = parse_signature(sig_file.unwrap()) {
@@ -26,7 +26,7 @@ impl TypeSystem {
                 }
             } else {
                 TypeSystem {
-                    pred_to_sig: HashMap::new(),
+                    pred_to_sig: HashMap::default(),
                 }
             }
         }
@@ -318,7 +318,7 @@ impl TypeSystem {
         }
 
         _inner(
-            HashSet::from([(pred_name, args.len())]),
+            HashSet::from_iter([(pred_name, args.len())]),
             expr,
             base_to_expr,
         )
@@ -344,7 +344,7 @@ fn fit_sig(args: Vec<Arg>, sig: Vec<SigType>) -> Vec<SigType> {
     // remove constants
     tmp_args.retain(|(arg, _)| if let Arg::Cst(_) = arg { false } else { true });
     // remove duplicate occurrences
-    let mut vars = HashSet::new();
+    let mut vars = HashSet::default();
     tmp_args.retain(|(arg, _)| {
         if vars.contains(arg) {
             false
@@ -360,7 +360,7 @@ fn fit_sig_args(args: Vec<Arg>, sig: Vec<SigType>) -> (Vec<String>, Vec<SigType>
     // remove constants
     tmp_args.retain(|(arg, _)| if let Arg::Cst(_) = arg { false } else { true });
     // remove duplicate occurrences
-    let mut vars = HashSet::new();
+    let mut vars = HashSet::default();
     tmp_args.retain(|(arg, _)| {
         if vars.contains(arg) {
             false
@@ -445,13 +445,13 @@ mod tests {
     use crate::timeunits::TimeInterval;
     use crate::Expr::Fact;
     use crate::{Expr, TS};
-    use std::collections::HashMap;
+    use crate::building_blocks::fast_hash::FastMap as HashMap;
 
     #[test]
     fn let_past_test() {
         let q_type = vec![INT, STRING];
         let mut t = TypeSystem {
-            pred_to_sig: HashMap::from([("Q".to_string(), q_type.clone())]),
+            pred_to_sig: HashMap::from_iter([("Q".to_string(), q_type.clone())]),
         };
 
         let q_fact = Expr::Fact(
@@ -480,7 +480,7 @@ mod tests {
             p_name,
             p_arg,
             alpha,
-            HashMap::from([(q_fact.clone(), q_type)]),
+            HashMap::from_iter([(q_fact.clone(), q_type)]),
         );
         println!("Infered type {:?}", x);
     }
@@ -493,7 +493,7 @@ mod tests {
             vec![Arg::Var("x".to_string()), Arg::Var("y".to_string())],
         );
         let mut t = TypeSystem {
-            pred_to_sig: HashMap::from([("Q".to_string(), q_type.clone())]),
+            pred_to_sig: HashMap::from_iter([("Q".to_string(), q_type.clone())]),
         };
 
         let alpha = Expr::Aggregation(
@@ -508,7 +508,7 @@ mod tests {
             "".to_string(),
             vec![],
             alpha,
-            HashMap::from([(q_fact.clone(), q_type)]),
+            HashMap::from_iter([(q_fact.clone(), q_type)]),
         );
         println!("Infered type {:?}", x);
     }

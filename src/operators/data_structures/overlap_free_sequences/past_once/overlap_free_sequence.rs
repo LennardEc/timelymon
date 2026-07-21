@@ -2,6 +2,9 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervals, ObservationSequence,
 };
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
+    band_edge, band_rejects, AGENDA_EDGE_UNBOUNDED,
+};
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_b::{
     insert_variant_0_b, update_variant_0_b,
 };
@@ -52,6 +55,22 @@ pub trait OverlapFreeSequencesPast {
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
+    /// Relevance ceiling in the same tp axis as `update`'s relevant range.
+    /// Contract (PO-3): if `band_reject(l, u)` is false for any `l..u`, then
+    /// `agenda_edge() >= l`. Default keeps non-opted-in implementors in every
+    /// candidate set (exact full-sweep behavior).
+    fn agenda_edge(&self) -> usize {
+        AGENDA_EDGE_UNBOUNDED
+    }
+    /// True ONLY if `update(_, l..u)` is guaranteed to take its immediate
+    /// empty-return path: no mutation, no emission (PO-2). Must be the same
+    /// code as the structure's own `range_generic` prefix. Default never
+    /// skips. Any impl that adds a key-state vector MUST fold its band in
+    /// here and in `agenda_edge`, or once_finite's agenda silently
+    /// under-selects.
+    fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
+        false
+    }
 }
 
 /// Shared constructor body of `init_overlap_free_past_once{,_multi}`: the two
@@ -256,6 +275,14 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
             self.satisfactions.len(),
         )
     }
+
+    fn agenda_edge(&self) -> usize {
+        band_edge(&self.satisfactions, self.min_tp, self.max_tp)
+    }
+
+    fn band_reject(&self, lower: usize, upper: usize) -> bool {
+        band_rejects(&self.satisfactions, self.min_tp, self.max_tp, lower, upper)
+    }
 }
 
 impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
@@ -353,6 +380,21 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
             self.max_tp.unwrap_or(0),
             self.satisfactions.len(),
         )
+    }
+
+    fn agenda_edge(&self) -> usize {
+        band_edge(&self.satisfactions, self.min_tp, self.max_tp).max(band_edge(
+            &self.parked,
+            self.min_tp_parked,
+            self.max_tp_parked,
+        ))
+    }
+
+    // Mirrors update_variant_a_b's all-bands-rejected early return: skip only
+    // when BOTH the resolved and the parked band reject the range.
+    fn band_reject(&self, lower: usize, upper: usize) -> bool {
+        band_rejects(&self.satisfactions, self.min_tp, self.max_tp, lower, upper)
+            && band_rejects(&self.parked, self.min_tp_parked, self.max_tp_parked, lower, upper)
     }
 }
 
