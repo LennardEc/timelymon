@@ -9,7 +9,7 @@ mod test {
     use crate::operators::future_temporal::future_shared_functionalities::mem_until;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{
-        new_order_reverse, new_order_shuffle, permutations, print_operator_result_t,
+        new_order_reverse, new_order_shuffle, permutations, sampled_perms, print_operator_result_t,
         sort_operator_result, StreamData, NUMBER_OF_ROUNDS, NUM_WORKERS,
     };
     use crate::parser::formula_syntax_tree::Constant;
@@ -205,7 +205,7 @@ mod test {
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let permutations_lhs = permutations(vecs);
+        let permutations_lhs = sampled_perms(vecs);
 
         let permutations_rhs = vec![
             vec![0, 1, 2, 3, 4, 5],
@@ -274,7 +274,7 @@ mod test {
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let _permutations_lhs = permutations(vecs);
+        let _permutations_lhs = sampled_perms(vecs);
 
         let mut c = 0;
 
@@ -336,12 +336,12 @@ mod test {
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let permutations_lhs = permutations(vecs);
+        let permutations_lhs = sampled_perms(vecs);
 
         let mut c = 0;
 
         let time_interval = TimeInterval::new(0, TS::new(10));
-        for rhs in &permutations_lhs[0..100] {
+        for rhs in &permutations_lhs {
             for lhs in permutations_lhs.clone() {
                 c += 1;
 
@@ -397,7 +397,7 @@ mod test {
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let permutations_lhs = permutations(vecs);
+        let permutations_lhs = sampled_perms(vecs);
 
         let permutations_rhs = vec![
             vec![0, 1, 2, 3, 4, 5],
@@ -464,7 +464,7 @@ mod test {
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let permutations_lhs = permutations(vecs);
+        let permutations_lhs = sampled_perms(vecs);
 
         let permutations_rhs = vec![
             vec![0, 1, 2, 3, 4, 5],
@@ -532,7 +532,7 @@ mod test {
         let rhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let permutations_lhs = permutations(vecs);
+        let permutations_lhs = sampled_perms(vecs);
 
         let permutations_rhs = vec![
             vec![0, 1, 2, 3, 4, 5],

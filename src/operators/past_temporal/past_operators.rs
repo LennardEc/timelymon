@@ -497,23 +497,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output
-                                .session(
-                                    &minimal_beta_cap
-                                        .compare_and_get_lower(capas.clone())
-                                        .delayed(&TimePoint(lowest_tp)),
-                                )
-                                .give_container(&mut send_result);
+                        let emit_cap = if let Some(capas) = cap.as_mut() {
+                            minimal_beta_cap.compare_and_get_lower(capas.clone())
                         } else {
-                            output
-                                .session(
-                                    &minimal_beta_cap
-                                        .get_capability()
-                                        .delayed(&TimePoint(lowest_tp)),
-                                )
-                                .give_container(&mut send_result)
-                        }
+                            minimal_beta_cap.get_capability()
+                        };
+                        // A LetPast feedback round can re-surface an aggregate whose range
+                        // starts one tp below the retained capability (at tp+off_set), and
+                        // delayed() below the capability aborts the worker. The verdict tp
+                        // lives in the emitted range, not the session capability, and the
+                        // accepted LetPast forms emit terminally, so clamping the session up
+                        // to the capability's own time preserves every verdict. Forward-only,
+                        // a no-op for the non-recursive operators (lowest_tp >= floor there).
+                        let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                        output
+                            .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                            .give_container(&mut send_result);
                     }
                     minimal_beta_cap.reset();
 
@@ -760,23 +759,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output
-                                .session(
-                                    &minimal_beta_cap
-                                        .compare_and_get_lower(capas.clone())
-                                        .delayed(&TimePoint(lowest_tp)),
-                                )
-                                .give_container(&mut send_result);
+                        let emit_cap = if let Some(capas) = cap.as_mut() {
+                            minimal_beta_cap.compare_and_get_lower(capas.clone())
                         } else {
-                            output
-                                .session(
-                                    &minimal_beta_cap
-                                        .get_capability()
-                                        .delayed(&TimePoint(lowest_tp)),
-                                )
-                                .give_container(&mut send_result)
-                        }
+                            minimal_beta_cap.get_capability()
+                        };
+                        // A LetPast feedback round can re-surface an aggregate whose range
+                        // starts one tp below the retained capability (at tp+off_set), and
+                        // delayed() below the capability aborts the worker. The verdict tp
+                        // lives in the emitted range, not the session capability, and the
+                        // accepted LetPast forms emit terminally, so clamping the session up
+                        // to the capability's own time preserves every verdict. Forward-only,
+                        // a no-op for the non-recursive operators (lowest_tp >= floor there).
+                        let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                        output
+                            .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                            .give_container(&mut send_result);
                     }
 
                     minimal_beta_cap.reset();
@@ -1658,23 +1656,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            if let Some(capas) = cap.as_mut() {
-                                output
-                                    .session(
-                                        &minimal_beta_cap
-                                            .compare_and_get_lower(capas.clone())
-                                            .delayed(&TimePoint(lowest_tp)),
-                                    )
-                                    .give_container(&mut send_result);
+                            let emit_cap = if let Some(capas) = cap.as_mut() {
+                                minimal_beta_cap.compare_and_get_lower(capas.clone())
                             } else {
-                                output
-                                    .session(
-                                        &minimal_beta_cap
-                                            .get_capability()
-                                            .delayed(&TimePoint(lowest_tp)),
-                                    )
-                                    .give_container(&mut send_result)
-                            }
+                                minimal_beta_cap.get_capability()
+                            };
+                            // A LetPast feedback round can re-surface an aggregate whose range
+                            // starts one tp below the retained capability (at tp+off_set), and
+                            // delayed() below the capability aborts the worker. The verdict tp
+                            // lives in the emitted range, not the session capability, and the
+                            // accepted LetPast forms emit terminally, so clamping the session up
+                            // to the capability's own time preserves every verdict. Forward-only,
+                            // a no-op for the non-recursive operators (lowest_tp >= floor there).
+                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                            output
+                                .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                                .give_container(&mut send_result);
                         }
 
                         minimal_beta_cap.reset_if(tp);
@@ -2191,23 +2188,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output
-                                .session(
-                                    &minimal_beta_cap
-                                        .compare_and_get_lower(capas.clone())
-                                        .delayed(&TimePoint(lowest_tp)),
-                                )
-                                .give_container(&mut send_result);
+                        let emit_cap = if let Some(capas) = cap.as_mut() {
+                            minimal_beta_cap.compare_and_get_lower(capas.clone())
                         } else {
-                            output
-                                .session(
-                                    &minimal_beta_cap
-                                        .get_capability()
-                                        .delayed(&TimePoint(lowest_tp)),
-                                )
-                                .give_container(&mut send_result)
-                        }
+                            minimal_beta_cap.get_capability()
+                        };
+                        // A LetPast feedback round can re-surface an aggregate whose range
+                        // starts one tp below the retained capability (at tp+off_set), and
+                        // delayed() below the capability aborts the worker. The verdict tp
+                        // lives in the emitted range, not the session capability, and the
+                        // accepted LetPast forms emit terminally, so clamping the session up
+                        // to the capability's own time preserves every verdict. Forward-only,
+                        // a no-op for the non-recursive operators (lowest_tp >= floor there).
+                        let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                        output
+                            .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                            .give_container(&mut send_result);
                     }
 
                     minimal_beta_cap.reset();
@@ -2773,15 +2769,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 // Old edge sampled BEFORE set_max_tp, which
                                 // can move it (I1).
-                                let old_u = if !betas.contains_key(&tuple) {
+                                if !betas.contains_key(&tuple) {
                                     betas.insert(
                                         tuple.clone(),
                                         init_overlap_free_past_once(interval),
                                     );
-                                    None
-                                } else {
-                                    Some(betas.get(&tuple).unwrap().agenda_edge())
-                                };
+                                }
 
                                 let beta = betas.get_mut(&tuple).unwrap();
                                 beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
@@ -2820,23 +2813,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            if let Some(capas) = cap.as_mut() {
-                                output
-                                    .session(
-                                        &minimal_beta_cap
-                                            .compare_and_get_lower(capas.clone())
-                                            .delayed(&TimePoint(lowest_tp)),
-                                    )
-                                    .give_container(&mut send_result);
+                            let emit_cap = if let Some(capas) = cap.as_mut() {
+                                minimal_beta_cap.compare_and_get_lower(capas.clone())
                             } else {
-                                output
-                                    .session(
-                                        &minimal_beta_cap
-                                            .get_capability()
-                                            .delayed(&TimePoint(lowest_tp)),
-                                    )
-                                    .give_container(&mut send_result)
-                            }
+                                minimal_beta_cap.get_capability()
+                            };
+                            // A LetPast feedback round can re-surface an aggregate whose range
+                            // starts one tp below the retained capability (at tp+off_set), and
+                            // delayed() below the capability aborts the worker. The verdict tp
+                            // lives in the emitted range, not the session capability, and the
+                            // accepted LetPast forms emit terminally, so clamping the session up
+                            // to the capability's own time preserves every verdict. Forward-only,
+                            // a no-op for the non-recursive operators (lowest_tp >= floor there).
+                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                            output
+                                .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                                .give_container(&mut send_result);
                         }
 
                         minimal_beta_cap.reset_if(tp);

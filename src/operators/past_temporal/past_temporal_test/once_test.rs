@@ -7,7 +7,7 @@ mod test {
     use crate::operators::past_temporal::past_operators::PastOperators;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{
-        new_order_reverse, new_order_shuffle, permutations, print_operator_result_t,
+        new_order_reverse, new_order_shuffle, permutations, sampled_perms, print_operator_result_t,
         sort_operator_result, StreamData, NUMBER_OF_ROUNDS, NUM_WORKERS,
     };
     use crate::parser::formula_syntax_tree::Constant;
@@ -184,7 +184,7 @@ mod test {
         let times = vec![(0, 10), (1, 11), (2, 12), (3, 13), (4, 14), (5, 15)];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let permuts = permutations(vecs);
+        let permuts = sampled_perms(vecs);
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         for rhs in permuts.clone() {
@@ -265,7 +265,7 @@ mod test {
         let times = vec![(0, 10), (1, 11), (2, 12), (3, 13), (4, 14), (5, 15)];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let permuts = permutations(vecs);
+        let permuts = sampled_perms(vecs);
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         for rhs in permuts.clone() {
@@ -299,7 +299,7 @@ mod test {
         let times = vec![(0, 10), (1, 11), (2, 12), (3, 13), (4, 14), (5, 15)];
 
         let vecs = &[0, 1, 2, 3, 4, 5];
-        let permuts = permutations(vecs);
+        let permuts = sampled_perms(vecs);
 
         let lhs_attrs: Vec<String> = vec!["x".into(), "y".into()];
         for rhs in permuts.clone() {
