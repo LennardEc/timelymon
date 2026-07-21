@@ -790,6 +790,35 @@ mod test {
         println!("Std {:?}", x.satisfactions);
     }
 
+    // Regression (S1 / merge_left): a `new` range that spans the gap between two
+    // existing intervals AND overlaps the predecessor must report only the
+    // genuinely newly-covered timepoints as its delta, never the already-covered
+    // prefix, otherwise the same (tp, tuple) verdict is emitted twice downstream.
+    // Requires >= 3 intervals so the binary search lands on a middle interval
+    // whose predecessor `new` also overlaps.
+    #[test]
+    fn merge_left_overlap_no_duplicate_delta() {
+        let mut x = SatisfactionSequenceData {
+            satisfactions: vec![],
+            min: usize::MAX,
+            max: usize::MIN,
+        };
+        // Build three disjoint intervals: [0,2], [6,8], [20,22].
+        x.insert(vec![TransmissionRange::Multiple(0, 2)]);
+        x.insert(vec![TransmissionRange::Multiple(6, 8)]);
+        x.insert(vec![TransmissionRange::Multiple(20, 22)]);
+        // Insert a range overlapping [0,2] (at 1,2) and left-extending [6,8].
+        let delta = x.insert(vec![TransmissionRange::Multiple(1, 7)]);
+        // Timepoints 1 and 2 were already covered by [0,2]; only {3,4,5} are new.
+        assert_eq!(
+            delta,
+            vec![TransmissionRange::Multiple(3, 5)],
+            "merge_left re-emitted already-covered timepoints as new (duplicate verdicts)"
+        );
+        // The merged state itself must be correct: [0,8], [20,22].
+        assert_eq!(x.satisfactions, vec![Interval(0, 8), Interval(20, 22)]);
+    }
+
     fn resolve_reference_join(
         input1: &[Range<usize>],
         input2: &[Range<usize>],

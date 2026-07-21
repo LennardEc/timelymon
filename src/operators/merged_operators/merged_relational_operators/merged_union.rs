@@ -146,11 +146,19 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                                         old_min, old_max, new_min, new_max, old_n, new_n,
                                     );
 
-                                    if !stash.contains_key(key) {
+                                    // Reorder the rhs-native key to canonical (LHS) output
+                                    // order, exactly as the rhs DATA path (line ~199) and
+                                    // the EOS path do. Without this the same logical tuple
+                                    // lands under two stash keys (broken dedup -> duplicate
+                                    // verdicts) and its columns are emitted transposed under
+                                    // the lhs schema when the two sides order shared
+                                    // variables differently.
+                                    let key = reorder_attributes(key.clone(), &rhs_key_indices);
+                                    if !stash.contains_key(&key) {
                                         stash.insert(key.clone(), init_satisfaction_sequence());
                                     }
 
-                                    let res = stash.get_mut(key).unwrap().insert(vals);
+                                    let res = stash.get_mut(&key).unwrap().insert(vals);
                                     transmission_ranges_to_result(key.clone(), res, &mut results);
                                 });
                             }

@@ -85,7 +85,8 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
         rhs_operator: OperatorTyp,
         options: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
-        let lhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
+        let (_, lhs_key_indices, rhs_key_indices) =
+            common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
@@ -216,11 +217,18 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         rhs_state_cleaner.register_time(time.time().clone());
                         notificator.register_time_point(time.time().unwrap());
                         for (key, sats) in data.flat_map(|d| d.drain(..)) {
-                            if !rhs_state.contains_key(&key) {
-                                rhs_state.insert(key.clone(), rhs_constructor(rhs_interval));
+                            // Key the rhs stash by the shared variables in canonical
+                            // (LHS) order, matching the alpha-side lookup key
+                            // split_keys(key,&lhs_key_indices). The rhs tuple arrives in
+                            // rhs-native order, so without this projection a swapped-order
+                            // NOT side (e.g. B(x1,x0)) is stashed under a key the alpha
+                            // lookup never forms and the negation silently misses.
+                            let beta_key = split_keys(key.clone(), &rhs_key_indices).0;
+                            if !rhs_state.contains_key(&beta_key) {
+                                rhs_state.insert(beta_key.clone(), rhs_constructor(rhs_interval));
                             }
 
-                            let beta = rhs_state.get_mut(&key).unwrap();
+                            let beta = rhs_state.get_mut(&beta_key).unwrap();
                             beta.setting_max_tp(max(highest_tp, get_last_elem(&sats)));
                             let (old_min, old_max, old_n) = beta.get_min_max_len();
                             let _ = beta.insert_beta_rhs(sats, &mut obs_seq);

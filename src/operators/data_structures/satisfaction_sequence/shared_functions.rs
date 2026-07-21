@@ -265,7 +265,14 @@ fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> (usize
         let pred = olds[index - 1];
         if pred.maximum_of() + 1 == new.minimum_of() || pred.maximum_of() >= new.minimum_of() {
             let succ = olds.remove(index);
-            let range = new.minimum_of()..succ.minimum_of();
+            // Emit only the genuinely-new timepoints as the delta. When `new`
+            // OVERLAPS `pred` (pred.max >= new.min) the prefix [new.min, pred.max]
+            // is already covered by `pred` and must not be re-emitted, or the
+            // same (tp, tuple) verdict is produced twice. Clamp the lower bound
+            // up past pred. (In the pure-adjacency case pred.max+1 == new.min
+            // this is a no-op; if pred and succ are already adjacent the range
+            // collapses to empty and range_to_transmission_range drops it.)
+            let range = new.minimum_of().max(pred.maximum_of() + 1)..succ.minimum_of();
             olds[index - 1] = succ.set_low(pred.minimum_of());
             (index - 1, range)
         } else {

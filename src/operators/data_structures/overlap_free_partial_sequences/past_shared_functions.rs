@@ -82,10 +82,14 @@ pub fn find_neighbours_sat_0(v: &Vec<PastSat0>, tp: usize) -> (Option<usize>, Op
     if v.is_empty() {
         (None, None)
     } else if v.len() == 1 {
-        if v[0].lowest_out > tp {
-            (None, Some(0))
-        } else {
+        // Order the single entry by the same key its binary search uses
+        // (compare_sat_0: [lowest_out, tp]); the bare `lowest_out > tp` test
+        // mis-classified an in-range query as a predecessor and let two output
+        // ranges merge across a gap. Dual of the future neg_until fix.
+        if compare_sat_0(&v[0], tp) == 1 {
             (Some(0), None)
+        } else {
+            (None, Some(0))
         }
     } else {
         let index = find_index_sat_0(v, tp);
@@ -140,10 +144,14 @@ pub fn find_neighbours_sat_a(v: &Vec<PastSatA>, tp: usize) -> (Option<usize>, Op
     if v.is_empty() {
         (None, None)
     } else if v.len() == 1 {
-        if v[0].lowest_out > tp {
-            (None, Some(0))
-        } else {
+        // Order by the entry's [prev_tp, current_tp] range (compare_sat_a), not
+        // by output-space lowest_out; the cross-space `lowest_out > tp` test
+        // returned a phantom predecessor and merged two output ranges across a
+        // gap (spurious verdict). Past dual of the future neg_until fix.
+        if compare_sat_a(&v[0], tp) == 1 {
             (Some(0), None)
+        } else {
+            (None, Some(0))
         }
     } else {
         let index = find_index_sat_a(v, tp);

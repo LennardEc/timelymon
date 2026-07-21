@@ -63,10 +63,15 @@ pub fn find_neighbours_sat_0(v: &Vec<FutureSat0>, tp: usize) -> (Option<usize>, 
     if v.is_empty() {
         (None, None)
     } else if v.len() == 1 {
-        if v[0].lowest_out > tp {
-            (None, Some(0))
-        } else {
+        // Order the single entry with the SAME key its binary search uses
+        // (compare_sat_0: the range [lowest_out, tp]); the old `lowest_out > tp`
+        // test alone mis-classified a query that falls inside that range as a
+        // predecessor, letting insert_into_satisfactions merge two output ranges
+        // across a real gap (spurious neg_until verdict). See find_neighbours_sat_a.
+        if compare_sat_0(&v[0], tp) == 1 {
             (Some(0), None)
+        } else {
+            (None, Some(0))
         }
     } else {
         let index = find_index_sat_0(v, tp);
@@ -123,10 +128,19 @@ pub fn find_neighbours_sat_a(v: &Vec<FutureSatA>, tp: usize) -> (Option<usize>, 
     if v.is_empty() {
         (None, None)
     } else if v.len() == 1 {
-        if v[0].lowest_out > tp {
-            (None, Some(0))
-        } else {
+        // Order by the entry's beta-tp range [prev_tp, current_tp] -- the same
+        // key find_index_sat_a / compare_sat_a use for len > 1 -- NOT by
+        // lowest_out. lowest_out lives in OUTPUT-tp space while `tp` is a beta
+        // current_tp; comparing across the two spaces mis-orders an entry whose
+        // output range sits below the query even though its beta_tp is above.
+        // That returned a phantom predecessor, so insert_into_satisfactions_a
+        // merged two output ranges across a real gap and emitted a spurious
+        // neg_until verdict in the timepoint between them (delivery-order
+        // dependent, since it needs both straddling betas already parked).
+        if compare_sat_a(&v[0], tp) == 1 {
             (Some(0), None)
+        } else {
+            (None, Some(0))
         }
     } else {
         let index = find_index_sat_a(v, tp);

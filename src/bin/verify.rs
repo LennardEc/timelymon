@@ -31,7 +31,7 @@ use ooomonitor::parser::csv_parser::{
     apply_signature_to_segments, parse_file_to_segments, parse_verimon_results, Segment,
 };
 use ooomonitor::parser::signature_parser::{parse_signature, PredSig};
-use ooomonitor::parser::formula_syntax_tree::{Arg, Constant, DecimalOrInf, Formula};
+use ooomonitor::parser::formula_syntax_tree::{Arg, Constant, Decimal, DecimalOrInf, Formula};
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
 use ooomonitor::tools::shared_functions::write_data_file;
 use ooomonitor::tools::shared_types::InputMode;
@@ -878,11 +878,29 @@ fn run_once(
 
         let mut c = 0;
         let mut unique_tp = HashSet::new();
-        // In the tuple-granular modes the same tp arrives many times; feed its
-        // timestamp only once. Batch worker steps there for throughput, step
+        // Batch worker steps in the tuple-granular modes for throughput, step
         // per segment otherwise (historical behavior, overridable).
         let batch = step_batch.unwrap_or(if Delay == mode || OooTuple == mode { 500 } else { 1 });
         if worker.index() == 0 {
+            // WARM-UP: pre-feed every timepoint's timestamp before any facts,
+            // mirroring the real source (main.rs, which pre-feeds ts up front and
+            // then streams facts). An operator that must decide a verdict at an
+            // emit timepoint from the full tp->ts map -- notably PREVIOUS / NEXT
+            // across ts-ties, where the immediate-predecessor timepoint shares the
+            // current ts -- is correct in production (file mode always warms up)
+            // but the differential diverges if the harness dribbles each ts in
+            // alongside its facts. Deduped per tp; ts order is irrelevant because
+            // delayed() places each at its own tp without moving the frontier.
+            for input_val in &inputs {
+                if let Segment::Seg(tp, Some(ts), vals) = input_val {
+                    if !vals.is_empty() && unique_tp.insert(*tp) {
+                        time_input
+                            .activate()
+                            .session(&time_cap.delayed(&TimePoint(*tp)))
+                            .give(*ts);
+                    }
+                }
+            }
             for input_val in &inputs {
                 match input_val {
                     Epoch(wm) => {
@@ -890,21 +908,17 @@ fn run_once(
                         cap.downgrade(&TimePoint(t));
                         time_cap.downgrade(&TimePoint(t));
                     }
-                    Segment::Seg(tp, ts, vals) => {
-                        if ts.is_some() {
-                            let feed_ts = if Delay == mode || OooTuple == mode {
-                                unique_tp.insert(*tp)
-                            } else {
-                                true
-                            };
-                            if feed_ts {
-                                time_input
-                                    .activate()
-                                    .session(&time_cap.delayed(&TimePoint(*tp)))
-                                    .give(ts.unwrap());
-                            }
+                    Segment::Seg(tp, _ts, vals) => {
+                        // Skip the empty carrier segments parse_file_to_segments
+                        // emits before each watermark: they carry a STALE tp (a
+                        // duplicate of the last real fact's) and no data, so
+                        // feeding them re-opens a session at that old tp and,
+                        // once the frontier has advanced over >= 2 consecutive
+                        // empty timepoints, panics with a backward cap.delayed().
+                        // The real monitor skips them, so the harness must too.
+                        if vals.is_empty() {
+                            continue;
                         }
-
                         c += vals.len();
                         input
                             .activate()
@@ -987,7 +1001,17 @@ fn norm_cst(c: &Constant) -> Constant {
             if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
                 Constant::Int(f as i64)
             } else {
-                c.clone()
+                // MonPoly's printer rounds floats to ~5-6 significant digits
+                // (e.g. 10/3 -> "3.33333"), while TimelyMon carries full f64
+                // precision (3.3333333333333335); a raw string/value compare then
+                // reads every non-integral AVG/MED verdict as both missing AND
+                // spurious. Canonicalize both sides to a common rounded value so
+                // they compare by numeric value. 4 decimals is coarser than
+                // MonPoly's output, so its already-rounded token and TimelyMon's
+                // exact value agree, while genuinely distinct small-rational
+                // aggregates (which differ by >= 0.5 here) stay apart.
+                let r = (f * 10_000.0).round() / 10_000.0;
+                Constant::Flt(DecimalOrInf::Decimal(Decimal::new(r)))
             }
         }
         _ => c.clone(),

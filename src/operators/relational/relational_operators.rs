@@ -455,7 +455,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 } else {
                     Box::new(move |val: &Valuation, indices: &Vec<usize>| {
                         let k = split_keys(val.clone(), indices).0;
-                        reorder_attributes(k, &rhs_indices)
+                        // scatter (inverse permutation), NOT gather: the RHS
+                        // side is stashed in raw RHS-native order, so the LHS
+                        // key must be scattered back into it. A gather here only
+                        // works for involutions and silently misses 3+-cycles.
+                        scatter_attributes(k, &rhs_indices)
                     })
                 };
 
@@ -957,6 +961,28 @@ pub fn common_bound_variables(
 
 pub fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
     indices.iter().map(|i| tuple[*i].clone()).collect()
+}
+
+/// Reconstruct a tuple in the attribute order named by `indices` by SCATTERING:
+/// the value `tuple[m]` is placed at output position `indices[m]`. This is the
+/// inverse of `reorder_attributes`, which GATHERS (`out[m] = tuple[indices[m]]`).
+/// The two coincide only when `indices` is an involution (the identity, or a
+/// product of disjoint transpositions); for a shared-variable permutation that
+/// contains a cycle of length >= 3 they differ. The anti-join stores its RHS
+/// side as a raw RHS-native-order tuple, so the LHS lookup key must be scattered
+/// back into that native order: e.g. `A(x0,x1,x2) AND NOT B(x1,x2,x0)` has RHS
+/// order [2,0,1] (a 3-cycle), where a gather produces the wrong key and the
+/// negation silently misses (the A-tuple is then wrongly emitted as satisfied).
+/// The bounds check keeps a non-permutation `indices` (pathological repeated-var
+/// shapes) from panicking a worker; it degrades to a lookup miss instead.
+pub fn scatter_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
+    let mut out = tuple.clone();
+    for (m, &j) in indices.iter().enumerate() {
+        if j < out.len() {
+            out[j] = tuple[m].clone();
+        }
+    }
+    out
 }
 
 #[derive(PartialEq, Debug)]
