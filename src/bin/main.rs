@@ -20,6 +20,9 @@ use ooomonitor::operators::support::support_operators::format_record_ref;
 use ooomonitor::types::TDataTime::TimePoint;
 use ooomonitor::types::{flatten_transmission_ranges, OperatorOptions, TDataTime, Valuation};
 use ooomonitor::{check_monitorable, create_dataflow, generate_evaluation_plan, parse_formula, Formula};
+use ooomonitor::dataflow_constructor::type_system::TypeSystem;
+use ooomonitor::types::extract_base_blue_prints;
+use ooomonitor::building_blocks::fast_hash::FastMap;
 use rand::RngExt;
 use std::path::PathBuf;
 use structopt::StructOpt;
@@ -121,6 +124,58 @@ pub struct ProgArgs {
     merged_connectives: bool,
 }
 
+/// Main-thread pre-flight type check. Runs the same parse + plan + type
+/// resolution the dataflow builder would, on the main thread, capturing any
+/// panic. Recognized build-time errors (unknown predicate, SUM/AVG/MED over a
+/// string column, malformed signature) become a clean `Err(reason)` -> exit 2;
+/// any other panic (an operator `infer_type` does not cover, or a top-level
+/// None) is a pre-flight COVERAGE gap, not a formula error, so it returns Ok
+/// and the normal build proceeds unchanged -- a valid formula is never rejected
+/// here. Uses the non-merged optimized plan (infer_type does not type the
+/// merged-connective nodes, and the types are identical either way).
+fn preflight_type_check(policy: &str, options: &OperatorOptions) -> Result<(), String> {
+    let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let sink = captured.clone();
+    let saved_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        *sink.lock().unwrap() = msg;
+    }));
+    let pol = policy.to_string();
+    let sig_file = options.get_signature_file();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let plan = generate_evaluation_plan(&parse_formula(&pol));
+        let optimized = optimize_evaluation_plan(plan);
+        let blue_prints = extract_base_blue_prints(optimized.clone());
+        let mut type_system = TypeSystem::build_type_system(sig_file);
+        let base = type_system.infuse_signature(blue_prints);
+        let base_map: FastMap<_, _> = base.into_iter().map(|(s, e)| (e, s)).collect();
+        // Recurse the whole plan so every aggregation arm is visited.
+        let _ = type_system.infer_type(String::new(), vec![], optimized, base_map);
+    }));
+    std::panic::set_hook(saved_hook);
+    match result {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            let msg = captured.lock().unwrap().clone();
+            let genuine = msg.contains("undefined on the string column")
+                || msg.contains("Predicate not in Signature")
+                || msg.contains("No signature known")
+                || msg.contains("Cst survived");
+            if genuine {
+                Err(msg)
+            } else {
+                Ok(())
+            }
+        }
+    }
+}
+
 fn main() {
     // A panicking timely worker thread leaves its capabilities held forever:
     // the surviving workers park waiting for progress that never comes and
@@ -204,6 +259,19 @@ fn main() {
     // exited with code 0) deep inside dataflow construction.
     if let Err(reason) = check_monitorable(&parse_formula(&new_policy)) {
         eprintln!("error: formula is not monitorable: {reason}");
+        std::process::exit(2);
+    }
+
+    // Type/build pre-flight (main thread): resolve the plan's types and convert
+    // the recognized build-time rejections -- unknown predicate, aggregation
+    // over a string column, malformed signature -- into a clean exit-2
+    // diagnostic, instead of a timely-worker abort deep inside dataflow
+    // construction. It deliberately rejects ONLY those known cases; any other
+    // panic (an operator infer_type does not type, a top-level None) is treated
+    // as a coverage gap and falls through to the normal build unchanged, so a
+    // valid formula is never rejected here.
+    if let Err(reason) = preflight_type_check(&new_policy, &options) {
+        eprintln!("error: {reason}");
         std::process::exit(2);
     }
 

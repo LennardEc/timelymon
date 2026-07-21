@@ -873,13 +873,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .drain()
                             .map(|(tup, data)| (tup, data))
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        output
-                            .session(
-                                &minimal_capability
-                                    .get_capability()
-                                    .delayed(&TimePoint(lowest_tp)),
-                            )
-                            .give_container(&mut send_result);
+                        if let Some(emit_cap) = minimal_capability.get_capability() {
+                            output
+                                .session(&emit_cap.delayed(&TimePoint(lowest_tp)))
+                                .give_container(&mut send_result);
+                        } else {
+                            debug_assert!(false, "emission fallback with no retained capability");
+                        }
                     }
 
                     minimal_capability.reset();

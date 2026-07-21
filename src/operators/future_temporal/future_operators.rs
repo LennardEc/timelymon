@@ -1839,7 +1839,19 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             &mut obs_seq,
                         ) {
                             if let Some(cap) = cap.as_mut() {
-                                cap.downgrade(&TimePoint(elapsed_tp));
+                                // Forward-only, matching every other future operator
+                                // (until_finite / until_infinite / neg_until): safe_cut_off's
+                                // first-carrier lookup can move BACKWARDS under partially
+                                // resolved timestamp ties even though the notifier is
+                                // monotone, and a backward cap.downgrade panics the worker
+                                // (which then wedges its peers). Skipping a backward downgrade
+                                // is always safe -- it only holds the capability in place, and
+                                // the verdict tp lives in the emitted range, not the cap.
+                                if let TimePoint(cap_tp) = cap.time() {
+                                    if *cap_tp < elapsed_tp {
+                                        cap.downgrade(&TimePoint(elapsed_tp));
+                                    }
+                                }
                             }
                         }
                     });

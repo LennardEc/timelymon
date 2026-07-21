@@ -39,8 +39,15 @@ impl MinimalCapabilityRetainer {
         }
     }
 
-    pub(crate) fn get_capability(self: &mut Self) -> Capability<TDataTime> {
-        self.capas_opt.clone().unwrap()
+    /// The retained capability, if one is held. Returns None instead of
+    /// panicking when the retainer is empty (never registered, or already
+    /// reset/reset_if'd). Callers use this as the emission fallback when the
+    /// operator's own `cap` is None; a None result means there is no capability
+    /// to emit under, which only arises post-EOS-flush (nothing left to emit),
+    /// so the caller must SKIP the emission rather than unwrap-and-abort the
+    /// worker (a worker abort wedges its peers).
+    pub(crate) fn get_capability(self: &Self) -> Option<Capability<TDataTime>> {
+        self.capas_opt.clone()
     }
 
     pub(crate) fn reset(self: &mut Self) {

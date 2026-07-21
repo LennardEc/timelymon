@@ -498,7 +498,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         let emit_cap = if let Some(capas) = cap.as_mut() {
-                            minimal_beta_cap.compare_and_get_lower(capas.clone())
+                            Some(minimal_beta_cap.compare_and_get_lower(capas.clone()))
                         } else {
                             minimal_beta_cap.get_capability()
                         };
@@ -509,10 +509,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // accepted LetPast forms emit terminally, so clamping the session up
                         // to the capability's own time preserves every verdict. Forward-only,
                         // a no-op for the non-recursive operators (lowest_tp >= floor there).
-                        let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
-                        output
-                            .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
-                            .give_container(&mut send_result);
+                        // Skip when no capability is held (retainer reset post-EOS): nothing
+                        // is left to emit, and unwrapping would abort + wedge the peers.
+                        if let Some(emit_cap) = emit_cap {
+                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                            output
+                                .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                                .give_container(&mut send_result);
+                        } else {
+                            debug_assert!(false, "emission fallback with no retained capability");
+                        }
                     }
                     minimal_beta_cap.reset();
 
@@ -760,7 +766,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         let emit_cap = if let Some(capas) = cap.as_mut() {
-                            minimal_beta_cap.compare_and_get_lower(capas.clone())
+                            Some(minimal_beta_cap.compare_and_get_lower(capas.clone()))
                         } else {
                             minimal_beta_cap.get_capability()
                         };
@@ -771,10 +777,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // accepted LetPast forms emit terminally, so clamping the session up
                         // to the capability's own time preserves every verdict. Forward-only,
                         // a no-op for the non-recursive operators (lowest_tp >= floor there).
-                        let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
-                        output
-                            .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
-                            .give_container(&mut send_result);
+                        // Skip when no capability is held (retainer reset post-EOS): nothing
+                        // is left to emit, and unwrapping would abort + wedge the peers.
+                        if let Some(emit_cap) = emit_cap {
+                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                            output
+                                .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                                .give_container(&mut send_result);
+                        } else {
+                            debug_assert!(false, "emission fallback with no retained capability");
+                        }
                     }
 
                     minimal_beta_cap.reset();
@@ -1657,7 +1669,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                             let emit_cap = if let Some(capas) = cap.as_mut() {
-                                minimal_beta_cap.compare_and_get_lower(capas.clone())
+                                Some(minimal_beta_cap.compare_and_get_lower(capas.clone()))
                             } else {
                                 minimal_beta_cap.get_capability()
                             };
@@ -1668,10 +1680,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // accepted LetPast forms emit terminally, so clamping the session up
                             // to the capability's own time preserves every verdict. Forward-only,
                             // a no-op for the non-recursive operators (lowest_tp >= floor there).
-                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
-                            output
-                                .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
-                                .give_container(&mut send_result);
+                            // Skip when no capability is held (retainer reset post-EOS): nothing
+                            // is left to emit, and unwrapping would abort + wedge the peers.
+                            if let Some(emit_cap) = emit_cap {
+                                let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                                output
+                                    .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                                    .give_container(&mut send_result);
+                            } else {
+                                debug_assert!(false, "emission fallback with no retained capability");
+                            }
                         }
 
                         minimal_beta_cap.reset_if(tp);
@@ -1732,6 +1750,33 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
                         cap = None;
+                        // Also release the retained emission capability at EOS.
+                        // In the non-let_past twin this retainer just expires with
+                        // the operator, but since_agg_let_past runs INSIDE a
+                        // scope.feedback loop (LETPAST recursion): a still-held
+                        // capability keeps an outstanding time on the loop edge, so
+                        // the loop frontier never reaches Top and, under multiple
+                        // workers, every worker parks waiting on a peer that will
+                        // never advance -> teardown deadlock (~50% at w4). The EOS
+                        // flush above already emitted everything, so dropping it now
+                        // loses no verdict; reset_if alone cannot fire here because
+                        // the frontier is stuck precisely on the held capability.
+                        minimal_beta_cap.reset();
+                    }
+                    // I1 tripwire (parity with since_agg :1266): the key_index
+                    // must stay in lockstep with the alpha map when the agenda is
+                    // on -- one slot per alpha, keyed by its agenda_edge. Absent
+                    // here before (Bug 13 residual); a desync silently mis-skips
+                    // alphas, so assert it in debug builds on every activation.
+                    #[cfg(debug_assertions)]
+                    if agenda_on {
+                        debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
+                        for (t, a) in alphas.iter() {
+                            debug_assert!(
+                                key_index.contains(&(a.agenda_edge(), t.clone())),
+                                "I1 slot desync"
+                            );
+                        }
                     }
                 }
             },
@@ -2189,7 +2234,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         let emit_cap = if let Some(capas) = cap.as_mut() {
-                            minimal_beta_cap.compare_and_get_lower(capas.clone())
+                            Some(minimal_beta_cap.compare_and_get_lower(capas.clone()))
                         } else {
                             minimal_beta_cap.get_capability()
                         };
@@ -2200,10 +2245,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // accepted LetPast forms emit terminally, so clamping the session up
                         // to the capability's own time preserves every verdict. Forward-only,
                         // a no-op for the non-recursive operators (lowest_tp >= floor there).
-                        let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
-                        output
-                            .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
-                            .give_container(&mut send_result);
+                        // Skip when no capability is held (retainer reset post-EOS): nothing
+                        // is left to emit, and unwrapping would abort + wedge the peers.
+                        if let Some(emit_cap) = emit_cap {
+                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                            output
+                                .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                                .give_container(&mut send_result);
+                        } else {
+                            debug_assert!(false, "emission fallback with no retained capability");
+                        }
                     }
 
                     minimal_beta_cap.reset();
@@ -2417,14 +2468,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         .delayed(&TimePoint(lowest_tp)),
                                 )
                                 .give_container(&mut send_result);
-                        } else {
+                        } else if let Some(emit_cap) = minimal_beta_cap.get_capability() {
                             output
-                                .session(
-                                    &minimal_beta_cap
-                                        .get_capability()
-                                        .delayed(&TimePoint(lowest_tp)),
-                                )
+                                .session(&emit_cap.delayed(&TimePoint(lowest_tp)))
                                 .give_container(&mut send_result)
+                        } else {
+                            debug_assert!(false, "emission fallback with no retained capability");
                         }
                     }
 
@@ -2814,7 +2863,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                             let emit_cap = if let Some(capas) = cap.as_mut() {
-                                minimal_beta_cap.compare_and_get_lower(capas.clone())
+                                Some(minimal_beta_cap.compare_and_get_lower(capas.clone()))
                             } else {
                                 minimal_beta_cap.get_capability()
                             };
@@ -2825,10 +2874,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // accepted LetPast forms emit terminally, so clamping the session up
                             // to the capability's own time preserves every verdict. Forward-only,
                             // a no-op for the non-recursive operators (lowest_tp >= floor there).
-                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
-                            output
-                                .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
-                                .give_container(&mut send_result);
+                            // Skip when no capability is held (retainer reset post-EOS): nothing
+                            // is left to emit, and unwrapping would abort + wedge the peers.
+                            if let Some(emit_cap) = emit_cap {
+                                let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                                output
+                                    .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
+                                    .give_container(&mut send_result);
+                            } else {
+                                debug_assert!(false, "emission fallback with no retained capability");
+                            }
                         }
 
                         minimal_beta_cap.reset_if(tp);
@@ -2872,6 +2927,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
                         cap = None;
+                        // Release the retained emission capability at EOS: inside
+                        // the LETPAST scope.feedback loop a still-held capability
+                        // pins the loop edge open, so the loop frontier never
+                        // reaches Top and multi-worker teardown deadlocks (all
+                        // workers park). The EOS flush already emitted everything.
+                        // See since_agg_let_past for the full rationale.
+                        minimal_beta_cap.reset();
                     }
                 }
             },
@@ -3060,14 +3122,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         .delayed(&TimePoint(lowest_tp)),
                                 )
                                 .give_container(&mut send_result);
-                        } else {
+                        } else if let Some(emit_cap) = minimal_beta_cap.get_capability() {
                             output
-                                .session(
-                                    &minimal_beta_cap
-                                        .get_capability()
-                                        .delayed(&TimePoint(lowest_tp)),
-                                )
+                                .session(&emit_cap.delayed(&TimePoint(lowest_tp)))
                                 .give_container(&mut send_result)
+                        } else {
+                            debug_assert!(false, "emission fallback with no retained capability");
                         }
                     }
                     minimal_beta_cap.reset();

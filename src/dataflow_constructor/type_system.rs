@@ -240,6 +240,18 @@ impl TypeSystem {
                         (attrs, None)
                     } else {
                         let sig = sig.unwrap();
+                        // SUM/AVG/MED are undefined on a string column; the dataflow
+                        // builder's decide_default_type otherwise aborts a worker deep
+                        // inside construction. Reject here so the main-thread pre-flight
+                        // (preflight_type_check) turns it into a clean exit-2 diagnostic.
+                        if matches!(agg_f, AggFunc::Sum | AggFunc::Avg | AggFunc::Med)
+                            && sig[term_index] == STRING
+                        {
+                            panic!(
+                                "aggregation {:?} is undefined on the string column bound to '{}'",
+                                agg_f, term_var
+                            );
+                        }
                         let group_by_indices = get_group_by_indices(&attrs, &group_by);
                         let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
                         new_sig

@@ -530,7 +530,19 @@ mod test {
                     rhs.clone(),
                     lhs.clone(),
                     time_interval,
-                    1, // Bug 12: pinned single-worker (see note above)
+                    // Bug 12 (multi-worker teardown wedge) — PINNED single-worker.
+                    // 2026-07-21: a STANDALONE full-sweep hunt (3x 518,400 inst at
+                    // 2 workers, 0 wedges) suggested it was gone and it was briefly
+                    // un-pinned to NUM_WORKERS — but the DEFAULT (parallel) cargo
+                    // test then deadlocked for 40+ min (this sweep's many 2-worker
+                    // timely teardowns racing against the other tests' timely runs;
+                    // --test-threads=1 passes clean). So the wedge survives under
+                    // parallel/contended execution; the standalone hunt just never
+                    // exercised that. Re-pinned to 1: this test sweeps feeding
+                    // ORDERS (orthogonal to parallel distribution); multi-worker
+                    // distribution stays covered by the sibling property tests and
+                    // baseline/soaks at --workers 6. Bug 12 remains OPEN (mitigated).
+                    1,
                 );
             }
         }
