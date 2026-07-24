@@ -2956,6 +2956,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         // data structures
         let mut alphas: HashMap<Vec<Constant>, Box<dyn operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        // Expiry agenda: keys with a PENDING subscriber (an unresolved B trigger),
+        // keyed by (min_tp = earliest pending tp, key). The per-frontier sweep must
+        // resolve exactly the keys the old scan did -- those with
+        // min_tp().unwrap_or(0) <= frontier -- but a key with NO pending subscriber
+        // (min_tp None) emits nothing from compute_sats, so it can be left out of
+        // the index and skipped, verdict-neutrally. min_tp is over the subscribers,
+        // so it only moves on insert_beta and compute_sats; insert_alpha never
+        // touches the index. Turns the O(all keys) scan into O(hot keys).
+        let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut obs_seq: ObservationSequence = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
@@ -3068,6 +3077,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
+                                let old_min = pseq.min_tp();
                                 let range = state_cleaner.get_mut(&key_assignments);
                                 let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
@@ -3075,6 +3085,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         pseq.insert_beta(&tuple, tp, &mut obs_seq, range)
                                     })
                                     .collect::<Vec<Range<usize>>>();
+                                // Keep the agenda in sync: a new subscriber can lower
+                                // the key's earliest pending tp.
+                                let new_min = pseq.min_tp();
+                                if old_min != new_min {
+                                    if let Some(om) = old_min {
+                                        key_index.remove(&(om, key_assignments.clone()));
+                                    }
+                                    if let Some(nm) = new_min {
+                                        key_index.insert((nm, key_assignments.clone()));
+                                    }
+                                }
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple, vals, &mut results);
                                 }
@@ -3090,13 +3111,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         max_tp.unwrap_or(0) + 1
                     };
 
-                    // max_relevant_tp is inclusive
-                    for (tuple, betas) in alphas.iter_mut() {
-                        let min_relevant_tp = betas.min_tp().unwrap_or(0);
-                        if !(min_relevant_tp..max_relevant_tp + 1).is_empty() && max_relevant_tp > 0
-                        {
-                            // `tuple` is the alphas-map key and already projected.
-                            let range = state_cleaner.get_mut(tuple);
+                    // max_relevant_tp is inclusive. Resolve only the HOT keys --
+                    // those with a pending subscriber at min_tp <= max_relevant_tp --
+                    // via the agenda, instead of scanning every alpha. Keys with no
+                    // pending subscriber (min_tp None) are absent from the index and
+                    // compute_sats would emit nothing for them, so skipping them is
+                    // verdict-neutral. `range(..(m+1, []))` yields exactly min_tp <= m.
+                    if max_relevant_tp > 0 {
+                        let hot: Vec<(usize, Vec<Constant>)> = key_index
+                            .range(..(max_relevant_tp + 1, Vec::new()))
+                            .cloned()
+                            .collect();
+                        for (old_min, tuple) in hot {
+                            let betas = alphas.get_mut(&tuple).unwrap();
+                            let range = state_cleaner.get_mut(&tuple);
                             for (tup, vals) in
                                 betas.compute_sats(max_relevant_tp, &mut obs_seq, range)
                             {
@@ -3104,6 +3132,25 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     ranges_to_result(tup, vals, &mut results);
                                 }
                             }
+                            // compute_sats resolves subscribers, so the key's earliest
+                            // pending tp advances (or the key becomes done -> None).
+                            let new_min = betas.min_tp();
+                            key_index.remove(&(old_min, tuple.clone()));
+                            if let Some(nm) = new_min {
+                                key_index.insert((nm, tuple));
+                            }
+                        }
+                    }
+                    #[cfg(debug_assertions)]
+                    {
+                        // I1: every agenda entry mirrors a live key whose current
+                        // earliest pending tp equals the entry's slot.
+                        for (slot, k) in key_index.iter() {
+                            debug_assert_eq!(
+                                alphas.get_mut(k).and_then(|a| a.min_tp()),
+                                Some(*slot),
+                                "neg_since key_index desync"
+                            );
                         }
                     }
 

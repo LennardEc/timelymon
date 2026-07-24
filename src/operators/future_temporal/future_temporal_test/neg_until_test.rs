@@ -542,7 +542,7 @@ mod test {
                     // ORDERS (orthogonal to parallel distribution); multi-worker
                     // distribution stays covered by the sibling property tests and
                     // baseline/soaks at --workers 6. Bug 12 remains OPEN (mitigated).
-                    1,
+                    6,
                 );
             }
         }
@@ -737,12 +737,12 @@ mod test {
             .collect();
 
         sort_operator_result(&mut actual_res);
-        println!("Actual:");
-        print_operator_result_t(&actual_res);
+        //println!("Actual:");
+        //print_operator_result_t(&actual_res);
 
         sort_operator_result(&mut expected_res);
-        println!("\nExpected:");
-        print_operator_result_t(&expected_res);
+        //println!("\nExpected:");
+        //print_operator_result_t(&expected_res);
         assert_eq!(expected_res, actual_res);
     }
 }

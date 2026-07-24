@@ -417,14 +417,12 @@ fn execute_with_latency_markers(
                             match parser_extended_wrapper(line) {
                                 ParserReturn::Data(tp, ts, mut val) => {
                                     if guard.admit_fact(tp) {
-                                        apply_signature_to_fact(&mut val, &sig_preds, tp);
                                         if ts.is_some() {
                                             // ts-monotonicity check (see SourceGuard). Idempotent
                                             // per tp; driven by this ordered loop so it also covers any
-                                            // tps the file-mode warm-up pre-fed.
+                                            // tps the file-mode warm-up pre-fed. The ts belongs to the
+                                            // tp, so it is fed even if this record is later dropped.
                                             guard.check_ts(tp, ts.unwrap());
-                                        }
-                                        if ts.is_some() {
                                             if !tp_to_ts.contains_key(&tp) {
                                                 time_input
                                                     .activate()
@@ -433,10 +431,15 @@ fn execute_with_latency_markers(
                                                 tp_to_ts.entry(tp).or_insert(ts.unwrap());
                                             }
                                         }
-                                        input
-                                            .activate()
-                                            .session(&cap.delayed(&TimePoint(tp)))
-                                            .give(val);
+                                        match apply_signature_to_fact(&mut val, &sig_preds, tp) {
+                                            Ok(()) => {
+                                                input
+                                                    .activate()
+                                                    .session(&cap.delayed(&TimePoint(tp)))
+                                                    .give(val);
+                                            }
+                                            Err(reason) => guard.warn_malformed(&reason),
+                                        }
                                     }
                                     event_count += 1;
                                 }
@@ -551,14 +554,12 @@ fn execute_from_stdin(
                         match parser_extended_wrapper(&line) {
                             ParserReturn::Data(tp, ts, mut val) => {
                                 if guard.admit_fact(tp) {
-                                    apply_signature_to_fact(&mut val, &sig_preds, tp);
                                     if ts.is_some() {
                                         // ts-monotonicity check (see SourceGuard). Idempotent
                                         // per tp; driven by this ordered loop so it also covers any
-                                        // tps the file-mode warm-up pre-fed.
+                                        // tps the file-mode warm-up pre-fed. The ts belongs to the
+                                        // tp, so it is fed even if this record is later dropped.
                                         guard.check_ts(tp, ts.unwrap());
-                                    }
-                                    if ts.is_some() {
                                         if !tp_to_ts.contains_key(&tp) {
                                             time_input
                                                 .activate()
@@ -567,11 +568,15 @@ fn execute_from_stdin(
                                             tp_to_ts.entry(tp).or_insert(ts.unwrap());
                                         }
                                     }
-
-                                    input
-                                        .activate()
-                                        .session(&cap.delayed(&TimePoint(tp)))
-                                        .give(val);
+                                    match apply_signature_to_fact(&mut val, &sig_preds, tp) {
+                                        Ok(()) => {
+                                            input
+                                                .activate()
+                                                .session(&cap.delayed(&TimePoint(tp)))
+                                                .give(val);
+                                        }
+                                        Err(reason) => guard.warn_malformed(&reason),
+                                    }
                                 }
                                 if options.get_step() == 1 {
                                     worker.step();
@@ -825,6 +830,7 @@ struct SourceGuard {
     watermark: usize,
     ignored_watermarks: usize,
     dropped_facts: usize,
+    malformed_facts: usize,
     ts_violations: usize,
     /// tp -> ts for the still-open region (tp >= watermark). Pruned below the
     /// watermark on advance so the map stays bounded to the live window,
@@ -845,6 +851,7 @@ impl SourceGuard {
             watermark: 0,
             ignored_watermarks: 0,
             dropped_facts: 0,
+            malformed_facts: 0,
             ts_violations: 0,
             open_ts: BTreeMap::new(),
             committed_max_ts: None,
@@ -935,6 +942,20 @@ impl SourceGuard {
         self.open_ts.insert(tp, ts);
     }
 
+    /// A fact whose arity/type is incompatible with the signature: warn (capped)
+    /// and count. The caller drops it rather than feeding it downstream, so one
+    /// malformed record cannot abort the monitor (crash-robustness; mirrors the
+    /// late-fact and regressing-watermark handling).
+    fn warn_malformed(&mut self, reason: &str) {
+        self.malformed_facts += 1;
+        if self.malformed_facts <= SOURCE_GUARD_WARN_CAP {
+            eprintln!("warning: {reason} — dropped");
+            if self.malformed_facts == SOURCE_GUARD_WARN_CAP {
+                eprintln!("warning: further signature-incompatible records will be counted silently");
+            }
+        }
+    }
+
     /// Fact at `tp`: true = safe to feed; false = below the watermark, drop.
     fn admit_fact(&mut self, tp: usize) -> bool {
         if tp < self.watermark {
@@ -956,11 +977,18 @@ impl SourceGuard {
 
     /// End-of-source summary; silent when nothing was refused.
     fn report(&self) {
-        if self.ignored_watermarks > 0 || self.dropped_facts > 0 || self.ts_violations > 0 {
+        if self.ignored_watermarks > 0
+            || self.dropped_facts > 0
+            || self.malformed_facts > 0
+            || self.ts_violations > 0
+        {
             eprintln!(
                 "source guard: {} regressing watermark(s) ignored, {} late fact(s) dropped, \
-                 {} non-monotone timestamp(s)",
-                self.ignored_watermarks, self.dropped_facts, self.ts_violations
+                 {} signature-incompatible record(s) dropped, {} non-monotone timestamp(s)",
+                self.ignored_watermarks,
+                self.dropped_facts,
+                self.malformed_facts,
+                self.ts_violations
             );
         }
     }

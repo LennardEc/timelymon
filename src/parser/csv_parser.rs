@@ -108,31 +108,61 @@ pub fn apply_signature_to_segments(segments: &mut [Segment], sig: &[PredSig]) {
     if sig.is_empty() {
         return;
     }
+    // Cap warnings so a broken producer cannot DoS us with stderr writes
+    // (mirrors SOURCE_GUARD_WARN_CAP in main.rs); count and summarize the rest.
+    const WARN_CAP: usize = 20;
+    let mut dropped = 0usize;
     for seg in segments.iter_mut() {
         if let Seg(tp, _, facts) = seg {
-            for fact in facts.iter_mut() {
-                apply_signature_to_fact(fact, sig, *tp);
-            }
+            let tp_val = *tp;
+            facts.retain_mut(|fact| match apply_signature_to_fact(fact, sig, tp_val) {
+                Ok(()) => true,
+                Err(reason) => {
+                    dropped += 1;
+                    if dropped <= WARN_CAP {
+                        eprintln!("warning: {reason} — dropped");
+                        if dropped == WARN_CAP {
+                            eprintln!(
+                                "warning: further signature-incompatible records will be counted silently"
+                            );
+                        }
+                    }
+                    false
+                }
+            });
         }
+    }
+    if dropped > 0 {
+        eprintln!("source guard: {dropped} signature-incompatible record(s) dropped");
     }
 }
 
 /// Single-fact version of [`apply_signature_to_segments`] for streaming input.
-pub fn apply_signature_to_fact(fact: &mut Formula, sig: &[PredSig], tp: usize) {
+///
+/// Returns `Err(reason)` for a record whose arity or a column value is
+/// incompatible with the declared signature, instead of panicking. Malformed
+/// records are a source-side hazard (a live/adversarial feed can emit them at
+/// any time); the caller drops the record with a warning rather than aborting
+/// the whole monitor, mirroring the `SourceGuard` warn-and-drop contract.
+pub fn apply_signature_to_fact(
+    fact: &mut Formula,
+    sig: &[PredSig],
+    tp: usize,
+) -> Result<(), String> {
     let Formula::Fact(name, args) = fact else {
-        return;
+        return Ok(());
     };
     let Some((_, types)) = sig.iter().find(|(n, _)| n.as_str() == name.as_str()) else {
-        return;
+        return Ok(());
     };
     if types.len() != args.len() {
-        panic!(
+        return Err(format!(
             "log record {} at tp={} has {} argument(s) but the signature declares {}",
             name,
             tp,
             args.len(),
             types.len()
-        );
+        ));
     }
     for (idx, (arg, typ)) in args.iter_mut().zip(types.iter()).enumerate() {
         let Arg::Cst(cst) = arg else {
@@ -147,15 +177,18 @@ pub fn apply_signature_to_fact(fact: &mut Formula, sig: &[PredSig], tp: usize) {
             (SigType::FLOAT, Str(s)) if s.parse::<f64>().is_ok() => Some(Flt(
                 DecimalOrInf::Decimal(Decimal::new(s.parse::<f64>().unwrap())),
             )),
-            _ => panic!(
-                "log record {} at tp={}: column {} value {:?} is incompatible with signature type {:?}",
-                name, tp, idx, cst, typ
-            ),
+            _ => {
+                return Err(format!(
+                    "log record {} at tp={}: column {} value {:?} is incompatible with signature type {:?}",
+                    name, tp, idx, cst, typ
+                ))
+            }
         };
         if let Some(c) = coerced {
             *cst = c;
         }
     }
+    Ok(())
 }
 
 pub fn parser_extended_wrapper(line: &str) -> ParserReturn {
@@ -171,31 +204,77 @@ pub fn parse_verimon_results(
     (flag, max_ts): (bool, usize),
 ) -> HashMap<usize, Vec<Vec<Constant>>> {
     let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::default();
+    let mut malformed = 0usize;
     if let Ok(f) = File::open(path) {
         for line in BufReader::new(&f).lines() {
-            if let Ok((_, (tp, ts, mut vec))) = parse_result_cst(&line.unwrap()) {
-                if flag {
-                    if ts != max_ts {
+            let line = line.unwrap();
+            match parse_result_cst(&line) {
+                Ok((_, (tp, ts, mut vec))) => {
+                    if flag {
+                        if ts != max_ts {
+                            result.entry(tp.clone()).or_default().append(&mut vec);
+                        }
+                    } else {
                         result.entry(tp.clone()).or_default().append(&mut vec);
                     }
-                } else {
-                    result.entry(tp.clone()).or_default().append(&mut vec);
+                }
+                // Bug 9: a verdict line ("@...") that does not fully parse is a
+                // malformed/truncated ORACLE line; warn instead of silently
+                // dropping it, so a degraded oracle cannot mask a real
+                // divergence as a false PASS. Non-verdict lines (headers, blanks)
+                // legitimately fail to parse and are skipped quietly.
+                Err(_) => {
+                    if line.trim_start().starts_with('@') {
+                        malformed += 1;
+                        if malformed <= ORACLE_WARN_CAP {
+                            eprintln!("warning: unparseable/truncated oracle verdict line (dropped): {line}");
+                        }
+                    }
                 }
             }
         }
+    }
+    if malformed > ORACLE_WARN_CAP {
+        eprintln!(
+            "warning: {} further malformed oracle verdict line(s) suppressed",
+            malformed - ORACLE_WARN_CAP
+        );
     }
 
     result
 }
 
+/// Per-run cap on malformed-verdict-line warnings from the result readers.
+const ORACLE_WARN_CAP: usize = 20;
+
 pub fn parse_timelymon_results(path: String) -> HashMap<usize, Vec<Vec<Constant>>> {
     let mut result: HashMap<usize, Vec<Vec<Constant>>> = HashMap::default();
+    let mut malformed = 0usize;
     if let Ok(f) = File::open(path) {
         for line in BufReader::new(&f).lines() {
-            if let Ok((_, (tp, mut vec))) = parse_timely_result(&line.unwrap()) {
-                result.entry(tp.clone()).or_default().append(&mut vec);
+            let line = line.unwrap();
+            match parse_timely_result(&line) {
+                Ok((_, (tp, mut vec))) => {
+                    result.entry(tp.clone()).or_default().append(&mut vec);
+                }
+                // Bug 9: same as the oracle reader — a truncated TimelyMon verdict
+                // line must be loud, not silently partial.
+                Err(_) => {
+                    if line.trim_start().starts_with('@') {
+                        malformed += 1;
+                        if malformed <= ORACLE_WARN_CAP {
+                            eprintln!("warning: unparseable/truncated TimelyMon verdict line (dropped): {line}");
+                        }
+                    }
+                }
             }
         }
+    }
+    if malformed > ORACLE_WARN_CAP {
+        eprintln!(
+            "warning: {} further malformed TimelyMon verdict line(s) suppressed",
+            malformed - ORACLE_WARN_CAP
+        );
     }
 
     result
@@ -216,6 +295,12 @@ fn parse_result_cst(
     let (remaining, _) = tag("): ")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, vecs) = tuples_cst(remaining)?;
+    // Bug 9: reject a verdict line with an unparsed tail instead of silently
+    // dropping it. `tuples_cst` stops at the first tuple it cannot parse and
+    // returns the rest as `remaining`; a non-empty remainder means the line was
+    // truncated (a degraded oracle line that could mask a real divergence).
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = eof(remaining)?;
     Ok((
         remaining,
         (
@@ -268,6 +353,9 @@ fn parse_timely_result(
     let (remaining, _) = tag("): ")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, vecs) = tuples_cst(remaining)?;
+    // Bug 9: reject a truncated verdict line (see parse_result_cst).
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = eof(remaining)?;
     Ok((remaining, (tp.parse::<usize>().unwrap(), vecs)))
 }
 
@@ -275,7 +363,10 @@ fn tuples_cst(input: &str) -> IResult<&str, Vec<Vec<Constant>>> {
     let mut res = Vec::with_capacity(2);
     let mut str = input;
     if str == "true" {
+        // Propositional satisfaction: consume the token so the caller's
+        // full-consumption check (Bug 9) sees an empty remainder.
         res.push(vec![]);
+        str = "";
     } else {
         loop {
             if let Ok((st, r)) = ntuple_cst(str) {
@@ -868,7 +959,7 @@ mod tests {
             "A".to_string(),
             vec![Cst(Int(7)), Cst(Str("x".to_string()))],
         );
-        apply_signature_to_fact(&mut f, &[("A".to_string(), vec![STRING, STRING])], 0);
+        apply_signature_to_fact(&mut f, &[("A".to_string(), vec![STRING, STRING])], 0).unwrap();
         assert_eq!(
             Fact(
                 "A".to_string(),
@@ -879,21 +970,25 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "incompatible")]
-    fn signature_mismatch_panics() {
+    fn signature_mismatch_is_rejected_not_panicked() {
+        // Crash-robustness: a type-incompatible value returns Err (the caller
+        // drops the record + warns) instead of aborting the monitor.
         use crate::parser::csv_parser::apply_signature_to_fact;
         use crate::parser::signature_parser::SigType::INT;
         let mut f = Fact("A".to_string(), vec![Cst(Str("abc".to_string()))]);
-        apply_signature_to_fact(&mut f, &[("A".to_string(), vec![INT])], 0);
+        let r = apply_signature_to_fact(&mut f, &[("A".to_string(), vec![INT])], 0);
+        assert!(r.is_err(), "expected Err, got {r:?}");
+        assert!(r.unwrap_err().contains("incompatible"));
     }
 
     #[test]
-    #[should_panic(expected = "argument")]
-    fn signature_arity_mismatch_panics() {
+    fn signature_arity_mismatch_is_rejected_not_panicked() {
         use crate::parser::csv_parser::apply_signature_to_fact;
         use crate::parser::signature_parser::SigType::INT;
         let mut f = Fact("A".to_string(), vec![Cst(Int(1))]);
-        apply_signature_to_fact(&mut f, &[("A".to_string(), vec![INT, INT])], 0);
+        let r = apply_signature_to_fact(&mut f, &[("A".to_string(), vec![INT, INT])], 0);
+        assert!(r.is_err(), "expected Err, got {r:?}");
+        assert!(r.unwrap_err().contains("argument"));
     }
 
     #[test]
@@ -981,6 +1076,63 @@ mod tests {
             ],
             tmp.2
         );
+    }
+
+    // Bug 9 (deferred follow-up): tuples_cst stops at the first tuple it cannot
+    // parse and returned the rest as an ignored remainder, so a malformed/
+    // truncated ORACLE line silently dropped its tail -- a degraded oracle that
+    // can mask a real divergence as a false PASS. parse_result_cst now rejects
+    // any unparsed tail.
+    #[test]
+    fn parse_result_cst_rejects_truncated_verdict_line() {
+        // trailing garbage after a valid tuple -> whole line fails (was: Ok with
+        // the partial [(1,2)] and the tail silently dropped)
+        assert!(parse_result_cst("@5 (time point 3): (1,2) garbage").is_err());
+        // a malformed second tuple -> also fails
+        assert!(parse_result_cst("@5 (time point 3): (1,2) (3,").is_err());
+    }
+
+    // End-to-end: the oracle reader must drop a truncated verdict line WHOLE
+    // (pre-fix it kept the partial prefix, silently degrading the oracle), while
+    // keeping the well-formed lines and quietly skipping non-verdict lines.
+    #[test]
+    fn parse_verimon_results_drops_truncated_line_whole() {
+        use std::io::Write;
+        let mut p = std::env::temp_dir();
+        p.push(format!("tlm_bug9_{}.txt", std::process::id()));
+        {
+            let mut f = std::fs::File::create(&p).unwrap();
+            writeln!(f, "@0 (time point 0): (1,2) (3,4)").unwrap(); // good: 2 tuples
+            writeln!(f, "@2 (time point 1): (5,6) garbage").unwrap(); // truncated -> dropped whole
+            writeln!(f, "@4 (time point 2): (7,8)").unwrap(); // good after the bad one
+            writeln!(f, "MonPoly header, not a verdict").unwrap(); // non-@ -> skipped quietly
+        }
+        let res = crate::parser::csv_parser::parse_verimon_results(
+            p.to_string_lossy().to_string(),
+            (false, 0),
+        );
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(res.get(&0).map(|v| v.len()), Some(2));
+        assert_eq!(
+            res.get(&1),
+            None,
+            "truncated line must be dropped whole, not partially kept"
+        );
+        assert_eq!(res.get(&2).map(|v| v.len()), Some(1));
+    }
+
+    #[test]
+    fn parse_result_cst_accepts_wellformed_and_true() {
+        // well-formed multi-tuple line parses fully, empty remainder
+        let (rem, (tp, ts, v)) = parse_result_cst("@4 (time point 2): (1,2) (3,4)").unwrap();
+        assert_eq!((tp, ts), (2, 4));
+        assert_eq!(v.len(), 2);
+        assert!(rem.is_empty(), "remainder must be fully consumed, got {rem:?}");
+        // propositional "true" still parses (tuples_cst now consumes the token)
+        let (rem, (tp, _, v)) = parse_result_cst("@7 (time point 5): true").unwrap();
+        assert_eq!(tp, 5);
+        assert_eq!(v, vec![vec![]]);
+        assert!(rem.is_empty());
     }
 
     #[test]

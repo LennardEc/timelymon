@@ -2381,6 +2381,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // data structures
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        // Expiry agenda (dual of neg_since): keys with a PENDING subscriber, keyed
+        // by (min_tp, key). The sweep resolves only min_tp <= frontier; keys with no
+        // pending subscriber (min_tp None) emit nothing and are left out/skipped,
+        // verdict-neutrally. Maintained on insert_beta + compute_sats.
+        let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut obs_seq = ObservationSequence::init();
 
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
@@ -2467,6 +2472,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
+                                let old_min = pseq.min_tp();
                                 let range = state_cleaner.get_mut(&key_assignments);
                                 let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
@@ -2474,6 +2480,15 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         pseq.insert_beta(&tuple, tp, &mut obs_seq, range)
                                     })
                                     .collect::<Vec<Range<usize>>>();
+                                let new_min = pseq.min_tp();
+                                if old_min != new_min {
+                                    if let Some(om) = old_min {
+                                        key_index.remove(&(om, key_assignments.clone()));
+                                    }
+                                    if let Some(nm) = new_min {
+                                        key_index.insert((nm, key_assignments.clone()));
+                                    }
+                                }
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
@@ -2487,17 +2502,38 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         max_tp.unwrap_or(0) + 1
                     };
 
-                    for (tuple, betas) in alphas.iter_mut() {
-                        let min_relevant_tp = betas.min_tp().unwrap_or(0);
-                        if !(min_relevant_tp..max_relevant_tp + 1).is_empty() && max_relevant_tp > 0
-                        {
-                            // `tuple` is the alphas-map key and already projected.
-                            let range = state_cleaner.get_mut(tuple);
+                    if max_relevant_tp > 0 {
+                        // Tier-2 expiry agenda: only visit keys whose earliest pending
+                        // subscriber (min_tp) is <= max_relevant_tp. Keys with min_tp None
+                        // (no pending subscribers) are absent from the index and emit
+                        // nothing, so skipping them is verdict-neutral.
+                        let hot: Vec<(usize, Vec<Constant>)> = key_index
+                            .range(..(max_relevant_tp + 1, Vec::new()))
+                            .cloned()
+                            .collect();
+                        for (old_min, tuple) in hot {
+                            let betas = alphas.get_mut(&tuple).unwrap();
+                            let range = state_cleaner.get_mut(&tuple);
                             for (tup, vals) in
                                 betas.compute_sats(max_relevant_tp, &mut obs_seq, range)
                             {
                                 ranges_to_result(tup, vals, &mut results);
                             }
+                            let new_min = betas.min_tp();
+                            key_index.remove(&(old_min, tuple.clone()));
+                            if let Some(nm) = new_min {
+                                key_index.insert((nm, tuple));
+                            }
+                        }
+                    }
+                    #[cfg(debug_assertions)]
+                    {
+                        for (slot, k) in key_index.iter() {
+                            debug_assert_eq!(
+                                alphas.get_mut(k).and_then(|a| a.min_tp()),
+                                Some(*slot),
+                                "neg_until key_index desync"
+                            );
                         }
                     }
 

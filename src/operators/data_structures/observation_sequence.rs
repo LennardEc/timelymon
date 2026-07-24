@@ -164,7 +164,15 @@ fn search_lowest_past(
         }
     } else {
         match tmp[0] {
-            Literal(_, _) => {
+            Literal(tp, ts) => {
+                // S2: at the stream start (tp 0) the sole candidate must also lie
+                // within the window's UPPER bound. The k>0 arm and the future dual
+                // both guard `ts <= upper_ts`; this arm historically checked only
+                // the lower bound (`compare_ts(.., lower_ts) <= 0` == ts >= lower_ts),
+                // so a literal ABOVE the window was returned as a false satisfaction.
+                if tp == 0 && upper_ts < ts {
+                    return None;
+                }
                 if compare_ts(&tmp[0], lower_ts) <= 0 {
                     Some(0)
                 } else {
@@ -415,6 +423,29 @@ mod empty_input_search_tests {
         let empty: Vec<InfinityIntervals> = vec![];
         assert_eq!(binary_search_tp(&empty, 0), 0);
         assert_eq!(binary_search_tp(&empty, 17), 0);
+    }
+
+    // S2 regression: the k==0 Literal arm of search_lowest_past checked only the
+    // LOWER bound (compare_ts(.., lower_ts) <= 0 == ts >= lower_ts), so a
+    // stream-start (tp 0) literal ABOVE the window's upper bound was returned as
+    // a false satisfaction Some(0). It must return None, matching the k>0 arm
+    // (ts >= lower_ts && ts <= upper_ts) and the future dual.
+    #[test]
+    fn search_lowest_past_k0_rejects_literal_above_upper_bound() {
+        // sole observation tp 0 / ts 10, window [0,5]: 10 > 5 -> no satisfaction
+        assert_eq!(search_lowest_past(&vec![Literal(0, 10)], 0, 0, 5), None);
+        // inside the window is still found
+        assert_eq!(search_lowest_past(&vec![Literal(0, 3)], 0, 0, 5), Some(0));
+        // below the window is still rejected (unchanged lower-bound behavior)
+        assert_eq!(search_lowest_past(&vec![Literal(0, 3)], 0, 5, 10), None);
+    }
+
+    #[test]
+    fn search_lowest_past_g_k0_rejects_literal_above_upper_bound() {
+        let above = vec![vec![Literal(0, 10)]];
+        assert_eq!(search_lowest_past_g(&GlobalView::new(&above), 0, 0, 5), None);
+        let inside = vec![vec![Literal(0, 3)]];
+        assert_eq!(search_lowest_past_g(&GlobalView::new(&inside), 0, 0, 5), Some(0));
     }
 
     #[test]
@@ -833,7 +864,12 @@ fn search_lowest_past_g(
         }
     } else {
         match *view.get(0) {
-            Literal(_, _) => {
+            Literal(tp, ts) => {
+                // S2: mirror search_lowest_past — at the stream start the sole
+                // candidate must also be within the window's UPPER bound.
+                if tp == 0 && upper_ts < ts {
+                    return None;
+                }
                 if compare_ts(view.get(0), lower_ts) <= 0 {
                     Some(0)
                 } else {

@@ -143,7 +143,14 @@ impl TemporalStateCleanerSpecial {
             None
         } else {
             if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
-                self.notified_until = Some(safe_tp);
+                // Dedup marker is the FRONTIER (new_high) -- the guard compares
+                // against new_high, and the past path stores new_high too. safe_tp
+                // is the safe cleanup bound, which trails the frontier by the
+                // window; storing it here made new_high > notified_until always
+                // hold, so the skip never fired and the future cleaner re-scanned
+                // on every activation. safe_tp is still used below as the actual
+                // cleanup bound. GC-frequency only; no verdict change.
+                self.notified_until = Some(new_high);
                 if !verdict_range_stats(&mut self.state_aggregator, safe_tp) {
                     None
                 } else {
@@ -416,7 +423,14 @@ impl TemporalStateCleanerGeneral {
             None
         } else {
             if let Some(safe_tp) = safe_cut_off(new_high, upper_bound, obs_seq) {
-                self.notified_until = Some(safe_tp);
+                // Dedup marker is the FRONTIER (new_high) -- the guard compares
+                // against new_high, and the past path stores new_high too. safe_tp
+                // is the safe cleanup bound, which trails the frontier by the
+                // window; storing it here made new_high > notified_until always
+                // hold, so the skip never fired and the future cleaner re-scanned
+                // on every activation. safe_tp is still used below as the actual
+                // cleanup bound. GC-frequency only; no verdict change.
+                self.notified_until = Some(new_high);
                 if let Some(to_reset) = verdict_general(self, safe_tp) {
                     reset_general(self, to_reset.clone());
                     Some((safe_tp, to_reset))
