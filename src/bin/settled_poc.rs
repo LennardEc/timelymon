@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
 use timely::dataflow::operators::generic::OutputBuilder;
+use timely::dataflow::operators::CapabilitySet;
 use timely::dataflow::operators::vec::UnorderedInput;
 use timely::order::PartialOrder;
 use timely::progress::timestamp::{PathSummary, Refines};
@@ -346,6 +347,17 @@ fn main() {
     let (alpha, beta, elapsed, dated) = read_fixture(&fixture);
 
     // ---- STEP 2 mode: ONCE[0,b] over B, dating plane included -------------
+    if args.iter().any(|a| a == "--chain") {
+        let b_bound: u64 = args
+            .iter()
+            .position(|a| a == "--b")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        let collapse = args.iter().any(|a| a == "--collapse");
+        run_chain(&alpha, &beta, &elapsed, &dated, b_bound, islands, collapse, &fixture);
+        return;
+    }
     if args.iter().any(|a| a == "--once-df") {
         let b_bound: u64 = args
             .iter()
@@ -838,6 +850,296 @@ fn run_once_dataflow(
     println!(
         "# SUMMARY once-df mode={} emitted={} reference={} missing={} spurious={} first_step={} median_step={} last_step={}",
         if islands { "islands" } else { "floor" },
+        produced.len(),
+        reference.len(),
+        reference.difference(&produced).count(),
+        produced.difference(&reference).count(),
+        steps.iter().min().copied().unwrap_or(0),
+        steps.get(steps.len() / 2).copied().unwrap_or(0),
+        steps.iter().max().copied().unwrap_or(0)
+    );
+}
+
+/// STEP 3: COMPOSITION. `A AND NOT (ONCE[0,b] B)` as a two-operator chain, where
+/// the first operator's OUTPUT FRONTIER is the second operator's settledness.
+///
+/// This is where the previous design failed: only 3 of its 9 operators announced
+/// their output settledness at all, so gaps died at every other boundary. Under an
+/// interval-ordered timestamp the announcement IS the output frontier and timely
+/// propagates it for free -- but only if the operator holds one capability per
+/// island it still owes. Holding a SINGLE capability collapses its output frontier
+/// to one interval, i.e. gaps in, prefix out, which `--collapse` demonstrates.
+fn run_chain(
+    alpha: &[Fact],
+    beta: &[Fact],
+    elapsed: &[(u64, u64)],
+    dated: &[(u64, u64)],
+    b: u64,
+    islands: bool,
+    collapse: bool,
+    fixture: &str,
+) {
+    let max_tp = alpha
+        .iter()
+        .chain(beta.iter())
+        .map(|(tp, _)| *tp)
+        .max()
+        .unwrap_or(0);
+
+    // reference: A AND NOT (ONCE[0,b] B), from the MFOTL definition
+    let once_ref = once_reference(dated, beta, b, max_tp);
+    let mut reference: HashSet<(u64, String)> = HashSet::new();
+    for (tp, tuple) in alpha {
+        let key = format!("{:?}", tuple);
+        if !once_ref.contains(&(*tp, key.clone())) {
+            reference.insert((*tp, key));
+        }
+    }
+    eprintln!(
+        "# CHAIN A AND NOT(ONCE[0,{b}]) mode={} op1_caps={} fixture={fixture} reference={}",
+        if islands { "islands" } else { "floor" },
+        if collapse { "single" } else { "set" },
+        reference.len()
+    );
+
+    let log: Arc<Mutex<Vec<(usize, u64, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let log_op = Arc::clone(&log);
+    let step_ctr: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+    let step_1 = Arc::clone(&step_ctr);
+
+    let (av, bv, dv, ev) = (
+        alpha.to_vec(),
+        beta.to_vec(),
+        dated.to_vec(),
+        elapsed.to_vec(),
+    );
+
+    timely::execute_directly(move |worker| {
+        let ((mut a_in, a_cap), (mut b_in, b_cap), (mut t_in, t_cap)) =
+            worker.dataflow::<Rng, _, _>(|scope| {
+                let ((a_handle, a_cap), a_stream) = scope.new_unordered_input::<Fact>();
+                let ((b_handle, b_cap), b_stream) = scope.new_unordered_input::<Fact>();
+                let ((t_handle, t_cap), t_stream) = scope.new_unordered_input::<(u64, u64)>();
+
+                // ---- operator 1: ONCE[0,b] B ------------------------------
+                let mut b1 = OperatorBuilder::new("once".to_string(), scope.clone());
+                let mut b_input = b1.new_input(b_stream, Pipeline);
+                let mut t_input = b1.new_input(t_stream, Pipeline);
+                let (o1, once_stream) = b1.new_output::<Vec<(u64, String)>>();
+                let mut o1 = OutputBuilder::from(o1);
+                b1.build(move |mut caps| {
+                    let root = caps.pop().expect("op1 capability");
+                    let mut owed: CapabilitySet<Rng> = CapabilitySet::from_elem(root);
+                    let mut st = OnceState::new();
+                    let mut decided: Vec<bool> = vec![false; (max_tp + 1) as usize];
+                    move |frontiers| {
+                        t_input.for_each_time(|_t, data| {
+                            for (tp, ts) in data.flat_map(|d| d.drain(..)) {
+                                st.obs.insert(tp as usize, ts as usize);
+                            }
+                        });
+                        b_input.for_each_time(|_t, data| {
+                            for (tp, tuple) in data.flat_map(|d| d.drain(..)) {
+                                st.occ.entry(tp).or_default().push(tuple);
+                            }
+                        });
+                        let live_data: Vec<Rng> =
+                            frontiers[0].frontier().iter().copied().collect();
+                        let live_dating: Vec<Rng> =
+                            frontiers[1].frontier().iter().copied().collect();
+                        let eos = frontiers.iter().all(|f| f.frontier().is_empty());
+
+                        for x in 0..=max_tp {
+                            if decided[x as usize] {
+                                continue;
+                            }
+                            if !eos {
+                                if live_data.iter().any(|r| r.covers(x)) {
+                                    continue;
+                                }
+                                let exact = matches!(
+                                    st.obs.associated_interval_tp(x as usize),
+                                    InfinityIntervalsReturn::Literal(_)
+                                );
+                                if !exact && live_dating.iter().any(|r| r.covers(x)) {
+                                    continue;
+                                }
+                            }
+                            for t in st.determined_at(x, b) {
+                                let v = format!("{:?}", t);
+                                o1.activate()
+                                    .session(&owed.delayed(&Rng::at(x)))
+                                    .give((x, v));
+                            }
+                            decided[x as usize] = true;
+                        }
+
+                        // announce output settledness = drop the islands we owe
+                        let mut still: Vec<(u64, u64)> = Vec::new();
+                        for x in 0..=max_tp {
+                            if !decided[x as usize] {
+                                match still.last_mut() {
+                                    Some((_, e)) if *e + 1 == x => *e = x,
+                                    _ => still.push((x, x)),
+                                }
+                            }
+                        }
+                        if eos && still.is_empty() {
+                            owed.downgrade(&[] as &[Rng]);
+                        } else if collapse {
+                            // CONTROL: one capability -> the output frontier is a
+                            // single interval, so every gap above it is lost
+                            let lo = still.first().map(|(l, _)| *l).unwrap_or(max_tp + 1);
+                            owed.downgrade(&[Rng(lo, TOP)]);
+                        } else {
+                            let mut ivs: Vec<Rng> =
+                                still.iter().map(|(l, h)| Rng(*l, *h)).collect();
+                            ivs.push(Rng(max_tp + 1, TOP));
+                            owed.downgrade(&ivs);
+                        }
+                    }
+                });
+
+                // ---- operator 2: A AND NOT <op1 output> -------------------
+                let mut b2 = OperatorBuilder::new("anti-join".to_string(), scope.clone());
+                let mut a_input = b2.new_input(a_stream, Pipeline);
+                let mut n_input = b2.new_input(once_stream, Pipeline);
+                let (o2, _out) = b2.new_output::<Vec<(u64, String)>>();
+                let mut o2 = OutputBuilder::from(o2);
+                b2.build(move |mut caps| {
+                    let mut cap = Some(caps.pop().expect("op2 capability"));
+                    let mut alphas: HashMap<Vec<String>, Box<dyn AntiSatisfactionSequenceAlpha>> =
+                        HashMap::new();
+                    let mut negs: HashMap<String, Vec<u64>> = HashMap::new();
+                    move |frontiers| {
+                        let step = *step_1.lock().unwrap();
+                        a_input.for_each_time(|_t, data| {
+                            for (tp, tuple) in data.flat_map(|d| d.drain(..)) {
+                                alphas
+                                    .entry(tuple)
+                                    .or_insert_with(init_anti_satisfaction_sequence_alpha)
+                                    .insert_alpha(
+                                        vec![TransmissionRange::Single(tp as usize)],
+                                        BetaFrontierInfo::NoneElapsed,
+                                    );
+                            }
+                        });
+                        n_input.for_each_time(|_t, data| {
+                            for (tp, v) in data.flat_map(|d| d.drain(..)) {
+                                negs.entry(v).or_default().push(tp);
+                            }
+                        });
+                        if frontiers.iter().all(|f| f.frontier().is_empty()) {
+                            cap = None;
+                        }
+                        // THE COMPOSITION POINT: settledness of the negated side
+                        // read straight off operator 1's OUTPUT frontier
+                        let live: Vec<Rng> = frontiers[1].frontier().iter().copied().collect();
+                        let settled = settled_set_of_rng(&live, max_tp);
+                        if settled.is_empty() {
+                            return;
+                        }
+                        for (tuple, state) in alphas.iter_mut() {
+                            let key = format!("{:?}", tuple);
+                            for r in state.insert_alpha(vec![], BetaFrontierInfo::Elapsed(&settled))
+                            {
+                                let (lo, hi) = match r {
+                                    TransmissionRange::Single(a) => (a, a),
+                                    TransmissionRange::Multiple(a, b) => (a, b),
+                                };
+                                for tp in lo..=hi {
+                                    let killed = negs
+                                        .get(&key)
+                                        .map(|v| v.contains(&(tp as u64)))
+                                        .unwrap_or(false);
+                                    if !killed {
+                                        if let Some(c) = cap.as_ref() {
+                                            o2.activate()
+                                                .session(&c.delayed(&Rng::at(tp as u64)))
+                                                .give((tp as u64, key.clone()));
+                                        }
+                                        log_op.lock().unwrap().push((step, tp as u64, key.clone()));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+
+                ((a_handle, a_cap), (b_handle, b_cap), (t_handle, t_cap))
+            });
+
+        for (tp, tuple) in av.iter() {
+            a_in.activate()
+                .session(&a_cap.delayed(&Rng::at(*tp)))
+                .give((*tp, tuple.clone()));
+        }
+        for (tp, tuple) in bv.iter() {
+            b_in.activate()
+                .session(&b_cap.delayed(&Rng::at(*tp)))
+                .give((*tp, tuple.clone()));
+        }
+        drop(a_cap);
+
+        let mut held_b: Vec<_> = vec![b_cap];
+        let mut held_t: Vec<_> = vec![t_cap];
+        let mut es: Vec<(u64, u64)> = Vec::new();
+        let mut fed = 0usize;
+        for (lo, hi) in ev.iter() {
+            while fed < dv.len() && dv[fed].0 <= *hi {
+                let (tp, ts) = dv[fed];
+                t_in.activate()
+                    .session(&held_t[0].delayed(&Rng::at(tp)))
+                    .give((tp, ts));
+                fed += 1;
+            }
+            if let Some(c) = held_t.iter().find(|c| c.time().less_equal(&Rng(hi + 1, TOP))) {
+                held_t = vec![c.delayed(&Rng(hi + 1, TOP))];
+            }
+            es.push((*lo, *hi));
+            es.sort();
+            if islands {
+                let mut pending: Vec<(u64, u64)> = Vec::new();
+                let mut cursor = 0u64;
+                for (l, h) in es.iter() {
+                    if *l > cursor {
+                        pending.push((cursor, l - 1));
+                    }
+                    cursor = cursor.max(h + 1);
+                }
+                pending.push((cursor, TOP));
+                let nh: Vec<_> = pending
+                    .iter()
+                    .filter_map(|(l, h)| {
+                        let target = Rng(*l, *h);
+                        held_b
+                            .iter()
+                            .find(|c| c.time().less_equal(&target))
+                            .map(|c| c.delayed(&target))
+                    })
+                    .collect();
+                if !nh.is_empty() {
+                    held_b = nh;
+                }
+            }
+            *step_ctr.lock().unwrap() += 1;
+            worker.step();
+        }
+        drop(held_b);
+        drop(held_t);
+        for _ in 0..60 {
+            *step_ctr.lock().unwrap() += 1;
+            worker.step();
+        }
+    });
+
+    let l = log.lock().unwrap();
+    let produced: HashSet<(u64, String)> = l.iter().map(|(_, tp, t)| (*tp, t.clone())).collect();
+    let steps: Vec<usize> = l.iter().map(|(s, _, _)| *s).collect();
+    println!(
+        "# SUMMARY chain mode={} op1_caps={} emitted={} reference={} missing={} spurious={} first_step={} median_step={} last_step={}",
+        if islands { "islands" } else { "floor" },
+        if collapse { "single" } else { "set" },
         produced.len(),
         reference.len(),
         reference.difference(&produced).count(),
