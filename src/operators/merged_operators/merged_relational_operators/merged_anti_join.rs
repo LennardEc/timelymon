@@ -334,6 +334,9 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         let parked_safe_cut = joint_clean_up_cut(lhs_opt, rhs_opt)
                             .and_then(|cut| match beta_frontier {
                                 AllElapsed => Some(cut),
+                                // merged operators are not yet set-aware (ledger
+                                // section A); they never construct this variant
+                                BetaFrontierInfo::Elapsed(_) => Some(cut),
                                 ElapsedUpTo(k) => Some(cut.min(k)),
                                 NoneElapsed => None,
                             });
@@ -442,6 +445,8 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                             // held-back progress is released at the EOS flush.
                             let tp = match beta_frontier {
                                 AllElapsed => Some(tp),
+                                // see above: not yet set-aware
+                                BetaFrontierInfo::Elapsed(_) => Some(tp),
                                 ElapsedUpTo(k) => Some(tp.min(k + 1)),
                                 NoneElapsed => None,
                             };
@@ -492,9 +497,12 @@ fn anti_join_result(
 /// Monotone join of parking frontiers: the persisted bound never retreats,
 /// even when the finality computation is transiently conservative (e.g. the
 /// frontier timepoint's timestamp is not yet resolved under partial ties).
-fn advance_beta_frontier(prev: BetaFrontierInfo, new: BetaFrontierInfo) -> BetaFrontierInfo {
+fn advance_beta_frontier<'a>(prev: BetaFrontierInfo<'a>, new: BetaFrontierInfo<'a>) -> BetaFrontierInfo<'a> {
     match (prev, new) {
         (AllElapsed, _) | (_, AllElapsed) => AllElapsed,
+        // not yet set-aware (ledger section A): keep the newer of the two
+        (BetaFrontierInfo::Elapsed(_), other) => other,
+        (_, BetaFrontierInfo::Elapsed(s)) => BetaFrontierInfo::Elapsed(s),
         (ElapsedUpTo(a), ElapsedUpTo(b)) => ElapsedUpTo(max(a, b)),
         (ElapsedUpTo(a), NoneElapsed) => ElapsedUpTo(a),
         (NoneElapsed, other) => other,
@@ -525,7 +533,7 @@ fn beta_finality_frontier(
     time_frontier: Option<&TDataTime>,
     highest_tp: usize,
     obs_seq: &mut ObservationSequence,
-) -> BetaFrontierInfo {
+) -> BetaFrontierInfo<'static> {
     if !rhs_is_future {
         return beta_frontier_to_info(rhs_frontier);
     }

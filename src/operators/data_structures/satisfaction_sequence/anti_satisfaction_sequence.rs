@@ -5,6 +5,7 @@ use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontie
     AllElapsed, ElapsedUpTo,
 };
 use crate::operators::data_structures::types::CleanUp;
+use crate::types::transmission_range_to_interval;
 use crate::types::Intervals::{Interval, Literal};
 use crate::types::TransmissionRange::{Multiple, Single};
 use crate::types::{Intervals, TransmissionRange};
@@ -53,6 +54,18 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         beta_frontier: BetaFrontierInfo,
     ) -> Vec<TransmissionRange> {
         match beta_frontier {
+            BetaFrontierInfo::Elapsed(settled) => {
+                // Same shape as ElapsedUpTo, with the bound replaced by a set.
+                // No `processed_until` guard is needed: unparking against a set
+                // is naturally idempotent, because whatever it releases is
+                // removed from the stash. That monotonicity bookkeeping exists
+                // only because a scalar bound can arrive out of order.
+                let mut res = self.unpark_stashed_alphas(BetaFrontierInfo::Elapsed(settled));
+                let (new_sats, new_stash) = split_ranges_by_set(ranges, settled);
+                insert_into_alpha_stashed(self, new_stash);
+                res.append(&mut insert_into_alpha_satisfaction(self, new_sats));
+                res
+            }
             AllElapsed => {
                 let mut res = self.unpark_stashed_alphas(AllElapsed);
                 res.append(&mut insert_into_alpha_satisfaction(self, ranges));
@@ -90,6 +103,7 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         let tmp_res = match beta_frontier {
             AllElapsed => self.stash.drain(..).collect(),
             ElapsedUpTo(tp) => split_stash_at(&mut self.stash, tp),
+            BetaFrontierInfo::Elapsed(settled) => split_stash_by_set(&mut self.stash, settled),
             _ => {
                 vec![]
             }
@@ -414,6 +428,81 @@ fn insert_into_alpha_stashed(
     let _ = insert_inner(&mut stash.stash, &mut 0, &mut 0, ranges);
 }
 
+/// Split ARRIVING ranges by the settled set: `(releasable now, to be stashed)`.
+/// The set-shaped sibling of [`split_ranges_at`].
+fn split_ranges_by_set(
+    ranges: Vec<TransmissionRange>,
+    settled: &[Intervals],
+) -> (Vec<TransmissionRange>, Vec<TransmissionRange>) {
+    let mut covered: Vec<Intervals> = ranges
+        .iter()
+        .map(|r| transmission_range_to_interval(r))
+        .collect();
+    covered.sort();
+    let released = split_stash_by_set(&mut covered, settled);
+    let to_tr = |v: Vec<Intervals>| -> Vec<TransmissionRange> {
+        v.into_iter()
+            .map(|i| i.intervals_to_transmission_ranges())
+            .collect()
+    };
+    // `split_stash_by_set` leaves the UNcovered parts in `covered`
+    (to_tr(released), to_tr(covered))
+}
+
+/// Release the parts of the stash covered by `settled`, keep the rest.
+///
+/// The set-shaped generalisation of [`split_stash_at`]: that one takes a single
+/// bound and releases a prefix, this one takes sorted disjoint settled ranges
+/// and releases every covered part, INCLUDING parts above a still-pending gap.
+/// That is the whole point -- a straggler at tp 0 no longer withholds tp 500.
+///
+/// Both lists are sorted and disjoint, so this is a linear merge. It agrees with
+/// `split_stash_at(c)` exactly when `settled == [Interval(0, c)]`.
+fn split_stash_by_set(sats: &mut Vec<Intervals>, settled: &[Intervals]) -> Vec<Intervals> {
+    if settled.is_empty() || sats.is_empty() {
+        return vec![];
+    }
+    fn mk(a: usize, b: usize) -> Intervals {
+        if a == b {
+            Literal(a)
+        } else {
+            Interval(a, b)
+        }
+    }
+    let mut released: Vec<Intervals> = Vec::new();
+    let mut kept: Vec<Intervals> = Vec::new();
+    // `settled` is scanned monotonically across the (sorted) stash entries.
+    let mut hint = 0usize;
+    for iv in sats.iter().copied() {
+        let (mut lo, hi) = iv.flatten();
+        while hint < settled.len() && settled[hint].maximum_of() < lo {
+            hint += 1;
+        }
+        let mut j = hint;
+        loop {
+            if j >= settled.len() || settled[j].minimum_of() > hi {
+                kept.push(mk(lo, hi));
+                break;
+            }
+            let (slo, shi) = settled[j].flatten();
+            if slo > lo {
+                // pending run before the next settled range
+                kept.push(mk(lo, slo - 1));
+                lo = slo;
+            }
+            let cut = shi.min(hi);
+            released.push(mk(lo, cut));
+            if cut == hi {
+                break;
+            }
+            lo = cut + 1;
+            j += 1;
+        }
+    }
+    *sats = kept;
+    released
+}
+
 fn split_stash_at(sats: &mut Vec<Intervals>, inclusive_cut_off: usize) -> Vec<Intervals> {
     // Whole elements at or below the cut-off come off in one drain.
     let split = sats.partition_point(|interval| interval.maximum_of() <= inclusive_cut_off);
@@ -464,4 +553,74 @@ fn split_ranges_at(
     }
 
     (below, ranges)
+}
+
+#[cfg(test)]
+mod settled_set_gate {
+    use super::*;
+    use crate::types::Intervals::{Interval, Literal};
+
+    fn stash(v: &[(usize, usize)]) -> Vec<Intervals> {
+        v.iter()
+            .map(|&(a, b)| if a == b { Literal(a) } else { Interval(a, b) })
+            .collect()
+    }
+    fn flat(v: &[Intervals]) -> Vec<(usize, usize)> {
+        v.iter().map(|i| i.flatten()).collect()
+    }
+
+    /// GO/NO-GO (a): the set gate must AGREE with the prefix gate whenever the
+    /// settled set happens to be a prefix. If these ever diverge, the set
+    /// generalisation is not a generalisation.
+    #[test]
+    fn set_gate_agrees_with_prefix_gate_on_a_prefix() {
+        for cut in 0..12usize {
+            let mut a = stash(&[(0, 3), (5, 5), (7, 20)]);
+            let mut b = a.clone();
+            let via_prefix = split_stash_at(&mut a, cut);
+            let via_set = split_stash_by_set(&mut b, &[Interval(0, cut)]);
+            assert_eq!(flat(&via_prefix), flat(&via_set), "released differs at cut {cut}");
+            assert_eq!(flat(&a), flat(&b), "kept differs at cut {cut}");
+        }
+    }
+
+    /// GO/NO-GO (b): THE PAYOFF. A straggler at tp 0 leaves the prefix gate able
+    /// to release nothing, while the set gate releases everything above the gap.
+    /// This is the entire claim of set-shaped progress, in one assertion.
+    #[test]
+    fn a_straggler_blocks_the_prefix_gate_but_not_the_set_gate() {
+        let alphas = [(0usize, 500usize)];
+
+        // tp 0 is not settled, so the prefix gate's bound is 0 and it releases
+        // at most tp 0 itself -- in practice nothing usable.
+        let mut prefix_side = stash(&alphas);
+        let released_prefix = split_stash_at(&mut prefix_side, 0);
+
+        // the same knowledge as a SET: everything except tp 0 is settled
+        let mut set_side = stash(&alphas);
+        let released_set = split_stash_by_set(&mut set_side, &[Interval(1, 500)]);
+
+        assert_eq!(flat(&released_prefix), vec![(0, 0)]);
+        assert_eq!(flat(&released_set), vec![(1, 500)]);
+        // and the pending part is exactly the straggler
+        assert_eq!(flat(&set_side), vec![(0, 0)]);
+    }
+
+    /// Interior gaps are respected: released parts are exactly the covered ones.
+    #[test]
+    fn interior_gaps_split_the_release() {
+        let mut s = stash(&[(5, 20)]);
+        let released = split_stash_by_set(&mut s, &[Interval(6, 8), Interval(15, 16)]);
+        assert_eq!(flat(&released), vec![(6, 8), (15, 16)]);
+        assert_eq!(flat(&s), vec![(5, 5), (9, 14), (17, 20)]);
+    }
+
+    /// An empty settled set releases nothing and keeps everything.
+    #[test]
+    fn empty_settled_set_is_a_no_op() {
+        let mut s = stash(&[(2, 4), (9, 9)]);
+        let released = split_stash_by_set(&mut s, &[]);
+        assert!(released.is_empty());
+        assert_eq!(flat(&s), vec![(2, 4), (9, 9)]);
+    }
 }

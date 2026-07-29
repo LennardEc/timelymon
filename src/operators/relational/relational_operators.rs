@@ -1123,7 +1123,7 @@ fn join_with_stash_equal_key(
     }
 }
 
-pub fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo {
+pub fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo<'static> {
     match frontier {
         None => AllElapsed,
         Some(TimePoint(0)) => NoneElapsed,
@@ -1133,11 +1133,13 @@ pub fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo {
 }
 
 pub fn new_frontier(
-    prev_frontier: &mut BetaFrontierInfo,
+    prev_frontier: &mut BetaFrontierInfo<'static>,
     curr_frontier: Option<&TDataTime>,
 ) -> bool {
     match prev_frontier {
         AllElapsed => false,
+        // a settled SET never arrives through the scalar frontier path
+        BetaFrontierInfo::Elapsed(_) => false,
         NoneElapsed => match curr_frontier {
             None => {
                 *prev_frontier = AllElapsed;
