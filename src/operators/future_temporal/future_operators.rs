@@ -1,3 +1,4 @@
+use crate::operators::quantifiers::dedup_sequence::DedupSequence;
 use std::collections::BTreeSet;
 use std::cmp::{max};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
@@ -2387,6 +2388,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // verdict-neutrally. Maintained on insert_beta + compute_sats.
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut obs_seq = ObservationSequence::init();
+        // Finding 15: for an UNBOUNDED interval a later beta witness re-derives
+        // absence positions an earlier witness already certified, so the same
+        // (tp, tuple) verdict was emitted twice (observed as overlapping ranges
+        // 32-33 then 32-50). Verdicts are a SET per tp and downstream
+        // union/joins do not dedup, so filter per tuple at the emission sites.
+        let mut emitted_ranges: HashMap<Valuation, DedupSequence> = HashMap::default();
 
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
@@ -2489,6 +2496,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         key_index.insert((nm, key_assignments.clone()));
                                     }
                                 }
+                                let vals = dedup_new_ranges(&mut emitted_ranges, &tuple, vals);
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
@@ -2517,6 +2525,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             for (tup, vals) in
                                 betas.compute_sats(max_relevant_tp, &mut obs_seq, range)
                             {
+                                let vals = dedup_new_ranges(&mut emitted_ranges, &tup, vals);
                                 ranges_to_result(tup, vals, &mut results);
                             }
                             let new_min = betas.min_tp();
@@ -2679,4 +2688,33 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
         (rhs_attrs.clone(), output_stream)
     }
+}
+
+/// Verdict dedup for an operator that can RE-DERIVE ranges it already emitted
+/// (see Finding 15 and `ElapsedSet::take_new`): keeps only the positions of
+/// `vals` not yet emitted for `tuple`, recording them as emitted.
+fn dedup_new_ranges(
+    emitted: &mut HashMap<Valuation, DedupSequence>,
+    tuple: &Valuation,
+    vals: Vec<Range<usize>>,
+) -> Vec<Range<usize>> {
+    let seq = emitted.entry(tuple.clone()).or_insert_with(DedupSequence::new);
+    let ranges: Vec<TransmissionRange> = vals
+        .iter()
+        .filter(|r| r.start < r.end)
+        .map(|r| {
+            if r.end - r.start == 1 {
+                TransmissionRange::Single(r.start)
+            } else {
+                TransmissionRange::Multiple(r.start, r.end - 1)
+            }
+        })
+        .collect();
+    seq.dedup(ranges)
+        .into_iter()
+        .map(|tr| match tr {
+            TransmissionRange::Single(a) => a..a + 1,
+            TransmissionRange::Multiple(a, b) => a..b + 1,
+        })
+        .collect()
 }
