@@ -127,13 +127,68 @@ Day-one regression cases the new implementation must pass, all with preserved re
 
 ## F. Order of work
 
-1. **Design the obs_seq cleanup extension** (section D). Go/no-go: a bound query after a
-   middle removal returns the same answer it would have before.
-2. **Add the settled-set as a fourth `BetaFrontierInfo` variant** and re-gate the existing
-   anti-join on it. Go/no-go: verdict identity with the classical anti-join on
-   `data/Regression/pf_straggler.csv`, and retention flat as the trace grows.
-3. **Decide the dating protocol** (step 0). The band rule alone is NOT self-contained: "no
-   timestamp will ever arrive below f" is only observable as the scalar floor today, which a
-   straggler pins. It needs the grammar to carry it. See PLAN_PER_PREDICATE_SETTLEDNESS.md.
+Ordered by what each step PROVES, not by what it optimises. Performance is secondary; the payoff
+is in the operators, so the first step is the one that can refute the design.
 
-Only after those three does a second operator get converted.
+**1. Prove an operator can decide from a SET. Nothing else.**
+
+Add a fourth variant to `BetaFrontierInfo` (satisfaction_sequence/types.rs:26) and re-gate the
+existing anti-join on it. Scope: this experiment does not touch the dating plane at all
+(`relational_operators.rs` contains zero references to `ObservationSequence`; the anti-join is
+relational and has no window), and it does not clean up.
+
+    // types.rs:26
+    pub enum BetaFrontierInfo {
+        AllElapsed,
+        NoneElapsed,
+        ElapsedUpTo(usize),   // the prefix case
+        Elapsed(SettledSet),  // NEW: an arbitrary settled set
+    }
+
+The whole change lands in one function. `unpark_stashed_alphas`
+(anti_satisfaction_sequence.rs:86) currently dispatches:
+
+    AllElapsed      => self.stash.drain(..).collect(),
+    ElapsedUpTo(tp) => split_stash_at(&mut self.stash, tp),
+
+`split_stash_at` (:417) is a prefix cut: `partition_point` for whole elements at or below the
+cut, then split the one straddling element. The new arm is the same operation against a set
+instead of a bound -- for each stashed interval, the part that is settled comes off, the rest
+stays -- which is `ElapsedSet::split_range` generalised to a list, and the classical path already
+has the primitive (`AntiSatisfactionSequenceBetaData::anti_join`, :255).
+
+GO/NO-GO, in this order:
+  (a) verdict identity with the classical anti-join on data/Regression/pf_straggler.csv at w1 and
+      w4. If this fails the design is wrong.
+  (b) decisions land EARLIER under a straggler. This is the payoff and the only genuinely
+      unproven claim. Measure WHEN verdicts appear, not what they are: a straggler at tp 0 with
+      the rest of the trace elapsed should release everything above it, where the scalar gate
+      releases nothing.
+If (a) passes and (b) shows no gain, stop: the set adds nothing over the prefix for this operator
+and the design does not deserve a second operator.
+
+NOT in this step: cleanup, the dating plane, per-predicate progress, the interval-order timestamp,
+and any other operator.
+
+**2. Only if step 1 pays: an operator that consults the dating plane.**
+
+A temporal operator (ONCE is the smallest) brings obs_seq into scope, and with it the band
+question. That question is SEMANTIC, not a cleanup question: what does a verdict at an undated
+time-point mean? See step 0 in PLAN_PER_PREDICATE_SETTLEDNESS.md. Answer it before writing the
+operator, because the answer decides the operator's structure.
+
+**3. Only when a trace gets big enough to care: cleanup.**
+
+Start prefix-only, cut at the minimum window reach over owed positions (the `safe_cut_off`
+computation, which takes a scalar even when progress is a set). No obs_seq change, and the safety
+argument is the existing one: no live query reaches below the cut. Its ceiling is the straggler
+case, where the dating plane retains O(dated tps above the cut) at roughly two words each.
+Coarsening (section D) is the answer if and when that ceiling actually binds, and it needs band
+finality first.
+
+Rationale for this ordering, recorded because the first draft of this section had it backwards:
+cleanup's only product is a memory bound, and three of the four obs_seq limitations in section D
+are limitations OF CLEANUP -- the bound queries are inexact only after `clean_up_tp`, and `insert`
+drops late arrivals only once `cleaned_below` has advanced. A proof of concept that never cleans
+up does not have those problems. Optimising them first would be solving a scaling problem before
+knowing whether there is anything worth scaling.
