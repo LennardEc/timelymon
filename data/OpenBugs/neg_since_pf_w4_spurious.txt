@@ -1,0 +1,10 @@
+formula: (NOT A(x0,x1)) SINCE [1,6] B(x0,x1)
+workers: 4
+tps: 70
+stragglers: 7
+
+tp 52: classical-only=[] pf-only=['(3,0)']
+
+total verdicts: classical=272 pf=273
+classical subset of pf: True
+pf subset of classical: False

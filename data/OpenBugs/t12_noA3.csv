@@ -1,0 +1,22 @@
+C, tp=0, ts=0, x0=0, x1=0
+>WATERMARK 0<
+B, tp=1, ts=1, x0=3, x1=4
+C, tp=1, ts=1, x0=0, x1=0
+>WATERMARK 1<
+C, tp=2, ts=1, x0=0, x1=0
+>WATERMARK 2<
+B, tp=3, ts=2, x0=3, x1=4
+C, tp=3, ts=2, x0=0, x1=0
+>WATERMARK 3<
+C, tp=4, ts=3, x0=0, x1=0
+>WATERMARK 4<
+C, tp=5, ts=3, x0=0, x1=0
+>WATERMARK 5<
+C, tp=6, ts=5, x0=0, x1=0
+>WATERMARK 6<
+A, tp=7, ts=9, x0=3, x1=4
+B, tp=7, ts=9, x0=3, x1=4
+C, tp=7, ts=9, x0=0, x1=0
+>WATERMARK 7<
+C, tp=8, ts=10, x0=0, x1=0
+>WATERMARK 8<

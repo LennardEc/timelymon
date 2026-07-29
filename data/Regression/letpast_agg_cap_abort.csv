@@ -1,0 +1,11 @@
+A, tp=0, ts=0, x0=1, x1=5
+C, tp=0, ts=0, x0=5, x1=1
+A, tp=1, ts=1, x0=1, x1=5
+C, tp=1, ts=1, x0=5, x1=1
+>WATERMARK 1<
+A, tp=2, ts=2, x0=1, x1=5
+C, tp=2, ts=2, x0=5, x1=1
+>WATERMARK 2<
+A, tp=3, ts=3, x0=1, x1=5
+C, tp=3, ts=3, x0=5, x1=1
+>WATERMARK 3<

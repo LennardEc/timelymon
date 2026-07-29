@@ -1,0 +1,19 @@
+  [FAIL] delay#0 seed=17444667158645838279  0.001s  tps 2/10 tuples 2
+     8 mismatching timepoint(s): 8 missing, 0 spurious verdict(s)
+     tp 6:
+       - missing  [Int(7), Int(8)]
+     tp 7:
+       - missing  [Int(7), Int(8)]
+     tp 8:
+       - missing  [Int(7), Int(8)]
+     tp 9:
+       - missing  [Int(7), Int(8)]
+     tp 10:
+       - missing  [Int(7), Int(8)]
+     tp 11:
+       - missing  [Int(7), Int(8)]
+     tp 12:
+       - missing  [Int(7), Int(8)]
+     tp 13:
+       - missing  [Int(7), Int(8)]
+     replay: --replay-order /private/tmp/claude-501/-Users-krq770-CLionProjects-timelymon-data-Debug-Wikimedia/7a7eceb4-25e0-49cd-bce5-79adc9b18e61/scratchpad/microlab2/reports/1784129169319_45263_delay_run0.order (with the same --log and mode)

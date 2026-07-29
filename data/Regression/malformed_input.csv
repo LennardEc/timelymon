@@ -1,0 +1,6 @@
+A, tp=0, ts=0, x0=1, x1=2
+A, tp=0, ts=0, x0=3
+A, tp=1, ts=1, x0=5, x1=6
+A, tp=1, ts=1, x0=9, x1=notanumber
+A, tp=2, ts=2, x0=-9223372036854775808, x1=4
+A, tp=2, ts=2, x0=7, x1=8

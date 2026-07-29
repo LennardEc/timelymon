@@ -1,0 +1,132 @@
+A, tp=0, ts=1, x0=5, x1=0
+A, tp=0, ts=1, x0=3, x1=2
+A, tp=0, ts=1, x0=4, x1=2
+B, tp=0, ts=1, x0=1, x1=2
+B, tp=0, ts=1, x0=1, x1=1
+B, tp=0, ts=1, x0=3, x1=2
+>WATERMARK 0<
+A, tp=1, ts=2, x0=4, x1=2
+B, tp=1, ts=2, x0=4, x1=1
+B, tp=1, ts=2, x0=2, x1=0
+B, tp=1, ts=2, x0=2, x1=2
+>WATERMARK 1<
+A, tp=2, ts=4, x0=1, x1=2
+A, tp=2, ts=4, x0=1, x1=0
+A, tp=2, ts=4, x0=5, x1=0
+B, tp=2, ts=4, x0=1, x1=1
+B, tp=2, ts=4, x0=4, x1=2
+>WATERMARK 2<
+A, tp=3, ts=6, x0=4, x1=1
+A, tp=3, ts=6, x0=5, x1=1
+A, tp=3, ts=6, x0=2, x1=1
+B, tp=3, ts=6, x0=1, x1=0
+>WATERMARK 3<
+A, tp=4, ts=8, x0=3, x1=2
+B, tp=4, ts=8, x0=3, x1=1
+B, tp=4, ts=8, x0=5, x1=1
+>WATERMARK 4<
+A, tp=5, ts=9, x0=5, x1=1
+A, tp=5, ts=9, x0=5, x1=0
+A, tp=5, ts=9, x0=3, x1=2
+B, tp=5, ts=9, x0=3, x1=2
+>WATERMARK 5<
+A, tp=6, ts=10, x0=3, x1=2
+A, tp=6, ts=10, x0=5, x1=2
+A, tp=6, ts=10, x0=1, x1=2
+B, tp=6, ts=10, x0=2, x1=2
+B, tp=6, ts=10, x0=5, x1=1
+B, tp=6, ts=10, x0=3, x1=0
+>WATERMARK 6<
+A, tp=7, ts=10, x0=4, x1=0
+A, tp=7, ts=10, x0=3, x1=0
+B, tp=7, ts=10, x0=2, x1=0
+B, tp=7, ts=10, x0=3, x1=1
+>WATERMARK 7<
+A, tp=8, ts=12, x0=1, x1=2
+B, tp=8, ts=12, x0=1, x1=1
+B, tp=8, ts=12, x0=5, x1=1
+B, tp=8, ts=12, x0=5, x1=1
+>WATERMARK 8<
+A, tp=9, ts=13, x0=3, x1=0
+B, tp=9, ts=13, x0=1, x1=2
+>WATERMARK 9<
+A, tp=10, ts=13, x0=4, x1=1
+B, tp=10, ts=13, x0=3, x1=0
+B, tp=10, ts=13, x0=1, x1=1
+B, tp=10, ts=13, x0=3, x1=1
+>WATERMARK 10<
+A, tp=11, ts=14, x0=4, x1=1
+A, tp=11, ts=14, x0=5, x1=1
+B, tp=11, ts=14, x0=5, x1=2
+B, tp=11, ts=14, x0=5, x1=0
+B, tp=11, ts=14, x0=5, x1=2
+>WATERMARK 11<
+A, tp=12, ts=15, x0=2, x1=1
+A, tp=12, ts=15, x0=4, x1=1
+B, tp=12, ts=15, x0=3, x1=2
+B, tp=12, ts=15, x0=3, x1=0
+B, tp=12, ts=15, x0=4, x1=2
+>WATERMARK 12<
+A, tp=13, ts=16, x0=4, x1=2
+B, tp=13, ts=16, x0=2, x1=0
+B, tp=13, ts=16, x0=3, x1=1
+B, tp=13, ts=16, x0=3, x1=2
+>WATERMARK 13<
+A, tp=14, ts=17, x0=3, x1=2
+A, tp=14, ts=17, x0=4, x1=0
+A, tp=14, ts=17, x0=5, x1=0
+B, tp=14, ts=17, x0=1, x1=1
+B, tp=14, ts=17, x0=3, x1=2
+B, tp=14, ts=17, x0=4, x1=1
+>WATERMARK 14<
+A, tp=15, ts=18, x0=3, x1=0
+B, tp=15, ts=18, x0=3, x1=2
+B, tp=15, ts=18, x0=3, x1=1
+>WATERMARK 15<
+A, tp=16, ts=20, x0=1, x1=2
+B, tp=16, ts=20, x0=2, x1=1
+B, tp=16, ts=20, x0=5, x1=0
+B, tp=16, ts=20, x0=3, x1=0
+>WATERMARK 16<
+A, tp=17, ts=21, x0=4, x1=2
+B, tp=17, ts=21, x0=1, x1=0
+B, tp=17, ts=21, x0=5, x1=1
+B, tp=17, ts=21, x0=3, x1=2
+>WATERMARK 17<
+A, tp=18, ts=22, x0=2, x1=0
+A, tp=18, ts=22, x0=3, x1=2
+B, tp=18, ts=22, x0=2, x1=2
+B, tp=18, ts=22, x0=4, x1=1
+B, tp=18, ts=22, x0=2, x1=0
+>WATERMARK 18<
+A, tp=19, ts=22, x0=2, x1=1
+A, tp=19, ts=22, x0=5, x1=0
+A, tp=19, ts=22, x0=3, x1=1
+B, tp=19, ts=22, x0=1, x1=2
+B, tp=19, ts=22, x0=3, x1=2
+B, tp=19, ts=22, x0=2, x1=1
+>WATERMARK 19<
+A, tp=20, ts=23, x0=3, x1=1
+A, tp=20, ts=23, x0=3, x1=2
+A, tp=20, ts=23, x0=4, x1=1
+B, tp=20, ts=23, x0=5, x1=1
+B, tp=20, ts=23, x0=1, x1=1
+>WATERMARK 20<
+A, tp=21, ts=24, x0=1, x1=1
+B, tp=21, ts=24, x0=5, x1=1
+B, tp=21, ts=24, x0=5, x1=2
+B, tp=21, ts=24, x0=2, x1=0
+>WATERMARK 21<
+A, tp=22, ts=26, x0=5, x1=1
+A, tp=22, ts=26, x0=5, x1=1
+A, tp=22, ts=26, x0=2, x1=0
+B, tp=22, ts=26, x0=3, x1=0
+B, tp=22, ts=26, x0=2, x1=0
+B, tp=22, ts=26, x0=1, x1=2
+>WATERMARK 22<
+A, tp=23, ts=27, x0=5, x1=0
+A, tp=23, ts=27, x0=1, x1=1
+B, tp=23, ts=27, x0=1, x1=0
+B, tp=23, ts=27, x0=5, x1=1
+B, tp=23, ts=27, x0=2, x1=2
+>WATERMARK 23<

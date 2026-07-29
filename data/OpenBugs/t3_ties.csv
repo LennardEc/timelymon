@@ -1,0 +1,51 @@
+A, tp=0, ts=0, x0=7, x1=8
+C, tp=0, ts=0, x0=0, x1=0
+>WATERMARK 0<
+A, tp=1, ts=0, x0=7, x1=8
+C, tp=1, ts=0, x0=0, x1=0
+>WATERMARK 1<
+A, tp=2, ts=1, x0=7, x1=8
+B, tp=2, ts=1, x0=7, x1=8
+C, tp=2, ts=1, x0=0, x1=0
+>WATERMARK 2<
+A, tp=3, ts=1, x0=7, x1=8
+C, tp=3, ts=1, x0=0, x1=0
+>WATERMARK 3<
+A, tp=4, ts=2, x0=7, x1=8
+C, tp=4, ts=2, x0=0, x1=0
+>WATERMARK 4<
+C, tp=5, ts=2, x0=0, x1=0
+>WATERMARK 5<
+A, tp=6, ts=3, x0=7, x1=8
+C, tp=6, ts=3, x0=0, x1=0
+>WATERMARK 6<
+A, tp=7, ts=3, x0=7, x1=8
+B, tp=7, ts=3, x0=7, x1=8
+C, tp=7, ts=3, x0=0, x1=0
+>WATERMARK 7<
+A, tp=8, ts=4, x0=7, x1=8
+C, tp=8, ts=4, x0=0, x1=0
+>WATERMARK 8<
+A, tp=9, ts=4, x0=7, x1=8
+C, tp=9, ts=4, x0=0, x1=0
+>WATERMARK 9<
+A, tp=10, ts=5, x0=7, x1=8
+C, tp=10, ts=5, x0=0, x1=0
+>WATERMARK 10<
+A, tp=11, ts=5, x0=7, x1=8
+B, tp=11, ts=5, x0=7, x1=8
+C, tp=11, ts=5, x0=0, x1=0
+>WATERMARK 11<
+A, tp=12, ts=6, x0=7, x1=8
+C, tp=12, ts=6, x0=0, x1=0
+>WATERMARK 12<
+A, tp=13, ts=6, x0=7, x1=8
+C, tp=13, ts=6, x0=0, x1=0
+>WATERMARK 13<
+A, tp=14, ts=7, x0=7, x1=8
+B, tp=14, ts=7, x0=7, x1=8
+C, tp=14, ts=7, x0=0, x1=0
+>WATERMARK 14<
+A, tp=15, ts=7, x0=7, x1=8
+C, tp=15, ts=7, x0=0, x1=0
+>WATERMARK 15<

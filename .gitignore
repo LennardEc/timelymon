@@ -1,0 +1,35 @@
+verify_reports/
+
+# Build + editor + Python artefacts
+target/
+.idea/
+.DS_Store
+__pycache__/
+
+# Benchmark corpora: data/ is ~4.1 GB and must stay out of history.
+# Only the small fixtures the regression gates need are tracked (data/Regression,
+# data/OpenBugs, and the signature/order files listed alongside them). If you add
+# a gate that needs a new fixture, add that file explicitly with `git add -f`.
+data/*
+!data/Regression/
+!data/OpenBugs/
+!data/Aggregation/
+data/Aggregation/*
+!data/Aggregation/*.sig
+!data/Aggregation/*.order
+!data/Aggregation/agg_ab_small.csv
+!data/Coverage/
+data/Coverage/*
+!data/Coverage/coverage.csv
+!data/Linear/
+data/Linear/*
+!data/Linear/*.sig
+!data/Nokia/
+data/Nokia/*
+!data/Nokia/*.mfotl
+!data/Triangle/
+data/Triangle/*
+!data/Triangle/*.sig
+!data/DSP/
+data/DSP/*
+!data/DSP/*.sig

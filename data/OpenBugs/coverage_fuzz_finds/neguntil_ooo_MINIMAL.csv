@@ -1,0 +1,8 @@
+B, tp=0, ts=7, x0=2, x1=2
+>WATERMARK 0<
+B, tp=1, ts=8, x0=3, x1=2
+>WATERMARK 1<
+B, tp=2, ts=10, x0=2, x1=3
+>WATERMARK 2<
+B, tp=3, ts=16, x0=2, x1=3
+>WATERMARK 3<
