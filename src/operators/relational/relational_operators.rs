@@ -1,3 +1,6 @@
+use timely::progress::frontier::AntichainRef;
+use crate::types::Intervals;
+use crate::types::Intervals::{Interval, Literal};
 use crate::building_blocks::progress_data_structures::minimal_capability_retainer::MinimalCapabilityRetainer;
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
@@ -1132,6 +1135,39 @@ pub fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo<'
     }
 }
 
+/// The settled set of an input, as the COMPLEMENT of its frontier antichain.
+///
+/// Settledness is transported on the progress plane, not on a side channel: an
+/// input's frontier is the set of times still possible, so the settled set is
+/// its complement, computed once per activation and lent to every key.
+///
+/// Written against the ANTICHAIN rather than `as_option()` on purpose. Over a
+/// totally ordered timestamp an antichain holds at most one element and this
+/// reproduces [`beta_frontier_to_info`] exactly, which the tests below assert.
+/// Over an order whose antichains can hold several incomparable elements, the
+/// same function yields a settled set WITH GAPS and no operator changes.
+pub fn settled_set_of(frontier: AntichainRef<'_, TDataTime>) -> Vec<Intervals> {
+    // live = the up-set of the antichain. Over TDataTime that is either empty
+    // (nothing outstanding), all of it (a Top-only frontier retires every
+    // TimePoint), or the suffix from the single TimePoint bound.
+    let mut lowest: Option<usize> = None;
+    let mut saw_time_point = false;
+    for t in frontier.iter() {
+        if let TimePoint(x) = t {
+            saw_time_point = true;
+            lowest = Some(lowest.map_or(*x, |l: usize| l.min(*x)));
+        }
+    }
+    if !saw_time_point {
+        // no outstanding TimePoint: everything observed is settled
+        return vec![Interval(0, usize::MAX)];
+    }
+    match lowest {
+        Some(0) | None => vec![],
+        Some(f) => vec![if f == 1 { Literal(0) } else { Interval(0, f - 1) }],
+    }
+}
+
 pub fn new_frontier(
     prev_frontier: &mut BetaFrontierInfo<'static>,
     curr_frontier: Option<&TDataTime>,
@@ -1226,4 +1262,36 @@ fn merge_and_sort_ranges(ranges: &mut Vec<TransmissionRange>) {
     }
 
     *ranges = merged_ranges;
+}
+
+#[cfg(test)]
+mod settled_set_from_frontier {
+    use super::*;
+    use timely::progress::Antichain;
+
+    /// The settled set is the complement of the frontier, so over a totally
+    /// ordered timestamp it must reproduce `beta_frontier_to_info` EXACTLY.
+    /// If this ever diverges, the antichain-shaped conversion is not a safe
+    /// staging step towards a gap-carrying timestamp.
+    fn agree(a: Antichain<TDataTime>) {
+        let fr = a.borrow();
+        let scalar = beta_frontier_to_info(fr.as_option());
+        let set = settled_set_of(fr);
+        let as_pairs: Vec<(usize, usize)> = set.iter().map(|i| i.flatten()).collect();
+        match scalar {
+            AllElapsed => assert_eq!(as_pairs, vec![(0, usize::MAX)], "AllElapsed mismatch"),
+            NoneElapsed => assert!(as_pairs.is_empty(), "NoneElapsed mismatch: {as_pairs:?}"),
+            ElapsedUpTo(c) => assert_eq!(as_pairs, vec![(0, c)], "ElapsedUpTo({c}) mismatch"),
+            BetaFrontierInfo::Elapsed(_) => unreachable!("scalar path never yields a set"),
+        }
+    }
+
+    #[test]
+    fn complement_matches_the_scalar_conversion_everywhere() {
+        agree(Antichain::new()); // drained input: everything settled
+        agree(Antichain::from_elem(TDataTime::Top));
+        for f in 0..64usize {
+            agree(Antichain::from_elem(TimePoint(f)));
+        }
+    }
 }
