@@ -488,7 +488,16 @@ fn clean_up_0_b(
             // observations[find_index_tp_with_upper(&observations, frontier_ind, tp)];
             // the index bound was a search optimization clamping the result to at
             // most one segment past the frontier segment
-            let beta_ts = extract_ts(obs_seq.interval_at_capped(beta.tp, frontier_tp)).unwrap();
+            // Unresolved ts: we cannot PROVE this beta is out of window, so
+            // stop the prune scan instead of unwrapping None. Conservative --
+            // GC is deferred, live state is never dropped -- and it mirrors
+            // the frontier-ts guard at the top of the sibling clean_up_a_b.
+            // Pre-fix this aborted the worker (SIGABRT) at w>1 whenever a
+            // beta's ts was still unresolved on that worker.
+            let Some(beta_ts) = extract_ts(obs_seq.interval_at_capped(beta.tp, frontier_tp))
+            else {
+                break;
+            };
             if beta_ts + interval.get_raw_end() < frontier_ts {
                 up_opt = Some(running_index);
             } else {
@@ -550,18 +559,27 @@ fn clean_up_a_b(
                 // note beta.highest_tp may exceed frontier_tp, in which case the old code
                 // read the segment right after the frontier segment — interval_at_capped
                 // preserves exactly that clamping behavior
-                let beta_ts =
-                    extract_ts(obs_seq.interval_at_capped(beta.lowest_tp, frontier_tp)).unwrap();
+                // unresolved ts => cannot prove out-of-window; defer (see
+                // the clean_up_0_b note)
+                let Some(beta_ts) =
+                    extract_ts(obs_seq.interval_at_capped(beta.lowest_tp, frontier_tp))
+                else {
+                    break;
+                };
                 if beta_ts + interval.get_raw_end() < frontier_ts {
                     up_opt = Some(running_index);
                 } else {
                     break;
                 }
             } else {
-                let beta_low_ts =
-                    extract_ts(obs_seq.interval_at_capped(beta.lowest_tp, frontier_tp)).unwrap();
-                let beta_up_ts =
-                    extract_ts(obs_seq.interval_at_capped(beta.highest_tp, frontier_tp)).unwrap();
+                // either endpoint unresolved => cannot classify the run;
+                // defer (see the clean_up_0_b note)
+                let (Some(beta_low_ts), Some(beta_up_ts)) = (
+                    extract_ts(obs_seq.interval_at_capped(beta.lowest_tp, frontier_tp)),
+                    extract_ts(obs_seq.interval_at_capped(beta.highest_tp, frontier_tp)),
+                ) else {
+                    break;
+                };
 
                 let lower_out = beta_low_ts + interval.get_raw_end() < frontier_ts;
                 let upper_out = beta_up_ts + interval.get_raw_end() < frontier_ts;

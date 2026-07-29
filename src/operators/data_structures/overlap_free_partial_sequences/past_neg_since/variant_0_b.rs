@@ -109,9 +109,16 @@ pub fn clean_up_0_b(
                     // interval_at_capped(tp, frontier_tp) replicates the old bounded lookup
                     // observations[find_index_tp_with_upper(&observations, frontier_ind, tp)]
                     // (sub.tp < frontier_tp here, so this is exactly the containing segment)
-                    let beta_ts =
-                        _extract_ts(obs_seq.interval_at_capped(sub.tp, frontier_tp)).unwrap();
-                    beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts
+                    // Unresolved ts: cannot prove this entry is out of
+                    // window, so report NOT-expired rather than unwrapping
+                    // None (conservative: GC deferred, live state kept).
+                    // Pre-fix this unwrap aborted the worker at w>1.
+                    match _extract_ts(obs_seq.interval_at_capped(sub.tp, frontier_tp)) {
+                        Some(beta_ts) => {
+                            beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts
+                        }
+                        None => false,
+                    }
                 } else {
                     false
                 }
