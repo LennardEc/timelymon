@@ -33,6 +33,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::generic::builder_rc::OperatorBuilder;
+use timely::dataflow::operators::generic::OutputBuilder;
 use timely::dataflow::operators::vec::UnorderedInput;
 use timely::order::PartialOrder;
 use timely::progress::timestamp::{PathSummary, Refines};
@@ -345,6 +346,16 @@ fn main() {
     let (alpha, beta, elapsed, dated) = read_fixture(&fixture);
 
     // ---- STEP 2 mode: ONCE[0,b] over B, dating plane included -------------
+    if args.iter().any(|a| a == "--once-df") {
+        let b_bound: u64 = args
+            .iter()
+            .position(|a| a == "--b")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        run_once_dataflow(&beta, &elapsed, &dated, b_bound, islands, &fixture);
+        return;
+    }
     if args.iter().any(|a| a == "--once") {
         let b_bound: u64 = args
             .iter()
@@ -387,12 +398,15 @@ fn main() {
             let mut builder = OperatorBuilder::new("anti-join-settled".to_string(), scope.clone());
             let mut a_input = builder.new_input(a_stream, Pipeline);
             let mut b_input = builder.new_input(b_stream, Pipeline);
+            let (out, _out_stream) = builder.new_output::<Vec<(u64, String)>>();
+            let mut out = OutputBuilder::from(out);
 
             builder.build(move |mut caps| {
-                // one output capability at the minimum: it covers every tp, so
-                // emission is never the thing being measured here
-                let out_cap = caps.pop();
-                let _ = &out_cap;
+                // A REAL output capability. Emitting at Rng(x,x) requires it to
+                // cover x, which is precisely the risk the unit tests cannot see:
+                // a gate that releases early is worthless if emission is still
+                // serialised behind a floor.
+                let mut out_cap = Some(caps.pop().expect("output capability"));
                 // the REAL anti-join state, one per key
                 let mut alphas: HashMap<Vec<String>, Box<dyn AntiSatisfactionSequenceAlpha>> =
                     HashMap::new();
@@ -418,6 +432,9 @@ fn main() {
                         }
                     });
 
+                    if frontiers.iter().all(|f| f.frontier().is_empty()) {
+                        out_cap = None; // inputs drained: release, or the dataflow never ends
+                    }
                     // THE POINT: settledness read off the beta input's frontier
                     let live: Vec<Rng> = frontiers[1].frontier().iter().copied().collect();
                     let settled = settled_set_of_rng(&live, max_tp);
@@ -439,11 +456,13 @@ fn main() {
                                         .map(|v| v.contains(&(tp as u64)))
                                         .unwrap_or(false);
                                     if !killed {
-                                        log_op.lock().unwrap().push((
-                                            step,
-                                            tp as u64,
-                                            format!("{:?}", tuple),
-                                        ));
+                                        let v = format!("{:?}", tuple);
+                                        if let Some(c) = out_cap.as_ref() {
+                                            out.activate()
+                                                .session(&c.delayed(&Rng::at(tp as u64)))
+                                                .give((tp as u64, v.clone()));
+                                        }
+                                        log_op.lock().unwrap().push((step, tp as u64, v));
                                     }
                                 }
                             }
@@ -632,6 +651,197 @@ fn run_once(
         reference.len(),
         missing,
         spurious,
+        steps.iter().min().copied().unwrap_or(0),
+        steps.get(steps.len() / 2).copied().unwrap_or(0),
+        steps.iter().max().copied().unwrap_or(0)
+    );
+}
+
+/// STEP 2b: ONCE inside a REAL timely dataflow, with BOTH planes live.
+///
+/// Step 1 proved the capability path delivers a gapped release end to end. Step 2
+/// proved the band rule decides undated positions correctly, but as a simulation.
+/// This is the first time both run together under scheduling, and the first test
+/// of the claim that DATING-FINALITY is observable as the time input's frontier:
+/// an undated position may be decided once nothing can date it any more, which
+/// here is simply "no live dating interval covers it".
+fn run_once_dataflow(
+    beta: &[Fact],
+    elapsed: &[(u64, u64)],
+    dated: &[(u64, u64)],
+    b: u64,
+    islands: bool,
+    fixture: &str,
+) {
+    let max_tp = beta.iter().map(|(tp, _)| *tp).max().unwrap_or(0);
+    let reference = once_reference(dated, beta, b, max_tp);
+    eprintln!(
+        "# ONCE-DF[0,{b}] mode={} fixture={fixture} beta={} dated={} reference={}",
+        if islands { "islands" } else { "floor" },
+        beta.len(),
+        dated.len(),
+        reference.len()
+    );
+
+    let log: Arc<Mutex<Vec<(usize, u64, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let log_op = Arc::clone(&log);
+    let step_ctr: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+    let step_op = Arc::clone(&step_ctr);
+
+    let beta_v = beta.to_vec();
+    let dated_v = dated.to_vec();
+    let elapsed_v = elapsed.to_vec();
+
+    timely::execute_directly(move |worker| {
+        let ((mut b_in, b_cap), (mut t_in, t_cap)) = worker.dataflow::<Rng, _, _>(|scope| {
+            let ((b_handle, b_cap), b_stream) = scope.new_unordered_input::<Fact>();
+            let ((t_handle, t_cap), t_stream) = scope.new_unordered_input::<(u64, u64)>();
+
+            let mut builder = OperatorBuilder::new("once-settled".to_string(), scope.clone());
+            let mut b_input = builder.new_input(b_stream, Pipeline);
+            let mut t_input = builder.new_input(t_stream, Pipeline);
+            let (out, _out_stream) = builder.new_output::<Vec<(u64, String)>>();
+            let mut out = OutputBuilder::from(out);
+
+            builder.build(move |mut caps| {
+                let mut out_cap = Some(caps.pop().expect("output capability"));
+                let mut st = OnceState::new();
+                move |frontiers| {
+                    let step = *step_op.lock().unwrap();
+                    t_input.for_each_time(|_t, data| {
+                        for (tp, ts) in data.flat_map(|d| d.drain(..)) {
+                            st.obs.insert(tp as usize, ts as usize);
+                        }
+                    });
+                    b_input.for_each_time(|_t, data| {
+                        for (tp, tuple) in data.flat_map(|d| d.drain(..)) {
+                            st.occ.entry(tp).or_default().push(tuple);
+                        }
+                    });
+
+                    if frontiers.iter().all(|f| f.frontier().is_empty()) {
+                        out_cap = None;
+                    }
+                    // plane 1: settledness, from the DATA input's frontier
+                    let live_data: Vec<Rng> = frontiers[0].frontier().iter().copied().collect();
+                    // plane 2: dating-finality, from the TIME input's frontier
+                    let live_dating: Vec<Rng> = frontiers[1].frontier().iter().copied().collect();
+
+                    for x in 0..=max_tp {
+                        if st.emitted.iter().any(|(tp, _)| *tp == x) {
+                            continue;
+                        }
+                        // settled?
+                        if live_data.iter().any(|r| r.covers(x)) {
+                            continue;
+                        }
+                        // dated exactly, or its band final (nothing can date it)?
+                        let exact = matches!(
+                            st.obs.associated_interval_tp(x as usize),
+                            InfinityIntervalsReturn::Literal(_)
+                        );
+                        if !exact && live_dating.iter().any(|r| r.covers(x)) {
+                            continue; // band may still tighten
+                        }
+                        for t in st.determined_at(x, b) {
+                            let key = (x, format!("{:?}", t));
+                            if st.emitted.insert(key.clone()) {
+                                // a REAL emission: the capability must cover tp x
+                                if let Some(c) = out_cap.as_ref() {
+                                    out.activate()
+                                        .session(&c.delayed(&Rng::at(x)))
+                                        .give((key.0, key.1.clone()));
+                                }
+                                log_op.lock().unwrap().push((step, key.0, key.1));
+                            }
+                        }
+                    }
+                }
+            });
+            ((b_handle, b_cap), (t_handle, t_cap))
+        });
+
+        for (tp, tuple) in beta_v.iter() {
+            b_in.activate()
+                .session(&b_cap.delayed(&Rng::at(*tp)))
+                .give((*tp, tuple.clone()));
+        }
+
+        // Dating advances as a PREFIX (timestamps arrive with their facts), while
+        // settledness has GAPS. That asymmetry is the realistic case and it is what
+        // makes dating-finality usable: once the dating floor passes x, an undated
+        // x can never be dated, so its band is final.
+        let mut held_b: Vec<_> = vec![b_cap];
+        let mut held_t: Vec<_> = vec![t_cap];
+        let mut elapsed_set: Vec<(u64, u64)> = Vec::new();
+        let mut fed = 0usize;
+
+        for (step, (lo, hi)) in elapsed_v.iter().enumerate() {
+            // feed every timestamp at or below this marker, then advance the
+            // dating floor past it
+            while fed < dated_v.len() && dated_v[fed].0 <= *hi {
+                let (tp, ts) = dated_v[fed];
+                t_in.activate()
+                    .session(&held_t[0].delayed(&Rng::at(tp)))
+                    .give((tp, ts));
+                fed += 1;
+            }
+            let dating_floor = hi + 1;
+            if let Some(c) = held_t
+                .iter()
+                .find(|c| c.time().less_equal(&Rng(dating_floor, TOP)))
+            {
+                held_t = vec![c.delayed(&Rng(dating_floor, TOP))];
+            }
+
+            elapsed_set.push((*lo, *hi));
+            elapsed_set.sort();
+            if islands {
+                let mut pending: Vec<(u64, u64)> = Vec::new();
+                let mut cursor = 0u64;
+                for (l, h) in elapsed_set.iter() {
+                    if *l > cursor {
+                        pending.push((cursor, l - 1));
+                    }
+                    cursor = cursor.max(h + 1);
+                }
+                pending.push((cursor, TOP));
+                let nh: Vec<_> = pending
+                    .iter()
+                    .filter_map(|(l, h)| {
+                        let target = Rng(*l, *h);
+                        held_b
+                            .iter()
+                            .find(|c| c.time().less_equal(&target))
+                            .map(|c| c.delayed(&target))
+                    })
+                    .collect();
+                if !nh.is_empty() {
+                    held_b = nh;
+                }
+            }
+            let _ = step;
+            *step_ctr.lock().unwrap() += 1;
+            worker.step();
+        }
+        drop(held_b);
+        drop(held_t);
+        for _ in 0..40 {
+            *step_ctr.lock().unwrap() += 1;
+            worker.step();
+        }
+    });
+
+    let l = log.lock().unwrap();
+    let produced: HashSet<(u64, String)> = l.iter().map(|(_, tp, t)| (*tp, t.clone())).collect();
+    let steps: Vec<usize> = l.iter().map(|(s, _, _)| *s).collect();
+    println!(
+        "# SUMMARY once-df mode={} emitted={} reference={} missing={} spurious={} first_step={} median_step={} last_step={}",
+        if islands { "islands" } else { "floor" },
+        produced.len(),
+        reference.len(),
+        reference.difference(&produced).count(),
+        produced.difference(&reference).count(),
         steps.iter().min().copied().unwrap_or(0),
         steps.get(steps.len() / 2).copied().unwrap_or(0),
         steps.iter().max().copied().unwrap_or(0)
