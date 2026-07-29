@@ -1,0 +1,139 @@
+# Reuse ledger: settled-time-point sets on proven foundations
+
+Branch `settled-tp-sets`, cut from `development` on 2026-07-29. This branch reimplements
+set-shaped progress (a SET of completed time-points rather than a scalar watermark) on the
+codebase's existing structures, replacing the `prefix_free` branch.
+
+Why it exists: the `prefix_free` implementation rebuilt from scratch machinery the tree already
+had. Grepping its 4101 lines for the codebase's own building blocks returns three hits, all
+comments saying "mirrors X". It references `ObservationSequence`, `SatisfactionSequence`,
+`AntiSatisfactionSequence`, `PartialSequence`, `DedupSequence`, `RelationalStateCleaner` and
+`safe_cut_off` **zero** times. Four of the defects found on that branch trace directly to a
+hand-rolled substitute for something that already existed.
+
+## Rule for this branch
+
+Before writing a data structure or an algorithm, search the tree for it. If a construct exists,
+extend it; do not build a parallel one. Record every exception here with its justification.
+
+## A. Discard, with the replacement
+
+| prefix_free construct | replaced by | note |
+|---|---|---|
+| `ts_map: BTreeMap<tp, ts>` | `ObservationSequence` / `TimeSeq` | see section D, it is not a drop-in |
+| `ts_first` reverse index | `associated_lower_bound_ts` | obs_seq answers it in O(log n) |
+| `lc` / `uc` closures | `associated_lower_bound_ts` / `associated_upper_bound_ts` | observation_sequence.rs:1192, :1256 |
+| inline `w_lo` / `w_hi` window walks | `once_relevant_range_*`, `eventually_relevant_range_*` | past/future_shared_functionalities.rs |
+| `contig_ts` | nothing: an artefact of `ts_map` having no answer for an undated tp | obs_seq returns a band instead |
+| `ElapsedSet::take_new` | `DedupSequence::dedup` | DONE on this branch, commit 89946e77 |
+| `ElapsedSet::split_range().0` | `SatisfactionSequenceData::join` | satisfaction_sequence.rs:274 |
+| `ElapsedSet::split_range().1` | `AntiSatisfactionSequenceBetaData::anti_join` | anti_satisfaction_sequence.rs:255 |
+| `parked` + release loop | `insert_alpha` + `unpark_stashed_alphas` | anti_satisfaction_sequence.rs:50, :86 |
+| `beta_present: HashMap<Valuation, ElapsedSet>` | `AntiSatisfactionSequenceBetaData` | the classical anti-join already parks, unparks and set-differences |
+| `alphas: HashMap<Valuation, BTreeSet<usize>>` | `AntiPartialSequence` | an interval set with an evidence watermark for the "state was GC'd, do not fabricate absence" hazard |
+| `verdict_positions` + its band descriptor | obs_seq bands | the descriptor went through three revisions; obs_seq has the concept natively |
+| `PfMarker` / `ElapseCtl` / count-matching | see section C | only if progress moves onto the frontier |
+
+The load-bearing observation: `BetaFrontierInfo { AllElapsed, NoneElapsed, ElapsedUpTo(usize) }`
+(satisfaction_sequence/types.rs:26) is the pre-existing progress argument to the anti-join. The
+genuine contribution of set-shaped progress is a FOURTH VARIANT of that enum, carrying a set
+instead of a scalar. It is not a new operator. Start there.
+
+## B. Keep as code (genuinely new)
+
+Three things had no prior art, because the classical path represents completeness as a scalar and
+therefore never needed them:
+
+1. `floor()`, the mex of the settled set, as the capability-downgrade target.
+2. `remove_range`, arbitrary-position reclamation. Every classical `clean_up*` is prefix
+   truncation only.
+3. A non-mutating split returning BOTH the settled and pending halves of a range.
+
+These belong as methods on the existing interval ADT (`Intervals`, types.rs:622), not as a fifth
+interval structure. The tree already carries four encodings (`Intervals`, `TransmissionRange`,
+`InfinityIntervals`, `AntiIntervals`); prefix_free added bare `(usize, usize)` tuples as a fifth.
+
+Note the symmetry that makes this the right shape: `remove_range` is exactly the capability
+`ObservationSequence` lacks (section D), so the one genuinely new piece of the old branch is the
+extension the proven structure needs.
+
+## C. Keep as design, not code
+
+Hard-won rules, correct and expensive to rederive. Carry them as specifications; the code that
+implemented them is superseded.
+
+- **A GC live set must be an OVER-approximation by construction.** Under-approximating it produces
+  wrong output, not merely extra memory. Caps, sampling and truncation belong on the dead side.
+  (Finding 18: a 64-element cap on the live set pruned live alpha state and certified absence over
+  the hole.)
+- **Emit exactly what is determined under EVERY admissible completion.** With timestamps monotone
+  in time-point, an undated tp is bounded by a band, and a verdict identical across the band is
+  determined. (Findings 17, 19.)
+- **The verdict at a time-point is a SET**, and union/joins have no downstream dedup, so a filter
+  must live at the emission site. (Finding 15.)
+- **Anti-join negation is point-wise**: a verdict at tp x consults the negated side at tp x only,
+  which is what makes set-based reclamation possible there.
+- **Settledness combinators**: `E_out = E(lhs) ∩ E(rhs)` for anti-join, window containment for the
+  temporal operators. Table in TIMEPOINT_COMPLETENESS_DESIGN.md section 4.
+- **Decide versus close**: an operator may DECIDE a position from one input's settledness while its
+  own output settledness needs all inputs. Only closure propagates.
+- **Past/future asymmetry in GC**: a past operator may prune its dating index, a future operator
+  may not, because its release needs a closing time-point above the window.
+
+## D. `ObservationSequence` is the vocabulary, not a free foundation
+
+Adopt its representation: `InfinityIntervals::Interval(tp_lo, tp_hi, ts_lo, ts_hi)` makes the ts
+band first-class, and `associated_interval_tp` returns `Literal(ts)` or `Interval(ts_lo, ts_hi)`,
+so there is no "absent from the map" state at all. That single property removes `contig_ts`,
+Finding 21, and most of Finding 19's machinery.
+
+But its cleanup contract presupposes the prefix progress this branch abolishes. Verified:
+
+1. `associated_lower_bound_ts` / `associated_upper_bound_ts` query a `GlobalView` of the SURVIVING
+   chunks and never consult `cleaned_below` / `cleaned_up`. After `clean_up_tp(k)` a bound query
+   below the cut returns a too-high time-point. The classical path is safe only because
+   `safe_cut_off` guarantees no live query reaches below the cut, and that guarantee is derived
+   from a SCALAR frontier.
+2. `clean_up_tp` is prefix-only (`chunks.drain(..ci)`, :1392). There is no middle-removal API,
+   though set-shaped progress needs exactly that when a straggler is present.
+3. `insert` silently drops a time-point below `cleaned_below` (:1025). Under set-shaped progress a
+   time-point can arrive arbitrarily late by design, so its timestamp would be lost with no signal.
+4. Every read method takes `&mut self` although none mutates, which conflicts with code holding a
+   reference while reading again inside a closure.
+
+**So design the cleanup extension before the first operator is written.** Items 1 and 2 are the
+same gap seen from two sides, and section B item 2 is its shape.
+
+## E. Keep regardless: the gates
+
+Already on this branch (commit 575e04df): `tools/regression_replays.sh`, `pf_identity_soak.py`,
+`pf_reference_oracle.py`, `baseline.py`, `data/Regression`, `data/OpenBugs` and the small fixtures.
+The three prefix-free checks now SKIP with a reason until the binary advertises `--prefix-free`,
+so the suite is green rather than permanently red.
+
+Day-one regression cases the new implementation must pass, all with preserved repros in
+`data/OpenBugs/README.md`:
+
+| finding | what it pins |
+|---|---|
+| 14 | no unwrap of an unresolved timestamp (fixed here, commit 6700216a) |
+| 15 | no duplicate (tp, tuple) verdicts (fixed here via DedupSequence, commit 89946e77) |
+| 16 | a witness whose window reaches below the lowest dated tp is not dropped |
+| 17 | undated time-points are enumerated as candidates |
+| 18 | the GC live set is an over-approximation |
+| 19a/19b | verdicts at undated tps follow the determined-under-every-completion rule |
+| 20 | no intermittent spurious verdict at w>1 (OPEN on the old branch, repro preserved) |
+| 21 | one empty time-point does not disable GC |
+
+## F. Order of work
+
+1. **Design the obs_seq cleanup extension** (section D). Go/no-go: a bound query after a
+   middle removal returns the same answer it would have before.
+2. **Add the settled-set as a fourth `BetaFrontierInfo` variant** and re-gate the existing
+   anti-join on it. Go/no-go: verdict identity with the classical anti-join on
+   `data/Regression/pf_straggler.csv`, and retention flat as the trace grows.
+3. **Decide the dating protocol** (step 0). The band rule alone is NOT self-contained: "no
+   timestamp will ever arrive below f" is only observable as the scalar floor today, which a
+   straggler pins. It needs the grammar to carry it. See PLAN_PER_PREDICATE_SETTLEDNESS.md.
+
+Only after those three does a second operator get converted.
