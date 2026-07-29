@@ -944,3 +944,52 @@ NEXT STEP. Instrument the emission site in `neg_since_pf` to log `(witness y, po
 plus the alpha edge's `prefix`/`explicit`/`received`/`pending` at the moment of a spurious
 emission, run the w4 loop until it fires, and compare against a clean run. The 5% rate makes
 this practical. Do NOT gate a replay on this until the rate is understood; use the hammer above.
+
+## Finding 21 (OPEN 2026-07-29): ONE EMPTY time-point permanently disables GC in the contig_ts operators
+Found while detailing the "step 0" undated-time-point decision. This is not a future concern for
+the interval-order port; it is a live defect in the shipped prefix-free path, reachable on an
+ORDINARY watermark trace with no ELAPSED marker anywhere.
+
+MECHANISM. `contig_ts` is a CONTIGUOUS DATED prefix: `while ts_map.contains_key(&contig_ts) {
+contig_ts += 1 }` (prefix_free/mod.rs:2129 and five twins). `ts_map` is fed only from timestamps
+the monitor has actually seen: a fact carries its own ts, and an ELAPSED marker dates only its two
+ENDPOINTS (src/bin/main.rs, the ParserReturn::Elapsed arm). A time-point with NO FACTS is therefore
+never dated, so `contig_ts` stops at it and never advances again. It then gates, forever:
+  * verdict emission  -- `let limit = if eos { usize::MAX } else { contig_ts }` (mod.rs:2141)
+  * the capability floor -- `beta_edge.prefix.min(min_open).min(contig_ts)` (mod.rs:2284)
+  * BOTH GC predicates -- `dead_past_tps` (mod.rs:444) and `dead_future_tps` (mod.rs:477)
+Empty time-points are legal MFOTL: a trace is a sequence of (tau, D) and D may be empty.
+
+MEASURED, peak retained tps on a watermark-only trace where exactly ONE time-point (tp 2) has no
+facts, versus the same trace with facts everywhere:
+
+| shape | all tps dated | one empty tp |
+|---|---|---|
+| `SUM .. ONCE[0,4] B` (once_agg) | 5 | 1499 |
+| `SUM .. EVENTUALLY[0,4] B` (eventually_agg) | 5 | 1499 |
+| `A AND NOT ONCE[0,3] B` (once_pf) | 4 | 1499 |
+| `A AND NOT EVENTUALLY[0,3] B` (eventually_pf) | 4 | 1499 |
+| `A AND NOT B` (anti_join) | 2 | 2 |
+| `(NOT A) SINCE[0,4] B` (neg_since) | 10 | 10 |
+
+Flat becomes exactly linear in trace length. The anti-join and the negative operators are immune
+because they do not consult `contig_ts`. `since_agg_pf` and `until_agg_pf` were not measured but
+use the same gate (mod.rs:2760, 3163), so assume they are affected until checked.
+
+NOT A CORRECTNESS BUG, which is why nothing caught it: the emitted verdict SET is identical to the
+classical path (120 = 120 on the repro), because EOS releases everything. It is a memory and
+latency defect. The identity soak compares final verdict sets and is structurally blind to it, and
+`prefix-free-bounded-state` uses fixtures in which every time-point carries facts.
+
+BEARING ON THE PORT. This is the same root cause as the step-0 decision: settledness and DATING are
+independent, and the code treats "absent from ts_map" as a blocking unknown. Under the interval
+order the same gate becomes a permanently held capability island, so the port makes the symptom
+worse, not better. Fixing it needs the same choice: either decide undated positions by their ts
+BAND (tau is monotone in tp, so an undated tp is bounded by its dated neighbours), or make the
+input protocol date every settled tp.
+
+CHEAP MITIGATION WORTH DOING FIRST, independent of that choice: `contig_ts` is used as a proxy for
+"dating is complete below here", but the operators only ever need to know whether a SPECIFIC
+position is dated. Replacing the contiguous scalar with a per-position query, or advancing
+`contig_ts` past tps that are known SETTLED-and-empty, restores GC without touching semantics.
+Add a regression check on the bounded-state harness with an empty time-point in the fixture.
