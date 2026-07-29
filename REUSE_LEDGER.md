@@ -101,8 +101,10 @@ But its cleanup contract presupposes the prefix progress this branch abolishes. 
 4. Every read method takes `&mut self` although none mutates, which conflicts with code holding a
    reference while reading again inside a closure.
 
-**So design the cleanup extension before the first operator is written.** Items 1 and 2 are the
-same gap seen from two sides, and section B item 2 is its shape.
+**These are limitations OF CLEANUP, and they are deferrable.** Items 1 and 3 only bite once
+`clean_up_tp` has run and `cleaned_below` has advanced; an implementation that does not clean up
+does not have them. Items 1 and 2 are the same gap seen from two sides, and section B item 2 is
+its shape. Design the extension when cleanup is actually needed, not before -- see section F.
 
 ## E. Keep regardless: the gates
 
