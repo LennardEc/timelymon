@@ -27,7 +27,7 @@
 
 use std::cmp::Ordering;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -40,6 +40,9 @@ use timely::progress::Timestamp;
 
 use ooomonitor::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{
     init_anti_satisfaction_sequence_alpha, AntiSatisfactionSequenceAlpha,
+};
+use ooomonitor::operators::data_structures::observation_sequence::{
+    InfinityIntervalsReturn, ObservationSequence, TimeSeq,
 };
 use ooomonitor::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use ooomonitor::types::Intervals::{Interval, Literal};
@@ -149,12 +152,14 @@ fn mk(a: u64, b: u64) -> Intervals {
 }
 
 type Fact = (u64, Vec<String>); // (tp, tuple)
+type Dated = (u64, u64); // (tp, ts)
 
 /// Minimal fixture reader: `A, tp=..., ts=..., x0=..., x1=...` and
 /// `>ELAPSED n @ t<` / `>ELAPSED a..b @ ...<`.
-fn read_fixture(path: &str) -> (Vec<Fact>, Vec<Fact>, Vec<(u64, u64)>) {
+fn read_fixture(path: &str) -> (Vec<Fact>, Vec<Fact>, Vec<(u64, u64)>, Vec<Dated>) {
     let text = std::fs::read_to_string(path).expect("fixture");
     let (mut alpha, mut beta, mut elapsed) = (Vec::new(), Vec::new(), Vec::new());
+    let mut dated: Vec<Dated> = Vec::new();
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('>') {
@@ -174,24 +179,158 @@ fn read_fixture(path: &str) -> (Vec<Fact>, Vec<Fact>, Vec<(u64, u64)>) {
         let mut parts = line.split(',').map(|p| p.trim());
         let Some(pred) = parts.next() else { continue };
         let mut tp = None;
+        let mut ts: Option<u64> = None;
         let mut vals = Vec::new();
         for p in parts {
             if let Some(v) = p.strip_prefix("tp=") {
                 tp = v.parse::<u64>().ok();
             } else if let Some(v) = p.strip_prefix("ts=") {
-                let _ = v;
+                ts = v.parse::<u64>().ok();
             } else if let Some((_, v)) = p.split_once('=') {
                 vals.push(v.to_string());
             }
         }
         let Some(tp) = tp else { continue };
+        if let Some(t) = ts {
+            dated.push((tp, t));
+        }
         match pred {
             "A" => alpha.push((tp, vals)),
             "B" => beta.push((tp, vals)),
             _ => {}
         }
     }
-    (alpha, beta, elapsed)
+    dated.sort();
+    dated.dedup_by_key(|(tp, _)| *tp);
+    (alpha, beta, elapsed, dated)
+}
+
+
+// ---------------------------------------------------------------------------
+// STEP 2: a temporal operator, which brings the DATING plane into scope.
+//
+// ONCE[0,b] B holds at tp x iff some j <= x carries B with ts(x) - ts(j) <= b.
+// Windows live in TIMESTAMP space, so the operator needs tp -> ts, which is what
+// ObservationSequence provides -- including for time-points it has never been
+// told a timestamp for, which it returns as a BAND.
+//
+// THE BAND RULE, and why it is answerable here at all. A verdict at an undated
+// time-point is emitted iff it holds for EVERY timestamp the band admits. That
+// rule was not self-contained under a scalar time capability: "no timestamp will
+// ever arrive below f" was observable only as the scalar floor, which a straggler
+// pins at 0. Under an interval-ordered timestamp the TIME input holds per-island
+// capabilities too, so "nothing can date this island any more" is simply a gap in
+// the dating frontier -- the same mechanism that carries settledness. A band that
+// no live dating interval covers is FINAL: if the verdict is not determined
+// across it, it never will be.
+struct OnceState {
+    obs: ObservationSequence,
+    occ: BTreeMap<u64, Vec<Vec<String>>>, // B occurrences by tp
+    emitted: HashSet<(u64, String)>,
+}
+
+impl OnceState {
+    fn new() -> Self {
+        OnceState {
+            obs: ObservationSequence::init(),
+            occ: BTreeMap::new(),
+            emitted: HashSet::new(),
+        }
+    }
+
+    /// The verdict set at `x` for one CONCRETE timestamp of x.
+    fn verdict_at_ts(&mut self, x: u64, ts_x: u64, b: u64) -> Vec<Vec<String>> {
+        let lo_ts = ts_x.saturating_sub(b);
+        // window low end: first tp whose ts >= ts_x - b, via the real bound query
+        let lo_tp = match self.obs.associated_lower_bound_ts(lo_ts as usize) {
+            InfinityIntervalsReturn::Literal(tp) => tp as u64,
+            InfinityIntervalsReturn::Interval(tp, _) => tp as u64,
+            InfinityIntervalsReturn::Empty => 0,
+        };
+        let mut out: Vec<Vec<String>> = Vec::new();
+        for (_, tuples) in self.occ.range(lo_tp..=x) {
+            for t in tuples {
+                if !out.contains(t) {
+                    out.push(t.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// The DETERMINED verdict set at `x`: what holds for every timestamp the
+    /// band admits. An exactly dated tp has a one-point band, so this reduces to
+    /// the ordinary computation.
+    fn determined_at(&mut self, x: u64, b: u64) -> Vec<Vec<String>> {
+        match self.obs.associated_interval_tp(x as usize) {
+            InfinityIntervalsReturn::Literal(t) => self.verdict_at_ts(x, t as u64, b),
+            InfinityIntervalsReturn::Interval(lo, hi) => {
+                // determined = the intersection over the band's endpoints
+                let a = self.verdict_at_ts(x, lo as u64, b);
+                let c = self.verdict_at_ts(x, hi as u64, b);
+                a.into_iter().filter(|t| c.contains(t)).collect()
+            }
+            InfinityIntervalsReturn::Empty => vec![],
+        }
+    }
+}
+
+/// Brute-force reference: the MFOTL definition, with UNDATED time-points handled
+/// by exhausting their band rather than by any shortcut the operator uses.
+///
+/// An undated tp is bounded by its nearest dated neighbours, and its determined
+/// verdict set is the INTERSECTION over every timestamp the band admits. The
+/// operator intersects the two ENDPOINTS only; iterating the whole band here is
+/// what makes this an independent check of that shortcut.
+fn once_reference(dated: &[(u64, u64)], beta: &[Fact], b: u64, max_tp: u64) -> HashSet<(u64, String)> {
+    let ts: HashMap<u64, u64> = dated.iter().copied().collect();
+    let mut occ: BTreeMap<u64, Vec<String>> = BTreeMap::new();
+    for (tp, tuple) in beta {
+        occ.entry(*tp).or_default().push(format!("{:?}", tuple));
+    }
+    // verdict set at x given a concrete ts for x
+    let verdict = |x: u64, ts_x: u64| -> HashSet<String> {
+        let mut out = HashSet::new();
+        for (j, tuples) in occ.iter() {
+            if *j > x {
+                break;
+            }
+            let Some(&ts_j) = ts.get(j) else { continue };
+            if ts_x >= ts_j && ts_x - ts_j <= b {
+                for t in tuples {
+                    out.insert(t.clone());
+                }
+            }
+        }
+        out
+    };
+    let mut out = HashSet::new();
+    for x in 0..=max_tp {
+        let band: (u64, u64) = match ts.get(&x) {
+            Some(&t) => (t, t),
+            None => {
+                let lo = (0..x).rev().find_map(|k| ts.get(&k).copied()).unwrap_or(0);
+                let hi = match (x + 1..=max_tp).find_map(|k| ts.get(&k).copied()) {
+                    Some(h) => h,
+                    None => continue, // nothing above: not known to exist
+                };
+                (lo, hi)
+            }
+        };
+        // determined = intersection over EVERY admissible timestamp
+        let mut acc: Option<HashSet<String>> = None;
+        for t in band.0..=band.1 {
+            let v = verdict(x, t);
+            acc = Some(match acc {
+                None => v,
+                Some(a) => a.intersection(&v).cloned().collect(),
+            });
+        }
+        for t in acc.unwrap_or_default() {
+            out.insert((x, t));
+        }
+    }
+    out
 }
 
 fn main() {
@@ -203,7 +342,20 @@ fn main() {
         .and_then(|i| args.get(i + 1).cloned())
         .unwrap_or_else(|| "data/Regression/pf_straggler.csv".to_string());
 
-    let (alpha, beta, elapsed) = read_fixture(&fixture);
+    let (alpha, beta, elapsed, dated) = read_fixture(&fixture);
+
+    // ---- STEP 2 mode: ONCE[0,b] over B, dating plane included -------------
+    if args.iter().any(|a| a == "--once") {
+        let b_bound: u64 = args
+            .iter()
+            .position(|a| a == "--b")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4);
+        run_once(&beta, &elapsed, &dated, b_bound, islands, &fixture);
+        return;
+    }
+
     let max_tp = alpha
         .iter()
         .chain(beta.iter())
@@ -393,4 +545,95 @@ fn main() {
     } else {
         println!("# SUMMARY mode={} verdicts=0", if islands { "islands" } else { "floor" });
     }
+}
+
+fn run_once(
+    beta: &[Fact],
+    elapsed: &[(u64, u64)],
+    dated: &[(u64, u64)],
+    b: u64,
+    islands: bool,
+    fixture: &str,
+) {
+    let max_tp = beta.iter().map(|(tp, _)| *tp).max().unwrap_or(0);
+    let reference = once_reference(dated, beta, b, max_tp);
+    eprintln!(
+        "# ONCE[0,{b}] mode={} fixture={fixture} beta={} dated_tps={} reference_verdicts={}",
+        if islands { "islands" } else { "floor" },
+        beta.len(),
+        dated.len(),
+        reference.len()
+    );
+
+    let mut st = OnceState::new();
+    for (tp, ts) in dated {
+        st.obs.insert(*tp as usize, *ts as usize);
+    }
+    for (tp, tuple) in beta {
+        st.occ.entry(*tp).or_default().push(tuple.clone());
+    }
+
+    // The settled set evolves exactly as in step 1: the complement of the
+    // elapsed markers. `islands` keeps the gaps, `floor` collapses to the
+    // largest settled prefix, which a straggler pins at nothing.
+    let mut elapsed_set: Vec<(u64, u64)> = Vec::new();
+    let mut emitted_at: Vec<(usize, u64, String)> = Vec::new();
+
+    for (step, (lo, hi)) in elapsed.iter().enumerate() {
+        elapsed_set.push((*lo, *hi));
+        elapsed_set.sort();
+
+        let settled: Vec<(u64, u64)> = if islands {
+            let mut merged: Vec<(u64, u64)> = Vec::new();
+            for (l, h) in elapsed_set.iter() {
+                match merged.last_mut() {
+                    Some((_, e)) if *l <= *e + 1 => *e = (*e).max(*h),
+                    _ => merged.push((*l, *h)),
+                }
+            }
+            merged
+        } else {
+            // scalar floor: only the settled PREFIX counts
+            let mut f = 0u64;
+            let mut ivs = elapsed_set.clone();
+            ivs.sort();
+            for (l, h) in ivs {
+                if l <= f {
+                    f = f.max(h + 1);
+                }
+            }
+            if f == 0 { vec![] } else { vec![(0, f - 1)] }
+        };
+
+        // release every position whose ONCE window is fully settled
+        for x in 0..=max_tp {
+            if settled.iter().all(|(l, h)| !(*l <= x && x <= *h)) {
+                continue; // x itself not settled
+            }
+            let determined = st.determined_at(x, b);
+            for t in determined {
+                let key = (x, format!("{:?}", t));
+                if st.emitted.insert(key.clone()) {
+                    emitted_at.push((step, key.0, key.1));
+                }
+            }
+        }
+    }
+
+    let produced: HashSet<(u64, String)> =
+        emitted_at.iter().map(|(_, tp, t)| (*tp, t.clone())).collect();
+    let missing = reference.difference(&produced).count();
+    let spurious = produced.difference(&reference).count();
+    let steps: Vec<usize> = emitted_at.iter().map(|(s, _, _)| *s).collect();
+    println!(
+        "# SUMMARY once mode={} emitted={} reference={} missing={} spurious={} first_step={} median_step={} last_step={}",
+        if islands { "islands" } else { "floor" },
+        produced.len(),
+        reference.len(),
+        missing,
+        spurious,
+        steps.iter().min().copied().unwrap_or(0),
+        steps.get(steps.len() / 2).copied().unwrap_or(0),
+        steps.iter().max().copied().unwrap_or(0)
+    );
 }
