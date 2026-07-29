@@ -1085,6 +1085,7 @@ fn run_chain(
         let mut held_t: Vec<_> = vec![t_cap];
         let mut es: Vec<(u64, u64)> = Vec::new();
         let mut fed = 0usize;
+        let mut peak_islands = 0usize;
         for (lo, hi) in ev.iter() {
             while fed < dv.len() && dv[fed].0 <= *hi {
                 let (tp, ts) = dv[fed];
@@ -1108,6 +1109,7 @@ fn run_chain(
                     cursor = cursor.max(h + 1);
                 }
                 pending.push((cursor, TOP));
+                peak_islands = peak_islands.max(pending.len());
                 let nh: Vec<_> = pending
                     .iter()
                     .filter_map(|(l, h)| {
@@ -1125,6 +1127,7 @@ fn run_chain(
             *step_ctr.lock().unwrap() += 1;
             worker.step();
         }
+        eprintln!("# peak_islands={peak_islands}");
         drop(held_b);
         drop(held_t);
         for _ in 0..60 {

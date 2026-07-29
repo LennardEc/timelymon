@@ -187,6 +187,37 @@ the band admits; this became self-contained because under the interval order the
 also holds per-island capabilities, so dating-finality is a gap in the dating frontier.
 Run: `settled_poc --once --islands [--log <fixture>]`.
 
+**3. Composition through a chain. DONE (a580dd9b).**
+
+`A AND NOT (ONCE[0,b] B)`, operator 1's OUTPUT frontier feeding operator 2's settledness.
+Exact in every arm (0 missing, 0 spurious). The `--collapse` control is the finding: with the
+source producing gaps but operator 1 holding a SINGLE capability, operator 2 sees nothing until
+the end. Composition depends on the capability SET, not on the source having gaps -- which is
+why the old design, where 6 of 9 operators never announced, could measure a payoff at one
+operator that vanished in a chain.
+
+**4. Island bounds. DONE, and the answer is favourable.**
+
+The open risk was that nothing bounds how many islands an operator can owe, with timely's
+Vec-backed antichain degrading 96x at 16k islands. Measured on the chain:
+
+| lateness window | 0 | 5 | 20 | 100 | 1000 |
+|---|---|---|---|---|---|
+| peak islands | 2 | 4 | 9 | 26 | 179 |
+
+and at a FIXED lateness of 100, over 2000 / 5000 / 10000 time-points, peak islands is 27, 27,
+27. **Island count tracks OUT-OF-ORDERNESS, not trace length**, at roughly lateness/3. So the
+catastrophic antichain regime is unreachable in practice: 1024 islands needs a lateness window
+of ~3300 time-points, 16k islands needs ~52000. A source that late has worse problems. The
+island cap with hull-coalescing that section D contemplated is therefore NOT needed up front;
+keep it as a backstop, not a prerequisite.
+
+CAVEAT from the same run: the PoC's own wall time is quadratic (0.42s / 1.64s / 5.72s over that
+5x growth) because each operator does `for x in 0..=max_tp` on every activation. That is an
+artefact of the PoC, not of the design -- but it independently re-confirms the census's third
+risk: sweeps must be DELTA-DRIVEN, gated on which islands changed, or the port reintroduces the
+quadratic that section 7d of the design doc removed from the old branch.
+
 **2b. NEXT: a temporal operator inside a real dataflow.** Step 1 tested the capability and
 emission path with a real timely dataflow; step 2 tested the band and dating logic as a
 simulation over the elapse markers. Combining them is the next increment, and the first
