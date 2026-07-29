@@ -132,7 +132,12 @@ Day-one regression cases the new implementation must pass, all with preserved re
 Ordered by what each step PROVES, not by what it optimises. Performance is secondary; the payoff
 is in the operators, so the first step is the one that can refute the design.
 
-**1. Prove an operator can decide from a SET. Nothing else.**
+**1. Prove an operator can decide from a SET. Nothing else. DONE (32386240).**
+
+Result: same 795 verdicts, sets identical; median arrival step 301 -> 155, first 301 -> 2.
+The floor control emits nothing until end of stream because the straggler pins it at 0.
+Run: `settled_poc --floor` vs `--islands`.
+
 
 Add a fourth variant to `BetaFrontierInfo` (satisfaction_sequence/types.rs:26) and re-gate the
 existing anti-join on it. Scope: this experiment does not touch the dating plane at all
@@ -172,7 +177,22 @@ and the design does not deserve a second operator.
 NOT in this step: cleanup, the dating plane, per-predicate progress, the interval-order timestamp,
 and any other operator.
 
-**2. Only if step 1 pays: an operator that consults the dating plane.**
+**2. An operator that consults the dating plane. DONE (24e6b597).**
+
+ONCE[0,4] on obs_seq. Zero spurious in every arm including 43 settled-but-undated
+time-points, so intersecting the band's ENDPOINTS agrees with exhausting it. Missing is
+exactly the straggler's own 2 verdicts. Floor control emits 0 of 2470.
+BAND RULE ANSWERED: a verdict at an undated tp is emitted iff it holds for every timestamp
+the band admits; this became self-contained because under the interval order the TIME input
+also holds per-island capabilities, so dating-finality is a gap in the dating frontier.
+Run: `settled_poc --once --islands [--log <fixture>]`.
+
+**2b. NEXT: a temporal operator inside a real dataflow.** Step 1 tested the capability and
+emission path with a real timely dataflow; step 2 tested the band and dating logic as a
+simulation over the elapse markers. Combining them is the next increment, and the first
+place the two planes are exercised together under scheduling.
+
+**(superseded framing below)**
 
 A temporal operator (ONCE is the smallest) brings obs_seq into scope, and with it the band
 question. That question is SEMANTIC, not a cleanup question: what does a verdict at an undated
