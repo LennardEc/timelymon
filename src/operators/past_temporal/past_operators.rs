@@ -455,7 +455,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // activation's emissions; the end-of-activation
                             // downgrade drops it, exactly the envelope the old
                             // per-activation retainer provided.
-                            caps.insert(time.delayed(&TimePoint(tp + off_set), 0));
+                            caps.insert(if off_set == 0 {
+                                // By(0) connection: only the exact point is
+                                // mintable. Safe: off_set = 0 cannot occur inside
+                                // a LETPAST cycle (the recursion needs a
+                                // strict-past guard), so this input's tail never
+                                // drains mid-run and the island is belt-and-braces.
+                                time.delayed(&TimePoint(tp), 0)
+                            } else {
+                                // Through By(off_set >= 1) the message legally
+                                // mints an OPEN island, which is also the honest
+                                // reach declaration: this message may cause output
+                                // at tp+off_set and BEYOND (window reach). An
+                                // exact island cannot carry a span: a batch
+                                // covered by the UNION of exact islands but by no
+                                // single one is honestly uncoverable and was
+                                // silently DROPPED (the let_past_prev_almost_same_1
+                                // verdict loss: batch [1,2] against islands
+                                // {TimePoint(1), TimePoint(2)}). Open islands
+                                // collapse to their minimum and cover any span.
+                                // Same per-activation lifetime: dropped at the
+                                // downgrade, so teardown is unaffected.
+                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
+                            });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -501,10 +523,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "since_finite: emission from an empty owed set");
@@ -732,7 +760,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // activation's emissions; the end-of-activation
                             // downgrade drops it, exactly the envelope the old
                             // per-activation retainer provided.
-                            caps.insert(time.delayed(&TimePoint(tp + off_set), 0));
+                            caps.insert(if off_set == 0 {
+                                // By(0) connection: only the exact point is
+                                // mintable. Safe: off_set = 0 cannot occur inside
+                                // a LETPAST cycle (the recursion needs a
+                                // strict-past guard), so this input's tail never
+                                // drains mid-run and the island is belt-and-braces.
+                                time.delayed(&TimePoint(tp), 0)
+                            } else {
+                                // Through By(off_set >= 1) the message legally
+                                // mints an OPEN island, which is also the honest
+                                // reach declaration: this message may cause output
+                                // at tp+off_set and BEYOND (window reach). An
+                                // exact island cannot carry a span: a batch
+                                // covered by the UNION of exact islands but by no
+                                // single one is honestly uncoverable and was
+                                // silently DROPPED (the let_past_prev_almost_same_1
+                                // verdict loss: batch [1,2] against islands
+                                // {TimePoint(1), TimePoint(2)}). Open islands
+                                // collapse to their minimum and cover any span.
+                                // Same per-activation lifetime: dropped at the
+                                // downgrade, so teardown is unaffected.
+                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
+                            });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -760,10 +810,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "since_infinite: emission from an empty owed set");
@@ -1596,7 +1652,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // the release floor, which is the only thing that
                             // would retire the island -- the traced ~50% w4
                             // teardown deadlock of an earlier attempt.
-                            caps.insert(time.delayed(&TimePoint(tp + off_set), 0));
+                            caps.insert(if off_set == 0 {
+                                // By(0) connection: only the exact point is
+                                // mintable. Safe: off_set = 0 cannot occur inside
+                                // a LETPAST cycle (the recursion needs a
+                                // strict-past guard), so this input's tail never
+                                // drains mid-run and the island is belt-and-braces.
+                                time.delayed(&TimePoint(tp), 0)
+                            } else {
+                                // Through By(off_set >= 1) the message legally
+                                // mints an OPEN island, which is also the honest
+                                // reach declaration: this message may cause output
+                                // at tp+off_set and BEYOND (window reach). An
+                                // exact island cannot carry a span: a batch
+                                // covered by the UNION of exact islands but by no
+                                // single one is honestly uncoverable and was
+                                // silently DROPPED (the let_past_prev_almost_same_1
+                                // verdict loss: batch [1,2] against islands
+                                // {TimePoint(1), TimePoint(2)}). Open islands
+                                // collapse to their minimum and cover any span.
+                                // Same per-activation lifetime: dropped at the
+                                // downgrade, so teardown is unaffected.
+                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
+                            });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -1658,6 +1736,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if !results.is_empty() {
                             let lowest_tp =
                                 results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let highest_tp = results
+                                .iter()
+                                .flat_map(|(_, v)| v.iter())
+                                .map(|r| r.end())
+                                .max()
+                                .unwrap();
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
@@ -1666,7 +1750,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // it can; otherwise emit_from_set clamps to the tail,
                             // which is the old `.max(floor)` terminal-emission
                             // waiver, unchanged.
-                            if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                            if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                                 output.session(&emit_cap).give_container(&mut send_result);
                             } else {
                                 debug_assert!(false, "since_agg_let_past: emission from an empty owed set");
@@ -2168,7 +2252,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // activation's emissions; the end-of-activation
                             // downgrade drops it, exactly the envelope the old
                             // per-activation retainer provided.
-                            caps.insert(time.delayed(&TimePoint(tp + off_set), 0));
+                            caps.insert(if off_set == 0 {
+                                // By(0) connection: only the exact point is
+                                // mintable. Safe: off_set = 0 cannot occur inside
+                                // a LETPAST cycle (the recursion needs a
+                                // strict-past guard), so this input's tail never
+                                // drains mid-run and the island is belt-and-braces.
+                                time.delayed(&TimePoint(tp), 0)
+                            } else {
+                                // Through By(off_set >= 1) the message legally
+                                // mints an OPEN island, which is also the honest
+                                // reach declaration: this message may cause output
+                                // at tp+off_set and BEYOND (window reach). An
+                                // exact island cannot carry a span: a batch
+                                // covered by the UNION of exact islands but by no
+                                // single one is honestly uncoverable and was
+                                // silently DROPPED (the let_past_prev_almost_same_1
+                                // verdict loss: batch [1,2] against islands
+                                // {TimePoint(1), TimePoint(2)}). Open islands
+                                // collapse to their minimum and cover any span.
+                                // Same per-activation lifetime: dropped at the
+                                // downgrade, so teardown is unaffected.
+                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
+                            });
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !betas.contains_key(&tuple) {
@@ -2217,10 +2323,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "once_finite: emission from an empty owed set");
@@ -2406,7 +2518,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // activation's emissions; the end-of-activation
                             // downgrade drops it, exactly the envelope the old
                             // per-activation retainer provided.
-                            caps.insert(time.delayed(&TimePoint(tp + off_set), 0));
+                            caps.insert(if off_set == 0 {
+                                // By(0) connection: only the exact point is
+                                // mintable. Safe: off_set = 0 cannot occur inside
+                                // a LETPAST cycle (the recursion needs a
+                                // strict-past guard), so this input's tail never
+                                // drains mid-run and the island is belt-and-braces.
+                                time.delayed(&TimePoint(tp), 0)
+                            } else {
+                                // Through By(off_set >= 1) the message legally
+                                // mints an OPEN island, which is also the honest
+                                // reach declaration: this message may cause output
+                                // at tp+off_set and BEYOND (window reach). An
+                                // exact island cannot carry a span: a batch
+                                // covered by the UNION of exact islands but by no
+                                // single one is honestly uncoverable and was
+                                // silently DROPPED (the let_past_prev_almost_same_1
+                                // verdict loss: batch [1,2] against islands
+                                // {TimePoint(1), TimePoint(2)}). Open islands
+                                // collapse to their minimum and cover any span.
+                                // Same per-activation lifetime: dropped at the
+                                // downgrade, so teardown is unaffected.
+                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
+                            });
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !betas.contains_key(&tuple) {
@@ -2433,11 +2567,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "once_infinite: emission from an empty owed set");
@@ -2790,7 +2930,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // the release floor, which is the only thing that
                             // would retire the island -- the traced ~50% w4
                             // teardown deadlock of an earlier attempt.
-                            caps.insert(time.delayed(&TimePoint(tp + off_set), 0));
+                            caps.insert(if off_set == 0 {
+                                // By(0) connection: only the exact point is
+                                // mintable. Safe: off_set = 0 cannot occur inside
+                                // a LETPAST cycle (the recursion needs a
+                                // strict-past guard), so this input's tail never
+                                // drains mid-run and the island is belt-and-braces.
+                                time.delayed(&TimePoint(tp), 0)
+                            } else {
+                                // Through By(off_set >= 1) the message legally
+                                // mints an OPEN island, which is also the honest
+                                // reach declaration: this message may cause output
+                                // at tp+off_set and BEYOND (window reach). An
+                                // exact island cannot carry a span: a batch
+                                // covered by the UNION of exact islands but by no
+                                // single one is honestly uncoverable and was
+                                // silently DROPPED (the let_past_prev_almost_same_1
+                                // verdict loss: batch [1,2] against islands
+                                // {TimePoint(1), TimePoint(2)}). Open islands
+                                // collapse to their minimum and cover any span.
+                                // Same per-activation lifetime: dropped at the
+                                // downgrade, so teardown is unaffected.
+                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
+                            });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 // Old edge sampled BEFORE set_max_tp, which
                                 // can move it (I1).
@@ -2835,6 +2997,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if !results.is_empty() {
                             let lowest_tp =
                                 results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let highest_tp = results
+                                .iter()
+                                .flat_map(|(_, v)| v.iter())
+                                .map(|r| r.end())
+                                .max()
+                                .unwrap();
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
@@ -2843,7 +3011,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // it can; otherwise emit_from_set clamps to the tail,
                             // which is the old `.max(floor)` terminal-emission
                             // waiver, unchanged.
-                            if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                            if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                                 output.session(&emit_cap).give_container(&mut send_result);
                             } else {
                                 debug_assert!(false, "once_agg_let_past: emission from an empty owed set");
@@ -3098,11 +3266,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "neg_since: emission from an empty owed set");

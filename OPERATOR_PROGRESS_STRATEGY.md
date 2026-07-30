@@ -468,6 +468,27 @@ source. Rebuild ALL release binaries before trusting a replay run. This also ret
 weakens design 2's hang readings (stale binary from design 1), though its oracle divergence alone
 refutes it.
 
+### FIXED AND RE-LANDED: the drop was same-activation span-vs-exact-islands, not a release lag
+
+The traced failing run corrected the mechanism recorded below: arrival and emission are in the
+SAME activation, there is no cross-activation lag. After the time input drains, the set holds only
+exact arrival islands, and a batch whose span is covered by the UNION of islands but by no single
+element (`EMIT lo=1 hi=2 set=[TimePoint(1), TimePoint(2)] -> DROPPED`) is honestly uncoverable.
+Pre-flip, the exact min-stamp lie masked exactly this.
+
+The fix: through a `By(k >= 1)` connection a message legally mints an OPEN island
+(`results_in(TimePoint(t)) = open(t+k) <= open(t+k)`), which is also the honest reach declaration
+-- the message may cause output at t+k and BEYOND. Open islands collapse to their minimum and
+cover any span; same per-activation lifetime, so teardown is unaffected. `off_set = 0` keeps the
+exact mint (open is unmintable through `By(0)`, and a strict-past guard means off_set >= 1 inside
+every LETPAST cycle, so the By(0) case never faces the drained-tail state mid-run).
+
+With the fix, the producer flip is RE-LANDED. Gates: six consecutive full suites (the
+load-dependent sentinel included), 30/30 replays, the deadlock hammer 60/60 twice, 16/16
+pre-vs-post verdict sets identical (including the LETPAST-agg formulas), pilot flag on/off
+identical. Every stamp in the monitor now covers its payload; `settled_set_of` is a correct
+oracle for every stream except the clamp-cover waiver cases recorded in the flip decisions.
+
 ### The sweep: ATTEMPTED AND REVERTED -- three mechanisms established, one latent bug exposed
 
 The full sweep was executed (phase A: the eight owed-set emissions, committed and REVERTED; phase
