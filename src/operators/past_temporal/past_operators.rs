@@ -38,6 +38,171 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 };
 use crate::operators::temporal_shared_functions::ranges_to_result;
 
+/// The owed hull of a bounded input island under a past window: everything in
+/// `[a, last_tp_with_ts <= ts(b) + window_end]` is undetermined by it (the
+/// EROSION of the composition rule, computed in the timestamp domain through
+/// obs_seq). Unknown dating or an unbounded window degrades to the open island.
+/// Probe the resolved timestamp of `tp`: Some(ts) iff the date record for
+/// `tp` has been delivered (an exact `Literal` segment). The tp-indexed
+/// queries are unusable here: their bin location falls back to the last
+/// segment for unknown tps and returns another tp's timestamp.
+fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Option<usize> {
+    use crate::operators::data_structures::observation_sequence::InfinityIntervals;
+    for seg in obs_seq.range_query(tp, tp) {
+        if let InfinityIntervals::Literal(a, b) = seg {
+            if a == tp {
+                return Some(b);
+            }
+        }
+    }
+    None
+}
+
+/// The once operators' owed antichain on a gapped input: one bounded claim per
+/// pending input island, dilated to a SOUND bound on its emission reach, plus
+/// the time-driven open tail.
+///
+/// Reach bound: an emission caused by a pending record on island `[a, b]`
+/// (a date arriving there, or a beta arriving there and matching resolved
+/// dates) lands at tps `t >= a` with `ts(t) <= ts(record) + window_end`. The
+/// record's own ts is unknown, but ts monotonicity pins it below the first
+/// RESOLVED date `u` above the island, so every reachable `t` has
+/// `ts(t) <= ts(u) + window_end`; the claim ends just before the first
+/// resolved date beyond that bound. Both bounds are computed over the resolved
+/// set, which only grows, so claims SHRINK activation over activation and stay
+/// parentable in the capability set.
+///
+/// "Resolved" means the tp's date was DELIVERED: the input protocol dates a tp
+/// before retiring its island, so a tp neither inside a pending time island
+/// nor at/above the time tail is resolved. Pendency is a TIME-side notion; a
+/// tp with a pending beta but a delivered date is resolved.
+///
+/// The open part of the DATA frontier is deliberately ignored: waiting on the
+/// data input's open tail is the LETPAST deadlock. Bounded data islands ARE
+/// claimed; they mirror in-flight feedback messages and retire with them, and
+/// a strict-past loop (`By(k >= 1)`) never routes an island's own emissions
+/// below itself, so nothing pins teardown.
+fn once_owed_hulls(
+    time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+    data_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+    obs_seq: &mut ObservationSequence,
+    interval: &TimeInterval,
+) -> Vec<TDataTime> {
+    // Output floor: a `ONCE [k>=1, _]` never emits at tp 0 and its initial
+    // capability is open(1); a claim below the floor is unparentable, and an
+    // unparentable TAIL empties the capability set (observed: owed=[open(0)]
+    // against caps={open(1)} dropping every later time-driven emission).
+    let out_floor: usize = if interval.get_start() == 0 { 0 } else { 1 };
+    let tail = time_frontier
+        .iter()
+        .filter_map(|el| el.bounds())
+        .filter(|(_, hi)| *hi == usize::MAX)
+        .map(|(lo, _)| lo.max(out_floor))
+        .min();
+
+    // Pending-DATE geometry: merged bounded time islands. Used both as claims
+    // and as the skip list of the resolved-tp walk.
+    let mut time_islands: Vec<(usize, usize)> = time_frontier
+        .iter()
+        .filter_map(|el| el.bounds())
+        .filter(|(_, hi)| *hi != usize::MAX)
+        .collect();
+    time_islands.sort_unstable();
+    let mut date_pending: Vec<(usize, usize)> = Vec::new();
+    for (a, b) in time_islands {
+        match date_pending.last_mut() {
+            Some((_, pb)) if a <= pb.saturating_add(1) => *pb = (*pb).max(b),
+            _ => date_pending.push((a, b)),
+        }
+    }
+
+    // First tp at or after `from` with a delivered date: skips pending islands,
+    // fails at the tail (dates there may never come).
+    let next_resolved = |from: usize| -> Option<usize> {
+        let mut t = from;
+        loop {
+            if tail.is_some_and(|f| t >= f) {
+                return None;
+            }
+            match date_pending.iter().find(|(a, b)| *a <= t && t <= *b) {
+                Some((_, b)) => t = b + 1,
+                None => return Some(t),
+            }
+        }
+    };
+
+    // One claim per island from BOTH inputs; islands whose reach cannot be
+    // bounded yet fold into the open floor.
+    let mut islands: Vec<(usize, usize)> = date_pending.clone();
+    islands.extend(
+        data_frontier
+            .iter()
+            .filter_map(|el| el.bounds())
+            .filter(|(_, hi)| *hi != usize::MAX),
+    );
+    islands.sort_unstable();
+
+    let mut open_floor: Option<usize> = tail;
+    let mut claims: Vec<(usize, usize)> = Vec::new();
+    for (a, b) in islands {
+        let a = a.max(out_floor);
+        if a > b {
+            continue; // entirely below the output floor: no emission possible
+        }
+        let end: Option<usize> = (|| {
+            if interval.is_infinite() {
+                return None; // an unbounded window reaches forever
+            }
+            let u = next_resolved(b + 1)?;
+            // Beyond every delivered date `resolved_ts` fails and the reach
+            // stays unbounded; conservative, matches the pre-hull tail.
+            let ts_u = resolved_ts(obs_seq, u)?;
+            let bound = ts_u.saturating_add(interval.get_raw_end());
+            let e = match obs_seq.associated_upper_bound_ts(bound) {
+                InfinityIntervalsReturn::Literal(e) => e,
+                _ => return None,
+            };
+            // Resolved dates <= bound form a prefix (ts monotone), so the
+            // first resolved date beyond the bound is the next one after `e`;
+            // the claim ends just before it. `f - 1 >= e >= u > b` always.
+            let f = next_resolved(e.saturating_add(1))?;
+            Some(f - 1)
+        })();
+        match end {
+            Some(end) => claims.push((a, end)),
+            None => open_floor = Some(open_floor.map_or(a, |fl| fl.min(a))),
+        }
+    }
+
+    // Merge overlapping claims, truncate under the open floor, emit.
+    claims.sort_unstable();
+    let mut owed: Vec<TDataTime> = Vec::new();
+    let mut cur: Option<(usize, usize)> = None;
+    for (a, b) in claims {
+        if open_floor.is_some_and(|f| a >= f) {
+            continue;
+        }
+        cur = Some(match cur {
+            None => (a, b),
+            Some((ca, cb)) if a <= cb.saturating_add(1) => (ca, cb.max(b)),
+            Some(prev) => {
+                owed.push(TDataTime::covering(prev.0, prev.1));
+                (a, b)
+            }
+        });
+    }
+    if let Some((ca, cb)) = cur {
+        let cb = open_floor.map_or(cb, |f| cb.min(f.saturating_sub(1)));
+        if ca <= cb {
+            owed.push(TDataTime::covering(ca, cb));
+        }
+    }
+    if let Some(f) = open_floor {
+        owed.push(TDataTime::open(f));
+    }
+    owed
+}
+
 pub trait PastOperators<'scope, T: Timestamp> {
     fn since_finite(
         self,
@@ -94,6 +259,7 @@ pub trait PastOperators<'scope, T: Timestamp> {
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
+
 
     fn once_finite(
         self,
@@ -2332,10 +2498,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
-                            output.session(&emit_cap).give_container(&mut send_result);
-                        } else {
-                            debug_assert!(false, "once_finite: emission from an empty owed set");
+                        // Partitioned emission: with a multi-island owed set a
+                        // batch spanning two islands has no single covering
+                        // element, so each part mints from its own island.
+                        let _ = (lowest_tp, highest_tp);
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
                         }
                     }
 
@@ -2373,9 +2543,18 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // let_past_prev_almost_same_1 spinning). Data-driven
                     // emissions are covered by the mint-at-arrival islands
                     // parked in the data input block.
-                    crate::types::downgrade_owed(
+                    // Publish the owed HULLS: dilated bounded input islands
+                    // plus the time tail, so gaps pass THROUGH this operator
+                    // instead of collapsing at its tail. With no bounded input
+                    // islands this is exactly the old single tail.
+                    crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        crate::types::settled_floor([time_frontier.frontier()]),
+                        once_owed_hulls(
+                            time_frontier.frontier(),
+                            data_frontier.frontier(),
+                            &mut obs_seq,
+                            &interval,
+                        ),
                     );
 
                     #[cfg(debug_assertions)]
@@ -2495,9 +2674,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                             highest_tp = max(highest_tp, tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            if interval.get_start() != 0 {
-                                obs_seq.insert(tp, ts);
-                            }
+                            // Dating is needed unconditionally now: the owed-hull
+                            // dilation translates island bounds through obs_seq
+                            // even for `[0, b]` windows, which previously skipped
+                            // the insert.
+                            obs_seq.insert(tp, ts);
 
                             betas.iter_mut().for_each(|(tuple, beta)| {
                                 let vals = beta.update(&mut obs_seq, tp..tp);
@@ -2577,10 +2758,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
-                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
-                            output.session(&emit_cap).give_container(&mut send_result);
-                        } else {
-                            debug_assert!(false, "once_infinite: emission from an empty owed set");
+                        // Partitioned emission: with a multi-island owed set a
+                        // batch spanning two islands has no single covering
+                        // element, so each part mints from its own island.
+                        let _ = (lowest_tp, highest_tp);
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
                         }
                     }
 
@@ -2592,9 +2777,18 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // let_past_prev_almost_same_1 spinning). Data-driven
                     // emissions are covered by the mint-at-arrival islands
                     // parked in the data input block.
-                    crate::types::downgrade_owed(
+                    // Publish the owed HULLS: dilated bounded input islands
+                    // plus the time tail, so gaps pass THROUGH this operator
+                    // instead of collapsing at its tail. With no bounded input
+                    // islands this is exactly the old single tail.
+                    crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        crate::types::settled_floor([time_frontier.frontier()]),
+                        once_owed_hulls(
+                            time_frontier.frontier(),
+                            _data_frontier.frontier(),
+                            &mut obs_seq,
+                            &interval,
+                        ),
                     );
                 }
             },

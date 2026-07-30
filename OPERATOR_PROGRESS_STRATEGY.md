@@ -18,11 +18,13 @@ Watermark-only traces are bit-identical to before (6/6 differential): the island
 the single open tail. Widening step 1 is DONE: the guard is the recursive `subtree_is_covering` check (LETPAST and
 let-bound subtrees excluded; the pilot's syntactic match also had a hole, since a let-bound Fact
 is not a base predicate). Measured on the straggler fixture: a UNION negated side streams 727
-verdict lines through the gap (prefix gate: 0), sets identical; a TEMPORAL negated side
-(`ONCE [0,3] B`) is sound and identical but gains nothing, because the capability-holding ONCE
-collapses input gaps at its own tail -- the composition rule's collapse point, now demonstrated
-rather than argued. What remains is operator-internal hulls (and with them OPEN ISSUE 2), not
-existence.
+verdict lines through the gap (prefix gate: 0), sets identical. Widening step 2, the
+operator-internal hulls, is DONE for the once pair (see the "Operator-internal hulls" section):
+a TEMPORAL negated side (`ONCE [0,3] B`) now streams 592 verdict lines through the gap (prefix
+gate: 0), sets identical at 605 pairs, because the once operators publish per-island bounded
+claims instead of collapsing the gap at their tail. The collapse point demonstrated by step 1
+is removed for bounded past windows; unbounded windows (`ONCE [0,inf)`) still collapse, which
+is semantics, not a limitation (a straggler can affect every later time-point).
 
 The earlier status, kept for history: **the monitor's soundness half is FINISHED and its
 behaviour is still prefix-only, by design.** Gaps are expressible (the interval swap), readable (`bounds()`
@@ -778,3 +780,67 @@ while producers still min-stamp is a behaviour-preserving no-op that the existin
 verdict differential can verify on their own. Flipping the producers afterwards is then a small,
 reversible change with the consumer risk already retired. Doing it the other way round means one
 commit where 60 handlers change behaviour simultaneously.
+
+## Operator-internal hulls: the once pair publishes gapped output frontiers (widening step 2)
+
+Done 2026-07-30. `once_finite` and `once_infinite` no longer collapse an input gap at their own
+tail: the owed set they downgrade to is a set of per-island bounded CLAIMS plus the time tail,
+computed by `once_owed_hulls` (past_operators.rs), and emission is partitioned per claim by
+`emit_cover_partitioned` (types.rs). On the straggler fixture the boundary formula
+`A AND NOT (ONCE [0,3] B)` streams 592 of its verdicts with the straggler live (prefix gate: 0),
+verdict sets identical at 605 pairs, flag on and off.
+
+### The claim calculus (the part worth reusing for since and the future ops)
+
+One bounded claim per pending input island `[a, b]`, from BOTH input frontiers. The island's
+emissions land at tps `t >= a` with `ts(t) <= ts(record) + window_end`, and the record's own ts
+is unknown (for a pending DATE it is precisely the thing that has not arrived), but ts
+monotonicity pins it below `ts(u)` where `u` is the first RESOLVED date above the island. The
+claim therefore ends just before the first resolved date whose ts exceeds `ts(u) + window_end`.
+Three properties carry the design:
+
+- **Sound**: the bound only uses ts monotonicity of the trace, never a guess at the pending ts.
+- **Monotone**: both `u` and the cut are computed over the resolved set, which only grows, so
+  claims SHRINK activation over activation and every claim has a covering parent in the
+  capability set. This is the same over-approximation-by-construction rule as GC live sets.
+- **Grounded**: "resolved" means the tp's date was DELIVERED, and the input protocol dates a tp
+  before retiring its island (main.rs Elapsed arm), so resolvedness is readable off the TIME
+  frontier geometry: not inside a pending time island, below the tail. Pendency is a TIME-side
+  notion; a tp with a pending beta but a delivered date is resolved.
+
+Islands whose reach cannot be bounded yet (no resolved date above them, no resolved date beyond
+the bound, or an infinite window) fold into the open floor, which is exactly the pre-hull tail.
+`once_infinite` therefore keeps the old single-tail behaviour by construction: unbounded windows
+genuinely reach forever.
+
+### The three defects the first attempt shipped, for the record
+
+1. **Frontier-minimum tail.** The tail was `settled_floor` over the whole time frontier, whose
+   minimum on a gapped input IS the straggler island, so every bounded hull was swallowed by an
+   open(0) tail and the owed set collapsed to exactly what it was meant to replace.
+2. **Claims below the output floor.** A `ONCE [k>=1, _]` starts its capability at open(1) and can
+   never emit at tp 0; an owed tail of open(0) is honest about the INPUT but unparentable in the
+   capability set, and `downgrade_owed_hulls` filtering it EMPTIED the set, silently dropping
+   every later time-driven emission (release builds masked this; the loud debug_assert in
+   `downgrade_owed_hulls` now names the lost claim).
+3. **Unsound dilation.** The first dilation asked obs_seq for the ts OF THE PENDING tp; the
+   tp-indexed queries fall back to the last segment for unknown tps and return another tp's ts,
+   so the reach bound was garbage that happened to work on the demo. The rewrite bounds through
+   the first resolved date instead, and probes exact resolvedness with `range_query(tp, tp)`
+   (`resolved_ts`), never the fallback-prone tp queries.
+
+### Verification
+
+Full debug suite 547/0 with two soundness asserts armed (unmintable emission bucket, unparented
+owed claim), release suite x6 green (LetPast sentinel discipline), 22/22 replays, verdict-set
+identity flag on/off for base, union and temporal negated sides, and the gap demo streaming on
+all three. The residual after close on the demo (9 lines) is the sound holdback: verdicts inside
+a live claim's reach wait for the claim to shrink, which is the design speaking, not a leak.
+
+### What this opens
+
+- The same calculus extends to `since_finite` (two data inputs, same time geometry) and, dualised
+  through `associated_lower_bound_ts`, to the bounded future operators; nothing was built there.
+- OPEN ISSUE 2 (a non-zero summary discards the upper bound) is now LIVE for `By(k>=1)` edges
+  feeding hull-publishing operators; the canonical resolution (per-edge summaries with widening
+  on the feedback edge) is unchanged and unbuilt.

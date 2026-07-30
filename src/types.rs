@@ -1249,3 +1249,125 @@ mod cover_target_arms {
         }
     }
 }
+
+/// Downgrade an owed set to a computed HULL antichain (several islands plus an
+/// optional open tail), the multi-island generalisation of `downgrade_owed`.
+///
+/// Elements without a covering parent in the current set are dropped: holding
+/// them would be illegal, and their coverage window (the arrival activation)
+/// has already passed -- which is exactly the pre-hull behaviour for those
+/// time-points, so the drop is sound-equivalent, just not gap-precise.
+pub fn downgrade_owed_hulls(
+    caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
+    owed: Vec<TDataTime>,
+) {
+    let current: Vec<TDataTime> = caps.iter().map(|c| c.time().clone()).collect();
+    let target: Vec<TDataTime> = owed
+        .into_iter()
+        .filter(|el| {
+            let parented = current.iter().any(|c| c.less_equal(el));
+            // A dropped element is a LOST claim: any output later computed
+            // inside it becomes unmintable. Loud in debug so holes surface.
+            debug_assert!(
+                parented,
+                "owed element {el:?} has no covering parent in caps {current:?}"
+            );
+            parented
+        })
+        .collect();
+    caps.downgrade(&target);
+}
+
+/// Partition a batch by the owed set's elements and mint ONE covering
+/// capability per part: the batch-splitting upgrade of the flip's decision 1,
+/// required once a set holds several islands, because a batch spanning two
+/// islands has no single covering element. Ranges outside every bounded
+/// element clamp-cover under the minimal OPEN element as before (the
+/// terminal-emission waiver); with no open element those ranges are dropped
+/// under a debug assertion, the pre-hull behaviour.
+pub fn emit_cover_partitioned(
+    caps: &timely::dataflow::operators::CapabilitySet<TDataTime>,
+    batch: Vec<(Valuation, Vec<TransmissionRange>)>,
+) -> Vec<(
+    timely::dataflow::operators::Capability<TDataTime>,
+    Vec<(Valuation, Vec<TransmissionRange>)>,
+)> {
+    let mut elements: Vec<(usize, usize)> =
+        caps.iter().filter_map(|c| c.time().bounds()).collect();
+    elements.sort_unstable();
+    // one bucket per element, plus the waiver bucket (index = elements.len())
+    let mut buckets: Vec<Vec<(Valuation, Vec<TransmissionRange>)>> =
+        vec![Vec::new(); elements.len() + 1];
+    let mut spans: Vec<Option<(usize, usize)>> = vec![None; elements.len() + 1];
+    for (val, ranges) in batch {
+        let mut per: Vec<Vec<TransmissionRange>> = vec![Vec::new(); elements.len() + 1];
+        for r in ranges {
+            let (mut lo, hi) = (r.start(), r.end());
+            while lo <= hi {
+                let ix = elements
+                    .iter()
+                    .position(|(el, eh)| *el <= lo && lo <= *eh)
+                    .unwrap_or(elements.len());
+                let cut = if ix < elements.len() {
+                    elements[ix].1.min(hi)
+                } else {
+                    // run to the next element's start, or to the end
+                    elements
+                        .iter()
+                        .filter(|(el, _)| *el > lo)
+                        .map(|(el, _)| *el - 1)
+                        .min()
+                        .unwrap_or(hi)
+                        .min(hi)
+                };
+                per[ix].push(if lo == cut {
+                    TransmissionRange::Single(lo)
+                } else {
+                    TransmissionRange::Multiple(lo, cut)
+                });
+                spans[ix] = Some(match spans[ix] {
+                    None => (lo, cut),
+                    Some((a, b)) => (a.min(lo), b.max(cut)),
+                });
+                if cut == hi {
+                    break;
+                }
+                lo = cut + 1;
+            }
+        }
+        for (ix, rs) in per.into_iter().enumerate() {
+            if !rs.is_empty() {
+                buckets[ix].push((val.clone(), rs));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (ix, bucket) in buckets.into_iter().enumerate() {
+        if bucket.is_empty() {
+            continue;
+        }
+        let (lo, hi) = spans[ix].unwrap();
+        let cap = if ix < elements.len() {
+            caps.try_delayed(&TDataTime::covering(lo, hi))
+        } else {
+            // waiver bucket: clamp-cover under the minimal open element
+            cover_target(
+                caps.iter().filter_map(|c| c.time().bounds()),
+                lo,
+                hi,
+            )
+            .and_then(|t| caps.try_delayed(&t))
+        };
+        if let Some(cap) = cap {
+            out.push((cap, bucket));
+        } else {
+            debug_assert!(
+                false,
+                "partitioned emission with no mintable cover for [{lo},{hi}]: caps={:?} bucket_tps={:?}",
+                caps.iter().map(|c| c.time()).collect::<Vec<_>>(),
+                bucket.iter().map(|(_, rs)| rs.iter().map(|r| (r.start(), r.end())).collect::<Vec<_>>()).collect::<Vec<_>>()
+            );
+        }
+    }
+    out
+}
