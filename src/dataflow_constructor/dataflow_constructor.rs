@@ -458,15 +458,19 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 (sig, at, stream)
             }
             Antijoin(e1, e2) => {
-                // The set-shaped release gate is sound only when the negated side's
-                // payload is covered by its stamp. A base predicate satisfies that:
-                // the source emits `vec![Single(tp)]` under a capability at
-                // `TimePoint(tp)`, and `distribute` (flat_map/exchange/map) changes
-                // neither. Any derived rhs stamps a batch at its MINIMUM payload
-                // time-point, so its gaps do not mean what the set would claim.
-                // See section H of REUSE_LEDGER.md.
+                // The set-shaped release gate is sound only when every producer
+                // on the negated side's stream is COVERING. Since the
+                // covering-stamp flip that is every subtree EXCEPT those
+                // containing LETPAST (whose emissions may be clamp-covered, the
+                // terminal-emission waiver) and let-bound names (invisible
+                // subtrees, conservative). The recursive check replaces the
+                // pilot's syntactic base-predicate match, which also had a hole:
+                // a let-bound Fact is not a base predicate.
                 let mut aj_options = options.clone();
-                aj_options.set_rhs_is_base_predicate(matches!(*e2, Fact(_, _)));
+                aj_options.set_rhs_is_covering(crate::dataflow_constructor::evaluation_plan_generator::subtree_is_covering(
+                    &e2,
+                    &|n, a| let_map.contains_key(&(n.to_string(), a)),
+                ));
 
                 let (sig, at, lhs) =
                     self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);

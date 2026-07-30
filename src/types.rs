@@ -519,10 +519,11 @@ pub struct OperatorOptions {
     /// `--settled-set-antijoin`: let an anti-join release its parked alphas
     /// against the settled SET of the negated side rather than only its prefix.
     settled_set_antijoin: bool,
-    /// Set per operator by the dataflow constructor: the negated side of THIS
-    /// anti-join is a base predicate, so its payload is covered by its stamp and
-    /// the settled set is a valid oracle. See section H of REUSE_LEDGER.md.
-    rhs_is_base_predicate: bool,
+    /// Set per operator by the dataflow constructor: every producer in the
+    /// negated side's subtree is COVERING (payload within the stamp), so the
+    /// settled set is a valid oracle. Recursive check with a LETPAST exclusion;
+    /// see `subtree_is_covering`.
+    rhs_is_covering: bool,
     future_temporal_clean_up: f64,
     past_temporal_clean_up: f64,
     relational_clean_up: f64,
@@ -547,7 +548,7 @@ impl OperatorOptions {
             min_max_depth: (1, 5),
             merged_connectives: false,
             settled_set_antijoin: false,
-            rhs_is_base_predicate: false,
+            rhs_is_covering: false,
             future_temporal_clean_up: 0.1,
             past_temporal_clean_up: 0.001,
             relational_clean_up: 0.1,
@@ -571,7 +572,7 @@ impl OperatorOptions {
             min_max_depth: self.min_max_depth.clone(),
             merged_connectives: self.merged_connectives,
             settled_set_antijoin: self.settled_set_antijoin,
-            rhs_is_base_predicate: self.rhs_is_base_predicate,
+            rhs_is_covering: self.rhs_is_covering,
             future_temporal_clean_up: self.future_temporal_clean_up.clone(),
             past_temporal_clean_up: self.past_temporal_clean_up.clone(),
             relational_clean_up: self.relational_clean_up.clone(),
@@ -597,17 +598,17 @@ impl OperatorOptions {
     pub fn get_merged_connectives(&self) -> bool {
         self.merged_connectives
     }
-    /// True only when the flag is on AND this operator's negated side is a base
-    /// predicate. Both halves are required: the set-shaped release is sound only
-    /// where the payload is covered by the stamp.
+    /// True only when the flag is on AND this operator's negated side is a
+    /// covering subtree. Both halves are required: the set-shaped release is
+    /// sound only where every stamp on the stream covers its payload.
     pub fn get_settled_set_release(&self) -> bool {
-        self.settled_set_antijoin && self.rhs_is_base_predicate
+        self.settled_set_antijoin && self.rhs_is_covering
     }
     pub fn set_settled_set_antijoin(&mut self, v: bool) {
         self.settled_set_antijoin = v
     }
-    pub fn set_rhs_is_base_predicate(&mut self, v: bool) {
-        self.rhs_is_base_predicate = v
+    pub fn set_rhs_is_covering(&mut self, v: bool) {
+        self.rhs_is_covering = v
     }
     pub fn get_output_batch(&self) -> usize {
         self.output_batch

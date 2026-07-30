@@ -1470,9 +1470,9 @@ mod settled_set_pilot {
     use crate::types::OperatorOptions;
 
     /// BOTH halves are required. The flag alone is not enough: the set-shaped
-    /// release is unsound wherever the negated side's payload is not covered by
-    /// its stamp, and every derived stream stamps a batch at its MINIMUM payload
-    /// time-point. See section H of REUSE_LEDGER.md.
+    /// release is sound only where every stamp on the negated stream covers its
+    /// payload, which the constructor establishes recursively (LETPAST and
+    /// let-bound subtrees excluded). See OPERATOR_PROGRESS_STRATEGY.md.
     #[test]
     fn the_gate_needs_the_flag_and_a_base_predicate() {
         let mut o = OperatorOptions::new();
@@ -1481,16 +1481,16 @@ mod settled_set_pilot {
         o.set_settled_set_antijoin(true);
         assert!(
             !o.get_settled_set_release(),
-            "the flag alone must not enable it: a derived rhs is min-stamped"
+            "the flag alone must not enable it: the subtree must be covering"
         );
 
-        o.set_rhs_is_base_predicate(true);
-        assert!(o.get_settled_set_release(), "flag + base predicate enables it");
+        o.set_rhs_is_covering(true);
+        assert!(o.get_settled_set_release(), "flag + covering subtree enables it");
 
         o.set_settled_set_antijoin(false);
         assert!(
             !o.get_settled_set_release(),
-            "a base predicate alone must not enable it while the flag is off"
+            "a covering subtree alone must not enable it while the flag is off"
         );
     }
 

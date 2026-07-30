@@ -86,6 +86,120 @@ pub enum Expr {
     Error(String),
 }
 
+/// Is every producer in this subtree's dataflow COVERING, i.e. does every
+/// message's stamp cover its payload? That is the soundness premise of the
+/// anti-join's settled-set release gate: the settled set is the complement of
+/// the frontier, and reading gaps out of it is valid only where nothing on the
+/// stream under-covers.
+///
+/// Since the covering-stamp flip, every operator emits covers, so the check is
+/// an EXCLUSION list rather than an allow list:
+///
+/// * `LetPast` subtrees: their emissions may be CLAMP-covered (the
+///   terminal-emission waiver re-surfaces feedback rounds below the tail), the
+///   one recorded waiver of stamp-covers-payload. See the flip design points in
+///   OPERATOR_PROGRESS_STRATEGY.md.
+/// * `Fact`s that are LET-BOUND at this point: the name resolves to an already
+///   built stream whose subtree is not visible here, so coverage cannot be
+///   established. Conservative false; threading coverage through the binding is
+///   the recorded follow-up.
+/// * `LetSimple`: conservative false for the same binding-visibility reason.
+/// * `Error`: never.
+pub fn subtree_is_covering(e: &Expr, is_let_bound: &dyn Fn(&str, usize) -> bool) -> bool {
+    use Expr::*;
+    match e {
+        FULL | EMPTY | Equals(_, _, _) | VarEquals(_, _, _) => true,
+        Fact(name, args) => !is_let_bound(name, args.len()),
+        Not(inner)
+        | Once(inner, _)
+        | Eventually(inner, _)
+        | Next(inner, _)
+        | Prev(inner, _)
+        | MultiTemporal(_, inner)
+        | Aggregation(_, _, _, _, inner)
+        | OnceAgg(_, _, _, _, inner, _)
+        | EventuallyAgg(_, _, _, _, inner, _)
+        | Project(_, inner)
+        | ExtendVar(_, _, inner)
+        | ExtendVal(_, _, inner)
+        | Filter(_, _, inner, _)
+        | NegFilter(_, _, inner) => subtree_is_covering(inner, is_let_bound),
+        Join(a, b)
+        | UnionJoin(a, b)
+        | Antijoin(a, b)
+        | Since(a, b, _)
+        | Until(a, b, _)
+        | NegSince(a, b, _)
+        | NegUntil(a, b, _)
+        | SinceAgg(_, _, _, _, a, b, _)
+        | UntilAgg(_, _, _, _, a, b, _)
+        | TemporalConnectiveJoin(_, _, a, b)
+        | TemporalConnectiveUnion(_, _, a, b)
+        | TemporalConnectiveAntiJoin(_, _, a, b) => {
+            subtree_is_covering(a, is_let_bound) && subtree_is_covering(b, is_let_bound)
+        }
+        LetSimple(_, _, _, _) | LetPast(_, _, _, _) => false,
+        Error(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod covering_subtree {
+    use super::subtree_is_covering;
+    use super::Expr::{self, *};
+    use crate::timeunits::{TimeInterval, TS};
+
+    fn fact(n: &str) -> Expr {
+        Fact(n.to_string(), vec![])
+    }
+    fn iv() -> TimeInterval {
+        TimeInterval::new(0, TS::FINITE(3))
+    }
+    const FREE: fn(&str, usize) -> bool = |_, _| false;
+
+    /// The widening itself: composites of covering producers qualify where the
+    /// pilot's `matches!(Fact)` did not.
+    #[test]
+    fn composites_of_covering_producers_qualify() {
+        let unbound = |n: &str, a: usize| FREE(n, a);
+        for e in [
+            fact("B"),
+            UnionJoin(Box::new(fact("B")), Box::new(fact("C"))),
+            Once(Box::new(fact("B")), iv()),
+            Antijoin(
+                Box::new(Once(Box::new(fact("B")), iv())),
+                Box::new(fact("C")),
+            ),
+        ] {
+            assert!(subtree_is_covering(&e, &unbound), "{e:?}");
+        }
+    }
+
+    /// The standing constraint: LETPAST anywhere in the subtree excludes it,
+    /// however deep.
+    #[test]
+    fn letpast_excludes_however_deep() {
+        let lp = LetPast(
+            "rec".to_string(),
+            vec![],
+            Box::new(fact("A")),
+            Box::new(fact("A")),
+        );
+        let deep = UnionJoin(Box::new(fact("B")), Box::new(Once(Box::new(lp), iv())));
+        assert!(!subtree_is_covering(&deep, &|_, _| false));
+    }
+
+    /// A let-bound Fact is NOT a base predicate: the name resolves to a stream
+    /// whose subtree is invisible here. The pilot's syntactic check had exactly
+    /// this hole.
+    #[test]
+    fn let_bound_facts_are_not_covering() {
+        let bound = |n: &str, a: usize| n == "rec" && a == 0;
+        assert!(!subtree_is_covering(&fact("rec"), &bound));
+        assert!(subtree_is_covering(&fact("B"), &bound));
+    }
+}
+
 impl Expr {
     pub fn is_fact(&self) -> bool {
         if let Expr::Fact(_, _) = self {

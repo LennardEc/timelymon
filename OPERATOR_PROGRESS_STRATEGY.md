@@ -15,8 +15,14 @@ Gaps originate at the input (`>ELAPSED tp @ ts<` lines held as an island-list co
 both input handles), travel timely's native progress plane through the transparent source into
 the anti-join, and are released through by `settled_set_of`. No shadow plane, no side channel.
 Watermark-only traces are bit-identical to before (6/6 differential): the island list degrades to
-the single open tail. What remains beyond this is widening (guard beyond base predicates,
-operator-internal hulls, OPEN ISSUE 2), not existence.
+the single open tail. Widening step 1 is DONE: the guard is the recursive `subtree_is_covering` check (LETPAST and
+let-bound subtrees excluded; the pilot's syntactic match also had a hole, since a let-bound Fact
+is not a base predicate). Measured on the straggler fixture: a UNION negated side streams 727
+verdict lines through the gap (prefix gate: 0), sets identical; a TEMPORAL negated side
+(`ONCE [0,3] B`) is sound and identical but gains nothing, because the capability-holding ONCE
+collapses input gaps at its own tail -- the composition rule's collapse point, now demonstrated
+rather than argued. What remains is operator-internal hulls (and with them OPEN ISSUE 2), not
+existence.
 
 The earlier status, kept for history: **the monitor's soundness half is FINISHED and its
 behaviour is still prefix-only, by design.** Gaps are expressible (the interval swap), readable (`bounds()`
