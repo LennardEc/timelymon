@@ -43,6 +43,15 @@ mod tests {
         /// exchange introduces once there is more than one worker, held fixed
         /// instead of raced for.
         DataLeads(usize),
+        /// Every alpha first, then time events from the HIGHEST tp DOWN.
+        ///
+        /// The other feeds all deliver time events in ascending tp order. A past
+        /// operator grows UPWARD, so under them its runs grow one time event at a
+        /// time and merge incrementally -- but a future operator grows DOWNWARD,
+        /// against the arrival order, so its whole window is already known when
+        /// each alpha lands and the merge path never runs at all. Descending time
+        /// is what makes a FUTURE run grow a step at a time.
+        DataThenTimeDescending,
     }
 
     fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed) -> Verdicts {
@@ -107,6 +116,23 @@ mod tests {
                         worker.step();
                     }
                     for (tp, ts, _) in rounds.iter() {
+                        if leader {
+                            time_input
+                                .activate()
+                                .session(&time_cap.delayed(&TimePoint(*tp)))
+                                .give(*ts);
+                        }
+                        worker.step();
+                    }
+                }
+                Feed::DataThenTimeDescending => {
+                    for round in 0..rounds.len() {
+                        if leader {
+                            give_data!(round);
+                        }
+                        worker.step();
+                    }
+                    for (tp, ts, _) in rounds.iter().rev() {
                         if leader {
                             time_input
                                 .activate()
@@ -192,11 +218,24 @@ mod tests {
         rounds
     }
 
-    /// Reference semantics computed straight off the trace:
-    /// `(ONCE [0,b] A(x0,x1)) AND NOT B(x0,x1)` holds at tp j for valuation v
-    /// iff some A(v) sits at an i <= j with ts_j - ts_i in [0,b], and, for the
-    /// anti-join form, no B(v) sits at j.
-    fn reference(rounds: &[Round], b: usize, anti: bool) -> Verdicts {
+    /// Which way the operator reaches. The two share
+    /// `shared_logic::compress_updates_0b`, which is where the regression lived,
+    /// so EVENTUALLY is the sibling that must be pinned alongside ONCE.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Dir {
+        /// ONCE: looks BACKWARD, so the merged run is bounded by the LATEST tp.
+        Past,
+        /// EVENTUALLY: looks FORWARD, so it is bounded by the EARLIEST tp.
+        Future,
+    }
+
+    /// Reference semantics computed straight off the trace.
+    ///
+    /// `(ONCE [0,b] A(x0,x1)) AND NOT B(x0,x1)` holds at tp j for valuation v iff
+    /// some A(v) sits at an i <= j with `ts_j - ts_i` in `[0,b]`; the EVENTUALLY
+    /// form is the mirror, some A(v) at an i >= j with `ts_i - ts_j` in `[0,b]`.
+    /// For the anti-join form, additionally no B(v) at j.
+    fn reference(rounds: &[Round], b: usize, anti: bool, dir: Dir) -> Verdicts {
         let args_of = |f: &str, pred: &str| -> Option<String> {
             f.strip_prefix(pred)
                 .and_then(|s| s.strip_prefix("("))
@@ -205,19 +244,28 @@ mod tests {
         };
         let mut out = BTreeSet::new();
         for (j, (tp_j, ts_j, _)) in rounds.iter().enumerate() {
-            let mut once = BTreeSet::new();
-            for (_, ts_i, facts) in rounds.iter().take(j + 1) {
-                if ts_i <= ts_j && ts_j - ts_i <= b {
+            let mut reached = BTreeSet::new();
+            // Past scans the prefix up to j, future the suffix from j.
+            let window: Box<dyn Iterator<Item = &Round>> = match dir {
+                Dir::Past => Box::new(rounds.iter().take(j + 1)),
+                Dir::Future => Box::new(rounds.iter().skip(j)),
+            };
+            for (_, ts_i, facts) in window {
+                let delta = match dir {
+                    Dir::Past => ts_j.checked_sub(*ts_i),
+                    Dir::Future => ts_i.checked_sub(*ts_j),
+                };
+                if delta.is_some_and(|d| d <= b) {
                     for f in facts {
                         if let Some(v) = args_of(f, "A") {
-                            once.insert(v);
+                            reached.insert(v);
                         }
                     }
                 }
             }
             let blocked: BTreeSet<String> =
                 rounds[j].2.iter().filter_map(|f| args_of(f, "B")).collect();
-            for v in once {
+            for v in reached {
                 if !anti || !blocked.contains(&v) {
                     out.insert((v, *tp_j));
                 }
@@ -226,13 +274,92 @@ mod tests {
         out
     }
 
+    /// The mirror of [`sparse_overlapping_trace`] for the FORWARD-reaching
+    /// operators: the bare time point comes FIRST, so it is reachable only from
+    /// the later of the two alphas. Same shape, same merge path, opposite
+    /// direction.
+    fn sparse_overlapping_trace_future() -> Vec<Round> {
+        let mut rounds = Vec::new();
+        for k in 0..4usize {
+            let base = 20 * k + 1;
+            // Bare time point: reachable from the FIRST alpha below only.
+            let head: Vec<String> = if k == 1 {
+                vec!["B(1,2)".to_string()]
+            } else {
+                vec![]
+            };
+            rounds.push((base, base, head));
+            rounds.push((base + 2, base + 2, vec!["A(1,2)".to_string()]));
+            rounds.push((base + 5, base + 5, vec!["A(1,2)".to_string()]));
+        }
+        rounds
+    }
+
+    /// For SINCE / UNTIL, whose positive side must hold at EVERY position between
+    /// the witness and the query point. A sparse alpha makes them vacuous, so this
+    /// trace runs alphas contiguously and puts the beta at one end of each
+    /// cluster, giving a satisfiable band in both directions.
+    fn dense_alpha_sparse_beta_trace() -> Vec<Round> {
+        let mut rounds = Vec::new();
+        for k in 0..4usize {
+            let base = 10 * k + 1;
+            // beta at the low end: witnesses SINCE looking back, and UNTIL from
+            // the far side of the band looking forward.
+            rounds.push((base, base, vec!["B(1,2)".to_string(), "A(1,2)".to_string()]));
+            for off in 1..4usize {
+                rounds.push((base + off, base + off, vec!["A(1,2)".to_string()]));
+            }
+            // beta at the high end too, so UNTIL has a witness ahead of the band.
+            rounds.push((base + 4, base + 4, vec!["A(1,2)".to_string(), "B(1,2)".to_string()]));
+            // a gap in the alpha run: the band must not cross it
+            rounds.push((base + 6, base + 6, vec![]));
+        }
+        rounds
+    }
+
     const WORKER_COUNTS: [usize; 4] = [1, 2, 4, 6];
+    const FEEDS: [Feed; 5] = [
+        Feed::Together,
+        Feed::DataThenTime,
+        Feed::DataLeads(1),
+        Feed::DataLeads(2),
+        Feed::DataThenTimeDescending,
+    ];
     const FAMILY: [(&str, usize, bool); 4] = [
         ("ONCE [0,3] A(x0,x1)", 3, false),
         ("(ONCE [0,3] A(x0,x1)) AND NOT B(x0,x1)", 3, true),
         ("ONCE [0,5] A(x0,x1)", 5, false),
         ("(ONCE [0,5] A(x0,x1)) AND NOT B(x0,x1)", 5, true),
     ];
+    const EVENTUALLY_FAMILY: [(&str, usize, bool); 4] = [
+        ("EVENTUALLY [0,3] A(x0,x1)", 3, false),
+        ("(EVENTUALLY [0,3] A(x0,x1)) AND NOT B(x0,x1)", 3, true),
+        ("EVENTUALLY [0,5] A(x0,x1)", 5, false),
+        ("(EVENTUALLY [0,5] A(x0,x1)) AND NOT B(x0,x1)", 5, true),
+    ];
+
+    /// The worker-count property WITHOUT a reference implementation.
+    ///
+    /// Absolute correctness needs semantics per operator; worker-count
+    /// independence does not, it only needs the runs to agree with each other.
+    /// That is the entire bug class, so this covers families whose reference
+    /// semantics are too subtle to reimplement trustworthily here -- a wrong
+    /// reference would fail for its own reasons and teach nothing.
+    fn agree_across_workers_and_feeds(policy: &str, rounds: &[Round]) {
+        let baseline = run(policy, rounds, 1, Feed::Together);
+        for w in WORKER_COUNTS {
+            for feed in FEEDS {
+                let got = run(policy, rounds, w, feed);
+                assert_eq!(
+                    baseline, got,
+                    "`{policy}` at {w} worker(s) under {feed:?} disagrees with 1 worker: \
+                     missing {:?}, extra {:?}",
+                    baseline.difference(&got).collect::<Vec<_>>(),
+                    got.difference(&baseline).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
 
     /// The property itself: same trace, same verdicts, whatever the worker
     /// count. Every feed is exercised at every count, because at more than one
@@ -242,14 +369,9 @@ mod tests {
     fn once_family_verdicts_are_worker_count_independent() {
         let rounds = sparse_overlapping_trace();
         for (policy, b, anti) in FAMILY {
-            let expected = reference(&rounds, b, anti);
+            let expected = reference(&rounds, b, anti, Dir::Past);
             for w in WORKER_COUNTS {
-                for feed in [
-                    Feed::Together,
-                    Feed::DataThenTime,
-                    Feed::DataLeads(1),
-                    Feed::DataLeads(2),
-                ] {
+                for feed in FEEDS {
                     let got = run(policy, &rounds, w, feed);
                     assert_eq!(
                         expected, got,
@@ -262,13 +384,89 @@ mod tests {
         }
     }
 
+    /// EVENTUALLY shares `compress_updates_0b` with ONCE, and it is the half that
+    /// was already correct: the shared merge kept the EARLIEST tp, which is what a
+    /// backward-reaching run needs. So this pins the direction that the ONCE fix
+    /// must not have broken, against the same reference machinery.
+    #[test]
+    fn eventually_family_verdicts_are_worker_count_independent() {
+        let rounds = sparse_overlapping_trace_future();
+        for (policy, b, anti) in EVENTUALLY_FAMILY {
+            let expected = reference(&rounds, b, anti, Dir::Future);
+            for w in WORKER_COUNTS {
+                for feed in FEEDS {
+                    let got = run(policy, &rounds, w, feed);
+                    assert_eq!(
+                        expected, got,
+                        "`{policy}` at {w} worker(s) under {feed:?}: missing {:?}, extra {:?}",
+                        expected.difference(&got).collect::<Vec<_>>(),
+                        got.difference(&expected).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+    }
+
+    /// The `[a,b]` variants, whose merge runs through `compress_updates_ab`
+    /// instead. That path is structurally immune to the ONCE regression -- the
+    /// `SatBoundsA` types carry `lowest_tp` AND `highest_tp`, so the merge keeps
+    /// both ends explicitly, where a `*Sat0` compresses them into one and had to
+    /// choose. Pinned anyway, because "immune by construction" is exactly the kind
+    /// of claim that stops being true when someone changes the construction.
+    #[test]
+    fn interval_variants_are_worker_count_independent() {
+        for (rounds, policies) in [
+            (
+                sparse_overlapping_trace(),
+                ["ONCE [1,3] A(x0,x1)", "(ONCE [1,4] A(x0,x1)) AND NOT B(x0,x1)"],
+            ),
+            (
+                sparse_overlapping_trace_future(),
+                [
+                    "EVENTUALLY [1,3] A(x0,x1)",
+                    "(EVENTUALLY [1,4] A(x0,x1)) AND NOT B(x0,x1)",
+                ],
+            ),
+        ] {
+            for policy in policies {
+                agree_across_workers_and_feeds(policy, &rounds);
+            }
+        }
+    }
+
+    /// The remaining temporal families, on the reference-free property.
+    ///
+    /// SINCE / UNTIL need the positive side to hold CONTINUOUSLY between the
+    /// witness and the query point, so they run on a trace with contiguous alphas
+    /// and a sparse beta; PREVIOUS / NEXT only look one position, so the sparse
+    /// traces exercise both the reachable and the unreachable case.
+    #[test]
+    fn other_temporal_families_are_worker_count_independent() {
+        let dense = dense_alpha_sparse_beta_trace();
+        for policy in [
+            "A(x0,x1) SINCE [0,4] B(x0,x1)",
+            "A(x0,x1) SINCE [1,4] B(x0,x1)",
+            "A(x0,x1) UNTIL [0,4] B(x0,x1)",
+            "A(x0,x1) UNTIL [1,4] B(x0,x1)",
+            "(NOT A(x0,x1)) SINCE [0,4] B(x0,x1)",
+            "(NOT A(x0,x1)) UNTIL [0,4] B(x0,x1)",
+        ] {
+            agree_across_workers_and_feeds(policy, &dense);
+        }
+
+        for policy in ["PREVIOUS [0,3] A(x0,x1)", "NEXT [0,3] A(x0,x1)"] {
+            agree_across_workers_and_feeds(policy, &sparse_overlapping_trace());
+            agree_across_workers_and_feeds(policy, &sparse_overlapping_trace_future());
+        }
+    }
+
     /// The deterministic half: force the alpha-before-time separation that
     /// extra workers only make LIKELY, so the pin does not ride on a race.
     #[test]
     fn once_family_survives_alpha_arriving_before_its_time_event() {
         let rounds = sparse_overlapping_trace();
         for (policy, b, anti) in FAMILY {
-            let expected = reference(&rounds, b, anti);
+            let expected = reference(&rounds, b, anti, Dir::Past);
             for feed in [Feed::DataThenTime, Feed::DataLeads(1), Feed::DataLeads(2)] {
                 let got = run(policy, &rounds, 1, feed);
                 assert_eq!(
