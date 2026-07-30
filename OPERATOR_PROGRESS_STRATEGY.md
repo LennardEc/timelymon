@@ -388,12 +388,20 @@ once_finite / since / agg family still runs the retainer (`compare_and_get_lower
 
 ### The follow-on: converting the once_finite / since family off the retainer
 
-Five operators still run the retainer, in two shapes. PLAIN (`since_finite`, `since_infinite`,
-`once_finite`): per-activation retention (`reset()` each activation); the f1c656f4 template
-applies directly, and the one non-mechanical step per operator is the once_infinite correction --
-their advance lists EXCLUDE an input today (since: time+lhs, no rhs; once_finite: time only) and
-the retained message capability covers emissions driven by the excluded input, so the tail must
-span ALL inputs or the emit path panics / clamp-stamps above payload.
+Five operators ran the retainer, in two shapes. PLAIN (`since_finite`, `since_infinite`,
+`once_finite`): DONE. One claim in the original version of this paragraph was WRONG and cost a
+deadlock to discover: the narrow advance lists (since: time+lhs; once: time only) were not missing
+inputs to be widened -- they were the LETPAST deadlock avoidance. A `SINCE`/`ONCE` whose interval
+start is >= 1 is a strict-past guard, so its rhs/data input may carry the feedback edge
+(`LETPAST rec(x) = (a(x) OR ONCE [1,10) rec(x)) IN ...` is an accepted form), and a tail waiting
+on that input waits on the loop's own output: `let_past_prev_almost_same_1` spun the moment the
+tail spanned all inputs. The correct owed-set form is the idiomatic 1b strategy, forced early:
+tail over the NON-feedback-capable inputs only, plus a mint-at-arrival exact island
+(`caps.insert(time.delayed(&TimePoint(tp + off_set), 0))`) per message on the excluded input,
+dropped by the end-of-activation downgrade -- exactly the envelope the per-activation retainer
+provided, expressed as set elements. `once_infinite` was retro-fitted to the same form (its
+f1c656f4 tail spanned time+data and carried the same latent deadlock). Verified: 535 tests x3,
+30 replays, 16/16 pre-vs-post verdict sets identical including every off_set=1 path.
 
 LETPAST (`since_agg_let_past`, `once_agg_let_past`, chosen under `get_is_in_let_past()`): the real
 work, for three reasons. (1) They sit INSIDE the feedback cycle, so a tail that waits on the
