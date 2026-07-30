@@ -426,6 +426,48 @@ at a time. Payoff at the end: `MinimalCapabilityRetainer` reaches zero users and
 deleted; issue 1 closes monitor-wide; and the multi-island set the LetPast pair forces into
 existence is the precondition for per-key bounded hulls, which is what lets mid-stream gaps appear.
 
+### The LetPast pair: two conversion designs attempted, both REFUTED, reverted
+
+The pair (`since_agg_let_past`, `once_agg_let_past`) remains ON the retainer. Two designs were
+tried in one sitting and the gates refuted both; the tree is reverted to the trio state and
+verified green (30/30 replays twice, both hammers included). What each attempt established:
+
+**Design 1, persistent exact islands** (faithful `reset_if` as set elements): two real failures.
+(a) The mint was illegal on the binary template's TIME input: `past_binary_frontier` attaches the
+`summary_data` connection to the DATA input only, leaving time at `By(0)`, so
+`time.delayed(&TimePoint(tp + off_set))` panics for off_set = 1 -- the old code never evaluated
+this expression because `register_at`'s message-mint was LAZY. (The ternary template attaches the
+summary to ALL inputs, which is why the since-flavoured replays passed.) (b) After fixing (a): a
+SELF-DEADLOCK, 30/60 hammer runs hung. A persistent below-tail island pins the loop edge, the
+pinned edge pins the release floor, and the release floor is the only thing that retires islands.
+The old retainer never held below-tail exacts in its main path -- `register_at` minted from the
+OWN capability, open at the floor -- so "faithful reset_if persistence" was MORE retentive than
+the original and deadlocked where it did not.
+
+**Design 2, per-activation islands + aggressive empty** (set emptied once the safe inputs drain,
+loop progress riding in-flight messages): refuted by the ORACLE, not by teardown -- the
+letpast-*-diff replays diverged from VeriMon (missing verdicts). Emptying the set while the loop
+is live drops emission rights that later feedback rounds still need across activations.
+
+So the pair genuinely needs the retainer's exact envelope, which neither pure form provides: MORE
+than per-activation, LESS than until-released persistence. The most promising third design,
+worked out but NOT attempted: the old joint frontier effect of (own cap, retained cap) is a
+SINGLE open island at `min(advance_target, lowest_unreleased_registration)` -- two open islands
+always collapse to the lower one, so the retainer was never really a second island, it was a LAG
+on the tail. That is one tracked `retained_floor: Option<usize>` (set at registration to
+`max(tp + off_set, set_floor)`, kept as a running min; cleared when the release floor passes it,
+and at EOS) feeding `downgrade_owed(caps, min(tail, retained_floor))`. The unresolved question is
+the EOS condition inside the cycle: the old all-frontiers-empty test interacts with the loop's own
+frontier in a way this session did not pin down, and the ~50% historical teardown flake lives
+exactly there.
+
+**Harness gotcha recorded the hard way:** `tools/regression_replays.sh` runs prebuilt
+`./target/release/{timelymon,verify}` and never rebuilds. A `cargo check` or a `--bin verify`
+build leaves `timelymon` STALE, producing phantom FAILs (or phantom passes) against the wrong
+source. Rebuild ALL release binaries before trusting a replay run. This also retroactively
+weakens design 2's hang readings (stale binary from design 1), though its oracle divergence alone
+refutes it.
+
 ### The original statement of OPEN ISSUE 1, kept for the record
 
 `TimePoint(m) <= Interval(lo, hi)` iff `m <= lo && hi <= m`, i.e. only when `lo == hi == m`. So the
