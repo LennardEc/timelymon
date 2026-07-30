@@ -468,6 +468,42 @@ source. Rebuild ALL release binaries before trusting a replay run. This also ret
 weakens design 2's hang readings (stale binary from design 1), though its oracle divergence alone
 refutes it.
 
+### The sweep: ATTEMPTED AND REVERTED -- three mechanisms established, one latent bug exposed
+
+The full sweep was executed (phase A: the eight owed-set emissions, committed and REVERTED; phase
+B: the 34 direct mints, never committed) and the gates refused it. What the attempt established,
+each the hard way:
+
+1. **The sentinel is load-dependent and single-run greens are FALSE greens for it.**
+   `let_past_prev_almost_same_1` (once_finite inside a two-hop LETPAST cycle) passes solo 6/6 and
+   fails ~2/3 under parallel suite load. Phase A's single-suite gate passed once and was wrong.
+   Any gate involving this sentinel must run the full suite at least three times.
+
+2. **The drop mechanism, precisely:** after the safe input drains, the trio's `downgrade_owed`
+   empties the set; a feedback round's RELEASE fires one activation after its arrival (the release
+   gate reads frontier scalars, which advance only after the message is consumed), so the
+   per-activation island is gone and the emission finds an empty set. Post-flip that returns
+   `None` honestly and the compiled-out assert drops the verdict. The state is LATENT PRE-FLIP
+   (this sentinel was in the pilot-era flaky list at low rate); the flip makes it frequent,
+   plausibly because covers fragment the time buckets (messages that shared `TimePoint(lo)` now
+   carry distinct `Interval(lo, h)` stamps), shifting activation scheduling onto the lag.
+
+3. **Freeze wedges multi-hop cycles.** Keeping a frozen tail after external inputs close pins the
+   loop frontier THROUGH intermediate operators (union + once), and the dataflow never completes:
+   0% CPU teardown wedge. Single-operator cycles are exempt (their own-cap projection does not
+   reach their own input), which is why the LetPast agg pair's traced teardown showed empty
+   frontiers with the capability held, and why the freeze discipline is CORRECT for the pair and
+   WRONG for the trio. Cycle shape matters; "the LetPast discipline" is not one thing.
+
+4. **Covering arrival islands do not fix the drop** (attempted: islands spanning the incoming
+   message's cover). Span width was never the issue; island LIFETIME is -- the island dies at the
+   downgrade one activation before the release needs it.
+
+Directions for the next sitting, in preference order: fix the RELEASE LAG so feedback-round
+verdicts emit in their arrival activation (the state that needs a cross-activation capability then
+never arises); or reproduce the old retainer's reset_if envelope for the trio with per-cycle-shape
+pin analysis. And the flip's gates must include the multi-run sentinel discipline from (1).
+
 ### The producer flip: unblocked, with two design points left inside it
 
 With the consumers on `bounds()` (flip-invariant by construction) and the retainer gone, the flip
