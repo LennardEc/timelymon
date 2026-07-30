@@ -468,6 +468,34 @@ source. Rebuild ALL release binaries before trusting a replay run. This also ret
 weakens design 2's hang readings (stale binary from design 1), though its oracle divergence alone
 refutes it.
 
+### The plan for attempt 3 (retained_floor lag), written BEFORE attempting it
+
+Phase 0, OBSERVE FIRST -- both refutations came from guessing the retainer's envelope from its
+code. Rebuild ALL release bins, pin the green baseline, then instrument the two operators AT HEAD
+(throwaway logging: all input frontiers, own cap time, retained cap time, registrations, reset_if
+fires, EOS fires, per activation) and read the teardown tail of a PASSING deadlock-hammer run at
+w1 and w4. The one real unknown is the EOS condition inside the cycle; it is empirical. Record
+the observed envelope here before writing design code.
+
+Phase 1, the implementation: `retained_floor: Option<usize>`; at each old registration site
+`at = (tp + off_set).max(set_floor)` kept as a running min, with NO capability minted at
+registration (kills the design-1 summary trap by construction); cleared at the flush when the
+release floor passes it; downgrade target = min(tail, retained_floor) over those present; EOS
+empties; both-absent-but-not-EOS FREEZES, never empties (design 2's refuted move, and an emptied
+set can never legally re-lower). No per-activation islands: the lag IS the old joint floor, and
+attempt 3 is deliberately verdict-identical.
+
+Phase 2, gates by cost-to-catch: build all bins; LetPast unit cluster (spins, 0.02s); the four
+oracle-diff replays (verdict divergence, seconds); cap-abort; the deadlock hammer LAST,
+backgrounded, 2-3 repetitions (it costs ~40 min exactly when it fails). Then suite x3, full
+replays, and a pre/post differential that INCLUDES LETPAST-agg formulas. Finally mutation-check
+the mechanism itself: never-clear must hang the hammer, eager-clear must diverge from the oracle;
+a pass that survives both mutations means the gates cannot see the mechanism.
+
+Phase 3: revert criterion committed in advance -- any red gate after a bounded fix loop means
+revert and record, as attempts 1 and 2 did. On success the retainer module deletes for good and
+issue 1 closes monitor-wide.
+
 ### The original statement of OPEN ISSUE 1, kept for the record
 
 `TimePoint(m) <= Interval(lo, hi)` iff `m <= lo && hi <= m`, i.e. only when `lo == hi == m`. So the
