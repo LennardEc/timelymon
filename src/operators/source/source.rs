@@ -139,11 +139,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                 move |(input, input_frontier), mut outputs| {
                     input.for_each_time(|time, data| {
                         notifier.notify_at(time.delayed(&time, 0));
-                        let tp_opt = if let TimePoint(x) = time.time() {
-                            Some(x)
-                        } else {
-                            None
-                        };
+                        let tp_opt = time.time().bounds().map(|(lo, _)| lo);
 
                         for d in data.flat_map(|d| d.drain(..)) {
                             if let Formula::Fact(name, vec) = &d {
@@ -160,22 +156,22 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
 
                                                 let stash = &mut dedup[*output_id];
                                                 if stash.contains_key(&tp) {
-                                                    if !stash.entry(*tp).or_default().contains(&d) {
+                                                    if !stash.entry(tp).or_default().contains(&d) {
                                                         stash
-                                                            .entry(*tp)
+                                                            .entry(tp)
                                                             .or_default()
                                                             .insert(d.clone());
                                                         outputs[*output_id]
                                                             .session(&time)
-                                                            .give((tmp, vec![Single(*tp)]));
+                                                            .give((tmp, vec![Single(tp)]));
                                                     }
                                                 } else {
                                                     let mut tmp1 = HashSet::with_capacity_and_hasher(8, Default::default());
                                                     tmp1.insert(d.clone());
-                                                    stash.insert(*tp, tmp1);
+                                                    stash.insert(tp, tmp1);
                                                     outputs[*output_id]
                                                         .session(&time)
-                                                        .give((tmp, vec![Single(*tp)]));
+                                                        .give((tmp, vec![Single(tp)]));
                                                 }
                                             }
                                         }
@@ -204,28 +200,28 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                                                     let stash = &mut dedup[*output_id];
                                                     if stash.contains_key(&tp) {
                                                         if !stash
-                                                            .entry(*tp)
+                                                            .entry(tp)
                                                             .or_default()
                                                             .contains(&d)
                                                         {
                                                             stash
-                                                                .entry(*tp)
+                                                                .entry(tp)
                                                                 .or_default()
                                                                 .insert(d.clone());
                                                             outputs[*output_id]
                                                                 .session(&time)
                                                                 .give((
                                                                     new_vars,
-                                                                    vec![Single(*tp)],
+                                                                    vec![Single(tp)],
                                                                 ));
                                                         }
                                                     } else {
                                                         let mut tmp = HashSet::with_capacity_and_hasher(8, Default::default());
                                                         tmp.insert(d.clone());
-                                                        stash.insert(*tp, tmp);
+                                                        stash.insert(tp, tmp);
                                                         outputs[*output_id]
                                                             .session(&time)
-                                                            .give((new_vars, vec![Single(*tp)]));
+                                                            .give((new_vars, vec![Single(tp)]));
                                                     }
                                                 }
                                             }
@@ -237,7 +233,7 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                     });
 
                     notifier.for_each(&[&input_frontier], |time, _| {
-                        if let TimePoint(tp) = time.time() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             for inners in dedup.iter_mut() {
                                 inners.remove(&tp);
                             }

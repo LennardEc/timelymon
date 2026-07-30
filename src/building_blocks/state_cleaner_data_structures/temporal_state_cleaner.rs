@@ -110,9 +110,14 @@ impl TemporalStateCleanerSpecial {
     }
 
     pub fn register_time(self: &mut Self, time_point: TDataTime) {
-        if let TimePoint(time_point) = time_point {
-            self.lowest_time_point = min_opt(self.lowest_time_point, time_point);
-            self.highest_time_point = max_opt(self.highest_time_point, time_point);
+        // By bounds, not by variant: a covering stamp `Interval(lo, hi)` bounds
+        // its payload, so `lo` feeds the low watermark and `hi` the high one.
+        // For today's exact stamps lo == hi and this is the old behaviour; a
+        // variant match would silently stop tracking the moment producers emit
+        // covers, stalling the GC trigger and staling the EOS cut.
+        if let Some((lo, hi)) = time_point.bounds() {
+            self.lowest_time_point = min_opt(self.lowest_time_point, lo);
+            self.highest_time_point = max_opt(self.highest_time_point, hi);
         }
     }
 
@@ -366,9 +371,14 @@ impl TemporalStateCleanerGeneral {
     }
 
     pub fn register_time(self: &mut Self, time_point: TDataTime) {
-        if let TimePoint(time_point) = time_point {
-            self.lowest_time_point = min_opt(self.lowest_time_point, time_point);
-            self.highest_time_point = max_opt(self.highest_time_point, time_point);
+        // By bounds, not by variant: a covering stamp `Interval(lo, hi)` bounds
+        // its payload, so `lo` feeds the low watermark and `hi` the high one.
+        // For today's exact stamps lo == hi and this is the old behaviour; a
+        // variant match would silently stop tracking the moment producers emit
+        // covers, stalling the GC trigger and staling the EOS cut.
+        if let Some((lo, hi)) = time_point.bounds() {
+            self.lowest_time_point = min_opt(self.lowest_time_point, lo);
+            self.highest_time_point = max_opt(self.highest_time_point, hi);
         }
     }
 

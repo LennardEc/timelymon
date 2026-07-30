@@ -184,10 +184,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             move |_cap, _info| {
                 move |(input, _frontier), output| {
                     input.for_each_time(|time, _| {
-                        if let TimePoint(tp) = time.time() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             output
                                 .session(&time)
-                                .give((vec![val.clone()], vec![Single(*tp)]));
+                                .give((vec![val.clone()], vec![Single(tp)]));
                         }
                     })
                 }

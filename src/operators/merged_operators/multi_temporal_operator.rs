@@ -73,7 +73,7 @@ impl<'scope> MultiTemporalOperator<'scope, TDataTime> for MonitorStream<'scope, 
 
                 move |(time_input, time_frontier), (data_input, _data_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             highest_tp = max(highest_tp, tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             ts_stack.push((ts, tp));
@@ -92,7 +92,7 @@ impl<'scope> MultiTemporalOperator<'scope, TDataTime> for MonitorStream<'scope, 
                     });
 
                     data_input.for_each_time(|time, data| {
-                        if let TimePoint(_tp) = time.time().clone() {
+                        if let Some((_tp, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !top_level_state.contains_key(&tuple) {
                                     top_level_state

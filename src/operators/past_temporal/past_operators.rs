@@ -222,7 +222,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
 
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
@@ -404,7 +404,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
                                     time.delayed(&TimePoint(tp + off_set), 0)
@@ -450,7 +450,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
                                     time.delayed(&TimePoint(tp + off_set), 0)
@@ -687,7 +687,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
@@ -725,7 +725,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
                                     time.delayed(&TimePoint(tp + off_set), 0)
@@ -752,7 +752,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
                                     time.delayed(&TimePoint(tp + off_set), 0)
@@ -951,7 +951,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             // The end-of-stream flush releases up to the highest
                             // REGISTERED tp (NotificatorWithMemory falls back to 0
@@ -1111,7 +1111,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
@@ -1170,7 +1170,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
@@ -1295,7 +1295,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
-                            if let TimePoint(tp) = time.time().clone() {
+                            if let Some((tp, _)) = time.time().bounds() {
                                 held_advance.notified(tp);
                             }
                         },
@@ -1417,7 +1417,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             time_notifier.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
@@ -1581,7 +1581,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             time_notifier.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
@@ -1644,7 +1644,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
                                     time.delayed(&TimePoint(tp + off_set), 0)
@@ -1783,7 +1783,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         lhs_frontier.frontier(),
                     ]);
                     time_notifier.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             held_advance.notified(tp);
                         }
                     });
@@ -1866,7 +1866,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notifier.register_time_point(tp);
                             time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
@@ -1900,7 +1900,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     data_input.for_each_time(|time, data| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             state_cleaner.register_time(time.time().clone());
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
@@ -2043,7 +2043,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notifier.register_time_point(tp);
                             time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
 
@@ -2238,7 +2238,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     data_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
                                     time.delayed(&TimePoint(tp + off_set), 0)
@@ -2348,7 +2348,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     let settled = crate::types::settled_floor([time_frontier.frontier()]);
                     time_notifier.for_each(&[&time_frontier], |time, _| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             held_advance.notified(tp + off_set);
                         }
                     });
@@ -2469,7 +2469,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier), (data_input, _data_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notifier.register_time_point(tp);
                             time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
 
@@ -2489,7 +2489,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     data_input.for_each_time(|time, data| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
                                     time.delayed(&TimePoint(tp + off_set), 0)
@@ -2545,7 +2545,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     let settled = crate::types::settled_floor([time_frontier.frontier()]);
                     time_notifier.for_each(&[&time_frontier], |time, _| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             held_advance.notified(tp + off_set);
                         }
                     });
@@ -2632,7 +2632,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notifier.register_time_point(tp);
                             highest_tp = max(highest_tp, tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
@@ -2661,7 +2661,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     data_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(_) = time.time().clone() {
+                        if let Some((_, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !betas.contains_key(&tuple) {
                                     betas.insert(
@@ -2845,7 +2845,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
@@ -2882,7 +2882,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     data_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             minimal_beta_cap
                                 .register_at(cap.as_ref(), tp + off_set, || {
                                     time.delayed(&TimePoint(tp + off_set), 0)
@@ -2985,7 +2985,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     let settled = crate::types::settled_floor([time_frontier.frontier()]);
                     time_notifier.for_each(&[&time_frontier], |time, _| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             held_advance.notified(tp + off_set);
                         }
                     });
@@ -3084,7 +3084,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             max_tp = if let Some(curr_max_tp) = max_tp {
                                 Some(max(curr_max_tp, tp))
                             } else {
@@ -3105,7 +3105,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             max_tp = if let Some(curr_max_tp) = max_tp {
                                 Some(max(curr_max_tp, tp))
                             } else {
@@ -3134,7 +3134,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             max_tp = if let Some(curr_max_tp) = max_tp {
                                 Some(max(curr_max_tp, tp))
                             } else {

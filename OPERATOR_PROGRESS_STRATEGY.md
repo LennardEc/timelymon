@@ -452,7 +452,7 @@ width loss becomes real only once capability sets hold BOUNDED islands.
 Each `session` gets its own cover and they do not interact. Several overlapping covers in the
 frontier is the intended shape, not a problem.
 
-### Plain work, but do it FIRST: the 60 consumer sites
+### DONE: the consumer sites are converted (this section kept for the rationale)
 
 | site shape | count | under a covering stamp |
 |---|---|---|
@@ -461,6 +461,18 @@ frontier is the intended shape, not a problem.
 
 The 60 are the bulk of the work and the main risk, and they break ALL AT ONCE the moment producers
 flip, because today every stamp is an exact `TimePoint`.
+
+**Status: converted.** All 60 direct sites read `time.time().bounds()` now, plus THREE INDIRECT
+consumers the site count missed: the `register_time` bodies of both state cleaners variant-matched
+on the message time passed in by 69 call sites, and would have silently stopped tracking min/max
+the moment producers flipped (stalling the GC trigger and staling the EOS cut). They now track
+`lo` into the low watermark and `hi` into the high one, which is the old behaviour for exact
+stamps and the correct one for covers. Every variant match that remains in non-test code sits
+behind `scalar()`, which normalises to a floor `TimePoint` by construction -- that is the
+boundary: MESSAGE stamps flow through `bounds()`, FRONTIER reads flow through `scalar()`.
+Verified as a no-op: 535 tests, 30 replays, and the six-formula verdict table unchanged
+(372/356/354/1366/2329/198, constant across 1/4/6 workers). The producer flip is now a small,
+reversible change.
 
 So convert CONSUMERS FIRST, producers second. `bounds()` handles both shapes, so rewriting the 60
 while producers still min-stamp is a behaviour-preserving no-op that the existing suite and the

@@ -165,7 +165,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                       output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
@@ -333,7 +333,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
@@ -376,7 +376,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
@@ -475,7 +475,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
-                            if let TimePoint(tp) = time.time() {
+                            if let Some((tp, _)) = time.time().bounds() {
                                 // Resolve the notified TIMEPOINT's TIMESTAMP and derive
                                 // the tp-domain release bound with safe_cut_off (the same
                                 // domain-correct chain the GC uses): the first timepoint
@@ -487,7 +487,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 // and skipping a downgrade is always safe.
                                 if !interval.is_infinite() {
                                     if let Some(bound) =
-                                        safe_cut_off(*tp, interval.get_raw_end(), &mut obs_seq)
+                                        safe_cut_off(tp, interval.get_raw_end(), &mut obs_seq)
                                     {
                                         if let Some(cap) = cap.as_mut() {
                                             crate::types::advance_held_tp(cap, bound);
@@ -602,7 +602,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                       output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
@@ -634,7 +634,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !alphas.contains_key(&tuple) {
@@ -658,7 +658,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
@@ -727,9 +727,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
-                            if let TimePoint(tp) = time.time() {
+                            if let Some((tp, _)) = time.time().bounds() {
                                 if let Literal(current_ts) =
-                                    obs_seq.associated_interval_ts_exact(*tp, *tp, Future)
+                                    obs_seq.associated_interval_ts_exact(tp, tp, Future)
                                 {
                                     let upper_bound = interval.get_start();
                                     if upper_bound <= current_ts {
@@ -743,7 +743,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                     Vec::with_capacity(alphas.len());
                                                 let mut no_gap = false;
                                                 alphas.iter_mut().for_each(|(_, pseq)| {
-                                                    if let Some(gap) = pseq.has_gap(*tp) {
+                                                    if let Some(gap) = pseq.has_gap(tp) {
                                                         gaps.push(gap)
                                                     } else {
                                                         no_gap = true
@@ -759,7 +759,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 let min_gap = if no_gap {
                                                     None
                                                 } else {
-                                                    gaps.iter().min().copied().or(Some(*tp))
+                                                    gaps.iter().min().copied().or(Some(tp))
                                                 };
                                                 if let Some(min_gap) = min_gap {
                                                     if let Some(cap) = cap.as_mut() {
@@ -893,7 +893,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                       output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
@@ -1067,7 +1067,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
@@ -1117,7 +1117,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
@@ -1326,12 +1326,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
-                            if let TimePoint(tp) = time.time() {
+                            if let Some((tp, _)) = time.time().bounds() {
                                 // Domain-correct tp bound via safe_cut_off (see
                                 // until_finite); forward-only downgrade.
                                 if !interval.is_infinite() {
                                     if let Some(bound) =
-                                        safe_cut_off(*tp, interval.get_raw_end(), &mut obs_seq)
+                                        safe_cut_off(tp, interval.get_raw_end(), &mut obs_seq)
                                     {
                                         // Unlike until_finite, verdicts here are not
                                         // emitted where they are computed: they park in
@@ -1415,7 +1415,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             state_cleaner.register_time(time.time().clone());
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
@@ -1451,7 +1451,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     data_input.for_each_time(|time, data| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             state_cleaner.register_time(time.time().clone());
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
@@ -1518,12 +1518,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         time_frontier.frontier(),
                     ]);
                     notificator.for_each(&[&data_frontier, &time_frontier], |time, _| {
-                        if let TimePoint(tp) = time.time() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             // Next's verdict horizon is one step regardless of the interval.
-                            if *tp > 0 {
+                            if tp > 0 {
                                 let cut_off = match settled {
-                                    Some(f) => (*tp - 1).min(f),
-                                    None => *tp - 1,
+                                    Some(f) => (tp - 1).min(f),
+                                    None => tp - 1,
                                 };
                                 held_advance.notified(cut_off);
                                 obs_seq.clean_up_tp(cut_off);
@@ -1585,7 +1585,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
@@ -1752,7 +1752,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     data_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !betas.contains_key(&tuple) {
@@ -1901,7 +1901,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             if interval.get_start() != 0 {
@@ -1926,7 +1926,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     data_input.for_each_time(|time, data| {
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !betas.contains_key(&tuple) {
@@ -2040,7 +2040,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             notifier.register_time_point(tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
@@ -2206,7 +2206,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     data_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(_) = time.time().clone() {
+                        if let Some((_, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !betas.contains_key(&tuple) {
                                     betas.insert(
@@ -2414,7 +2414,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                       output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             obs_seq.insert(tp, data.flat_map(|d| d.drain(..)).next().unwrap());
                         }
@@ -2422,7 +2422,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             max_tp = if let Some(curr_max_tp) = max_tp {
                                 Some(max(curr_max_tp, tp))
                             } else {
@@ -2450,7 +2450,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             max_tp = if let Some(curr_max_tp) = max_tp {
                                 Some(max(curr_max_tp, tp))
                             } else {

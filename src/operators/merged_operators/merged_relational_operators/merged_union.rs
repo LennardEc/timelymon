@@ -107,7 +107,7 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                         rhs_state_cleaner.register_time(time.time().clone());
                         notificator.register_time_point(time.time().unwrap());
 
-                        if let TimePoint(tp) = time.time().clone() {
+                        if let Some((tp, _)) = time.time().bounds() {
                             highest_tp = max(highest_tp, tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
