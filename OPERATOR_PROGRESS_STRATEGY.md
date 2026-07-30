@@ -447,6 +447,45 @@ width loss becomes real only once capability sets hold BOUNDED islands.
   apply -- LETPAST recurses over tp ITSELF, so the increment cannot move to a separate coordinate
   and the interval axes stay incomparable around the cycle.
 
+### The CANONICAL resolution (supersedes the menu above when choosing what to build)
+
+The options above are ranked by cost; ranked by idiom, both issues have one answer, and it is one
+construct seen from two sides.
+
+**Issue 1, canonically: the owed-islands `CapabilitySet`, with the set as a FUNCTION of the state.**
+A capability is the permission to emit; the set an operator holds IS its declaration of what it
+still owes. Mint at arrival (`caps.insert(time.delayed(&TimePoint(t)))` while the incoming cover
+still reaches t); end EVERY activation with `caps.downgrade(&owed_antichain)` derived from the
+stashes -- the set is never managed, it is recomputed. EOS stops being a case: stashes drain, the
+antichain empties, `downgrade(&[])` closes the frontier, and "results derivable but no capability"
+becomes UNREPRESENTABLE rather than guarded against. `Option<Capability>`,
+`MinimalCapabilityRetainer`, `emit_at` and the fallback emissions are deleted, not patched.
+Precedent: differential dataflow's arrange (CapabilitySet downgraded to a frontier per activation),
+`FrontierNotificator::notify_at` in miniature, and the PoC (`owed.downgrade(&ivs)`,
+settled_poc.rs:988-998). Verified: timely 0.29's `CapabilitySet::{insert, try_delayed, downgrade}`
+takes whole antichains.
+
+**Issue 2, canonically: honest per-edge summaries, widening declared at the CYCLE-CLOSING edge.**
+The Naiad/timely canon: a summary describes what an edge actually does, as precisely as termination
+allows, and the feedback edge declares the cycle's advancement (`scope.feedback(summary)` exists to
+say exactly this). So `By(k)` becomes width-preserving (`Interval(a,b) -> Interval(a+k, b+k)`,
+MAX-saturating), and a new `Widen(0)` variant goes on the ONE feedback edge
+(dataflow_constructor.rs:251). This supersedes the `is_in_let_past` marking idea above, which
+smeared a property of the cycle across every operator in the body.
+
+Ordering facts, worked by hand and worth keeping: `Widen(j) <= By(k)` iff `j <= k`; `By(k) <=
+Widen(j)` never; cycle compositions collapse to `Widen(K)` in the summary antichain; on the times
+worklist one trip through feedback opens every interval and domination then terminates it exactly
+as today. CAVEATS: hand argument, not machine-checked; the two halves must land ATOMICALLY
+(width-preserving `By(k)` with an identity feedback summary re-diverges LETPAST); the failure mode
+is a SPIN, not a test failure, so gate with a timeout on the LETPAST tests and a constructor
+assertion that every feedback edge carries a widening summary.
+
+**Why one work package:** the capability set is what CREATES bounded held islands, and bounded held
+islands are what make summary honesty MATTER (only they lose width through a widening `By(k)`). The
+covering-stamp producer flip rides on top, and the three fallback operators become the pilot rather
+than the obstacle.
+
 ### Cleared: several emissions per activation
 
 Each `session` gets its own cover and they do not interact. Several overlapping covers in the
