@@ -468,6 +468,26 @@ source. Rebuild ALL release binaries before trusting a replay run. This also ret
 weakens design 2's hang readings (stale binary from design 1), though its oracle divergence alone
 refutes it.
 
+### The producer flip: unblocked, with two design points left inside it
+
+With the consumers on `bounds()` (flip-invariant by construction) and the retainer gone, the flip
+is the mechanical sweep it was designed to become: the 25 min-stamping sites gain a `highest_tp`
+fold and stamp `Interval(lowest_tp, highest_tp)`. Mint legality is unchanged (`open(k) <=
+Interval(lo, hi)` iff `k <= lo`, the exact old condition). Two design points remain:
+
+1. LetPast arrival islands are EXACT capabilities, and `TimePoint(t) <= Interval(lo, hi)` only
+   when `lo == hi == t`, so island-minted emissions can cover only single-tp batches.
+   `emit_from_set` needs a covering variant whose clamp arm generalises the terminal-emission
+   waiver: cover `[max(lo, floor), hi]` instead of stamping at `max(lo, floor)`.
+2. A `TDataTime::covering(lo, hi)` constructor should decide once whether `Interval(t, t)`
+   normalises to `TimePoint(t)` (equal under PartialEq/Hash already; Debug output and structural
+   exactness of single-tp stamps are what is at stake).
+
+Observable change: none on its own -- floors are unchanged and gaps still cannot appear
+mid-stream. The flip is the SOUNDNESS key that makes `settled_set_of` correct for every stream
+(letting the anti-join pilot's base-predicate guard widen), not the demonstration. Gate with the
+standard battery plus the pilot's flag-on/off differential, the one live settled-set reader.
+
 ### ATTEMPT 3 SUCCEEDED -- the retainer is deleted, issue 1 is closed monitor-wide
 
 Executed per the plan below, and phase 0 changed the design before a line of operator code was
