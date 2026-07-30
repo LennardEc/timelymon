@@ -51,22 +51,6 @@ impl MinimalCapabilityRetainer {
         }
     }
 
-    /// A capability under which to stamp a batch whose lowest result sits at `tp`.
-    ///
-    /// Prefers the exact `tp`. When the retained capability cannot reach it the
-    /// capability's OWN time is used instead: that happens post-EOS, where the only
-    /// thing left is an exact message capability and distinct exact points are
-    /// mutually unreachable. Its time is at or below `tp`, so the batch is
-    /// announced no later than its contents, which is the conservative direction.
-    /// Returning `None` here would drop the verdicts entirely.
-    pub(crate) fn emit_at(self: &Self, tp: usize) -> Option<Capability<TDataTime>> {
-        let cap = self.capas_opt.as_ref()?;
-        Some(
-            cap.try_delayed(&TDataTime::TimePoint(tp))
-                .unwrap_or_else(|| cap.clone()),
-        )
-    }
-
     pub(crate) fn register_capability(self: &mut Self, capas: Capability<TDataTime>) {
         self.capas_opt = if let Some(cap) = self.capas_opt.clone() {
             if cap.time().ge(capas.time()) {

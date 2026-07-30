@@ -2,7 +2,6 @@ use crate::types::FrontierScalar;
 use timely::progress::frontier::AntichainRef;
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
-use crate::building_blocks::progress_data_structures::minimal_capability_retainer::MinimalCapabilityRetainer;
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{
@@ -903,19 +902,20 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             Pipeline,
             "Cartesian Product",
             |capability, _| {
-                // The operator's OWN capability, which starts open at
-                // `Timestamp::minimum()`. This used to retain `time.retain(0)`
-                // instead, an EXACT input-message capability: under the interval
-                // order that can only ever stamp the message's own time-point, so
-                // `delayed(&TimePoint(lowest_tp))` aborts the worker whenever the
-                // batch's lowest result sits above the message time. Nothing above
-                // an exact point is wider than it; only an open capability mints.
-                let mut cap = Some(capability);
-                let mut minimal_capability = MinimalCapabilityRetainer::init();
-                let top_chain = Antichain::from_elem(Top);
+                // The owed-islands capability set, tail-only form: the set IS the
+                // declaration of what this operator still owes. It starts as the
+                // root capability (open at `Timestamp::minimum()`) and is
+                // downgraded, as the LAST statement of every activation, to the
+                // open tail at the inputs' settled floor -- or emptied once no
+                // input has a floor left, which closes the output frontier. That
+                // replaces the single held capability, the message-capability
+                // retainer, AND the post-EOS fallback emission: "results
+                // derivable but no capability" is unrepresentable, not guarded.
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut cleaned_up_to = 0usize;
                 move |(lhs_input, _lhs_frontier), (rhs_input, _rhs_frontier), output| {
-                    lhs_input.for_each_time(|time, data| {
+                    lhs_input.for_each_time(|_time, data| {
                         for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
                             for tp in flatten_transmission_ranges(ranges) {
                                 if lhs_stash
@@ -941,10 +941,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             }
                         }
 
-                        minimal_capability.register_at(cap.as_ref(), 0, || time.retain(0));
                     });
 
-                    rhs_input.for_each_time(|time, data| {
+                    rhs_input.for_each_time(|_time, data| {
                         for (rhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
                             for tp in flatten_transmission_ranges(ranges) {
                                 if rhs_stash
@@ -968,7 +967,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                 }
                             }
                         }
-                        minimal_capability.register_at(cap.as_ref(), 0, || time.retain(0));
                     });
 
                     // drain results use cap
@@ -980,22 +978,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .drain()
                             .map(|(tup, data)| (tup, data))
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = cap.as_ref() {
-                            // clamped to the capability's own floor: GC below has
-                            // already promised nothing is emitted under it
-                            let at = lowest_tp.max(emit_cap.time().unwrap());
-                            output
-                                .session(&emit_cap.delayed(&TimePoint(at)))
-                                .give_container(&mut send_result);
-                        } else if let Some(emit_cap) = minimal_capability.emit_at(lowest_tp) {
-                            // post-EOS: the capability is released but the retained
-                            // message capability can still carry the batch. Skipping
-                            // here would drop the verdicts outright.
+                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
+                        } else {
+                            debug_assert!(false, "cross_product: emission from an empty owed set");
                         }
                     }
-
-                    minimal_capability.reset();
 
                     // GC: an entry at time-point tp is only read, or dedup-written,
                     // by messages whose payload contains tp, and a message's timely
@@ -1018,20 +1006,17 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             rhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
                             cleaned_up_to = bound;
                         }
-                        // the held capability tracks the same bound, so it claims
-                        // exactly what the inputs still allow and no more
-                        if let Some(c) = cap.as_mut() {
-                            crate::types::advance_held_tp(c, bound);
-                        }
                     }
 
-                    // both inputs drained: release, or the dataflow never finishes
-                    if [&_lhs_frontier, &_rhs_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
-                        cap = None;
-                    }
+                    // Last statement on purpose: every emission above minted
+                    // from the pre-downgrade set.
+                    crate::types::downgrade_owed(
+                        &mut caps,
+                        crate::types::settled_floor([
+                            _lhs_frontier.frontier(),
+                            _rhs_frontier.frontier(),
+                        ]),
+                    );
                 }
             },
         );

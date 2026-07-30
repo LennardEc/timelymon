@@ -367,7 +367,26 @@ island `open(k)` that is `k <= lo && hi <= MAX`, i.e. `k <= lo` -- character for
 condition that `TimePoint(lo)` already had. So the ~35 sites emitting off an operator's own
 capability need no guard they do not already satisfy.
 
-### OPEN ISSUE 1 -- the exact-capability sites cannot mint a covering stamp
+### RESOLVED for the three pilot operators: OPEN ISSUE 1 (see below for the residue)
+
+`cross_product`, `once_infinite` and `neg_since` now hold an owed-islands `CapabilitySet`
+(tail-only form: the open tail at the settled floor over ALL their inputs, downgraded as the last
+statement of every activation, emptied when no input has a floor left). The retainer, the
+`register_at` mints, the `held_advance` bookkeeping, the vestigial advance-only
+`FrontierNotificator`s and the post-EOS fallback emissions are DELETED in those three; emission
+mints from the set via `emit_from_set` (types.rs). Verified: 535 tests x3, 30 replays, and 8/8
+verdict sets identical against a pre-conversion binary, including the `+1`-summary paths
+(`ONCE [2,*)`, `NOT-SINCE`).
+
+Residue, stated so it is not mistaken for done: (a) tail-only means NO bounded islands yet -- the
+set publishes a single open tail, so mid-stream gaps still cannot appear; the full owed-islands
+form (per-key hulls as bounded `Interval` elements) is the next increment. (b) `emit_from_set`
+clamps to the set floor when the batch's lowest tp sits below it, mirroring cross_product's old
+clamp; by the floors argument that branch is unreachable, but it is a clamp, not a proof. (c) The
+once_finite / since / agg family still runs the retainer (`compare_and_get_lower` +
+`get_capability` fallbacks) and is the follow-on conversion.
+
+### The original statement of OPEN ISSUE 1, kept for the record
 
 `TimePoint(m) <= Interval(lo, hi)` iff `m <= lo && hi <= m`, i.e. only when `lo == hi == m`. So the
 three post-EOS fallbacks (section 3b) can emit a covering stamp only for a single-time-point batch.
