@@ -6,9 +6,15 @@ must not be relied on.
 
 ## STATUS: what ships, what is inert, what is only a prototype
 
-**Bottom line: the monitor's BEHAVIOUR today is prefix-only. Everything gap-carrying is either
-flag-off-and-inert, or lives in a throwaway binary.** The swap changed the REPRESENTATION so gaps
-are expressible, and proved that costs nothing; it did not change what the monitor does.
+(Updated 2026-07-30 after `72e67c6d`; the sections below it retain their original claims as
+history.) **Bottom line: the monitor's soundness half is FINISHED and its behaviour is still
+prefix-only, by design.** Gaps are expressible (the interval swap), readable (`bounds()`
+consumers, `settled_set_of`), and as of the covering-stamp flip MEANINGFUL: every stamp in the
+monitor covers its payload, so the settled set is a correct oracle for every stream modulo the
+documented clamp-cover waivers. The owed-set discipline holds monitor-wide and the retainer is
+deleted. All of it is verdict-identical, which was the design: the one remaining step, PERSISTENT
+multi-island publication (per-key bounded hulls, prototype-only today), is the step that changes
+behaviour, reawakens OPEN ISSUE 2, and carries the demonstration. Original status below.
 
 ### 1. In the monitor, ON by default (commit `0908cd9d`)
 
