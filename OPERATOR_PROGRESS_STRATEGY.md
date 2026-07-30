@@ -45,6 +45,13 @@ synthetic straggler fixture.
 Covering stamps, capability sets, the composition rule, and the recommended ordering. These exist as
 prose in this file and in sections G/H/I of REUSE_LEDGER.md. Nothing is implemented.
 
+**Two issues block or bound covering stamps, and neither shows up as a compile error or a test
+failure.** (1) The three post-EOS fallback sites hold an EXACT capability and so cannot emit a
+covering stamp at all, and one min-stamping producer left on a stream re-breaks every settled-set
+reader downstream. (2) A `+1` path summary discards the covering upper bound, so gaps do not
+propagate through the ten `By(1)` operators. See the two OPEN ISSUE headings near the end of this
+file before starting.
+
 ## The three declarations
 
 A total order let an operator collapse all of these into one scalar, because `TimePoint(k)` meant
@@ -225,7 +232,7 @@ Machinery that assumes a single held capability, from most to least invasive:
 `settled_poc.rs:932` (`CapabilitySet::from_elem`, then `downgrade`/`delayed`/`insert`) is a worked
 reference for the intended shape; the PoC's step 3 already ran a chain this way.
 
-## The payoff, measured
+## The effect, measured in the prototype
 
 `src/bin/settled_poc.rs` already carries both gates and records the first emission step per
 (tp, tuple). On its fixture, verdict counts are IDENTICAL and release timing is not:
@@ -247,14 +254,19 @@ look like that.
 
 ## Recommended order, with the reason
 
-1. **Calibrate on real traces first** (hours, not days). Measure how often a straggler actually pins
-   the settled prefix on the bundled Nokia / Wikimedia / Linear data. That bounds the expected gain
-   before committing to a ~100-site migration. Skip only if the target workload is already known to
-   be straggler-heavy.
-2. **Covering stamps** (section H), which is the SOUNDNESS prerequisite and changes no behaviour on
-   its own. The 3b post-EOS fallback must be solved INSIDE this work, not before it.
-3. **Capability sets**, which is where the measured gain actually comes from, since a single held
-   capability can publish only one island.
+Ordered by what each step PROVES, matching the rule already set in REUSE_LEDGER.md section F.
+This is research: the deliverable is a working demonstration that an out-of-order MFOTL monitor can
+carry per-time-point settledness on timely's native progress plane. A net performance cost is
+acceptable and is not a reason to stop.
+
+1. **Covering stamps** (section H). The SOUNDNESS prerequisite: it makes the frontier's gaps mean
+   what a settled-set reader assumes. Changes no behaviour on its own, so it can land and be
+   verified independently. The 3b post-EOS fallback must be solved INSIDE this work, not before it.
+2. **Capability sets**, so an operator can publish more than one island. This is the step that makes
+   gaps exist in the real monitor rather than only in the prototype.
+3. **Demonstrate end to end**: reproduce the prototype's release-latency result
+   (`--islands` vs `--floor`) in the actual monitor. That is the research claim -- the mechanism, and
+   what it enables on out-of-order input -- not a speedup number.
 
 CORRECTION to an earlier note in this file: closing the 3b hole by "not dropping the capability
 while results are still derivable" is NOT the small fix it was made to sound like. The EOS branch of
@@ -262,3 +274,196 @@ neg_since carries a comment from a previous session recording that exact attempt
 "downgrading on time+lhs alone lets `cap` race past outstanding betas and the emit path then panics
 ... or unwraps an empty MinimalCapabilityRetainer after `cap = None`" -- which is why the condition
 requires ALL THREE frontiers today. The fallback path is live and known-live, not dead code.
+
+## What the bundled traces look like
+
+"Calibrate" means one measurement: **how far does the settled PREFIX lag the settled SET on real
+traces?** That difference is the entire payoff. Today's gate can use the prefix; a gap-aware gate
+could use the set; if the two are never far apart, gaps buy nothing regardless of how elegant the
+mechanism is.
+
+A trace's out-of-orderness bounds that difference, because a low time-point can only be unsettled
+while higher ones are settled if its data arrived late. Measured as `max(running_max_tp - tp)` over
+the first 1M lines:
+
+| trace | late facts | max lag | mean lag |
+|---|---|---|---|
+| `Nokia/select_debug.csv` (the real-world one) | 0.00% | **0** | 0 |
+| `Linear/100K100TS.csv`, `Star/100K100TS.csv` | 0.00% | **0** | 0 |
+| `Linear/100K2md*sd_out_of_order.csv` | ~24% | **1** | 1.0 |
+| `Linear/100K5md*sd_out_of_order.csv` | ~68% | **4** | 2.3 |
+| `Regression/pf_straggler.csv` (the PoC fixture) | by construction | **~300** | -- |
+
+So on the bundled data the prefix can lag the set by at most about FOUR time-points, against ~300 in
+the fixture every payoff number in this document comes from. Two orders of magnitude.
+
+**What this establishes:** the gap WIDTH is small on this data, and gap width is a necessary
+condition for payoff. That is a solid negative signal, and the strongest part of it is that
+`Nokia/select_debug.csv`, the production-derived trace, is perfectly ordered.
+
+**What it does NOT establish**, and would be dishonest to claim:
+- It bounds gap width, not withheld TIME. A narrow gap can still withhold a wide region, because a
+  temporal operator erodes by its window: one late time-point stalls a run of roughly the window
+  width at each temporal level above it (see the composition rule above). A 4-wide gap under a
+  60-wide window is not a 4-position effect.
+- Watermark cadence was not measured. Settledness advances when watermarks pass, so if watermarks
+  are emitted in blocks the gap structure follows them rather than fact arrival.
+- Four traces sampled out of ~180.
+
+**What it is FOR.** Not a go/no-go -- this is research, and the mechanism is the contribution
+whether or not it pays on any particular workload. It is experimental design input: it says the
+bundled traces will not EXHIBIT the phenomenon, so a demonstration run on
+`Linear/100K5md*_out_of_order.csv` would show almost nothing, and the straggler fixture (or a
+generator parameterised to a real lateness distribution) is the right workload to demonstrate on.
+Read it as "here is which trace makes the effect visible", not as "here is whether to proceed".
+
+## Covering stamps, per operator: what changes and what to rule out
+
+> **THE TWO OPEN ISSUES.** Everything else about covering stamps is mechanical. These two are not,
+> and neither is discovered by the compiler or by the existing suite:
+>
+> **(1) The three post-EOS fallback sites cannot emit a covering stamp AT ALL.** They hold an EXACT
+> message capability, and `TimePoint(m) <= Interval(lo, hi)` holds only when `lo == hi == m`. Leaving
+> them min-stamped re-breaks soundness, because ONE min-stamping producer on a stream is enough to
+> make every settled-set reader downstream over-claim. There is no local fix: the operator must stop
+> dropping its own capability while results are still derivable, and section H records a previous
+> session already trying that and backing off.
+>
+> **(2) A `+1` path summary DISCARDS the covering upper bound**, so gaps do not propagate through
+> those operators. This is in code written during the swap, and it cannot simply be made
+> width-preserving without reintroducing the LETPAST non-termination. It is a BOUNDARY rather than a
+> blocker -- the anti-join is `By(0)` and unaffected -- but it must be stated in any writeup, because
+> it decides which operators the demonstration can claim to cover.
+>
+> Details below. The mintability and multiple-emission questions are cleared; the
+> consumer rewrite is plain work with a sequencing constraint.
+
+### The producer change is uniform
+
+Every min-stamping site uses the same idiom, 25 of them character-identical:
+
+```rust
+// today
+let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+output.session(&cap.delayed(&TimePoint(lowest_tp))).give_container(&mut send_result);
+
+// covering
+let lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+let highest_tp = results.iter().flat_map(|(_, v)| v.iter()).map(|r| r.end()).max().unwrap();
+output.session(&cap.delayed(&TDataTime::Interval(lowest_tp, highest_tp)))
+      .give_container(&mut send_result);
+```
+
+`results` is in scope at every site, so the upper bound costs one extra fold. Use
+`.map(|r| r.end()).max()` rather than `v.last()`: the ranges are sorted today by
+`merge_new_ranges`, but the fold does not depend on it. `Interval(t, t)` needs no normalising --
+it is `==` to `TimePoint(t)` and hashes the same -- though a `TDataTime::covering(lo, hi)` helper
+that returns `TimePoint` when `lo == hi` keeps `Debug` output readable.
+
+### Cleared: mintability introduces no new failures
+
+`cap.delayed(&Interval(lo, hi))` is legal iff `cap.time() <= Interval(lo, hi)`. For a held OPEN
+island `open(k)` that is `k <= lo && hi <= MAX`, i.e. `k <= lo` -- character for character the
+condition that `TimePoint(lo)` already had. So the ~35 sites emitting off an operator's own
+capability need no guard they do not already satisfy.
+
+### OPEN ISSUE 1 -- the exact-capability sites cannot mint a covering stamp
+
+`TimePoint(m) <= Interval(lo, hi)` iff `m <= lo && hi <= m`, i.e. only when `lo == hi == m`. So the
+three post-EOS fallbacks (section 3b) can emit a covering stamp only for a single-time-point batch.
+Leaving them min-stamped re-breaks soundness, because one min-stamping producer on a stream is
+enough. Must be solved inside the work: keep the operator's own capability alive while results are
+still derivable, which deletes the fallback. Section H records why that is not a small fix.
+
+### OPEN ISSUE 2 -- a non-zero summary discards the upper bound
+
+`TpOffset::By(k>0).results_in(Interval(a, b))` drops `b` and returns `open(a + k)` (types.rs). So a
+covering stamp's width does not survive an operator whose input carries a `+1` summary, and gaps do
+not propagate through it.
+
+It cannot simply be made width-preserving. `Interval(a,b) <= Interval(a+k, b+k)` is FALSE for
+`k > 0`, so a cycle carrying bounded stamps would never collapse -- exactly the failure that made
+LETPAST non-terminating. Open islands are unaffected (`open(a) <= open(a+k)` holds), which is why
+the current widening is correct for capabilities.
+
+So the boundary, which is worth stating in the writeup rather than discovering later:
+
+| summary | operators | do gaps survive? |
+|---|---|---|
+| `By(0)` | all relational (join, union, ANTI-JOIN, cross_product), all future operators, past operators with `interval.get_start() == 0` | YES |
+| `By(1)` | past operators with `interval.get_start() != 0`, and PREV unconditionally (10 sites) | NO -- widened to an open island |
+
+The anti-join, which is the operator the whole exercise is aimed at, is `By(0)`. So this boundary does
+not block the demonstration; it bounds what the demonstration covers. Lifting it means special-casing
+feedback edges so only those widen, which is a separate piece of work.
+
+### Idiomatic resolutions for the two open issues
+
+**Issue 1 reframed: the capability is minted too LATE.** Every timely idiom for this is the same
+statement: never separate parked state from a capability that can emit it.
+
+* **1a. Flush-then-drop (deletes the fallback).** Gate `cap = None` on STATE DRAINED as well as
+  all-frontiers-empty, and order the EOS branch flush -> emit -> drop inside one activation. The
+  invariant becomes `debug_assert!(cap.is_some() || stashes_empty)`, which tests exercise, unlike
+  the current fallback assert that release builds compile out. Distinct from the attempt the
+  neg_since EOS comment records as FAILED: that one downgraded on a SUBSET of frontiers (time+lhs)
+  and raced past outstanding betas; this gate only DELAYS the drop, and never deadlocks by the same
+  betas-complete-at-EOS argument already in that comment.
+* **1b. Mint at arrival, hold in the notificator.** When parking work for tp t, mint
+  `time.delayed(&TimePoint(t))` THEN, while the incoming stamp still reaches t, and keep it with the
+  parked entry (`notify_at` exists for exactly this; it retains capabilities alongside pending
+  work). At EOS each capability arrives with its work. Precondition: the input stamp must COVER the
+  payload, so this works today only for base-predicate inputs and generally only AFTER the producer
+  flip -- which yields the sequencing for free: consumers, producers, then this replaces the
+  fallback. Cost: one capability per owed island (refcounted counters, cheap).
+* **1c. The owed-islands CapabilitySet** (the PoC pattern, settled_poc.rs:932): a set downgraded to
+  the owed islands, each dropped as its state drains. Subsumes 1a and 1b when capability sets land;
+  the three fallback operators are the natural capability-set pilots rather than a special case.
+
+Recommended: 1a inside the covering-stamp change, 1b as the steady state, 1c subsumes both.
+
+**Issue 2 rescoped, correcting an overstatement above: it is a CAPABILITY-SETS-era issue.**
+Summaries rewrite the PROGRESS PROJECTION, not message stamps. A batch a `+1` operator emits
+carries whatever cover the operator mints from its own open capability; the summary coarsens only
+(i) messages still queued at its INPUT, transient, and (ii) its HELD capabilities projected
+downstream. Held capabilities today are open islands, and `open(a) -> open(a+k)` loses nothing. The
+width loss becomes real only once capability sets hold BOUNDED islands.
+
+* **2a. Per-edge summary choice: widen only inside cycles.** Add a width-preserving variant
+  (`Interval(a,b) -> Interval(a+k, b+k)`, MAX-saturating) beside the widening one; the constructor
+  picks via the EXISTING `is_in_let_past` plumbing (types.rs:625, set at
+  dataflow_constructor.rs:271 for exactly the recursive subtree). Termination: LETPAST is the only
+  cycle-maker, so every cycle keeps widening edges and the closure still collapses; acyclic
+  composition is finite. Monotone (wider in, wider out). Mirrors timely's own rule that every cycle
+  carries a strictly advancing summary. CAVEAT: the termination argument is an argument, not
+  machine-checked, and the LETPAST tests SPIN rather than fail when it is wrong -- they are the
+  empirical gate.
+* **2b. Accept it; keep `+1` capabilities open.** Zero code: the ten `By(1)` operators never hold
+  bounded islands, so nothing width-bearing crosses their summaries except transient in-flight
+  input, and gaps still propagate via their output covers. The honest default for the
+  demonstration, since the anti-join path is `By(0)` regardless.
+* **2c. REJECTED, recorded so it is not rediscovered:** unconditional width preservation
+  reintroduces the LETPAST divergence, and the textbook `Product<tp, counter>` rescue does not
+  apply -- LETPAST recurses over tp ITSELF, so the increment cannot move to a separate coordinate
+  and the interval axes stay incomparable around the cycle.
+
+### Cleared: several emissions per activation
+
+Each `session` gets its own cover and they do not interact. Several overlapping covers in the
+frontier is the intended shape, not a problem.
+
+### Plain work, but do it FIRST: the 60 consumer sites
+
+| site shape | count | under a covering stamp |
+|---|---|---|
+| `time.time().unwrap()` / `.bounds()` / `.clone().unwrap()` | 26 | SURVIVE untouched -- `unwrap()` is `bounds().map(\|(lo,_)\| lo)`, so `Interval(lo,hi)` returns exactly the old `lo` |
+| `if let TimePoint(tp) = time.time()` | 60 | BREAK -- the arm stops matching and the handler silently skips |
+
+The 60 are the bulk of the work and the main risk, and they break ALL AT ONCE the moment producers
+flip, because today every stamp is an exact `TimePoint`.
+
+So convert CONSUMERS FIRST, producers second. `bounds()` handles both shapes, so rewriting the 60
+while producers still min-stamp is a behaviour-preserving no-op that the existing suite and the
+verdict differential can verify on their own. Flipping the producers afterwards is then a small,
+reversible change with the consumer risk already retired. Doing it the other way round means one
+commit where 60 handlers change behaviour simultaneously.
