@@ -32,20 +32,25 @@ pub fn compress_updates_0b<T: SatBounds0>(
 
             if let Some(succ) = satisfactions.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
-                // `succ` outlives the drained runs, so it already holds the
-                // group's LATEST tp; `first` holds the EARLIEST. Which one the
-                // merged run must keep depends on the reach direction, so ask
-                // the element rather than assigning unconditionally: a plain
+                // Which tp the merged run keeps depends on the reach direction, so
+                // ask the element rather than assigning: a plain
                 // `set_tp(first.tp())` is right only for the backward-reaching
-                // future variant, and on the past ONCE it drags the run's tp
-                // back below every later time event's relevant window, so
-                // `range_generic` stops selecting the run and its remaining
-                // reach is never emitted.
+                // future variant, and on the past ONCE it drags the run's tp back
+                // below every later time event's relevant window, so
+                // `range_generic` stops selecting the run and its remaining reach
+                // is never emitted.
+                //
+                // Folded over EVERY drained run, not just the first. `min`/`max`
+                // over the whole group is right by definition, where absorbing
+                // only `remove_stack[0]` would be right only while index order
+                // matches tp order -- an invariant nothing here states or checks.
+                // Under that invariant this is the same answer, so the fold costs
+                // nothing and stops the result depending on it.
                 succ.merge_tp(first.tp());
                 let lowest = first.lowest();
                 for sat in remove_stack.iter().skip(1) {
                     decompression_results.push(first.highest() + 1..sat.lowest());
-                    first.set_tp(sat.tp());
+                    succ.merge_tp(sat.tp());
                     first.set_highest(sat.highest());
                 }
                 decompression_results.push(first.highest() + 1..succ.lowest());
