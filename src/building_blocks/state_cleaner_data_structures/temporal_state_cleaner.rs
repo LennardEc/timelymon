@@ -118,7 +118,7 @@ impl TemporalStateCleanerSpecial {
 
     pub fn highest_tp_to_clean_up_future(
         self: &mut Self,
-        frontier: Vec<Option<&TDataTime>>,
+        frontier: Vec<Option<TDataTime>>,
         upper_bound: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Option<usize> {
@@ -165,7 +165,7 @@ impl TemporalStateCleanerSpecial {
 
     pub fn highest_tp_to_clean_up_past(
         self: &mut Self,
-        frontier: Vec<Option<&TDataTime>>,
+        frontier: Vec<Option<TDataTime>>,
     ) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool {
             match nu {
@@ -196,7 +196,7 @@ impl TemporalStateCleanerSpecial {
 }
 
 fn get_new_highest_special(
-    frontier: Vec<Option<&TDataTime>>,
+    frontier: Vec<Option<TDataTime>>,
     highest_time_point: Option<usize>,
 ) -> Option<usize> {
     if frontier.iter().all(|x| x.is_none()) {
@@ -205,7 +205,7 @@ fn get_new_highest_special(
         let tps = frontier
             .iter()
             .filter(|opt| opt.is_some())
-            .map(|front| front.unwrap().unwrap())
+            .map(|front| front.as_ref().unwrap().unwrap())
             .collect::<Vec<usize>>();
         let new_min = *tps.iter().min().unwrap();
         if new_min == 0 {
@@ -374,7 +374,7 @@ impl TemporalStateCleanerGeneral {
 
     pub fn highest_tp_to_clean_up_past(
         self: &mut Self,
-        frontier: Vec<Option<&TDataTime>>,
+        frontier: Vec<Option<TDataTime>>,
     ) -> Option<(usize, Vec<Valuation>)> {
         fn _inner(nu: Option<usize>, new: usize) -> bool {
             match nu {
@@ -404,7 +404,7 @@ impl TemporalStateCleanerGeneral {
 
     pub fn highest_tp_to_clean_up_future(
         self: &mut Self,
-        frontier: Vec<Option<&TDataTime>>,
+        frontier: Vec<Option<TDataTime>>,
         upper_bound: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Option<(usize, Vec<Valuation>)> {

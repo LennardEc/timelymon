@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fmt::{self, Display, Formatter};
 use std::ops::Range;
-use timely::order::TotalOrder;
 use timely::progress::timestamp::Refines;
 use timely::progress::{PathSummary, Timestamp};
 use timely::PartialOrder;
@@ -199,19 +198,23 @@ impl IntoIterator for TransmissionRange {
 
 pub type TransmissionType = (Valuation, Vec<TransmissionRange>);
 
-#[derive(Clone, Debug, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum TDataTime {
+    /// An exact time-point, i.e. the closed interval `[t, t]`.
     TimePoint(usize),
+    /// A closed time-point interval `[lo, hi]`, `lo <= hi`.
+    ///
+    /// A capability at `Interval(a, b)` permits emitting anywhere inside it, so a
+    /// frontier of pairwise non-nested intervals describes a LIVE set with GAPS,
+    /// and the settled set is its complement. `Interval(0, usize::MAX)` is the
+    /// minimum; `TimePoint(t)` is `Interval(t, t)`.
+    Interval(usize, usize),
     Top,
 }
 
 impl TDataTime {
     pub fn unwrap(&self) -> usize {
-        if let TimePoint(x) = self {
-            *x
-        } else {
-            0
-        }
+        self.bounds().map(|(lo, _)| lo).unwrap_or(0)
     }
 }
 
@@ -227,75 +230,129 @@ impl Display for TDataTime {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             TimePoint(x) => write!(f, "{}", format!("{:?}", x)),
+            TDataTime::Interval(a, b) => write!(f, "[{a},{b}]"),
             TDataTime::Top => write!(f, "{}", format!("TDataTime Top")),
         }
     }
 }
 
+impl Ord for TDataTime {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.partial_cmp(other).unwrap()
+    }
+}
+
+impl std::hash::Hash for TDataTime {
+    /// Over `bounds()`, to agree with the `bounds()`-based `PartialEq`.
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.bounds().hash(state)
+    }
+}
+
 impl PartialOrd<TDataTime> for TDataTime {
+    /// A linear EXTENSION of the partial order (lo ascending, hi descending),
+    /// which is all `Timestamp` requires: `less_equal` implies `<=`, never the
+    /// converse. Used only to organise antichain updates, never as semantics.
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let (is_val_lhs, val_lhs) = if let TimePoint(x) = self {
-            (true, x)
-        } else {
-            (false, &0usize)
-        };
-
-        let (is_val_rhs, val_rhs) = if let TimePoint(x) = other {
-            (true, x)
-        } else {
-            (false, &0usize)
-        };
-
-        if is_val_lhs && is_val_rhs {
-            if val_lhs > val_rhs {
-                Some(Ordering::Greater)
-            } else if val_lhs < val_rhs {
-                Some(Ordering::Less)
-            } else {
-                Some(Ordering::Equal)
-            }
-        } else if !is_val_lhs && is_val_rhs {
-            Some(Ordering::Greater)
-        } else if is_val_lhs && !is_val_rhs {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
-        }
+        Some(match (self.bounds(), other.bounds()) {
+            (None, None) => Ordering::Equal,
+            (None, Some(_)) => Ordering::Greater, // Top sorts last
+            (Some(_), None) => Ordering::Less,
+            (Some((a, b)), Some((c, d))) => a.cmp(&c).then(d.cmp(&b)),
+        })
     }
 }
 
 impl PartialEq<TDataTime> for TDataTime {
     fn eq(&self, other: &Self) -> bool {
-        if let TimePoint(x) = other {
-            match self {
-                TimePoint(y) => x == y,
-                TDataTime::Top => false,
-            }
-        } else {
-            match self {
-                TimePoint(_) => false,
-                TDataTime::Top => true,
-            }
-        }
+        self.bounds() == other.bounds()
     }
 }
 
-impl TotalOrder for TDataTime {}
+
+/// Reading a frontier as a conservative SCALAR, for sites that are not yet
+/// set-aware.
+///
+/// Dropping `TotalOrder` turns every `as_option()` into a compile error, which is
+/// the point: each one is a scalar read of something that can now have gaps. Most
+/// want a GC horizon or a capability target, and for those the FLOOR -- the
+/// smallest low end in the antichain -- is exactly today's value and stays
+/// correct, just conservative. Only the release GATES need the whole set, and
+/// they are upgraded individually to a set-shaped read.
+pub trait FrontierScalar {
+    /// The floor as a `TimePoint`, or `Top`/`None` as before. Never an interval:
+    /// a caller of this is by definition not handling gaps yet.
+    fn scalar(&self) -> Option<TDataTime>;
+    /// The smallest time-point still live: the settled prefix's end + 1.
+    fn floor_tp(&self) -> Option<usize>;
+}
+
+impl FrontierScalar for timely::progress::frontier::AntichainRef<'_, TDataTime> {
+    fn scalar(&self) -> Option<TDataTime> {
+        match self.floor_tp() {
+            Some(f) => Some(TimePoint(f)),
+            None => {
+                if self.iter().next().is_some() {
+                    Some(TDataTime::Top)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+    fn floor_tp(&self) -> Option<usize> {
+        self.iter().filter_map(|t| t.bounds().map(|(a, _)| a)).min()
+    }
+}
+
+impl FrontierScalar for timely::progress::Antichain<TDataTime> {
+    fn scalar(&self) -> Option<TDataTime> {
+        self.borrow().scalar()
+    }
+    fn floor_tp(&self) -> Option<usize> {
+        self.borrow().floor_tp()
+    }
+}
 
 impl Eq for TDataTime {}
 
+impl TDataTime {
+    /// Closed bounds, with `TimePoint(t)` read as `[t, t]`. `Top` has none.
+    pub fn bounds(&self) -> Option<(usize, usize)> {
+        match self {
+            TimePoint(t) => Some((*t, *t)),
+            TDataTime::Interval(a, b) => Some((*a, *b)),
+            TDataTime::Top => None,
+        }
+    }
+    /// True when this time permits emitting at time-point `tp`.
+    /// The OPEN island "`tp` and everything after it is still live", which is
+    /// what a HELD capability means. Under the interval order a bare
+    /// `TimePoint(tp)` says the opposite about the tail: that only `tp` is live
+    /// and every other time-point, including every later one, is settled. So a
+    /// capability kept for future work downgrades to this, while a capability
+    /// used to STAMP one message keeps the exact `TimePoint`.
+    pub fn open(tp: usize) -> Self {
+        TDataTime::Interval(tp, usize::MAX)
+    }
+
+    pub fn covers(&self, tp: usize) -> bool {
+        matches!(self.bounds(), Some((a, b)) if a <= tp && tp <= b)
+    }
+}
+
 impl PartialOrder for TDataTime {
+    /// REVERSE CONTAINMENT: `[a,b] <= [c,d]` iff `[c,d]` is inside `[a,b]`.
+    ///
+    /// A capability permits its own interval, so a smaller interval is a
+    /// stronger, later time. Distinct time-points are INCOMPARABLE, which is
+    /// exactly what lets an antichain describe a live set with gaps -- and is
+    /// why `TotalOrder` is deliberately NOT implemented for this type.
     fn less_equal(&self, other: &Self) -> bool {
-        if let TimePoint(x) = self {
-            match other {
-                TimePoint(y) => x <= y,
-                TDataTime::Top => true,
-            }
-        } else {
-            match other {
-                TimePoint(_) => false,
-                TDataTime::Top => true,
-            }
+        match (self.bounds(), other.bounds()) {
+            (_, None) => true,                      // everything reaches Top
+            (None, Some(_)) => false,               // Top reaches nothing else
+            (Some((a, b)), Some((c, d))) => a <= c && d <= b,
         }
     }
 }
@@ -306,67 +363,90 @@ impl Default for TDataTime {
     }
 }
 
-impl PathSummary<TDataTime> for TDataTime {
+/// A path summary: an OFFSET in time-points, which is NOT a time.
+///
+/// `Timestamp::Summary` used to be `TDataTime` itself. That conflation was
+/// harmless while times were totally ordered and is fatal now. Timely keeps the
+/// summaries between two locations as an ANTICHAIN and discards dominated ones,
+/// and around a cycle it composes repeatedly. A `LETPAST` whose body contains a
+/// `PREVIOUS` (summary +1) therefore generates offsets 1, 2, 3, ...: under a total
+/// order `TimePoint(1)` dominates every later one and the antichain converges
+/// after a single step, but under the interval order distinct time-points are
+/// INCOMPARABLE, so nothing is ever dominated and both the summary antichain and
+/// the runtime worklist grow without bound. Offsets keep their own total order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum TpOffset {
+    /// Shift by `k` time-points. `By(0)` is the identity.
+    By(usize),
+    /// The path gives up: whatever comes out is beyond every time-point.
+    Never,
+}
+
+impl Default for TpOffset {
+    fn default() -> Self {
+        TpOffset::By(0)
+    }
+}
+
+impl PartialOrder for TpOffset {
+    /// Offsets are TOTALLY ordered, which is the whole point of the type: it is
+    /// what lets timely collapse the summary antichain around a cycle.
+    fn less_equal(&self, other: &Self) -> bool {
+        self <= other
+    }
+}
+
+impl PathSummary<TDataTime> for TpOffset {
+    /// `By(0)` is the identity, so an exact stamp stays exact along an ordinary
+    /// edge. A NON-ZERO offset widens to the OPEN island at `floor + k`, because
+    /// an operator that shifts by `k` may emit at `tp + k` OR LATER and cannot
+    /// promise otherwise.
+    ///
+    /// The widening is not a convenience, it is what terminates cyclic progress.
+    /// Propagating `TimePoint(t)` around a `+1` cycle gives `TimePoint(t+1)`,
+    /// `TimePoint(t+2)`, ..., none of them dominated, so the frontier antichain
+    /// grows for ever. Propagating `open(t+1)` gives `open(t+2)`, which IS
+    /// dominated by `open(t+1)`, so the closure stops after one step exactly as it
+    /// did under the total order.
     fn results_in(&self, src: &TDataTime) -> Option<TDataTime> {
-        let (is_val_lhs, val_lhs) = if let TimePoint(x) = self {
-            (true, x)
-        } else {
-            (false, &0usize)
+        let k = match self {
+            TpOffset::Never => return Some(TDataTime::Top),
+            TpOffset::By(k) => *k,
         };
-
-        let (is_val_rhs, val_rhs) = if let TimePoint(x) = src {
-            (true, x)
-        } else {
-            (false, &0usize)
+        let (lo, hi) = match src.bounds() {
+            None => return Some(TDataTime::Top),
+            Some(b) => b,
         };
-
-        if is_val_lhs && is_val_rhs {
-            if let Some(x) = val_lhs.checked_add(*val_rhs) {
-                Some(TimePoint(x))
-            } else {
-                None
-            }
-        } else {
-            Some(TDataTime::Top)
+        if k == 0 {
+            return Some(src.clone());
         }
+        let new_lo = lo.checked_add(k)?;
+        let _ = hi;
+        Some(TDataTime::open(new_lo))
     }
 
     fn followed_by(&self, other: &Self) -> Option<Self> {
-        let (is_val_lhs, val_lhs) = if let TimePoint(x) = self {
-            (true, x)
-        } else {
-            (false, &0usize)
-        };
-
-        let (is_val_rhs, val_rhs) = if let TimePoint(x) = other {
-            (true, x)
-        } else {
-            (false, &0usize)
-        };
-
-        if is_val_lhs && is_val_rhs {
-            if let Some(x) = val_lhs.checked_add(*val_rhs) {
-                Some(TimePoint(x))
-            } else {
-                None
-            }
-        } else {
-            Some(TDataTime::Top)
+        match (self, other) {
+            (TpOffset::By(a), TpOffset::By(b)) => a.checked_add(*b).map(TpOffset::By),
+            _ => Some(TpOffset::Never),
         }
     }
 }
 
 impl Timestamp for TDataTime {
-    type Summary = TDataTime;
+    type Summary = TpOffset;
 
+    /// The one time below every other: the interval covering everything. Under the
+    /// interval order `TimePoint(0)` is NOT a bottom, it is the single settled
+    /// point 0 and is incomparable with every other time-point.
     fn minimum() -> Self {
-        TimePoint(0)
+        TDataTime::Interval(0, usize::MAX)
     }
 }
 
 impl Refines<()> for TDataTime {
     fn to_inner(_: ()) -> Self {
-        TimePoint(0)
+        <TDataTime as Timestamp>::minimum()
     }
 
     fn to_outer(self) -> () {
@@ -792,4 +872,95 @@ pub trait MultiTemporal {
         relevant_tp: Range<usize>,
     ) -> Vec<Range<usize>>;
     fn wrapper_set_max_tp(self: &mut Self, max_tp: usize);
+}
+
+/// Advance a HELD capability to the open island at `to`, when that is forward.
+///
+/// Never call `downgrade(&TDataTime::open(t.unwrap()))` directly. Two things make
+/// it unsafe now, and both abort the worker rather than degrade quietly:
+///
+/// * `unwrap()` reads `Top` back as `0`, so a `Top`-timed notification would ask
+///   the capability to REOPEN at the bottom. Top means every time-point is
+///   settled, so the capability retires to `Top` instead.
+/// * timely panics on a backward downgrade rather than ignoring it, and with a
+///   set-shaped frontier the times an operator is notified at are no longer
+///   guaranteed to arrive in ascending order.
+pub fn advance_held(cap: &mut timely::dataflow::operators::Capability<TDataTime>, to: &TDataTime) {
+    match to.bounds() {
+        None => {
+            if cap.time().bounds().is_some() {
+                cap.downgrade(&TDataTime::Top);
+            }
+        }
+        Some((lo, _)) => advance_held_tp(cap, lo),
+    }
+}
+
+/// `advance_held` by a time-point. A capability already at `Top` stays there:
+/// nothing below Top is above it, so the move would be backward.
+pub fn advance_held_tp(cap: &mut timely::dataflow::operators::Capability<TDataTime>, tp: usize) {
+    if cap.time().bounds().is_some_and(|(lo, _)| lo < tp) {
+        cap.downgrade(&TDataTime::open(tp));
+    }
+}
+
+/// The settled prefix implied by a set of input frontiers: every time-point
+/// strictly below this is settled on ALL of them.
+///
+/// Use this to clamp anything a NOTIFICATION time drives. A notification at `tp`
+/// fires when no frontier element is `<= TimePoint(tp)`, which under the interval
+/// order is a claim about `tp` alone; distinct time-points are incomparable, so a
+/// frontier of `{TimePoint(3), TimePoint(7)}` delivers 5 while 3 is still live.
+/// Under a total order the notified time was always below the floor, so
+/// `min(notified, floor)` is a no-op on gapless input and the correction only
+/// binds once a frontier actually has gaps.
+pub fn settled_floor<'a, I>(frontiers: I) -> Option<usize>
+where
+    I: IntoIterator<Item = timely::progress::frontier::AntichainRef<'a, TDataTime>>,
+{
+    frontiers.into_iter().filter_map(|f| f.floor_tp()).min()
+}
+
+/// How far a HELD capability may advance, given what the notifications said and
+/// what the frontiers actually settle.
+///
+/// Two failure modes have to be avoided at once and neither is avoidable with a
+/// single `downgrade` inside the notification callback.
+///
+/// Going straight to the notified time PANICS. Under the interval order a
+/// notification at `tp` says only that `tp` is settled, so notifications genuinely
+/// arrive out of ascending order: an operator is told 5 is settled while 1 is
+/// still in flight, and the later notification at 1 is a BACKWARD downgrade.
+///
+/// Clamping to the frontier floor inside the callback STALLS. The clamp is then
+/// re-evaluated only when another notification arrives, so once the frontier
+/// drains the capability is stuck below it, the output frontier never advances and
+/// the dataflow never finishes.
+///
+/// So remember how far the notifications have got, and re-apply the clamp on every
+/// activation.
+#[derive(Debug, Default)]
+pub struct HeldCapabilityAdvance {
+    notified_up_to: Option<usize>,
+}
+
+impl HeldCapabilityAdvance {
+    /// Record a notified time-point. Call from inside the notificator callback.
+    pub fn notified(&mut self, tp: usize) {
+        self.notified_up_to = Some(self.notified_up_to.map_or(tp, |n| n.max(tp)));
+    }
+
+    /// Advance the capability as far as both permit. Call once per activation,
+    /// after the notificator loop, with the settled floor of the operator's inputs.
+    /// A `None` floor means nothing is live, so the notifications are the only bound.
+    pub fn apply(
+        &self,
+        cap: Option<&mut timely::dataflow::operators::Capability<TDataTime>>,
+        settled: Option<usize>,
+    ) {
+        let (Some(cap), Some(n)) = (cap, self.notified_up_to) else {
+            return;
+        };
+        advance_held_tp(cap, settled.map_or(n, |f| n.min(f)));
+    }
 }

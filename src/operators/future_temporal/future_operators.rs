@@ -1,3 +1,4 @@
+use crate::types::FrontierScalar;
 use crate::operators::quantifiers::dedup_sequence::DedupSequence;
 use std::collections::BTreeSet;
 use std::cmp::{max};
@@ -435,9 +436,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     if let Some((frontier_tp, to_clean)) = state_cleaner
                         .highest_tp_to_clean_up_future(
                             vec![
-                                lhs_frontier.frontier().as_option(),
-                                rhs_frontier.frontier().as_option(),
-                                time_frontier.frontier().as_option(),
+                                lhs_frontier.frontier().scalar(),
+                                rhs_frontier.frontier().scalar(),
+                                time_frontier.frontier().scalar(),
                             ],
                             interval.get_raw_end(),
                             &mut obs_seq,
@@ -489,11 +490,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         safe_cut_off(*tp, interval.get_raw_end(), &mut obs_seq)
                                     {
                                         if let Some(cap) = cap.as_mut() {
-                                            if let TimePoint(cap_tp) = cap.time() {
-                                                if *cap_tp < bound {
-                                                    cap.downgrade(&TimePoint(bound));
-                                                }
-                                            }
+                                            crate::types::advance_held_tp(cap, bound);
                                         }
                                     }
                                 }
@@ -703,9 +700,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     if let Some((frontier_tp, to_clean)) = state_cleaner
                         .highest_tp_to_clean_up_future(
                             vec![
-                                lhs_frontier.frontier().as_option(),
-                                rhs_frontier.frontier().as_option(),
-                                time_frontier.frontier().as_option(),
+                                lhs_frontier.frontier().scalar(),
+                                rhs_frontier.frontier().scalar(),
+                                time_frontier.frontier().scalar(),
                             ],
                             interval.get_raw_end(),
                             &mut obs_seq,
@@ -766,11 +763,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 };
                                                 if let Some(min_gap) = min_gap {
                                                     if let Some(cap) = cap.as_mut() {
-                                                        if let TimePoint(cap_tp) = cap.time() {
-                                                            if *cap_tp < min_gap {
-                                                                cap.downgrade(&TimePoint(min_gap));
-                                                            }
-                                                        }
+                                                        crate::types::advance_held_tp(cap, min_gap);
                                                     }
                                                 }
                                             }
@@ -1175,9 +1168,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().as_option(),
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        time_frontier.frontier().scalar(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]) {
                         if interval.is_infinite() {
                             // [a,∞): a position is final once every key's alpha sequence has a
@@ -1230,7 +1223,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 .give_container(&mut send_result);
                                         }
 
-                                        cap.downgrade(&TimePoint(bound));
+                                        crate::types::advance_held_tp(cap, bound);
                                     }
                                 }
                             }
@@ -1288,9 +1281,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     if let Some((frontier_tp, to_clean)) = state_cleaner
                         .highest_tp_to_clean_up_future(
                             vec![
-                                lhs_frontier.frontier().as_option(),
-                                rhs_frontier.frontier().as_option(),
-                                time_frontier.frontier().as_option(),
+                                lhs_frontier.frontier().scalar(),
+                                rhs_frontier.frontier().scalar(),
+                                time_frontier.frontier().scalar(),
                             ],
                             interval.get_raw_end(),
                             &mut obs_seq,
@@ -1357,11 +1350,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             None => bound,
                                         };
                                         if let Some(cap) = cap.as_mut() {
-                                            if let TimePoint(cap_tp) = cap.time() {
-                                                if *cap_tp < bound {
-                                                    cap.downgrade(&TimePoint(bound));
-                                                }
-                                            }
+                                            crate::types::advance_held_tp(cap, bound);
                                         }
                                     }
                                 }
@@ -1423,6 +1412,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     FrontierNotificator::default();
                 let mut cap = Some(capability);
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         if let TimePoint(tp) = time.time().clone() {
@@ -1503,8 +1493,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     if let Some(tp) = state_cleaner.highest_tp_to_clean_up_future(
                         vec![
-                            time_frontier.frontier().as_option(),
-                            data_frontier.frontier().as_option(),
+                            time_frontier.frontier().scalar(),
+                            data_frontier.frontier().scalar(),
                         ],
                         interval.get_raw_end(),
                         &mut obs_seq,
@@ -1518,22 +1508,29 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         state_cleaner.dynamic_adapting();
                     }
 
+                    // A notified time is NOT a prefix boundary any more, so both
+                    // the dating cut and the capability advance are clamped to what
+                    // the frontiers actually settle. Without this, a notification
+                    // above a live island would discard the timestamps of
+                    // time-points whose data has not arrived.
+                    let settled = crate::types::settled_floor([
+                        data_frontier.frontier(),
+                        time_frontier.frontier(),
+                    ]);
                     notificator.for_each(&[&data_frontier, &time_frontier], |time, _| {
                         if let TimePoint(tp) = time.time() {
                             // Next's verdict horizon is one step regardless of the interval.
                             if *tp > 0 {
-                                let cut_off = *tp - 1;
-                                if let Some(cap) = cap.as_mut() {
-                                    if let TimePoint(tp) = cap.time().clone() {
-                                        if tp < cut_off {
-                                            cap.downgrade(&TimePoint(cut_off));
-                                        }
-                                    }
-                                }
+                                let cut_off = match settled {
+                                    Some(f) => (*tp - 1).min(f),
+                                    None => *tp - 1,
+                                };
+                                held_advance.notified(cut_off);
                                 obs_seq.clean_up_tp(cut_off);
                             }
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&data_frontier, &time_frontier]
                         .iter()
@@ -1813,8 +1810,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     if let Some(tp) = state_cleaner.highest_tp_to_clean_up_future(
                         vec![
-                            time_frontier.frontier().as_option(),
-                            data_frontier.frontier().as_option(),
+                            time_frontier.frontier().scalar(),
+                            data_frontier.frontier().scalar(),
                         ],
                         interval.get_raw_end(),
                         &mut obs_seq,
@@ -1848,11 +1845,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 // (which then wedges its peers). Skipping a backward downgrade
                                 // is always safe -- it only holds the capability in place, and
                                 // the verdict tp lives in the emitted range, not the cap.
-                                if let TimePoint(cap_tp) = cap.time() {
-                                    if *cap_tp < elapsed_tp {
-                                        cap.downgrade(&TimePoint(elapsed_tp));
-                                    }
-                                }
+                                crate::types::advance_held_tp(cap, elapsed_tp);
                             }
                         }
                     });
@@ -2262,8 +2255,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().as_option(),
-                        data_frontier.frontier().as_option(),
+                        time_frontier.frontier().scalar(),
+                        data_frontier.frontier().scalar(),
                     ]) {
                         if !interval.is_infinite() {
                             if let Some(a) =
@@ -2299,11 +2292,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 .give_container(&mut send_result);
                                         }
 
-                                        if let TimePoint(cap_tp) = cap.time() {
-                                            if *cap_tp < a {
-                                                cap.downgrade(&TimePoint(a));
-                                            }
-                                        }
+                                        crate::types::advance_held_tp(cap, a);
                                     }
                                 }
                             }
@@ -2317,8 +2306,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     if !interval.is_infinite() {
                         if let Some(tp) = state_cleaner.highest_tp_to_clean_up_future(
                             vec![
-                                time_frontier.frontier().as_option(),
-                                data_frontier.frontier().as_option(),
+                                time_frontier.frontier().scalar(),
+                                data_frontier.frontier().scalar(),
                             ],
                             interval.get_raw_end(),
                             &mut obs_seq,
@@ -2418,6 +2407,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let mut clean_up_notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
@@ -2503,9 +2493,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     let lhs_frontier_inner = lhs_frontier.frontier();
-                    let frontier_lhs = lhs_frontier_inner.as_option();
+                    let frontier_lhs = lhs_frontier_inner.scalar();
                     let max_relevant_tp = if let Some(TimePoint(curr_frontier_tp)) = frontier_lhs {
-                        *curr_frontier_tp
+                        curr_frontier_tp
                     } else {
                         max_tp.unwrap_or(0) + 1
                     };
@@ -2561,9 +2551,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     if let Some((frontier_tp, to_clean)) = state_cleaner
                         .highest_tp_to_clean_up_past(vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
+                            lhs_frontier.frontier().scalar(),
+                            rhs_frontier.frontier().scalar(),
+                            time_frontier.frontier().scalar(),
                         ])
                     {
                         let mut to_remove = Vec::new();
@@ -2582,10 +2572,24 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
+                    // A notified time is not a prefix boundary, so the tp that
+                    // seeds `safe_cut_off` is clamped to what the frontiers really
+                    // settle. Unclamped, a notification above a live island drives
+                    // the capability past a time-point this operator still owes a
+                    // verdict for, and the emission below aborts the worker.
+                    let settled = crate::types::settled_floor([
+                        time_frontier.frontier(),
+                        lhs_frontier.frontier(),
+                        rhs_frontier.frontier(),
+                    ]);
                     clean_up_notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
-                            let frontier_tp = time.time().unwrap();
+                            let frontier_tp = match (time.time().bounds(), settled) {
+                                (Some((lo, _)), Some(f)) => lo.min(f),
+                                (Some((lo, _)), None) => lo,
+                                (None, _) => time.time().unwrap(),
+                            };
                             if !interval.is_infinite() {
                                 // Finite window: resolve ts(frontier_tp) and derive the
                                 // tp-domain bound via safe_cut_off (domain-correct chain);
@@ -2595,13 +2599,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     interval.get_raw_end(),
                                     &mut obs_seq,
                                 ) {
-                                    if let Some(cap) = cap.as_mut() {
-                                        if let TimePoint(cap_tp) = cap.time() {
-                                            if *cap_tp < bound {
-                                                cap.downgrade(&TimePoint(bound));
-                                            }
-                                        }
-                                    }
+                                    held_advance.notified(bound);
                                 }
                             } else if let Literal(current_ts) = obs_seq
                                 .associated_interval_ts_exact(frontier_tp, frontier_tp, Future)
@@ -2635,13 +2633,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 None
                                             };
                                             if let Some(min_gap) = min_gap {
-                                                if let Some(cap) = cap.as_mut() {
-                                                    if let TimePoint(cap_tp) = cap.time() {
-                                                        if cap_tp < min_gap {
-                                                            cap.downgrade(&TimePoint(*min_gap));
-                                                        }
-                                                    }
-                                                }
+                                                held_advance.notified(*min_gap);
                                             }
                                         }
                                         _ => {}
@@ -2650,6 +2642,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             }
                         },
                     );
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&time_frontier, &lhs_frontier, &rhs_frontier]
                         .iter()

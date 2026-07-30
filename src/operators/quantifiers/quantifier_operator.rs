@@ -3,7 +3,7 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorSt
 use crate::operators::non_temporal_shared_functions::get_wanted_indices;
 use crate::operators::quantifiers::dedup_sequence::DedupSequence;
 use crate::parser::formula_syntax_tree::Constant;
-use crate::types::{TDataTime, TransmissionType, Valuation};
+use crate::types::{FrontierScalar, TDataTime, TransmissionType, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::operators::Operator;
@@ -65,15 +65,27 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     notificator.notify_at(time.delayed(&time, output.output_index()));
                 });
 
+                // The sweep cut is the settled PREFIX, not the notified time. A
+                // notification at `tp` says only that `tp` is settled: under the
+                // interval order distinct time-points are incomparable, so a
+                // frontier of `{TimePoint(3), TimePoint(7)}` delivers 5 while 3 is
+                // still live. Sweeping to 5 would drop the dedup history for 3 and
+                // let its duplicates through, and duplicate verdicts are wrong
+                // (MFOTL verdicts are a set per time-point, with no downstream
+                // dedup). Everything strictly below the frontier floor is settled.
+                let sweep_cut = notificator.frontier(0).floor_tp().and_then(|f| f.checked_sub(1));
                 notificator.for_each(|time, _, _| {
-                    // The sweep is pure GC: tps below the frontier can never
-                    // re-arrive, so retained history only re-suppresses
-                    // duplicates. Sweeping every notified time is O(#keys)
-                    // per tp (quadratic on high-cardinality keys); amortize
-                    // so total sweep cost stays linear in notifications.
+                    // Sweeping every notified time is O(#keys) per tp (quadratic on
+                    // high-cardinality keys); amortize so total sweep cost stays
+                    // linear in notifications.
                     notifications_since_sweep += 1;
                     if notifications_since_sweep * 4 >= stash.len().max(256) {
-                        stash.retain(|_, seq| { seq.clean_up(time.time().unwrap()) == CleanUp::Keep });
+                        let cut = match sweep_cut {
+                            Some(c) => c.min(time.time().unwrap()),
+                            // drained input: everything observed is settled
+                            None => time.time().unwrap(),
+                        };
+                        stash.retain(|_, seq| { seq.clean_up(cut) == CleanUp::Keep });
                         notifications_since_sweep = 0;
                     }
                 });

@@ -30,6 +30,7 @@
 //!   still-parked alpha satisfactions are converted, filtered, unparked and
 //!   emitted before the capability drops; GC is skipped on the EOS
 //!   activation.
+use crate::types::FrontierScalar;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
@@ -265,8 +266,8 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                             beta_finality_frontier(
                                 rhs_is_future,
                                 rhs_interval,
-                                rhs_frontier.frontier().as_option(),
-                                time_frontier.frontier().as_option(),
+                                rhs_frontier.frontier().scalar(),
+                                time_frontier.frontier().scalar(),
                                 highest_tp,
                                 &mut obs_seq,
                             ),
@@ -309,9 +310,9 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         let rhs_fr = rhs_frontier.frontier();
                         let time_fr = time_frontier.frontier();
                         let clean_basis = vec![
-                            lhs_fr.as_option(),
-                            rhs_fr.as_option(),
-                            time_fr.as_option(),
+                            lhs_fr.scalar(),
+                            rhs_fr.scalar(),
+                            time_fr.scalar(),
                         ];
                         let lhs_opt = lhs_state_cleaner.highest_tp(
                             clean_basis.clone(),
@@ -429,9 +430,9 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                     // monotone; downgrading backwards panics in timely. Skipping a
                     // downgrade is always safe (same guard as until_finite/until_agg).
                     if let Some(tp) = notificator.highest_tp(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
-                        time_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
+                        time_frontier.frontier().scalar(),
                     ]) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             // Parked-floor clamp (Bug 8): every future unpark
@@ -451,11 +452,7 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                                 NoneElapsed => None,
                             };
                             if let (Some(tp), Some(capability)) = (tp, cap.as_mut()) {
-                                if let TimePoint(cap_tp) = capability.time() {
-                                    if *cap_tp < tp {
-                                        capability.downgrade(&TimePoint(tp));
-                                    }
-                                }
+                                crate::types::advance_held_tp(capability, tp);
                             }
                         }
                     }
@@ -529,8 +526,8 @@ fn advance_beta_frontier<'a>(prev: BetaFrontierInfo<'a>, new: BetaFrontierInfo<'
 fn beta_finality_frontier(
     rhs_is_future: bool,
     rhs_interval: TimeInterval,
-    rhs_frontier: Option<&TDataTime>,
-    time_frontier: Option<&TDataTime>,
+    rhs_frontier: Option<TDataTime>,
+    time_frontier: Option<TDataTime>,
     highest_tp: usize,
     obs_seq: &mut ObservationSequence,
 ) -> BetaFrontierInfo<'static> {
@@ -543,9 +540,10 @@ fn beta_finality_frontier(
     }
     // Timepoints strictly below this are fully delivered on both inputs; a
     // closed input (None / Top) contributes all registered timepoints.
-    fn delivered_below(frontier: Option<&TDataTime>, highest_tp: usize) -> usize {
+    fn delivered_below(frontier: Option<TDataTime>, highest_tp: usize) -> usize {
         match frontier {
-            Some(TimePoint(tp)) => *tp,
+            Some(TimePoint(tp)) => tp,
+            Some(crate::types::TDataTime::Interval(lo, _)) => lo,
             None | Some(Top) => highest_tp + 1,
         }
     }
@@ -587,8 +585,8 @@ mod merged_anti_join_finality_tests {
         let f = beta_finality_frontier(
             true,
             TimeInterval::new(1, TS::FINITE(7)),
-            Some(&TimePoint(10)),
-            Some(&TimePoint(10)),
+            Some(TimePoint(10)),
+            Some(TimePoint(10)),
             20,
             &mut o,
         );
@@ -603,8 +601,8 @@ mod merged_anti_join_finality_tests {
         let f = beta_finality_frontier(
             false,
             TimeInterval::new(1, TS::FINITE(7)),
-            Some(&TimePoint(10)),
-            Some(&TimePoint(3)),
+            Some(TimePoint(10)),
+            Some(TimePoint(3)),
             20,
             &mut o,
         );
@@ -621,7 +619,7 @@ mod merged_anti_join_finality_tests {
             true,
             TimeInterval::new(1, TS::FINITE(7)),
             None,
-            Some(&TimePoint(10)),
+            Some(TimePoint(10)),
             20,
             &mut o,
         );
@@ -635,8 +633,8 @@ mod merged_anti_join_finality_tests {
         let f = beta_finality_frontier(
             true,
             TimeInterval::new(1, TS::FINITE(7)),
-            Some(&TimePoint(10)),
-            Some(&TimePoint(10)),
+            Some(TimePoint(10)),
+            Some(TimePoint(10)),
             5,
             &mut o,
         );

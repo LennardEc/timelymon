@@ -188,8 +188,8 @@ fn run_and_evaluate_timely(
                     match segs {
                         Epoch(wm) => {
                             let t = if *wm < 0 { 0 } else { *wm as usize };
-                            time_cap = time_cap.delayed(&TimePoint(t));
-                            cap = cap.delayed(&TimePoint(t));
+                            time_cap = time_cap.delayed(&TDataTime::open(t));
+                            cap = cap.delayed(&TDataTime::open(t));
                         }
                         Seg(tp, ts, val) => {
                             if ts.is_some() {

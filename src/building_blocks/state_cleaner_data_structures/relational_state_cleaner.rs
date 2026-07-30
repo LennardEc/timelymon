@@ -104,7 +104,7 @@ impl RelationalStateCleaner {
 
     pub fn highest_tp_to_clean_up(
         self: &mut Self,
-        frontier: Vec<Option<&TDataTime>>,
+        frontier: Vec<Option<TDataTime>>,
     ) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool {
             match nu {

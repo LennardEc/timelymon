@@ -84,7 +84,7 @@ impl StateCleaner {
 
     pub fn highest_tp(
         &mut self,
-        frontier: Vec<Option<&TDataTime>>,
+        frontier: Vec<Option<TDataTime>>,
         interval: TimeInterval,
         obs_seq: &mut ObservationSequence,
     ) -> Option<usize> {

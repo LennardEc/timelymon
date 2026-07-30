@@ -13,7 +13,6 @@ mod tests {
     use timely::dataflow::operators::capture::Event;
     use timely::dataflow::operators::vec::UnorderedInput;
     use timely::dataflow::operators::Capture;
-    use timely::dataflow::operators::Input;
     use timely::dataflow::operators::Probe;
     use ::timely;
 
@@ -1390,8 +1389,8 @@ mod tests {
             let send = send.lock().unwrap().clone();
 
             let (mut input, mut time_input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (time_input, time_stream) = scope.new_input::<Vec<usize>>();
-                let (input, stream) = scope.new_input::<Vec<Formula>>();
+                let (time_input, time_stream) = crate::operators::test_infrastructure::new_test_input::<usize>(&scope);
+                let (input, stream) = crate::operators::test_infrastructure::new_test_input::<Formula>(&scope);
 
                 let options = default_options();
                 let (_attrs, output) = create_dataflow::<TDataTime>(
@@ -1409,7 +1408,7 @@ mod tests {
 
             let next_epoch = times[0].0;
             input.advance_to(TimePoint(next_epoch));
-            worker.step_while(|| probe.less_than(input.time()));
+            worker.step_while(|| crate::operators::test_infrastructure::probe_live_below(&probe, input.tp()));
             // Send data and step the workers
             for round in 0usize..times.len() - 1 {
                 let next_epoch = times[round + 1].0;
@@ -1420,7 +1419,7 @@ mod tests {
                 }
                 time_input.advance_to(TimePoint(next_epoch));
                 input.advance_to(TimePoint(next_epoch));
-                worker.step_while(|| probe.less_than(input.time()));
+                worker.step_while(|| crate::operators::test_infrastructure::probe_live_below(&probe, input.tp()));
             }
 
             time_input.close();
@@ -1776,8 +1775,8 @@ mod tests {
                 .activate()
                 .session(&time_cap.delayed(&TimePoint(1)))
                 .give(1);
-            cap.downgrade(&TimePoint(1));
-            time_cap.downgrade(&TimePoint(1));
+            cap.downgrade(&TDataTime::open(1));
+            time_cap.downgrade(&TDataTime::open(1));
             worker.step();
             worker.step();
         })

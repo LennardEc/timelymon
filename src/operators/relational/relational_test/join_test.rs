@@ -21,7 +21,7 @@ mod test {
     use std::cmp::max;
     use std::collections::HashMap;
     use timely::dataflow::operators::capture::Event;
-    use timely::dataflow::operators::{Capture, Input, Probe};
+    use timely::dataflow::operators::{Capture, Probe};
 
     #[test]
     fn join_test() {
@@ -412,9 +412,9 @@ mod test {
 
             let (mut lhs_input, mut rhs_input, time_input, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
-                    let (time_input, _time_stream) = scope.new_input::<Vec<usize>>();
-                    let (lhs_input, lhs_stream) = scope.new_input::<Vec<TransmissionType>>();
-                    let (rhs_input, rhs_stream) = scope.new_input::<Vec<TransmissionType>>();
+                    let (time_input, _time_stream) = crate::operators::test_infrastructure::new_test_input::<usize>(&scope);
+                    let (lhs_input, lhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
+                    let (rhs_input, rhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
 
                     let (_attr, output) = match join_var {
                         0 => lhs_stream
@@ -588,9 +588,9 @@ mod test {
 
             let (mut lhs_input, mut rhs_input, probe) =
                 worker.dataflow::<TDataTime, _, _>(|scope| {
-                    let (_time_input, _time_stream) = scope.new_input::<Vec<usize>>();
-                    let (lhs_input, lhs_stream) = scope.new_input::<Vec<TransmissionType>>();
-                    let (rhs_input, rhs_stream) = scope.new_input::<Vec<TransmissionType>>();
+                    let (_time_input, _time_stream) = crate::operators::test_infrastructure::new_test_input::<usize>(&scope);
+                    let (lhs_input, lhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
+                    let (rhs_input, rhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
 
                     let (_attr, output) = match join_var {
                         0 => {
@@ -743,9 +743,9 @@ mod test {
                 }
 
                 if data_rhs.len() <= data_lhs.len() {
-                    worker.step_while(|| probe.less_than(rhs_input.time()));
+                    worker.step_while(|| crate::operators::test_infrastructure::probe_live_below(&probe, rhs_input.tp()));
                 } else {
-                    worker.step_while(|| probe.less_than(lhs_input.time()));
+                    worker.step_while(|| crate::operators::test_infrastructure::probe_live_below(&probe, lhs_input.tp()));
                 }
             }
         })

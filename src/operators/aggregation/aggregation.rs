@@ -10,6 +10,7 @@ use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
+use crate::types::FrontierScalar;
 use crate::types::{TDataTime, TransmissionRange, Valuation};
 
 pub trait AggregationOperators<'scope, T: Timestamp> {
@@ -75,6 +76,24 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
                     notificator.notify_at(time.delayed(&time.time(), 0));
                 });
 
+                // The settled PREFIX, which is not what the notifications say.
+                //
+                // A notification at `tp` fires when nothing in the frontier is
+                // `<= TimePoint(tp)`, and under the interval order that is a claim
+                // about `tp` ALONE: distinct time-points are incomparable, so a
+                // frontier of `{TimePoint(3), TimePoint(7)}` delivers a
+                // notification at 5 while 3 is still live. Releasing up to the
+                // highest delivered notification would aggregate over time-points
+                // whose data has not arrived. Everything strictly below the
+                // frontier floor is settled, so clamp to that.
+                let settled_below = [
+                    notificator.frontier(0).floor_tp(),
+                    notificator.frontier(1).floor_tp(),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
+
                 let mut min_cap = None;
                 let mut highest_tp = None;
                 while let Some((cap, _)) = notificator.next() {
@@ -84,6 +103,13 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
                     if min_cap.is_none() {
                         min_cap = Some(cap);
                     }
+                }
+                if let Some(floor) = settled_below {
+                    // the floor itself is still live, so the last settled tp is floor-1
+                    highest_tp = match (highest_tp, floor.checked_sub(1)) {
+                        (Some(h), Some(f)) => Some(h.min(f)),
+                        _ => None,
+                    };
                 }
 
                 if let Some(cap) = min_cap {
@@ -136,6 +162,24 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
                     notificator.notify_at(time.delayed(&time.time(), 0));
                 });
 
+                // The settled PREFIX, which is not what the notifications say.
+                //
+                // A notification at `tp` fires when nothing in the frontier is
+                // `<= TimePoint(tp)`, and under the interval order that is a claim
+                // about `tp` ALONE: distinct time-points are incomparable, so a
+                // frontier of `{TimePoint(3), TimePoint(7)}` delivers a
+                // notification at 5 while 3 is still live. Releasing up to the
+                // highest delivered notification would aggregate over time-points
+                // whose data has not arrived. Everything strictly below the
+                // frontier floor is settled, so clamp to that.
+                let settled_below = [
+                    notificator.frontier(0).floor_tp(),
+                    notificator.frontier(1).floor_tp(),
+                ]
+                .into_iter()
+                .flatten()
+                .min();
+
                 let mut min_cap = None;
                 let mut highest_tp = None;
                 while let Some((cap, _)) = notificator.next() {
@@ -145,6 +189,13 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
                     if min_cap.is_none() {
                         min_cap = Some(cap);
                     }
+                }
+                if let Some(floor) = settled_below {
+                    // the floor itself is still live, so the last settled tp is floor-1
+                    highest_tp = match (highest_tp, floor.checked_sub(1)) {
+                        (Some(h), Some(f)) => Some(h.min(f)),
+                        _ => None,
+                    };
                 }
 
                 if let Some(cap) = min_cap {

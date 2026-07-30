@@ -30,7 +30,7 @@ impl NotificatorWithMemory {
         }
     }
 
-    pub(crate) fn process_until(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Range<usize> {
+    pub(crate) fn process_until(self: &mut Self, frontier: Vec<Option<TDataTime>>) -> Range<usize> {
         if frontier.is_empty() { return 0..0; }
 
         let new_high = if !frontier.iter().all(|x| {x.is_none()}) {
@@ -52,7 +52,7 @@ impl NotificatorWithMemory {
         return clean_up_range;
     }*/
 
-    pub(crate) fn highest_tp(self: &mut Self, frontier: Vec<Option<&TDataTime>>) -> Option<usize> {
+    pub(crate) fn highest_tp(self: &mut Self, frontier: Vec<Option<TDataTime>>) -> Option<usize> {
         if frontier.is_empty() {
             return None;
         }
@@ -61,7 +61,7 @@ impl NotificatorWithMemory {
             let mut min_tp: Option<usize> = None;
             for opt_t in frontier {
                 if let Some(TimePoint(frontier_tp)) = opt_t {
-                    min_tp = min_opt(min_tp, *frontier_tp);
+                    min_tp = min_opt(min_tp, frontier_tp);
                 }
             }
 

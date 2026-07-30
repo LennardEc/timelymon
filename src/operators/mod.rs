@@ -13,4 +13,4 @@ pub mod temporal_shared_functions;
 pub mod aggregation;
 pub mod merged_operators;
 pub mod operator_templates;
-mod test_infrastructure;
+pub(crate) mod test_infrastructure;

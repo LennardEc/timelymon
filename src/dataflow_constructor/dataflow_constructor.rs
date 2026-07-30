@@ -248,7 +248,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             }
             LetPast(pred, pred_args, alpha, beta) => {
                 let scope = self.data_stream.scope();
-                let (handle, stream) = scope.feedback(TimePoint(0));
+                let (handle, stream) = scope.feedback(crate::types::TpOffset::By(0));
 
                 let sub_base = self
                     .expr_to_base

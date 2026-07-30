@@ -15,7 +15,7 @@ mod test {
     };
     use std::collections::HashMap;
     use timely::dataflow::operators::capture::Event;
-    use timely::dataflow::operators::{Capture, Input, Probe};
+    use timely::dataflow::operators::{Capture, Probe};
 
     #[test]
     fn get_wanted_indices_test() {
@@ -89,8 +89,8 @@ mod test {
             let send = send.lock().unwrap().clone();
 
             let (mut input, probe) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (_time_input, _time_stream) = scope.new_input::<Vec<usize>>();
-                let (input, stream) = scope.new_input::<Vec<TransmissionType>>();
+                let (_time_input, _time_stream) = crate::operators::test_infrastructure::new_test_input::<usize>(&scope);
+                let (input, stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
                 let output = stream
                     .projection(&attrs, &unwanted_attrs)
                     .1
@@ -113,7 +113,7 @@ mod test {
                 }
 
                 input.advance_to(TimePoint(times[round].0));
-                worker.step_while(|| probe.less_than(input.time()));
+                worker.step_while(|| crate::operators::test_infrastructure::probe_live_below(&probe, input.tp()));
             }
         })
         .unwrap();

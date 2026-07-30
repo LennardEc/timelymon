@@ -18,6 +18,7 @@
 //! - EOS: a full-range update_time converts still-parked satisfactions on
 //!   both sides, routes them through the dedupe stash and emits BEFORE the
 //!   capability is dropped and BEFORE any downgrade.
+use crate::types::FrontierScalar;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
@@ -230,9 +231,9 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                     if !eos {
                         if let Some(tp) = lhs_state_cleaner.highest_tp(
                             vec![
-                                lhs_frontier.frontier().as_option(),
-                                rhs_frontier.frontier().as_option(),
-                                time_frontier.frontier().as_option(),
+                                lhs_frontier.frontier().scalar(),
+                                rhs_frontier.frontier().scalar(),
+                                time_frontier.frontier().scalar(),
                             ],
                             lhs_interval,
                             &mut obs_seq,
@@ -245,9 +246,9 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
 
                         if let Some(tp) = rhs_state_cleaner.highest_tp(
                             vec![
-                                lhs_frontier.frontier().as_option(),
-                                rhs_frontier.frontier().as_option(),
-                                time_frontier.frontier().as_option(),
+                                lhs_frontier.frontier().scalar(),
+                                rhs_frontier.frontier().scalar(),
+                                time_frontier.frontier().scalar(),
                             ],
                             rhs_interval,
                             &mut obs_seq,
@@ -329,17 +330,13 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                     // partially resolved timestamp ties even though the notificator is
                     // monotone; a backwards downgrade panics in timely.
                     if let Some(tp) = notificator.highest_tp(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
-                        time_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
+                        time_frontier.frontier().scalar(),
                     ]) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
-                                if let TimePoint(cap_tp) = capability.time() {
-                                    if *cap_tp < tp {
-                                        capability.downgrade(&TimePoint(tp));
-                                    }
-                                }
+                                crate::types::advance_held_tp(capability, tp);
                             }
                         }
                     }

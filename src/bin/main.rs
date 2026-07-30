@@ -446,8 +446,8 @@ fn execute_with_latency_markers(
                                 ParserReturn::Watermark(wm) => {
                                     let t = if wm < 0 { 0 } else { wm as usize };
                                     if guard.admit_watermark(t) {
-                                        cap.downgrade(&TimePoint(t));
-                                        time_cap.downgrade(&TimePoint(t));
+                                        cap.downgrade(&TDataTime::open(t));
+                                        time_cap.downgrade(&TDataTime::open(t));
                                     }
                                     event_count += 1;
                                 }
@@ -587,8 +587,8 @@ fn execute_from_stdin(
                             ParserReturn::Watermark(wm) => {
                                 let t = if wm < 0 { 0 } else { wm as usize };
                                 if guard.admit_watermark(t) {
-                                    cap.downgrade(&TimePoint(t));
-                                    time_cap.downgrade(&TimePoint(t));
+                                    cap.downgrade(&TDataTime::open(t));
+                                    time_cap.downgrade(&TDataTime::open(t));
                                 }
                                 worker.step();
                             }
@@ -722,8 +722,8 @@ fn execute_from_file(
                         Segment::Epoch(wm) => {
                             let t = if wm < 0 { 0 } else { wm as usize };
                             if guard.admit_watermark(t) {
-                                time_cap.downgrade(&TimePoint(t));
-                                cap.downgrade(&TimePoint(t));
+                                time_cap.downgrade(&TDataTime::open(t));
+                                cap.downgrade(&TDataTime::open(t));
                             }
                             worker.step();
                         }

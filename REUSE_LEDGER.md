@@ -245,3 +245,198 @@ are limitations OF CLEANUP -- the bound queries are inexact only after `clean_up
 drops late arrivals only once `cleaned_below` has advanced. A proof of concept that never cleans
 up does not have those problems. Optimising them first would be solving a scaling problem before
 knowing whether there is anything worth scaling.
+
+## G. The timestamp swap (branch `tp-interval-timestamp`)
+
+`TDataTime` gained `Interval(lo, hi)` and lost `TotalOrder`. The order is reverse containment:
+`x <= y` iff `y`'s range is contained in `x`'s. So `Interval(0, MAX)` is the unique bottom,
+`Top` is the top, and two distinct `TimePoint`s are INCOMPARABLE. That last fact is the whole
+mechanism: an antichain can now hold several live islands at once, and the settled set is its
+complement.
+
+Dropping `TotalOrder` is a deliberate tripwire. It turns every scalar read of a frontier into a
+compile error, because those reads are exactly the places that assumed a single watermark. There
+were 114 of them, all resolved rather than suppressed.
+
+### The one rule that decides every capability site
+
+A capability is either HELD for future work or used to STAMP one message, and the swap gives
+them different times:
+
+* **Held** (`downgrade`, `register_capability`, an operator's initial capability, anything kept
+  in a variable) means "this time-point and everything after it may still be produced", which is
+  the OPEN island `TDataTime::open(tp)` = `Interval(tp, MAX)`. Writing a bare `TimePoint(tp)`
+  here is unsound: it tells downstream that every LATER time-point is already settled.
+* **Stamp** (`session(&cap.delayed(&t))`, `notify_at`) is an exact `TimePoint(tp)` and is
+  unchanged. Stamping stays legal because `open(k).less_equal(&TimePoint(tp))` holds exactly
+  when `k <= tp`, the same condition as before.
+
+Sites converted: 35 `downgrade`, 19 held-capability time reads, the capability retainer, and the
+6 initial `delayed(&TimePoint(1))` capabilities in the past operators. The 76 `session` stamps and
+all `notify_at` requests were left alone.
+
+Notifications become gap-aware for free. `notify_at(TimePoint(tp))` fires when no frontier element
+is `<= TimePoint(tp)`, and under this order a frontier of `{TimePoint(3), Interval(7, MAX)}`
+holds back neither tp 5 nor anything else in the gap. No notificator rewrite was needed.
+
+### The two silent-breakage shapes to grep for
+
+1. `if let TimePoint(x) = cap.time()` on a HELD capability. The variant no longer matches, the
+   guarded block never runs, and the operator quietly stops advancing its output frontier. Every
+   one now goes through `bounds()`, usually as `cap.time().unwrap()`, which returns the floor.
+2. A frontier walked element-wise while matching only `TimePoint`. `settled_set_of` did this and
+   would have reported EVERYTHING settled for an interval-only frontier. It is now a real
+   complement over `bounds()`.
+
+`Ord` and `Hash` were both derived and both had to become manual: derived `Ord` orders by variant
+index, which contradicts the new `partial_cmp` (lo ascending, hi descending, a linear extension),
+and derived `Hash` would have given `TimePoint(3)` and `Interval(3, 3)` different hashes while
+`PartialEq` calls them equal. `PathSummary::results_in` had to route through `bounds()` too: its
+old variant match sent anything that was not a `TimePoint` to `Top`, which would have collapsed
+every island's progress to nothing.
+
+### Timely's `InputHandle` is total-order only
+
+`new_input` is gated on `T: TotalOrder`, so it is gone. Production never used it (`main.rs`,
+`verify.rs` and the constructor were already on `new_unordered_input`); only 18 test call sites
+did. `operators/test_infrastructure.rs` rebuilds the same shape on `new_unordered_input`:
+`advance_to(TimePoint(n))` holds `open(n)` and stamps at `TimePoint(cur)`.
+
+The scalar idiom `worker.step_while(|| probe.less_than(input.time()))` cannot be repaired by
+substitution, and both obvious repairs are wrong in opposite directions: against the held island
+it spins forever (the island IS strictly below the point, being wider), and against the exact
+point it returns false immediately (they are incomparable) so the test reads output too early.
+Replaced by `probe_live_below(&probe, tp)`, which asks the question the tests actually mean.
+
+### What the swap actually broke, found by a five-lens audit
+
+The compile errors were the easy half. A read-only audit over the swapped tree (capability
+lifecycle, frontier reads, Ord-versus-order, bottom sentinel, dating plane), with every finding
+put to an adversarial verifier, produced 19 candidates of which 10 survived. Two classes mattered.
+
+**Class 1: a capability cannot be widened.** `time.retain(0)` and `time.delayed(&t, port)` on an
+INPUT-message capability give an EXACT `TimePoint`, and nothing above an exact point is wider than
+it. So `emit_cap.delayed(&TimePoint(lowest_tp))` off a retained message capability is legal only
+when `lowest_tp` happens to equal the message time; otherwise timely aborts the worker. Two
+operators did this:
+
+* `cross_product` retained `time.retain(0)` and had no capability of its own. It now takes the
+  one `binary_frontier` already offers, downgrades it alongside the existing GC bound, and
+  releases it at EOS.
+* `prev` emitted off its DATA input, which carries a `+1` path summary, so the mint demanded
+  exactly `t + 1`. It now emits off its own capability, like its sibling emission already did.
+
+The other ~29 `capas.delayed(&TimePoint(lowest_tp))` sites are UNCHANGED, and deliberately not
+clamped: `open(k) <= TimePoint(lowest_tp)` iff `k <= lowest_tp`, which is exactly the old
+condition. Clamping them would convert a genuine "emitted below my own capability" bug into a
+silently shifted timestamp.
+
+**Class 2: a notified time is not a prefix boundary.** This is the subtle one and it is a genuine
+semantic regression, not a compile artefact. A notification at `tp` fires when no frontier element
+is `<= TimePoint(tp)`. Under a total order that implied everything below `tp` was settled too.
+Under the interval order it is a claim about `tp` ALONE: a frontier of
+`{TimePoint(3), TimePoint(7)}` delivers a notification at 5 while 3 is still live.
+
+That frontier is reachable today, at EOS: an operator drops its capability while several messages
+at distinct time-points are still in flight, and their exact stamps are mutually incomparable. So
+every consumer that read a notified time as a prefix boundary could act on a settled prefix that
+was not settled:
+
+* `aggregation` released groups up to the HIGHEST delivered notification (both binary variants),
+  emitting aggregates over time-points whose data had not arrived. Wrong verdicts.
+* `projection`'s dedup sweep GC'd history up to the notified time, letting duplicates through for
+  a still-live time-point below it. Duplicate verdicts are wrong: MFOTL verdicts are a set per
+  time-point and there is no downstream dedup.
+* `next` cut the observation sequence at the notified time, discarding the DATING of time-points
+  whose data had not arrived.
+* `anti_join` (both variants) and `prev` advanced their output capability off it.
+
+All six now clamp with `min(notified, settled_floor(frontiers))`. On gapless input the notified
+time is always at or below the floor, so the clamp is a no-op and the correction binds only once a
+frontier really has gaps. The four other `obs_seq.clean_up_tp` sites were already safe: their cut
+comes from the state cleaner fed with `frontier().scalar()`, which is the floor.
+
+Two helpers hold the invariants in one place: `advance_held` / `advance_held_tp` (forward-only,
+`Top`-aware; never call `downgrade(&open(t.unwrap()))` directly, since `unwrap()` reads `Top` back
+as `0` and timely panics on a backward downgrade rather than ignoring it), and `settled_floor`.
+
+### A path summary is an offset, not a time
+
+The swap made `LETPAST` non-terminating. `let_past_understand{,2,3}` spun at 700% CPU inside
+timely's `reachability::propagate_all`, sorting an ever-growing `ChangeBatch<(Location, TDataTime)>`.
+
+`Timestamp::Summary` was `TDataTime` itself. That conflation was invisible while times were
+totally ordered. Timely keeps the summaries between two locations as an ANTICHAIN and discards
+dominated ones, and around a cycle it composes repeatedly. The failing formula is
+
+    LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x)
+
+so a `+1` summary sits INSIDE the feedback cycle and composing it generates offsets 1, 2, 3, ...
+Under a total order `TimePoint(1)` dominates every later one and the antichain converges after a
+single step. Under the interval order distinct time-points are incomparable, nothing is ever
+dominated, and both the summary antichain and the runtime worklist grow without bound.
+
+Offsets now have their own type, `TpOffset::{By(usize), Never}`, with a TOTAL order. Two rules
+make it work:
+
+* `By(0)` is the IDENTITY, so an exact stamp stays exact along an ordinary edge. Widening here
+  would turn every downstream message time into an island and break every `if let TimePoint(tp)`.
+* `By(k)` for `k > 0` widens to the OPEN island at `floor + k`. This is honest -- an operator that
+  shifts by `k` may emit at `tp + k` OR LATER and cannot promise otherwise -- and it is what
+  terminates cyclic progress. Propagating `TimePoint(t)` around a `+1` cycle gives
+  `TimePoint(t+1)`, `TimePoint(t+2)`, ..., none dominated. Propagating `open(t+1)` gives
+  `open(t+2)`, which IS dominated by `open(t+1)`, so the closure stops after one step exactly as
+  it did before.
+
+A consequence worth noting: with the offset semantics restored, `prev`'s original emission off its
+data input is legal again, because the check becomes `open(t+1) <= TimePoint(lowest_tp)`, i.e.
+`t + 1 <= lowest_tp`, verbatim the old condition. That change was reverted so the output
+timestamps are bit-identical to before. `cross_product` is NOT in that category: its summary is
+the default `By(0)`, so the identity leaves the exact-capability problem in place, and its fix
+stands.
+
+The general lesson for the rest of the migration: anything timely COLLAPSES BY DOMINATION is a
+place where losing the total order costs termination, not just precision. Summaries were the first
+such place; they are unlikely to be the last.
+
+### The advance and the emission are two halves of one invariant
+
+Fixing the capability ADVANCE surfaced its mirror image. Three shapes, in the order they appeared:
+
+**Advance too far -> panic.** Under a set-shaped frontier a notification at `tp` says only that
+`tp` is settled, so notifications genuinely arrive out of ascending order and a later one is a
+BACKWARD downgrade. Reachable today, no gap-minting operator required: a test that holds its input
+capabilities and stamps permuted time-points leaves the frontier, at the moment those caps drop,
+equal to the set of in-flight message times, which are mutually incomparable.
+
+**Advance clamped inside the callback -> stall.** The clamp is then re-evaluated only when another
+notification arrives, so once the frontier drains the capability sits below it for ever and the
+dataflow never finishes. So `HeldCapabilityAdvance` remembers how far the notifications have got
+and re-applies `min(notified, settled_floor)` on EVERY activation. Twelve sites use it.
+
+**Emission below the capability -> dropped verdicts.** Once the advance is honest, an operator can
+still legitimately owe output below its own capability: a beta arriving at tp 6 retroactively
+determines an alpha at tp 1. The old code covered this by retaining a capability minted from the
+INPUT MESSAGE, which is independent of how far the operator's own capability has moved.
+`register_at` destroyed that by clamping the retained time up to the operator's floor, so the
+`get_capability()` fallback returned `None`, the emission was skipped, and in release builds the
+`debug_assert` guarding it is compiled out. Verdicts vanished silently and intermittently. The
+audit called this exactly (`register_at is a silent no-op when the operator's own cap is None`) and
+it was talked out of on a reachability argument that was wrong.
+
+The fallback is now a real one: post-EOS the retainer keeps an EXACT capability minted from the
+input message, and `emit_at(tp)` prefers `tp` but drops back to the capability's own time when
+exact points cannot reach each other. That time is at or below `tp`, so the batch is announced no
+later than its contents. Returning `None` there is never acceptable.
+
+One trap worth its own line: pass that fallback LAZILY. `time.retain(0)` is
+`delayed(self.time())`, and under a non-zero path summary `By(1).results_in(TimePoint(t))` is
+`open(t+1)`, which is not `<= TimePoint(t)`. Evaluating it eagerly as an argument panics on every
+message through any operator with a shifted input, which took the suite from 3 failures to 26. The
+legal exact mint there is `time.delayed(&TimePoint(tp + off_set), 0)`, the original expression,
+whose offset matches the summary by construction.
+
+### State
+
+`cargo test --release`: 525 passed, 0 failed, 0 hangs, three consecutive runs.
+`tools/regression_replays.sh`: 30 ok, 0 FAIL (3 skips are prefix-free replays absent on this branch).

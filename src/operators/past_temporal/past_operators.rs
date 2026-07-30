@@ -1,3 +1,4 @@
+use crate::types::FrontierScalar;
 use std::cmp::max;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::collections::BTreeSet;
@@ -180,9 +181,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let summary = if interval.get_start() == 0 {
-            TimePoint(0)
+            crate::types::TpOffset::By(0)
         } else {
-            TimePoint(1)
+            crate::types::TpOffset::By(1)
         };
         let off_set = if interval.get_start() == 0 {
             0usize
@@ -211,9 +212,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut cap = Some(if interval.get_start() == 0 {
                     capability
                 } else {
-                    capability.delayed(&TimePoint(1))
+                    capability.delayed(&TDataTime::open(1))
                 });
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
@@ -404,7 +406,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
@@ -448,7 +452,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -512,7 +518,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // Skip when no capability is held (retainer reset post-EOS): nothing
                         // is left to emit, and unwrapping would abort + wedge the peers.
                         if let Some(emit_cap) = emit_cap {
-                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                            let floor = emit_cap.time().unwrap();
                             output
                                 .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
                                 .give_container(&mut send_result);
@@ -524,9 +530,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     if let Some((frontier_tp, to_clean)) = state_cleaner
                         .highest_tp_to_clean_up_past(vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
+                            lhs_frontier.frontier().scalar(),
+                            rhs_frontier.frontier().scalar(),
+                            time_frontier.frontier().scalar(),
                         ])
                     {
                         let mut to_remove = Vec::new();
@@ -563,11 +569,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
+                    let settled = crate::types::settled_floor([
+                        time_frontier.frontier(),
+                        lhs_frontier.frontier(),
+                    ]);
                     notificator.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
-                        if let Some(capas) = cap.as_mut() {
-                            capas.downgrade(&TimePoint(time.time().clone().unwrap()));
+                        match time.time().bounds() {
+                            Some((lo, _)) => held_advance.notified(lo),
+                            // Top: every time-point is settled, retire there
+                            None => {
+                                if let Some(capas) = cap.as_mut() {
+                                    crate::types::advance_held(capas, &TDataTime::Top);
+                                }
+                            }
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&time_frontier, &lhs_frontier]
                         .iter()
@@ -630,9 +647,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             once_relevant_range_a_b
         };
         let summary = if interval.get_start() == 0 {
-            TimePoint(0)
+            crate::types::TpOffset::By(0)
         } else {
-            TimePoint(1)
+            crate::types::TpOffset::By(1)
         };
         let off_set = if interval.get_start() == 0 {
             0usize
@@ -660,9 +677,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut cap = Some(if interval.get_start() == 0 {
                     capability
                 } else {
-                    capability.delayed(&TimePoint(1))
+                    capability.delayed(&TDataTime::open(1))
                 });
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
@@ -709,7 +727,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
@@ -734,7 +754,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -780,7 +802,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // Skip when no capability is held (retainer reset post-EOS): nothing
                         // is left to emit, and unwrapping would abort + wedge the peers.
                         if let Some(emit_cap) = emit_cap {
-                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                            let floor = emit_cap.time().unwrap();
                             output
                                 .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
                                 .give_container(&mut send_result);
@@ -793,9 +815,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     if let Some((frontier_tp, to_clean)) = state_cleaner
                         .highest_tp_to_clean_up_past(vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
+                            lhs_frontier.frontier().scalar(),
+                            rhs_frontier.frontier().scalar(),
+                            time_frontier.frontier().scalar(),
                         ])
                     {
                         let mut to_remove = Vec::new();
@@ -818,11 +840,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
+                    let settled = crate::types::settled_floor([
+                        time_frontier.frontier(),
+                        lhs_frontier.frontier(),
+                    ]);
                     notificator.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
-                        if let Some(capas) = cap.as_mut() {
-                            capas.downgrade(&TimePoint(time.time().unwrap()));
+                        match time.time().bounds() {
+                            Some((lo, _)) => held_advance.notified(lo),
+                            // Top: every time-point is settled, retire there
+                            None => {
+                                if let Some(capas) = cap.as_mut() {
+                                    crate::types::advance_held(capas, &TDataTime::Top);
+                                }
+                            }
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&time_frontier, &lhs_frontier]
                         .iter()
@@ -874,9 +907,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_start() == 0 && group_by.is_empty() {
-            TimePoint(0)
+            crate::types::TpOffset::By(0)
         } else {
-            TimePoint(1)
+            crate::types::TpOffset::By(1)
         };
         let off_set = if interval.get_start() == 0 && group_by.is_empty() {
             0usize
@@ -911,6 +944,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 );
                 let mut cap = Some(capability);
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
@@ -1190,9 +1224,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().as_option(),
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        time_frontier.frontier().scalar(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
@@ -1215,9 +1249,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     if let Some((frontier_tp, to_clean)) = state_cleaner
                         .highest_tp_to_clean_up_past(vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
+                            lhs_frontier.frontier().scalar(),
+                            rhs_frontier.frontier().scalar(),
+                            time_frontier.frontier().scalar(),
                         ])
                     {
                         let mut to_remove = Vec::new();
@@ -1253,16 +1287,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
+                    let settled = crate::types::settled_floor([
+                        time_frontier.frontier(),
+                        lhs_frontier.frontier(),
+                        rhs_frontier.frontier(),
+                    ]);
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
-                            if let Some(capas) = cap.as_mut() {
-                                if let TimePoint(tp) = time.time().clone() {
-                                    capas.downgrade(&TimePoint(tp));
-                                }
+                            if let TimePoint(tp) = time.time().clone() {
+                                held_advance.notified(tp);
                             }
                         },
                     );
+                    held_advance.apply(cap.as_mut(), settled);
 
                     // The frontier-driven release above needs ALL THREE frontiers
                     // (notifier.highest_tp only fires the EOS flush once every input
@@ -1338,9 +1376,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         new_attrs.insert(0, result_var);
 
         let summary = if interval.get_start() == 0 {
-            TimePoint(0usize)
+            crate::types::TpOffset::By(0)
         } else {
-            TimePoint(1usize)
+            crate::types::TpOffset::By(1)
         };
         let off_set = if interval.get_start() == 0 {
             0usize
@@ -1369,9 +1407,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut cap = Some(if interval.get_start() == 0 {
                     capability
                 } else {
-                    capability.delayed(&TimePoint(1))
+                    capability.delayed(&TDataTime::open(1))
                 });
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
@@ -1381,7 +1420,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if let TimePoint(tp) = time.time().clone() {
                             time_notifier.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
                             notifier.register_time_point(tp);
@@ -1543,7 +1584,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if let TimePoint(tp) = time.time().clone() {
                             time_notifier.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
@@ -1603,7 +1646,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -1654,9 +1699,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().as_option(),
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        time_frontier.frontier().scalar(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
@@ -1683,7 +1728,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // Skip when no capability is held (retainer reset post-EOS): nothing
                             // is left to emit, and unwrapping would abort + wedge the peers.
                             if let Some(emit_cap) = emit_cap {
-                                let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                                let floor = emit_cap.time().unwrap();
                                 output
                                     .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
                                     .give_container(&mut send_result);
@@ -1697,9 +1742,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     if let Some((frontier_tp, to_clean)) = state_cleaner
                         .highest_tp_to_clean_up_past(vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
+                            lhs_frontier.frontier().scalar(),
+                            rhs_frontier.frontier().scalar(),
+                            time_frontier.frontier().scalar(),
                         ])
                     {
                         let mut to_remove = Vec::new();
@@ -1733,13 +1778,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
+                    let settled = crate::types::settled_floor([
+                        time_frontier.frontier(),
+                        lhs_frontier.frontier(),
+                    ]);
                     time_notifier.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
-                        if let Some(capas) = cap.as_mut() {
-                            if let TimePoint(tp) = time.time().clone() {
-                                capas.downgrade(&TimePoint(tp));
-                            }
+                        if let TimePoint(tp) = time.time().clone() {
+                            held_advance.notified(tp);
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     // Keep the capability until every frontier feeding the
                     // notifier-driven release has closed (see since_agg): the EOS
@@ -1804,7 +1852,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             Pipeline,
             Pipeline,
             "Prev",
-            TimePoint(1),
+            crate::types::TpOffset::By(1),
             |capability, _| {
                 let mut notifier = NotificatorWithMemory::init();
                 let mut time_notifier: FrontierNotificator<TDataTime> =
@@ -1814,6 +1862,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     options.get_clean_up_step(),
                 );
                 let mut cap = Some(capability);
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
@@ -1892,8 +1941,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
-                        time_frontier.frontier().as_option(),
-                        data_frontier.frontier().as_option(),
+                        time_frontier.frontier().scalar(),
+                        data_frontier.frontier().scalar(),
                     ]) {
                         betas.retain(|_, beta| {
                             Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
@@ -1904,11 +1953,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.dynamic_adapting();
                     }
 
+                    let settled = crate::types::settled_floor([time_frontier.frontier()]);
                     time_notifier.for_each(&[&time_frontier], |time, _| {
-                        if let Some(capa) = cap.as_mut() {
-                            capa.downgrade(&TimePoint(time.time().unwrap() + 1));
+                        match time.time().bounds() {
+                            Some((lo, _)) => held_advance.notified(lo + 1),
+                            None => {
+                                if let Some(capa) = cap.as_mut() {
+                                    crate::types::advance_held(capa, &TDataTime::Top);
+                                }
+                            }
+                        }
+                        {
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&time_frontier]
                         .iter()
@@ -1944,9 +2002,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_start() == 0 {
-            TimePoint(0)
+            crate::types::TpOffset::By(0)
         } else {
-            TimePoint(1)
+            crate::types::TpOffset::By(1)
         };
         let off_set = if interval.get_start() == 0 {
             0usize
@@ -1978,9 +2036,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut cap = Some(if interval.get_start() == 0 {
                     capability
                 } else {
-                    capability.delayed(&TimePoint(1))
+                    capability.delayed(&TDataTime::open(1))
                 });
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
@@ -2181,7 +2240,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !betas.contains_key(&tuple) {
@@ -2248,7 +2309,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // Skip when no capability is held (retainer reset post-EOS): nothing
                         // is left to emit, and unwrapping would abort + wedge the peers.
                         if let Some(emit_cap) = emit_cap {
-                            let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                            let floor = emit_cap.time().unwrap();
                             output
                                 .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
                                 .give_container(&mut send_result);
@@ -2260,8 +2321,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     minimal_beta_cap.reset();
 
                     if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
-                        time_frontier.frontier().as_option(),
-                        data_frontier.frontier().as_option(),
+                        time_frontier.frontier().scalar(),
+                        data_frontier.frontier().scalar(),
                     ]) {
                         betas.retain(|_, beta| {
                             CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
@@ -2285,13 +2346,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.dynamic_adapting();
                     }
 
+                    let settled = crate::types::settled_floor([time_frontier.frontier()]);
                     time_notifier.for_each(&[&time_frontier], |time, _| {
-                        if let Some(capa) = cap.as_mut() {
-                            if let TimePoint(tp) = time.time().clone() {
-                                capa.downgrade(&TimePoint(tp + off_set));
-                            }
+                        if let TimePoint(tp) = time.time().clone() {
+                            held_advance.notified(tp + off_set);
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&time_frontier]
                         .iter()
@@ -2374,9 +2435,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut obs_seq = ObservationSequence::init();
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_start() == 0 {
-            TimePoint(0)
+            crate::types::TpOffset::By(0)
         } else {
-            TimePoint(1)
+            crate::types::TpOffset::By(1)
         };
         let off_set = if interval.get_start() == 0 {
             0usize
@@ -2402,9 +2463,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut cap = Some(if interval.get_start() == 0 {
                     capability
                 } else {
-                    capability.delayed(&TimePoint(1))
+                    capability.delayed(&TDataTime::open(1))
                 });
                 let mut highest_tp = 0;
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier), (data_input, _data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         if let TimePoint(tp) = time.time().clone() {
@@ -2429,7 +2491,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     data_input.for_each_time(|time, data| {
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !betas.contains_key(&tuple) {
@@ -2468,9 +2532,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         .delayed(&TimePoint(lowest_tp)),
                                 )
                                 .give_container(&mut send_result);
-                        } else if let Some(emit_cap) = minimal_beta_cap.get_capability() {
+                        } else if let Some(emit_cap) = minimal_beta_cap.emit_at(lowest_tp) {
                             output
-                                .session(&emit_cap.delayed(&TimePoint(lowest_tp)))
+                                .session(&emit_cap)
                                 .give_container(&mut send_result)
                         } else {
                             debug_assert!(false, "emission fallback with no retained capability");
@@ -2479,13 +2543,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     minimal_beta_cap.reset();
 
+                    let settled = crate::types::settled_floor([time_frontier.frontier()]);
                     time_notifier.for_each(&[&time_frontier], |time, _| {
-                        if let Some(capa) = cap.as_mut() {
-                            if let TimePoint(tp) = time.time().clone() {
-                                capa.downgrade(&TimePoint(tp + off_set));
-                            }
+                        if let TimePoint(tp) = time.time().clone() {
+                            held_advance.notified(tp + off_set);
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&time_frontier]
                         .iter()
@@ -2630,8 +2694,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().as_option(),
-                        data_frontier.frontier().as_option(),
+                        time_frontier.frontier().scalar(),
+                        data_frontier.frontier().scalar(),
                     ]) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
@@ -2652,7 +2716,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
 
                         if let Some(capa) = cap.as_mut() {
-                            capa.downgrade(&TimePoint(tp));
+                            // `tp` here is the state cleaner's bound, already
+                            // derived from the frontier floor; forward-only guard
+                            // because a set-shaped frontier can revisit.
+                            crate::types::advance_held_tp(capa, tp);
                         }
                     }
 
@@ -2661,8 +2728,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // once_infinite, which runs no state cleaner).
                     if !interval.is_infinite() {
                         if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
-                            time_frontier.frontier().as_option(),
-                            data_frontier.frontier().as_option(),
+                            time_frontier.frontier().scalar(),
+                            data_frontier.frontier().scalar(),
                         ]) {
                             betas.retain(|_, beta| {
                                 CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
@@ -2739,9 +2806,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             flatten_transmission_ranges
         };
         let summary = if interval.get_start() == 0 {
-            TimePoint(0usize)
+            crate::types::TpOffset::By(0)
         } else {
-            TimePoint(1usize)
+            crate::types::TpOffset::By(1)
         };
         let off_set = if interval.get_start() == 0 {
             0usize
@@ -2770,17 +2837,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut cap = Some(if interval.get_start() == 0 {
                     capability
                 } else {
-                    capability.delayed(&TimePoint(1))
+                    capability.delayed(&TDataTime::open(1))
                 });
                 let mut highest_tp = 0;
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
                             notifier.register_time_point(tp);
@@ -2814,7 +2884,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.register_time(time.time().clone());
                         if let TimePoint(tp) = time.time().clone() {
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 // Old edge sampled BEFORE set_max_tp, which
                                 // can move it (I1).
@@ -2849,8 +2921,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().as_option(),
-                        data_frontier.frontier().as_option(),
+                        time_frontier.frontier().scalar(),
+                        data_frontier.frontier().scalar(),
                     ]) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
@@ -2877,7 +2949,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // Skip when no capability is held (retainer reset post-EOS): nothing
                             // is left to emit, and unwrapping would abort + wedge the peers.
                             if let Some(emit_cap) = emit_cap {
-                                let floor = if let TimePoint(t) = emit_cap.time() { *t } else { 0 };
+                                let floor = emit_cap.time().unwrap();
                                 output
                                     .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
                                     .give_container(&mut send_result);
@@ -2894,8 +2966,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // once_infinite, which runs no state cleaner).
                     if !interval.is_infinite() {
                         if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
-                            time_frontier.frontier().as_option(),
-                            data_frontier.frontier().as_option(),
+                            time_frontier.frontier().scalar(),
+                            data_frontier.frontier().scalar(),
                         ]) {
                             betas.retain(|_, beta| {
                                 CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
@@ -2911,13 +2983,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
+                    let settled = crate::types::settled_floor([time_frontier.frontier()]);
                     time_notifier.for_each(&[&time_frontier], |time, _| {
-                        if let Some(capa) = cap.as_mut() {
-                            if let TimePoint(tp) = time.time().clone() {
-                                capa.downgrade(&TimePoint(tp + off_set));
-                            }
+                        if let TimePoint(tp) = time.time().clone() {
+                            held_advance.notified(tp + off_set);
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     // Match once_agg: the notifier-driven release uses BOTH the time
                     // and data frontiers, so the capability must survive until both
@@ -2972,9 +3044,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let top_chain = Antichain::from_elem(Top);
         let summary = if interval.get_start() == 0 {
-            TimePoint(0)
+            crate::types::TpOffset::By(0)
         } else {
-            TimePoint(1)
+            crate::types::TpOffset::By(1)
         };
         let off_set = if interval.get_start() == 0 {
             0usize
@@ -3002,9 +3074,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut cap = Some(if interval.get_start() == 0 {
                     capability
                 } else {
-                    capability.delayed(&TimePoint(1))
+                    capability.delayed(&TDataTime::open(1))
                 });
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
@@ -3020,7 +3093,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             clean_up_notificator
                                 .notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             if !(interval.is_infinite() && interval.get_start() == 0) {
                                 obs_seq.insert(tp, ts);
@@ -3037,7 +3112,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 Some(tp)
                             };
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
@@ -3064,7 +3141,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 Some(tp)
                             };
                             minimal_beta_cap
-                                .register_capability(time.delayed(&TimePoint(tp + off_set), 0));
+                                .register_at(cap.as_ref(), tp + off_set, || {
+                                    time.delayed(&TimePoint(tp + off_set), 0)
+                                });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -3104,9 +3183,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     let lhs_frontier_inner = lhs_frontier.frontier();
-                    let frontier_lhs = lhs_frontier_inner.as_option();
+                    let frontier_lhs = lhs_frontier_inner.scalar();
                     let max_relevant_tp = if let Some(TimePoint(curr_frontier_tp)) = frontier_lhs {
-                        *curr_frontier_tp
+                        curr_frontier_tp
                     } else {
                         max_tp.unwrap_or(0) + 1
                     };
@@ -3169,9 +3248,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         .delayed(&TimePoint(lowest_tp)),
                                 )
                                 .give_container(&mut send_result);
-                        } else if let Some(emit_cap) = minimal_beta_cap.get_capability() {
+                        } else if let Some(emit_cap) = minimal_beta_cap.emit_at(lowest_tp) {
                             output
-                                .session(&emit_cap.delayed(&TimePoint(lowest_tp)))
+                                .session(&emit_cap)
                                 .give_container(&mut send_result)
                         } else {
                             debug_assert!(false, "emission fallback with no retained capability");
@@ -3181,9 +3260,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     if let Some((frontier_tp, to_clean)) = state_cleaner
                         .highest_tp_to_clean_up_past(vec![
-                            lhs_frontier.frontier().as_option(),
-                            rhs_frontier.frontier().as_option(),
-                            time_frontier.frontier().as_option(),
+                            lhs_frontier.frontier().scalar(),
+                            rhs_frontier.frontier().scalar(),
+                            time_frontier.frontier().scalar(),
                         ])
                     {
                         let mut to_remove = Vec::new();
@@ -3217,14 +3296,25 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // unwraps an empty MinimalCapabilityRetainer after `cap = None`
                     // on a pure frontier-advance flush. Betas complete at EOS, so
                     // this only delays downgrades, never deadlocks.
+                    let settled = crate::types::settled_floor([
+                        time_frontier.frontier(),
+                        lhs_frontier.frontier(),
+                        rhs_frontier.frontier(),
+                    ]);
                     clean_up_notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
-                            if let Some(capas) = cap.as_mut() {
-                                capas.downgrade(&TimePoint(time.time().clone().unwrap()));
+                            match time.time().bounds() {
+                                Some((lo, _)) => held_advance.notified(lo),
+                                None => {
+                                    if let Some(capas) = cap.as_mut() {
+                                        crate::types::advance_held(capas, &TDataTime::Top);
+                                    }
+                                }
                             }
                         },
                     );
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&time_frontier, &lhs_frontier, &rhs_frontier]
                         .iter()

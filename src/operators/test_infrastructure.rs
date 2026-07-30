@@ -226,3 +226,106 @@ pub fn sampled_perms(v: &[usize]) -> Vec<Vec<usize>> {
     }
     out
 }
+
+use timely::dataflow::operators::vec::unordered_input::UnorderedHandle;
+
+/// The element bound `new_unordered_input` needs.
+pub trait TimelyData: Clone + 'static {}
+impl<T: Clone + 'static> TimelyData for T {}
+
+/// `new_input` for a partially ordered timestamp.
+///
+/// Timely's `InputHandle` is gated on `T: TotalOrder`, and `TDataTime` deliberately
+/// is not one any more: the handle keeps a single scalar time and advances it,
+/// which is exactly the reading the interval order removes. The tests still want
+/// that shape, so this rebuilds it on `new_unordered_input`. The handle holds one
+/// capability at `Interval(cur, usize::MAX)`, the "cur and everything above is
+/// still live" island, and stamps each message at the exact `TimePoint(cur)`.
+///
+/// So `advance_to(TimePoint(n))` keeps meaning what it meant: settled below `n`,
+/// open from `n` on. A test that wants a GAP does not use this; it mints
+/// capabilities itself.
+#[allow(unused)]
+pub struct TestInput<D: TimelyData> {
+    handle: UnorderedHandle<TDataTime, D>,
+    cap: Option<timely::dataflow::operators::ActivateCapability<TDataTime>>,
+    cur: usize,
+}
+
+#[allow(unused)]
+impl<D: TimelyData> TestInput<D> {
+    pub fn advance_to(&mut self, t: TDataTime) {
+        match t.bounds() {
+            Some((lo, _)) => {
+                self.cur = lo;
+                self.cap = self
+                    .cap
+                    .as_ref()
+                    .map(|c| c.delayed(&TDataTime::Interval(lo, usize::MAX)));
+            }
+            // Top: nothing is live any more, which is what closing does.
+            None => self.cap = None,
+        }
+    }
+
+    pub fn send(&mut self, d: D) {
+        if let Some(cap) = self.cap.as_ref() {
+            let at = cap.delayed(&TDataTime::TimePoint(self.cur));
+            self.handle.activate().session(&at).give(d);
+        }
+    }
+
+    pub fn send_batch(&mut self, batch: &mut Vec<D>) {
+        for d in batch.drain(..) {
+            self.send(d);
+        }
+    }
+
+    /// The lowest time-point this input may still produce.
+    pub fn tp(&self) -> usize {
+        self.cur
+    }
+
+    pub fn close(mut self) {
+        self.cap = None;
+    }
+}
+
+/// The drop-in for `scope.new_input::<Vec<D>>()`; note the type argument is the
+/// ELEMENT, not the container.
+#[allow(unused)]
+pub fn new_test_input<'s, D: TimelyData>(
+    scope: &timely::dataflow::Scope<'s, TDataTime>,
+) -> (
+    TestInput<D>,
+    timely::dataflow::StreamVec<'s, TDataTime, D>,
+) {
+    use timely::dataflow::operators::vec::UnorderedInput;
+    let ((handle, cap), stream) = scope.new_unordered_input::<D>();
+    (
+        TestInput {
+            handle,
+            cap: Some(cap),
+            cur: 0,
+        },
+        stream,
+    )
+}
+
+/// "Is anything still live strictly below `tp`?", the interval-order replacement
+/// for `probe.less_than(input.time())`.
+///
+/// The scalar idiom asked whether the probe frontier was below a scalar time,
+/// which under the interval order answers the wrong question twice over: an
+/// island `Interval(cur, MAX)` IS strictly below `TimePoint(cur)` (it is wider),
+/// so the old spelling spins forever, and a `TimePoint(k)` for `k < cur` is
+/// INCOMPARABLE with the island, so the obvious repair returns false at once and
+/// the test reads its output too early. The question the tests actually mean is
+/// about coverage, so ask it directly.
+#[allow(unused)]
+pub fn probe_live_below(
+    probe: &timely::dataflow::operators::probe::Handle<TDataTime>,
+    tp: usize,
+) -> bool {
+    probe.with_frontier(|f| f.iter().any(|t| t.bounds().is_some_and(|(lo, _)| lo < tp)))
+}

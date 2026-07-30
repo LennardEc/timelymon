@@ -905,8 +905,8 @@ fn run_once(
                 match input_val {
                     Epoch(wm) => {
                         let t = if wm < &0 { 0 } else { *wm as usize };
-                        cap.downgrade(&TimePoint(t));
-                        time_cap.downgrade(&TimePoint(t));
+                        cap.downgrade(&TDataTime::open(t));
+                        time_cap.downgrade(&TDataTime::open(t));
                     }
                     Segment::Seg(tp, _ts, vals) => {
                         // Skip the empty carrier segments parse_file_to_segments

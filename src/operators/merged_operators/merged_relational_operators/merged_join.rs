@@ -26,6 +26,7 @@
 //!   BEFORE any downgrade (the notificator's all-None EOS answer is the
 //!   highest registered tp); GC is skipped on the EOS activation so parked
 //!   state survives to the flush.
+use crate::types::FrontierScalar;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
@@ -310,9 +311,9 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         let rhs_fr = rhs_frontier.frontier();
                         let time_fr = time_frontier.frontier();
                         let clean_basis = vec![
-                            lhs_fr.as_option(),
-                            rhs_fr.as_option(),
-                            time_fr.as_option(),
+                            lhs_fr.scalar(),
+                            rhs_fr.scalar(),
+                            time_fr.scalar(),
                         ];
                         let lhs_opt = lhs_state_cleaner.highest_tp(
                             clean_basis.clone(),
@@ -437,17 +438,13 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     // partially resolved timestamp ties even though the notificator is
                     // monotone; a backwards downgrade panics in timely.
                     if let Some(tp) = notificator.highest_tp(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
-                        time_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
+                        time_frontier.frontier().scalar(),
                     ]) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
-                                if let TimePoint(cap_tp) = capability.time() {
-                                    if *cap_tp < tp {
-                                        capability.downgrade(&TimePoint(tp));
-                                    }
-                                }
+                                crate::types::advance_held_tp(capability, tp);
                             }
                         }
                     }
@@ -618,9 +615,9 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         let rhs_fr = rhs_frontier.frontier();
                         let time_fr = time_frontier.frontier();
                         let clean_basis = vec![
-                            lhs_fr.as_option(),
-                            rhs_fr.as_option(),
-                            time_fr.as_option(),
+                            lhs_fr.scalar(),
+                            rhs_fr.scalar(),
+                            time_fr.scalar(),
                         ];
                         let lhs_opt = lhs_state_cleaner.highest_tp(
                             clean_basis.clone(),
@@ -699,17 +696,13 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
 
                     // Forward-only downgrade — see the non-eq variant.
                     if let Some(tp) = notificator.highest_tp(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
-                        time_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
+                        time_frontier.frontier().scalar(),
                     ]) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
-                                if let TimePoint(cap_tp) = capability.time() {
-                                    if *cap_tp < tp {
-                                        capability.downgrade(&TimePoint(tp));
-                                    }
-                                }
+                                crate::types::advance_held_tp(capability, tp);
                             }
                         }
                     }

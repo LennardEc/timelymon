@@ -8,7 +8,7 @@ mod gc_and_emit_test {
     use crate::types::{default_options, flatten_transmission_ranges, TDataTime, TransmissionType};
     use std::collections::HashMap;
     use timely::dataflow::operators::capture::Event;
-    use timely::dataflow::operators::{Capture, Input};
+    use timely::dataflow::operators::{Capture};
 
     // R10 guard: verdicts released by the beta-frontier unpark path of
     // anti_join_equal_attrs must be timestamped at the minimal time-point of
@@ -26,8 +26,8 @@ mod gc_and_emit_test {
         timely::execute(timely::Config::process(1), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut lhs_input, mut rhs_input) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<Vec<TransmissionType>>();
-                let (rhs_input, rhs_stream) = scope.new_input::<Vec<TransmissionType>>();
+                let (lhs_input, lhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
+                let (rhs_input, rhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
                 let (_, output) = lhs_stream.anti_join_equal_attrs(
                     rhs_stream,
                     &vec!["x".into(), "y".into()],
@@ -98,8 +98,8 @@ mod gc_and_emit_test {
         timely::execute(timely::Config::process(1), move |worker| {
             let send = send.lock().unwrap().clone();
             let (mut lhs_input, mut rhs_input) = worker.dataflow::<TDataTime, _, _>(|scope| {
-                let (lhs_input, lhs_stream) = scope.new_input::<Vec<TransmissionType>>();
-                let (rhs_input, rhs_stream) = scope.new_input::<Vec<TransmissionType>>();
+                let (lhs_input, lhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
+                let (rhs_input, rhs_stream) = crate::operators::test_infrastructure::new_test_input::<TransmissionType>(&scope);
                 let (_, output) = lhs_stream.cross_product(
                     rhs_stream,
                     &vec!["a".into(), "b".into()],

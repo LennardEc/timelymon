@@ -1,3 +1,4 @@
+use crate::types::FrontierScalar;
 use timely::progress::frontier::AntichainRef;
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
@@ -142,8 +143,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 });
 
                 if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                    lhs_frontier.frontier().as_option(),
-                    rhs_frontier.frontier().as_option(),
+                    lhs_frontier.frontier().scalar(),
+                    rhs_frontier.frontier().scalar(),
                 ]) {
                     lhs_stash.retain(|_, inner_map| {
                         inner_map.retain(|_, inner| {
@@ -183,8 +184,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 });
 
                 if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                    lhs_frontier.frontier().as_option(),
-                    rhs_frontier.frontier().as_option(),
+                    lhs_frontier.frontier().scalar(),
+                    rhs_frontier.frontier().scalar(),
                 ]) {
                     rhs_stash.retain(|_, inner_map| {
                         inner_map.retain(|_, inner| {
@@ -242,8 +243,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
 
                     if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]) {
                         lhs_stash.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner)
@@ -268,8 +269,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
 
                     if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]) {
                         rhs_stash.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner)
@@ -333,8 +334,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
 
                     if let Some(tp) = state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]) {
                         stash.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut state_cleaner)
@@ -398,8 +399,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
 
                     if let Some(tp) = state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]) {
                         stash.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut state_cleaner)
@@ -466,9 +467,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     })
                 };
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     let tmp_beta_frontier =
-                        beta_frontier_to_info(rhs_frontier.frontier().as_option());
+                        beta_frontier_to_info(rhs_frontier.frontier().scalar());
                     lhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             // todo if beta for this alpha is disqualifying the alpha (does insert_into_alpha_stash stores alphas below frontier??)
@@ -524,7 +526,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rhs_state_cleaner.register_time(time.time().clone());
                     });
 
-                    if new_frontier(&mut beta_frontier, rhs_frontier.frontier().as_option()) {
+                    if new_frontier(&mut beta_frontier, rhs_frontier.frontier().scalar()) {
                         for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                             let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
                             if tmp_res.is_empty() {
@@ -551,12 +553,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     }
 
                     let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]);
                     let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]);
                     match (lhs_opt, rhs_opt) {
                         (Some(lhs_tp), Some(rhs_tp)) => {
@@ -573,11 +575,22 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         _ => {}
                     }
 
+                    let settled = crate::types::settled_floor([
+                        lhs_frontier.frontier(),
+                        rhs_frontier.frontier(),
+                    ]);
                     notifier.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
-                        if let Some(capas) = cap.as_mut() {
-                            capas.downgrade(time.time());
+                        match time.time().bounds() {
+                            Some((lo, _)) => held_advance.notified(lo),
+                            // Top: every time-point is settled, retire there
+                            None => {
+                                if let Some(capas) = cap.as_mut() {
+                                    crate::types::advance_held(capas, &TDataTime::Top);
+                                }
+                            }
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&lhs_frontier, &rhs_frontier]
                         .iter()
@@ -650,9 +663,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 );
                 let mut cap = Some(capability);
 
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     let tmp_beta_frontier =
-                        beta_frontier_to_info(rhs_frontier.frontier().as_option());
+                        beta_frontier_to_info(rhs_frontier.frontier().scalar());
                     lhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| {
@@ -704,7 +718,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         notificator.notify_at(time.delayed(&time.time(), 0));
                     });
 
-                    if new_frontier(&mut beta_frontier, rhs_frontier.frontier().as_option()) {
+                    if new_frontier(&mut beta_frontier, rhs_frontier.frontier().scalar()) {
                         for (alpha_key, (alpha, beta)) in stash.iter_mut() {
                             let tmp_res = alpha.unpark_stashed_alphas(beta_frontier);
                             if tmp_res.is_empty() {
@@ -731,12 +745,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // protected by the stash-aware clean_up_to. Runs after the unpark
                     // block, so the stash holds only positions above the rhs frontier.
                     let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]);
                     let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().as_option(),
-                        rhs_frontier.frontier().as_option(),
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
                     ]);
                     match (lhs_opt, rhs_opt) {
                         (Some(lhs_tp), Some(rhs_tp)) => {
@@ -752,11 +766,22 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         _ => {}
                     }
 
+                    let settled = crate::types::settled_floor([
+                        lhs_frontier.frontier(),
+                        rhs_frontier.frontier(),
+                    ]);
                     notificator.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
-                        if let Some(capas) = cap.as_mut() {
-                            capas.downgrade(time.time());
+                        match time.time().bounds() {
+                            Some((lo, _)) => held_advance.notified(lo),
+                            // Top: every time-point is settled, retire there
+                            None => {
+                                if let Some(capas) = cap.as_mut() {
+                                    crate::types::advance_held(capas, &TDataTime::Top);
+                                }
+                            }
                         }
                     });
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&lhs_frontier, &rhs_frontier]
                         .iter()
@@ -807,8 +832,17 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             Pipeline,
             Pipeline,
             "Cartesian Product",
-            |_, _| {
+            |capability, _| {
+                // The operator's OWN capability, which starts open at
+                // `Timestamp::minimum()`. This used to retain `time.retain(0)`
+                // instead, an EXACT input-message capability: under the interval
+                // order that can only ever stamp the message's own time-point, so
+                // `delayed(&TimePoint(lowest_tp))` aborts the worker whenever the
+                // batch's lowest result sits above the message time. Nothing above
+                // an exact point is wider than it; only an open capability mints.
+                let mut cap = Some(capability);
                 let mut minimal_capability = MinimalCapabilityRetainer::init();
+                let top_chain = Antichain::from_elem(Top);
                 let mut cleaned_up_to = 0usize;
                 move |(lhs_input, _lhs_frontier), (rhs_input, _rhs_frontier), output| {
                     lhs_input.for_each_time(|time, data| {
@@ -837,7 +871,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             }
                         }
 
-                        minimal_capability.register_capability(time.retain(0));
+                        minimal_capability.register_at(cap.as_ref(), 0, || time.retain(0));
                     });
 
                     rhs_input.for_each_time(|time, data| {
@@ -864,7 +898,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                 }
                             }
                         }
-                        minimal_capability.register_capability(time.retain(0));
+                        minimal_capability.register_at(cap.as_ref(), 0, || time.retain(0));
                     });
 
                     // drain results use cap
@@ -876,12 +910,18 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .drain()
                             .map(|(tup, data)| (tup, data))
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = minimal_capability.get_capability() {
+                        if let Some(emit_cap) = cap.as_ref() {
+                            // clamped to the capability's own floor: GC below has
+                            // already promised nothing is emitted under it
+                            let at = lowest_tp.max(emit_cap.time().unwrap());
                             output
-                                .session(&emit_cap.delayed(&TimePoint(lowest_tp)))
+                                .session(&emit_cap.delayed(&TimePoint(at)))
                                 .give_container(&mut send_result);
-                        } else {
-                            debug_assert!(false, "emission fallback with no retained capability");
+                        } else if let Some(emit_cap) = minimal_capability.emit_at(lowest_tp) {
+                            // post-EOS: the capability is released but the retained
+                            // message capability can still carry the batch. Skipping
+                            // here would drop the verdicts outright.
+                            output.session(&emit_cap).give_container(&mut send_result);
                         }
                     }
 
@@ -894,11 +934,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // tp < bound, so entries strictly below it are dead. Entries at
                     // exactly the frontier stay: data at that time can still arrive.
                     let frontier_bound = match (
-                        _lhs_frontier.frontier().as_option(),
-                        _rhs_frontier.frontier().as_option(),
+                        _lhs_frontier.frontier().scalar(),
+                        _rhs_frontier.frontier().scalar(),
                     ) {
                         (Some(TimePoint(lhs_tp)), Some(TimePoint(rhs_tp))) => {
-                            Some(min(*lhs_tp, *rhs_tp))
+                            Some(min(lhs_tp, rhs_tp))
                         }
                         _ => None,
                     };
@@ -908,6 +948,19 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             rhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
                             cleaned_up_to = bound;
                         }
+                        // the held capability tracks the same bound, so it claims
+                        // exactly what the inputs still allow and no more
+                        if let Some(c) = cap.as_mut() {
+                            crate::types::advance_held_tp(c, bound);
+                        }
+                    }
+
+                    // both inputs drained: release, or the dataflow never finishes
+                    if [&_lhs_frontier, &_rhs_frontier]
+                        .iter()
+                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
+                    {
+                        cap = None;
                     }
                 }
             },
@@ -1126,11 +1179,16 @@ fn join_with_stash_equal_key(
     }
 }
 
-pub fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo<'static> {
+pub fn beta_frontier_to_info(frontier: Option<TDataTime>) -> BetaFrontierInfo<'static> {
     match frontier {
         None => AllElapsed,
         Some(TimePoint(0)) => NoneElapsed,
-        Some(TimePoint(tp)) => ElapsedUpTo(*tp - 1),
+        Some(TimePoint(tp)) => ElapsedUpTo(tp - 1),
+        // Conservative: an island starting at `lo` settles everything below it,
+        // and whatever gaps lie above are simply not claimed here. Callers that
+        // want the gaps use `settled_set_of`.
+        Some(TDataTime::Interval(0, _)) => NoneElapsed,
+        Some(TDataTime::Interval(lo, _)) => ElapsedUpTo(lo - 1),
         Some(Top) => AllElapsed,
     }
 }
@@ -1147,30 +1205,44 @@ pub fn beta_frontier_to_info(frontier: Option<&TDataTime>) -> BetaFrontierInfo<'
 /// Over an order whose antichains can hold several incomparable elements, the
 /// same function yields a settled set WITH GAPS and no operator changes.
 pub fn settled_set_of(frontier: AntichainRef<'_, TDataTime>) -> Vec<Intervals> {
-    // live = the up-set of the antichain. Over TDataTime that is either empty
-    // (nothing outstanding), all of it (a Top-only frontier retires every
-    // TimePoint), or the suffix from the single TimePoint bound.
-    let mut lowest: Option<usize> = None;
-    let mut saw_time_point = false;
-    for t in frontier.iter() {
-        if let TimePoint(x) = t {
-            saw_time_point = true;
-            lowest = Some(lowest.map_or(*x, |l: usize| l.min(*x)));
-        }
-    }
-    if !saw_time_point {
-        // no outstanding TimePoint: everything observed is settled
+    // live = the up-set of the antichain, which under the interval order is the
+    // UNION of the elements' own ranges: nothing above `Interval(lo, hi)` reaches
+    // outside `[lo, hi]`, and a bare `TimePoint(k)` reaches only `k`. `Top` is
+    // above no time-point at all and so contributes nothing.
+    let mut live: Vec<(usize, usize)> = frontier.iter().filter_map(|t| t.bounds()).collect();
+    if live.is_empty() {
+        // nothing outstanding: everything observed is settled
         return vec![Interval(0, usize::MAX)];
     }
-    match lowest {
-        Some(0) | None => vec![],
-        Some(f) => vec![if f == 1 { Literal(0) } else { Interval(0, f - 1) }],
+    live.sort_unstable();
+
+    // settled = the complement of `live`, as the gaps between merged islands
+    let mut settled = Vec::new();
+    let mut next = 0usize; // lowest time-point not yet accounted for
+    for (lo, hi) in live {
+        if lo > next {
+            settled.push(if lo - 1 == next {
+                Literal(next)
+            } else {
+                Interval(next, lo - 1)
+            });
+        }
+        next = next.max(hi.saturating_add(1));
+        if hi == usize::MAX {
+            return settled;
+        }
     }
+    settled.push(if next == usize::MAX {
+        Literal(usize::MAX)
+    } else {
+        Interval(next, usize::MAX)
+    });
+    settled
 }
 
 pub fn new_frontier(
     prev_frontier: &mut BetaFrontierInfo<'static>,
-    curr_frontier: Option<&TDataTime>,
+    curr_frontier: Option<TDataTime>,
 ) -> bool {
     match prev_frontier {
         AllElapsed => false,
@@ -1181,16 +1253,18 @@ pub fn new_frontier(
                 *prev_frontier = AllElapsed;
                 true
             }
-            Some(curr_td) => match curr_td {
-                TimePoint(curr_tp) => {
-                    if *curr_tp == 0 {
+            // by the FLOOR, so an island reports the prefix below it and any
+            // gaps above stay unclaimed on this scalar path
+            Some(curr_td) => match curr_td.bounds() {
+                Some((curr_tp, _)) => {
+                    if curr_tp == 0 {
                         false
                     } else {
                         *prev_frontier = ElapsedUpTo(curr_tp - 1);
                         true
                     }
                 }
-                Top => {
+                None => {
                     *prev_frontier = AllElapsed;
                     true
                 }
@@ -1201,16 +1275,16 @@ pub fn new_frontier(
                 *prev_frontier = AllElapsed;
                 true
             }
-            Some(curr_td) => match curr_td {
-                TimePoint(curr_tp) => {
-                    if *curr_tp <= *prev_tp {
+            Some(curr_td) => match curr_td.bounds() {
+                Some((curr_tp, _)) => {
+                    if curr_tp <= *prev_tp {
                         false
                     } else {
                         *prev_frontier = ElapsedUpTo(curr_tp - 1);
                         true
                     }
                 }
-                Top => {
+                None => {
                     *prev_frontier = AllElapsed;
                     true
                 }
@@ -1269,29 +1343,63 @@ mod settled_set_from_frontier {
     use super::*;
     use timely::progress::Antichain;
 
-    /// The settled set is the complement of the frontier, so over a totally
-    /// ordered timestamp it must reproduce `beta_frontier_to_info` EXACTLY.
-    /// If this ever diverges, the antichain-shaped conversion is not a safe
-    /// staging step towards a gap-carrying timestamp.
-    fn agree(a: Antichain<TDataTime>) {
+    /// The set plane must REFINE the scalar plane, never contradict it: whatever
+    /// `beta_frontier_to_info` calls settled has to be settled in the set too.
+    /// The converse fails by design once the frontier carries islands, which is
+    /// the whole point: an OPEN island `Interval(f, MAX)` agrees exactly, while a
+    /// bare `TimePoint(f)` says only `f` is live and the set correctly settles the
+    /// tail above it as well.
+    fn refines(a: Antichain<TDataTime>) {
         let fr = a.borrow();
-        let scalar = beta_frontier_to_info(fr.as_option());
-        let set = settled_set_of(fr);
-        let as_pairs: Vec<(usize, usize)> = set.iter().map(|i| i.flatten()).collect();
+        let scalar = beta_frontier_to_info(fr.scalar());
+        let set: Vec<(usize, usize)> = settled_set_of(fr).iter().map(|i| i.flatten()).collect();
+        let covered = |tp: usize| set.iter().any(|(lo, hi)| *lo <= tp && tp <= *hi);
         match scalar {
-            AllElapsed => assert_eq!(as_pairs, vec![(0, usize::MAX)], "AllElapsed mismatch"),
-            NoneElapsed => assert!(as_pairs.is_empty(), "NoneElapsed mismatch: {as_pairs:?}"),
-            ElapsedUpTo(c) => assert_eq!(as_pairs, vec![(0, c)], "ElapsedUpTo({c}) mismatch"),
+            AllElapsed => assert_eq!(set, vec![(0, usize::MAX)], "AllElapsed mismatch"),
+            NoneElapsed => {}
+            ElapsedUpTo(c) => {
+                for tp in 0..=c {
+                    assert!(covered(tp), "scalar settled {tp} but the set did not: {set:?}");
+                }
+            }
             BetaFrontierInfo::Elapsed(_) => unreachable!("scalar path never yields a set"),
         }
     }
 
     #[test]
-    fn complement_matches_the_scalar_conversion_everywhere() {
-        agree(Antichain::new()); // drained input: everything settled
-        agree(Antichain::from_elem(TDataTime::Top));
+    fn the_set_refines_the_scalar_conversion_everywhere() {
+        refines(Antichain::new()); // drained input: everything settled
+        refines(Antichain::from_elem(TDataTime::Top));
         for f in 0..64usize {
-            agree(Antichain::from_elem(TimePoint(f)));
+            refines(Antichain::from_elem(TimePoint(f)));
+            refines(Antichain::from_elem(TDataTime::open(f)));
         }
+    }
+
+    /// An OPEN island is the conservative reading, so it must settle exactly the
+    /// prefix below it and nothing else.
+    #[test]
+    fn an_open_island_settles_exactly_its_prefix() {
+        for f in 1..64usize {
+            let a = Antichain::from_elem(TDataTime::open(f));
+            let set: Vec<(usize, usize)> =
+                settled_set_of(a.borrow()).iter().map(|i| i.flatten()).collect();
+            assert_eq!(set, vec![(0, f - 1)], "open island at {f}");
+        }
+        let a = Antichain::from_elem(TDataTime::open(0));
+        assert!(settled_set_of(a.borrow()).is_empty(), "open at 0 settles nothing");
+    }
+
+    /// The gap case, which is what the whole swap is for: two live islands leave
+    /// a settled hole between them, and a settled tail above the upper one.
+    #[test]
+    fn incomparable_islands_leave_a_gap() {
+        let mut a = Antichain::new();
+        a.insert(TimePoint(3));
+        a.insert(TDataTime::Interval(7, 9));
+        assert_eq!(a.len(), 2, "distinct time-points are incomparable, both survive");
+        let set: Vec<(usize, usize)> =
+            settled_set_of(a.borrow()).iter().map(|i| i.flatten()).collect();
+        assert_eq!(set, vec![(0, 2), (4, 6), (10, usize::MAX)]);
     }
 }
