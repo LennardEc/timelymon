@@ -336,6 +336,25 @@ impl TDataTime {
         TDataTime::Interval(tp, usize::MAX)
     }
 
+    /// The covering stamp for a batch whose payload spans `[lo, hi]`.
+    ///
+    /// Normalises the degenerate case: a single-time-point cover IS that
+    /// time-point and is spelled as one. `PartialEq` and `Hash` are by
+    /// `bounds()`, so nothing can observe the difference semantically; what the
+    /// normalisation preserves is the diagnostic invariant that an `Interval`
+    /// stamp in a trace implies a genuinely multi-time-point payload, plus
+    /// stable Debug output and serde bytes for the single-tp messages that
+    /// dominate most streams. Every cover mint goes through here; see the
+    /// producer-flip design points in OPERATOR_PROGRESS_STRATEGY.md.
+    pub fn covering(lo: usize, hi: usize) -> Self {
+        debug_assert!(lo <= hi, "covering stamp with lo {lo} > hi {hi}");
+        if lo == hi {
+            TimePoint(lo)
+        } else {
+            TDataTime::Interval(lo, hi)
+        }
+    }
+
     pub fn covers(&self, tp: usize) -> bool {
         matches!(self.bounds(), Some((a, b)) if a <= tp && tp <= b)
     }
@@ -1079,5 +1098,61 @@ pub fn downgrade_owed_letpast(
         (Some(f), Some(c)) => caps.downgrade(&[TDataTime::open(f.max(c))]),
         (None, Some(c)) => caps.downgrade(&[TDataTime::open(c)]),
         (_, None) => {}
+    }
+}
+
+#[cfg(test)]
+mod covering_stamp {
+    use super::TDataTime::{self, TimePoint};
+    use timely::order::PartialOrder;
+
+    /// The normalisation itself, structurally: `Interval` in a trace must imply
+    /// a genuinely multi-time-point payload.
+    #[test]
+    fn degenerate_covers_are_spelled_as_time_points() {
+        assert!(matches!(TDataTime::covering(4, 4), TimePoint(4)));
+        assert!(matches!(TDataTime::covering(4, 9), TDataTime::Interval(4, 9)));
+    }
+
+    /// The semantic invisibility the decision leans on: equal and same-hash
+    /// either way, so no observer can depend on the spelling.
+    #[test]
+    fn spelling_is_semantically_invisible() {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let a = TDataTime::Interval(4, 4);
+        let b = TimePoint(4);
+        assert_eq!(a, b);
+        let h = |t: &TDataTime| {
+            let mut s = DefaultHasher::new();
+            t.hash(&mut s);
+            s.finish()
+        };
+        assert_eq!(h(&a), h(&b));
+    }
+
+    /// The flip's key mint condition, pinned: an open held capability reaches a
+    /// covering stamp exactly when it reached the old exact stamp, `k <= lo`.
+    #[test]
+    fn mint_legality_matches_the_exact_stamp() {
+        for k in 0..6usize {
+            for lo in 0..6usize {
+                for hi in lo..8usize {
+                    assert_eq!(
+                        TDataTime::open(k).less_equal(&TDataTime::covering(lo, hi)),
+                        k <= lo,
+                        "open({k}) vs covering({lo},{hi})"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The cover round-trips through bounds(), both spellings.
+    #[test]
+    fn bounds_round_trip() {
+        for (lo, hi) in [(3, 3), (3, 9), (0, 0)] {
+            assert_eq!(TDataTime::covering(lo, hi).bounds(), Some((lo, hi)));
+        }
     }
 }
