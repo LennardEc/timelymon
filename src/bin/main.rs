@@ -401,7 +401,7 @@ fn execute_with_latency_markers(
             let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
             let send = send.lock().unwrap().clone();
             let tp_send = tp_send.lock().unwrap().clone();
-            let (mut input, mut cap, mut time_input, mut time_cap, _probe) = worker
+            let (mut input, cap, mut time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
                     let ((input, input_cap), stream) = scope.new_unordered_input();
@@ -421,6 +421,7 @@ fn execute_with_latency_markers(
 
             if worker.index() == 0 {
                 let mut guard = SourceGuard::new();
+                let mut islands = IslandInputs::new(cap, time_cap);
                 for line_res in io::stdin().lines() {
                     if let Ok(lines) = line_res {
                         // split lines separated by # here and then call a step after
@@ -435,19 +436,24 @@ fn execute_with_latency_markers(
                                             // tp, so it is fed even if this record is later dropped.
                                             guard.check_ts(tp, ts.unwrap());
                                             if !tp_to_ts.contains_key(&tp) {
-                                                time_input
-                                                    .activate()
-                                                    .session(&time_cap.delayed(&TimePoint(tp)))
-                                                    .give(ts.unwrap());
-                                                tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                                if let Some(tc) = islands.mint_time(tp) {
+                                                    time_input
+                                                        .activate()
+                                                        .session(&tc)
+                                                        .give(ts.unwrap());
+                                                    tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                                }
                                             }
                                         }
                                         match apply_signature_to_fact(&mut val, &sig_preds, tp) {
                                             Ok(()) => {
-                                                input
-                                                    .activate()
-                                                    .session(&cap.delayed(&TimePoint(tp)))
-                                                    .give(val);
+                                                if let Some(dc) = islands.mint_data(tp) {
+                                                    input.activate().session(&dc).give(val);
+                                                } else {
+                                                    guard.warn_malformed(&format!(
+                                                        "fact at already-elapsed tp {tp}"
+                                                    ));
+                                                }
                                             }
                                             Err(reason) => guard.warn_malformed(&reason),
                                         }
@@ -457,9 +463,22 @@ fn execute_with_latency_markers(
                                 ParserReturn::Watermark(wm) => {
                                     let t = if wm < 0 { 0 } else { wm as usize };
                                     if guard.admit_watermark(t) {
-                                        cap.downgrade(&TDataTime::open(t));
-                                        time_cap.downgrade(&TDataTime::open(t));
+                                        islands.watermark(t);
                                     }
+                                    event_count += 1;
+                                }
+                                ParserReturn::Elapsed(tp, ts) => {
+                                    // Date the tp first: the elapse may be the
+                                    // only line carrying its timestamp, and the
+                                    // mint must happen BEFORE the island retires.
+                                    if !tp_to_ts.contains_key(&tp) {
+                                        guard.check_ts(tp, ts);
+                                        if let Some(tc) = islands.mint_time(tp) {
+                                            time_input.activate().session(&tc).give(ts);
+                                            tp_to_ts.insert(tp, ts);
+                                        }
+                                    }
+                                    islands.elapse(tp, tp);
                                     event_count += 1;
                                 }
                                 ParserReturn::Error(_s) => {
@@ -539,7 +558,7 @@ fn execute_from_stdin(
             let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
             let send = send.lock().unwrap().clone();
             let tp_send = tp_send.lock().unwrap().clone();
-            let (mut input, mut cap, mut time_input, mut time_cap, _probe) = worker
+            let (mut input, cap, mut time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let ((time_input, time_cap), time_stream) =
                         scope.new_unordered_input::<usize>();
@@ -560,6 +579,7 @@ fn execute_from_stdin(
 
             if worker.index() == 0 {
                 let mut guard = SourceGuard::new();
+                let mut islands = IslandInputs::new(cap, time_cap);
                 for line_res in io::stdin().lines() {
                     if let Ok(line) = line_res {
                         match parser_extended_wrapper(&line) {
@@ -572,19 +592,24 @@ fn execute_from_stdin(
                                         // tp, so it is fed even if this record is later dropped.
                                         guard.check_ts(tp, ts.unwrap());
                                         if !tp_to_ts.contains_key(&tp) {
-                                            time_input
-                                                .activate()
-                                                .session(&time_cap.delayed(&TimePoint(tp)))
-                                                .give(ts.unwrap());
-                                            tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                            if let Some(tc) = islands.mint_time(tp) {
+                                                time_input
+                                                    .activate()
+                                                    .session(&tc)
+                                                    .give(ts.unwrap());
+                                                tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                            }
                                         }
                                     }
                                     match apply_signature_to_fact(&mut val, &sig_preds, tp) {
                                         Ok(()) => {
-                                            input
-                                                .activate()
-                                                .session(&cap.delayed(&TimePoint(tp)))
-                                                .give(val);
+                                            if let Some(dc) = islands.mint_data(tp) {
+                                                input.activate().session(&dc).give(val);
+                                            } else {
+                                                guard.warn_malformed(&format!(
+                                                    "fact at already-elapsed tp {tp}"
+                                                ));
+                                            }
                                         }
                                         Err(reason) => guard.warn_malformed(&reason),
                                     }
@@ -598,9 +623,22 @@ fn execute_from_stdin(
                             ParserReturn::Watermark(wm) => {
                                 let t = if wm < 0 { 0 } else { wm as usize };
                                 if guard.admit_watermark(t) {
-                                    cap.downgrade(&TDataTime::open(t));
-                                    time_cap.downgrade(&TDataTime::open(t));
+                                    islands.watermark(t);
                                 }
+                                worker.step();
+                            }
+                            ParserReturn::Elapsed(tp, ts) => {
+                                // Date the tp first: the elapse may be the only
+                                // line carrying its timestamp, and the mint must
+                                // happen BEFORE the island retires.
+                                if !tp_to_ts.contains_key(&tp) {
+                                    guard.check_ts(tp, ts);
+                                    if let Some(tc) = islands.mint_time(tp) {
+                                        time_input.activate().session(&tc).give(ts);
+                                        tp_to_ts.insert(tp, ts);
+                                    }
+                                }
+                                islands.elapse(tp, tp);
                                 worker.step();
                             }
                             ParserReturn::Error(s) => {
@@ -676,7 +714,7 @@ fn execute_from_file(
             let send = send.lock().unwrap().clone();
             let tp_send = tp_send.lock().unwrap().clone();
 
-            let (mut input, mut cap, mut time_input, mut time_cap, _probe) = worker
+            let (mut input, cap, mut time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
                     let ((input, input_cap), stream) = scope.new_unordered_input();
@@ -728,13 +766,13 @@ fn execute_from_file(
                 }
 
                 let mut guard = SourceGuard::new();
+                let mut islands = IslandInputs::new(cap, time_cap);
                 for segs in segments {
                     match segs {
                         Segment::Epoch(wm) => {
                             let t = if wm < 0 { 0 } else { wm as usize };
                             if guard.admit_watermark(t) {
-                                time_cap.downgrade(&TDataTime::open(t));
-                                cap.downgrade(&TDataTime::open(t));
+                                islands.watermark(t);
                             }
                             worker.step();
                         }
@@ -757,18 +795,23 @@ fn execute_from_file(
                                 }
                                 if ts.is_some() {
                                     if !tp_to_ts.contains_key(&tp) {
-                                        time_input
-                                            .activate()
-                                            .session(&time_cap.delayed(&TimePoint(tp)))
-                                            .give(ts.unwrap());
-                                        tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                        if let Some(tc) = islands.mint_time(tp) {
+                                            time_input
+                                                .activate()
+                                                .session(&tc)
+                                                .give(ts.unwrap());
+                                            tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                        }
                                     }
                                 }
                                 threshold += val.len();
-                                input
-                                    .activate()
-                                    .session(&cap.delayed(&TimePoint(tp)))
-                                    .give_iterator(val.into_iter());
+                                if let Some(dc) = islands.mint_data(tp) {
+                                    input.activate().session(&dc).give_iterator(val.into_iter());
+                                } else {
+                                    guard.warn_malformed(&format!(
+                                        "fact at already-elapsed tp {tp}"
+                                    ));
+                                }
                             }
                         }
                     }
@@ -837,6 +880,156 @@ fn execute_from_file(
 /// is checked against the ts of its nearest committed tp on each side, so a
 /// legitimately reordered feed (tp 5 before tp 3, both monotone in the tp/ts
 /// relation) is not flagged.
+use timely::order::PartialOrder as _;
+
+/// The gap-carrying input protocol: both input handles' capabilities held as an
+/// ISLAND LIST, the antichain complement of the elapsed set.
+///
+/// A watermark settles a prefix; an `>ELAPSED tp @ ts<` line settles one
+/// time-point. The held islands are what PUBLISH gaps: every downstream
+/// operator sees an input frontier with holes exactly where the trace has
+/// elapsed, which is what a settled-set reader (--settled-set-antijoin)
+/// releases through. On a watermark-only trace the list is always the single
+/// open tail and behaviour is identical to the previous single capability.
+struct IslandInputs {
+    data: Vec<timely::dataflow::operators::ActivateCapability<TDataTime>>,
+    time: Vec<timely::dataflow::operators::ActivateCapability<TDataTime>>,
+    /// sorted, merged, disjoint elapsed runs
+    elapsed: Vec<(usize, usize)>,
+}
+
+/// The live antichain: the complement of the elapsed runs, interior gaps as
+/// bounded covers plus the open tail above the last run. Pure for testability.
+fn live_islands(elapsed: &[(usize, usize)]) -> Vec<TDataTime> {
+    let mut live = Vec::with_capacity(elapsed.len() + 1);
+    let mut next = 0usize;
+    for &(lo, hi) in elapsed {
+        if lo > next {
+            live.push(TDataTime::covering(next, lo - 1));
+        }
+        next = next.max(hi + 1);
+    }
+    live.push(TDataTime::open(next));
+    live
+}
+
+/// Standard disjoint-interval merge, coalescing adjacent runs.
+fn merge_elapsed(elapsed: &mut Vec<(usize, usize)>, lo: usize, hi: usize) {
+    elapsed.push((lo, hi));
+    elapsed.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(elapsed.len());
+    for &(a, b) in elapsed.iter() {
+        match merged.last_mut() {
+            Some((_, mb)) if a <= mb.saturating_add(1) => *mb = (*mb).max(b),
+            _ => merged.push((a, b)),
+        }
+    }
+    *elapsed = merged;
+}
+
+impl IslandInputs {
+    fn new(
+        data: timely::dataflow::operators::ActivateCapability<TDataTime>,
+        time: timely::dataflow::operators::ActivateCapability<TDataTime>,
+    ) -> Self {
+        IslandInputs {
+            data: vec![data],
+            time: vec![time],
+            elapsed: Vec::new(),
+        }
+    }
+
+    fn mint(
+        held: &[timely::dataflow::operators::ActivateCapability<TDataTime>],
+        tp: usize,
+    ) -> Option<timely::dataflow::operators::ActivateCapability<TDataTime>> {
+        held.iter()
+            .find(|c| c.time().less_equal(&TimePoint(tp)))
+            .map(|c| c.delayed(&TimePoint(tp)))
+    }
+
+    fn mint_data(
+        &self,
+        tp: usize,
+    ) -> Option<timely::dataflow::operators::ActivateCapability<TDataTime>> {
+        Self::mint(&self.data, tp)
+    }
+
+    fn mint_time(
+        &self,
+        tp: usize,
+    ) -> Option<timely::dataflow::operators::ActivateCapability<TDataTime>> {
+        Self::mint(&self.time, tp)
+    }
+
+    /// Retire the held lists to the new live antichain. Every new island is
+    /// contained in exactly one old island (the elapsed set only grows), so the
+    /// `delayed` mints are always legal.
+    fn elapse(&mut self, lo: usize, hi: usize) {
+        merge_elapsed(&mut self.elapsed, lo, hi);
+        let live = live_islands(&self.elapsed);
+        for held in [&mut self.data, &mut self.time] {
+            let old = std::mem::take(held);
+            for isl in &live {
+                let src = old.iter().find(|c| c.time().less_equal(isl));
+                debug_assert!(src.is_some(), "live island {isl:?} lost its parent");
+                if let Some(c) = src {
+                    held.push(c.delayed(isl));
+                }
+            }
+        }
+    }
+
+    /// The legacy prefix form: a watermark at `t` elapses `[0, t-1]`.
+    fn watermark(&mut self, t: usize) {
+        if t > 0 {
+            self.elapse(0, t - 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod island_inputs {
+    use super::{live_islands, merge_elapsed};
+    use crate::TDataTime::{self, TimePoint};
+
+    /// Interior gaps become bounded covers; the tail stays open; a
+    /// watermark-only history is the single open tail.
+    #[test]
+    fn complement_shapes() {
+        assert_eq!(live_islands(&[]), vec![TDataTime::open(0)]);
+        assert_eq!(live_islands(&[(0, 4)]), vec![TDataTime::open(5)]);
+        assert_eq!(
+            live_islands(&[(1, 3), (7, 9)]),
+            vec![TimePoint(0), TDataTime::covering(4, 6), TDataTime::open(10)]
+        );
+    }
+
+    /// The straggler shape the whole design targets: everything elapsed except
+    /// one point pins a bounded island there plus the open tail.
+    #[test]
+    fn straggler_pins_one_island() {
+        let mut e = Vec::new();
+        for tp in 1..=299usize {
+            merge_elapsed(&mut e, tp, tp);
+        }
+        assert_eq!(e, vec![(1, 299)]);
+        assert_eq!(
+            live_islands(&e),
+            vec![TimePoint(0), TDataTime::open(300)]
+        );
+    }
+
+    #[test]
+    fn merge_coalesces_adjacent_runs() {
+        let mut e = Vec::new();
+        merge_elapsed(&mut e, 5, 5);
+        merge_elapsed(&mut e, 3, 3);
+        merge_elapsed(&mut e, 4, 4);
+        assert_eq!(e, vec![(3, 5)]);
+    }
+}
+
 struct SourceGuard {
     watermark: usize,
     ignored_watermarks: usize,

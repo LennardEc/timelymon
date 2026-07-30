@@ -68,6 +68,18 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                     result.push(Epoch(wm));
                     last_is_wm = true;
                 }
+                ParserReturn::Elapsed(_, _) => {
+                    // Gap-carrying elapses are a STREAMING-protocol form; the
+                    // batch reader's Segment vocabulary is prefix-only. Count
+                    // and warn rather than misread them as watermarks.
+                    bad_lines += 1;
+                    if bad_lines <= 20 {
+                        eprintln!(
+                            "warning: ELAPSED is stream-only; ignored in batch mode (line {})",
+                            line_idx + 1
+                        );
+                    }
+                }
                 ParserReturn::Error(_) => {
                     // P9/P10: do not silently swallow unparseable content.
                     // Kept non-fatal (warning, identical Segment stream)
@@ -423,6 +435,10 @@ pub fn ntuple(s: &str) -> IResult<&str, Vec<Arg>, nom::error::Error<&str>> {
 pub enum ParserReturn {
     Data(usize, Option<usize>, Formula),
     Watermark(i64),
+    /// `>ELAPSED tp @ ts<`: time-point `tp` (whose timestamp is `ts`) is
+    /// COMPLETE, independent of any prefix. The gap-carrying counterpart of a
+    /// watermark: a watermark settles a prefix, an elapse settles one point.
+    Elapsed(usize, usize),
     Error(String),
 }
 
@@ -449,6 +465,7 @@ fn parser_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&st
     alt((
         parse_command_extended,
         parse_watermark_extended,
+        parse_elapsed_extended,
         error_extended,
     ))
     .parse(remaining)
@@ -483,6 +500,33 @@ fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = eof(remaining)?;
     Ok((remaining, (Watermark(transform_number(sign, watermark)))))
+}
+
+fn parse_elapsed_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
+    // Same end-anchored discipline as the watermark parser (C1): optional
+    // step-counter prefix, optional `>`, the keyword, `tp @ ts`, optional `<`,
+    // and nothing else on the line.
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = opt(digit1).parse(remaining)?;
+    let (remaining, _) = opt(tag("'")).parse(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = opt(tag(">")).parse(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag_no_case("elapsed")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, tp) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = tag("@")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, ts) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = opt(tag("<")).parse(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = eof(remaining)?;
+    Ok((
+        remaining,
+        ParserReturn::Elapsed(tp.parse().unwrap(), ts.parse().unwrap()),
+    ))
 }
 
 fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {

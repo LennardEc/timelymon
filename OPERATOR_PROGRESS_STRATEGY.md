@@ -6,9 +6,20 @@ must not be relied on.
 
 ## STATUS: what ships, what is inert, what is only a prototype
 
-(Updated 2026-07-30 after `72e67c6d`; the sections below it retain their original claims as
-history.) **Bottom line: the monitor's soundness half is FINISHED and its behaviour is still
-prefix-only, by design.** Gaps are expressible (the interval swap), readable (`bounds()`
+(Updated 2026-07-30, final. The sections below retain their original claims as history.)
+**Bottom line: THE DEMONSTRATION IS ACHIEVED IN THE REAL MONITOR.** On the straggler fixture,
+streamed over stdin with the input's per-time-point elapses, the prefix gate withholds every one
+of its 719 verdict lines until the input closes, while `--settled-set-antijoin` streams 789 lines
+out with the straggler still live (6 residual at close) -- verdict SETS identical at 795 pairs.
+Gaps originate at the input (`>ELAPSED tp @ ts<` lines held as an island-list complement over
+both input handles), travel timely's native progress plane through the transparent source into
+the anti-join, and are released through by `settled_set_of`. No shadow plane, no side channel.
+Watermark-only traces are bit-identical to before (6/6 differential): the island list degrades to
+the single open tail. What remains beyond this is widening (guard beyond base predicates,
+operator-internal hulls, OPEN ISSUE 2), not existence.
+
+The earlier status, kept for history: **the monitor's soundness half is FINISHED and its
+behaviour is still prefix-only, by design.** Gaps are expressible (the interval swap), readable (`bounds()`
 consumers, `settled_set_of`), and as of the covering-stamp flip MEANINGFUL: every stamp in the
 monitor covers its payload, so the settled set is a correct oracle for every stream modulo the
 documented clamp-cover waivers. The owed-set discipline holds monitor-wide and the retainer is
