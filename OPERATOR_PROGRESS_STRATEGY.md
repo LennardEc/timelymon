@@ -477,11 +477,20 @@ Interval(lo, hi)` iff `k <= lo`, the exact old condition). Two design points rem
 
 1. LetPast arrival islands are EXACT capabilities, and `TimePoint(t) <= Interval(lo, hi)` only
    when `lo == hi == t`, so island-minted emissions can cover only single-tp batches.
-   `emit_from_set` needs a covering variant whose clamp arm generalises the terminal-emission
-   waiver: cover `[max(lo, floor), hi]` instead of stamping at `max(lo, floor)`.
-2. A `TDataTime::covering(lo, hi)` constructor should decide once whether `Interval(t, t)`
-   normalises to `TimePoint(t)` (equal under PartialEq/Hash already; Debug output and structural
-   exactness of single-tp stamps are what is at stake).
+   DECIDED (pros/cons weighed 2026-07-30): the covering `emit_from_set` clamp-covers
+   `[max(lo, floor), hi]`, generalising the terminal-emission waiver -- strictly less wrong than
+   today's exact clamp (misses payload only below, not on both sides), verdict-identical, no batch
+   fragmentation. Batch-splitting per island (which would restore the invariant where an island
+   reaches) is the upgrade path if a LETPAST stream ever needs to feed a settled-set reader; it
+   cannot fully replace the clamp (islands are per-activation) so it was not worth its cost now.
+   **STANDING CONSTRAINT this creates: LETPAST-agg emissions may be clamp-covered, so when the
+   anti-join settledness guard is widened beyond base predicates, subtrees containing LETPAST must
+   stay EXCLUDED -- one non-covering producer taints the stream.**
+2. DECIDED: `TDataTime::covering(lo, hi)` NORMALISES `Interval(t, t)` to `TimePoint(t)`.
+   Semantically free (PartialEq/Hash are by bounds), keeps Debug/traces and serde bytes stable for
+   single-tp messages, and preserves the diagnostic invariant that an `Interval` stamp in a trace
+   implies a genuinely multi-tp payload. Discipline required: every cover mint goes through the
+   constructor. Reversible in an afternoon, unlike decision 1's constraint.
 
 Observable change: none on its own -- floors are unchanged and gaps still cannot appear
 mid-stream. The flip is the SOUNDNESS key that makes `settled_set_of` correct for every stream
