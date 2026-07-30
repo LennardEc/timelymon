@@ -32,7 +32,16 @@ pub fn compress_updates_0b<T: SatBounds0>(
 
             if let Some(succ) = satisfactions.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
-                succ.set_tp(first.tp());
+                // `succ` outlives the drained runs, so it already holds the
+                // group's LATEST tp; `first` holds the EARLIEST. Which one the
+                // merged run must keep depends on the reach direction, so ask
+                // the element rather than assigning unconditionally: a plain
+                // `set_tp(first.tp())` is right only for the backward-reaching
+                // future variant, and on the past ONCE it drags the run's tp
+                // back below every later time event's relevant window, so
+                // `range_generic` stops selecting the run and its remaining
+                // reach is never emitted.
+                succ.merge_tp(first.tp());
                 let lowest = first.lowest();
                 for sat in remove_stack.iter().skip(1) {
                     decompression_results.push(first.highest() + 1..sat.lowest());

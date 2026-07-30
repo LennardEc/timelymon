@@ -198,3 +198,132 @@ fn handle_once_time_0_b(
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod test {
+    use super::{insert_variant_0_b, update_variant_0_b};
+    use crate::operators::data_structures::observation_sequence::{
+        ObservationSequence, TimeSeq,
+    };
+    use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::BetaSatisfaction0;
+    use crate::operators::past_temporal::past_shared_functionalities::once_relevant_range_0_b;
+    use crate::timeunits::{TimeInterval, TS};
+    use std::collections::BTreeSet;
+
+    fn empty_betas(interval: TimeInterval) -> BetaSatisfaction0 {
+        BetaSatisfaction0 {
+            satisfactions: Vec::new(),
+            min_tp: None,
+            max_tp: None,
+            interval,
+        }
+    }
+
+    /// One time event, exactly as `once_finite` drives it.
+    fn time_event(
+        betas: &mut BetaSatisfaction0,
+        obs_seq: &mut ObservationSequence,
+        interval: TimeInterval,
+        tp: usize,
+        ts: usize,
+    ) -> Vec<std::ops::Range<usize>> {
+        obs_seq.insert(tp, ts);
+        let a = interval.get_start();
+        let b = interval.get_raw_end();
+        let lower = if a > ts { None } else { Some(ts - a) };
+        let upper = if b > ts { None } else { Some(ts - b) };
+        match once_relevant_range_0_b(lower, upper, obs_seq, tp) {
+            Some(r) => update_variant_0_b(betas, interval, obs_seq, r),
+            None => vec![],
+        }
+    }
+
+    fn covered(ranges: &[std::ops::Range<usize>]) -> BTreeSet<usize> {
+        ranges.iter().flat_map(|r| r.clone()).collect()
+    }
+
+    /// Alphas that land BEFORE their time events, then two of their runs merge.
+    ///
+    /// This is the >1-worker arrival order: the alpha stream and the broadcast
+    /// time stream are separate edges, so a worker can see both alphas before
+    /// any time event. Both then fall back to the `tp..tp` "reach unknown yet"
+    /// shape, and the time events have to grow them afterwards.
+    ///
+    /// tps 33 / 36 / 38 at ts == tp with ONCE [0,3]: the tp-33 run reaches 36
+    /// and merges with the tp-36 run, and the merged run must keep tp 36 so
+    /// that the tp-38 time event (relevant window 36..39) still selects it and
+    /// extends it to 38. Collapsing the merged run onto tp 33 hides it from
+    /// that window and strands tps 37 and 38.
+    #[test]
+    fn merged_run_keeps_latest_tp_and_still_extends() {
+        let interval = TimeInterval::new(0, TS::new(3));
+        let mut obs = ObservationSequence::init();
+        let mut betas = empty_betas(interval);
+        let mut out = Vec::new();
+
+        // Phase 1: both alphas arrive with an empty observation sequence.
+        out.extend(insert_variant_0_b(&mut betas, 33, interval, &mut obs));
+        out.extend(insert_variant_0_b(&mut betas, 36, interval, &mut obs));
+
+        // Phase 2: the time events catch up.
+        for tp in [33usize, 36, 38] {
+            out.extend(time_event(&mut betas, &mut obs, interval, tp, tp));
+        }
+
+        assert_eq!(
+            (33..=38).collect::<BTreeSet<usize>>(),
+            covered(&out),
+            "alpha-before-time arrival must still emit the full ONCE [0,3] reach"
+        );
+        assert_eq!(
+            1,
+            betas.satisfactions.len(),
+            "the two runs must have merged into one"
+        );
+        assert_eq!(
+            36, betas.satisfactions[0].tp,
+            "a merged past-ONCE run must keep the LATEST source tp"
+        );
+    }
+
+    /// Same reach, time events first: the order that single-worker input
+    /// happens to produce. Pins that the fix did not move this baseline.
+    #[test]
+    fn time_before_alpha_is_unchanged() {
+        let interval = TimeInterval::new(0, TS::new(3));
+        let mut obs = ObservationSequence::init();
+        let mut betas = empty_betas(interval);
+        let mut out = Vec::new();
+
+        for tp in [33usize, 36, 38] {
+            out.extend(time_event(&mut betas, &mut obs, interval, tp, tp));
+            if tp == 33 || tp == 36 {
+                out.extend(insert_variant_0_b(&mut betas, tp, interval, &mut obs));
+            }
+        }
+
+        assert_eq!((33..=38).collect::<BTreeSet<usize>>(), covered(&out));
+    }
+
+    /// Three runs collapsing at once: `compress_updates_0b` drains a whole
+    /// group, so the survivor must end up at the group's maximum tp, not at
+    /// the first drained one.
+    #[test]
+    fn multi_run_merge_keeps_group_maximum_tp() {
+        let interval = TimeInterval::new(0, TS::new(3));
+        let mut obs = ObservationSequence::init();
+        let mut betas = empty_betas(interval);
+        let mut out = Vec::new();
+
+        for tp in [10usize, 12, 14] {
+            out.extend(insert_variant_0_b(&mut betas, tp, interval, &mut obs));
+        }
+        for (tp, ts) in [(10usize, 10usize), (12, 12), (14, 14), (17, 17)] {
+            out.extend(time_event(&mut betas, &mut obs, interval, tp, ts));
+        }
+
+        assert_eq!((10..=17).collect::<BTreeSet<usize>>(), covered(&out));
+        assert_eq!(1, betas.satisfactions.len());
+        assert_eq!(14, betas.satisfactions[0].tp);
+    }
+}

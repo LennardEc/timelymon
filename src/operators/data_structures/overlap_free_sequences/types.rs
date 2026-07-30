@@ -17,6 +17,18 @@ pub trait SatBounds0: SatBoundsCommon {
     fn set_highest(&mut self, val: usize);
     fn tp(&self) -> usize;
     fn set_tp(&mut self, val: usize);
+    /// Absorb `other`'s source tp when two runs merge into this one.
+    ///
+    /// A `*Sat0` run remembers ONE source tp, and it is the tp its operator
+    /// recomputes reach from, so the two directions keep opposite ends of the
+    /// merged group: a past ONCE reaches FORWARD and must keep the LATEST tp,
+    /// a future EVENTUALLY reaches BACKWARD and must keep the EARLIEST. Plain
+    /// `set_tp` cannot express that -- it is why `compress_updates_0b`, shared
+    /// by both, used to collapse ONCE runs onto the earliest tp and strand
+    /// every verdict the later tp still had to reach (see the merge sites in
+    /// past_once/variant_0_b.rs and future_eventually/variant_0_b.rs, which
+    /// already pick the correct end by hand).
+    fn merge_tp(&mut self, other: usize);
 }
 
 pub trait SatBoundsA: SatBoundsCommon {
@@ -653,6 +665,10 @@ impl SatBounds0 for FutureSat0 {
     fn set_tp(&mut self, val: usize) {
         self.tp = val;
     }
+    // Backward reach: the EARLIEST source tp bounds the merged run.
+    fn merge_tp(&mut self, other: usize) {
+        self.tp = self.tp.min(other);
+    }
 }
 
 impl SatBounds0 for PastSat0 {
@@ -667,6 +683,10 @@ impl SatBounds0 for PastSat0 {
     }
     fn set_tp(&mut self, val: usize) {
         self.tp = val;
+    }
+    // Forward reach: the LATEST source tp bounds the merged run.
+    fn merge_tp(&mut self, other: usize) {
+        self.tp = self.tp.max(other);
     }
 }
 
