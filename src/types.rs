@@ -1101,6 +1101,66 @@ pub fn downgrade_owed_letpast(
     }
 }
 
+/// The stamp the covering emission will mint for a payload spanning `[lo, hi]`,
+/// as a pure function of the owed set's element bounds. `None` means nothing in
+/// the set can carry the batch and the caller must skip (and assert), never
+/// silently retime.
+///
+/// Two arms, mirroring `emit_from_set` with the decided clamp-cover semantics:
+///
+/// * Direct: some element reaches the whole cover (`el <= lo && hi <= eh`).
+///   An open tail at or below `lo` does; an exact island does only for a
+///   single-point cover, its own.
+/// * Clamp-cover, the terminal-emission waiver generalised: cover
+///   `[max(lo, f), max(hi, max(lo, f))]` where `f` is the minimal OPEN
+///   element's floor. Open elements only: an island can never carry a span, so
+///   clamping to an island's floor would mint nothing. A batch wholly below
+///   the floor degenerates to `TimePoint(f)`, which is exactly the old exact
+///   clamp. The waiver's soundness condition is unchanged: the stream's
+///   consumers are terminal (see the LETPAST exclusion constraint in
+///   OPERATOR_PROGRESS_STRATEGY.md).
+pub fn cover_target<I: IntoIterator<Item = (usize, usize)>>(
+    elements: I,
+    lo: usize,
+    hi: usize,
+) -> Option<TDataTime> {
+    let els: Vec<(usize, usize)> = elements.into_iter().collect();
+    let reaches = |l: usize, h: usize| els.iter().any(|(el, eh)| *el <= l && h <= *eh);
+    if reaches(lo, hi) {
+        return Some(TDataTime::covering(lo, hi));
+    }
+    let f = els
+        .iter()
+        .filter(|(_, eh)| *eh == usize::MAX)
+        .map(|(el, _)| *el)
+        .min()?;
+    let lo2 = lo.max(f);
+    let hi2 = hi.max(lo2);
+    if reaches(lo2, hi2) {
+        Some(TDataTime::covering(lo2, hi2))
+    } else {
+        None
+    }
+}
+
+/// Covering emission from an owed set: `emit_from_set`'s successor once the
+/// producer flip lands. Callers pass the batch's payload span; the sweep
+/// replaces `emit_from_set(caps, lowest)` with
+/// `emit_cover_from_set(caps, lowest, highest)` and deletes the exact form.
+///
+/// One deliberate corner change relative to the exact form, for the sweep to
+/// carry: with an exact island below the tail and a target between the two,
+/// the exact form returned `None` (silent drop behind a compiled-out assert),
+/// while this clamps to the tail and EMITS. Emitting clamped beats dropping.
+pub fn emit_cover_from_set(
+    caps: &timely::dataflow::operators::CapabilitySet<TDataTime>,
+    lo: usize,
+    hi: usize,
+) -> Option<timely::dataflow::operators::Capability<TDataTime>> {
+    let target = cover_target(caps.iter().filter_map(|c| c.time().bounds()), lo, hi)?;
+    caps.try_delayed(&target)
+}
+
 #[cfg(test)]
 mod covering_stamp {
     use super::TDataTime::{self, TimePoint};
@@ -1153,6 +1213,61 @@ mod covering_stamp {
     fn bounds_round_trip() {
         for (lo, hi) in [(3, 3), (3, 9), (0, 0)] {
             assert_eq!(TDataTime::covering(lo, hi).bounds(), Some((lo, hi)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod cover_target_arms {
+    use super::TDataTime::{self, TimePoint};
+    use super::cover_target;
+    const MAX: usize = usize::MAX;
+
+    /// The direct arm: an open tail at or below `lo` carries the whole cover.
+    #[test]
+    fn tail_carries_the_cover() {
+        assert_eq!(cover_target([(2, MAX)], 4, 9), Some(TDataTime::Interval(4, 9)));
+        assert_eq!(cover_target([(4, MAX)], 4, 9), Some(TDataTime::Interval(4, 9)));
+    }
+
+    /// The clamp-cover arm, the generalised waiver: payload below the floor is
+    /// uncovered BELOW only, and a batch wholly below degenerates to the old
+    /// exact clamp.
+    #[test]
+    fn clamp_cover_is_the_waiver() {
+        assert_eq!(cover_target([(5, MAX)], 3, 9), Some(TDataTime::Interval(5, 9)));
+        assert_eq!(cover_target([(7, MAX)], 3, 5), Some(TimePoint(7)));
+    }
+
+    /// Islands mint their own point exactly, and never carry a span: a
+    /// multi-point cover below the tail clamps PAST the island to the tail.
+    #[test]
+    fn islands_mint_points_not_spans() {
+        assert_eq!(cover_target([(4, 4), (9, MAX)], 4, 4), Some(TimePoint(4)));
+        assert_eq!(cover_target([(4, 4), (9, MAX)], 4, 7), Some(TimePoint(9)));
+    }
+
+    /// No open element (or nothing at all): skip, never retime silently.
+    #[test]
+    fn no_open_element_means_none() {
+        assert_eq!(cover_target([(4, 4)], 5, 6), None);
+        assert_eq!(cover_target(std::iter::empty(), 3, 3), None);
+    }
+
+    /// Parity with the exact `emit_from_set` semantics on its whole domain:
+    /// open-only sets and single-point targets, gridded. The sweep replaces the
+    /// exact form with this one; on this domain nothing may change.
+    #[test]
+    fn single_point_open_tail_parity_with_the_exact_form() {
+        for k in 0..6usize {
+            for t in 0..8usize {
+                let expect = TimePoint(t.max(k));
+                assert_eq!(
+                    cover_target([(k, MAX)], t, t),
+                    Some(expect),
+                    "open({k}), target {t}"
+                );
+            }
         }
     }
 }
