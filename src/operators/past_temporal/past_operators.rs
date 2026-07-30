@@ -501,10 +501,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "since_finite: emission from an empty owed set");
@@ -760,10 +766,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "since_infinite: emission from an empty owed set");
@@ -1658,6 +1670,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if !results.is_empty() {
                             let lowest_tp =
                                 results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let highest_tp = results
+                                .iter()
+                                .flat_map(|(_, v)| v.iter())
+                                .map(|r| r.end())
+                                .max()
+                                .unwrap();
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
@@ -1666,7 +1684,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // it can; otherwise emit_from_set clamps to the tail,
                             // which is the old `.max(floor)` terminal-emission
                             // waiver, unchanged.
-                            if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                            if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                                 output.session(&emit_cap).give_container(&mut send_result);
                             } else {
                                 debug_assert!(false, "since_agg_let_past: emission from an empty owed set");
@@ -2217,10 +2235,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "once_finite: emission from an empty owed set");
@@ -2433,11 +2457,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "once_infinite: emission from an empty owed set");
@@ -2835,6 +2865,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if !results.is_empty() {
                             let lowest_tp =
                                 results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let highest_tp = results
+                                .iter()
+                                .flat_map(|(_, v)| v.iter())
+                                .map(|r| r.end())
+                                .max()
+                                .unwrap();
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
@@ -2843,7 +2879,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // it can; otherwise emit_from_set clamps to the tail,
                             // which is the old `.max(floor)` terminal-emission
                             // waiver, unchanged.
-                            if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                            if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                                 output.session(&emit_cap).give_container(&mut send_result);
                             } else {
                                 debug_assert!(false, "once_agg_let_past: emission from an empty owed set");
@@ -3098,11 +3134,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if !results.is_empty() {
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
-                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "neg_since: emission from an empty owed set");
