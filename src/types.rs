@@ -1007,6 +1007,28 @@ impl HeldCapabilityAdvance {
     }
 }
 
+/// Emission from an owed-islands capability set.
+///
+/// Prefers the exact `tp`; when the set's floor has passed it, clamps up to the
+/// floor, mirroring the old `lowest_tp.max(cap.time().unwrap())` emission (GC
+/// has already promised nothing below the floor is live). `None` only when the
+/// set is empty, which under the owed discipline means the operator declared
+/// itself done; an emission attempt then is a tracking bug, not a runtime
+/// condition to paper over.
+pub fn emit_from_set(
+    caps: &timely::dataflow::operators::CapabilitySet<TDataTime>,
+    tp: usize,
+) -> Option<timely::dataflow::operators::Capability<TDataTime>> {
+    if let Some(c) = caps.try_delayed(&TDataTime::TimePoint(tp)) {
+        return Some(c);
+    }
+    let floor = caps
+        .iter()
+        .filter_map(|c| c.time().bounds())
+        .map(|(lo, _)| lo)
+        .min()?;
+    caps.try_delayed(&TDataTime::TimePoint(tp.max(floor)))
+}
 
 /// End-of-activation downgrade of an owed capability set, tail-only form.
 ///
@@ -1121,9 +1143,10 @@ pub fn cover_target<I: IntoIterator<Item = (usize, usize)>>(
     }
 }
 
-/// Covering emission from an owed set. Callers pass the batch's payload span;
-/// this replaced the exact `emit_from_set(caps, lowest)` in the producer flip,
-/// and the exact form is deleted.
+/// Covering emission from an owed set: `emit_from_set`'s successor once the
+/// producer flip lands. Callers pass the batch's payload span; the sweep
+/// replaces `emit_from_set(caps, lowest)` with
+/// `emit_cover_from_set(caps, lowest, highest)` and deletes the exact form.
 ///
 /// One deliberate corner change relative to the exact form, for the sweep to
 /// carry: with an exact island below the tail and a target between the two,

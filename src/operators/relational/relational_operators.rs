@@ -974,17 +974,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rational_sorted_merged_ranges(&mut results);
                         let lowest_tp =
                             results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let highest_tp = results
-                            .iter()
-                            .flat_map(|(_, v)| v.iter())
-                            .map(|r| r.end())
-                            .max()
-                            .unwrap();
                         let mut send_result = results
                             .drain()
                             .map(|(tup, data)| (tup, data))
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
+                        if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "cross_product: emission from an empty owed set");
