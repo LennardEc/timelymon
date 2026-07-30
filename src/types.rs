@@ -1043,3 +1043,41 @@ pub fn downgrade_owed(
         None => caps.downgrade(&[] as &[TDataTime]),
     }
 }
+
+/// `downgrade_owed` for an operator inside the LETPAST feedback cycle.
+///
+/// Three arms, each pinned by a traced teardown of the retainer-era code
+/// (2026-07-30, TM_LP_TRACE on the deadlock fixture) and by a refuted design:
+///
+/// * `eos` (EVERY input floorless, including the feedback-carrying one): empty
+///   the set. Reachable in practice -- the trace shows both frontiers empty
+///   while the capability is still held -- and required, or multi-worker
+///   teardown deadlocks inside `scope.feedback`.
+/// * safe inputs still live: the ordinary open tail, forward-only.
+/// * safe inputs drained but the loop still live: FREEZE the tail where it is
+///   (dropping this activation's islands). Emptying here was design 2's
+///   mistake: later feedback rounds then held only exact islands that cannot
+///   mint neighbouring time-points, and release builds silently dropped their
+///   verdicts (the letpast-*-diff replays diverged from VeriMon). The frozen
+///   floor is what the old code's capability did in the same state, and
+///   sub-floor emissions clamp to it, the terminal-emission waiver.
+pub fn downgrade_owed_letpast(
+    caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
+    safe_tail: Option<usize>,
+    eos: bool,
+) {
+    if eos {
+        caps.downgrade(&[] as &[TDataTime]);
+        return;
+    }
+    let cur = caps
+        .iter()
+        .filter_map(|c| c.time().bounds())
+        .map(|(lo, _)| lo)
+        .min();
+    match (safe_tail, cur) {
+        (Some(f), Some(c)) => caps.downgrade(&[TDataTime::open(f.max(c))]),
+        (None, Some(c)) => caps.downgrade(&[TDataTime::open(c)]),
+        (_, None) => {}
+    }
+}

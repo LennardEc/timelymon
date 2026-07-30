@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
-use crate::building_blocks::progress_data_structures::minimal_capability_retainer::MinimalCapabilityRetainer;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     TemporalStateCleanerGeneral, TemporalStateCleanerSpecial,
 };
@@ -1314,7 +1313,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
-        let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_start() == 0 {
             once_relevant_range_0_b
         } else {
@@ -1345,21 +1343,25 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             summary,
             move |capability, _| {
                 let mut notifier = NotificatorWithMemory::init();
-                let mut time_notifier: FrontierNotificator<TDataTime> =
-                    FrontierNotificator::default();
-                let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
                 let mut state_cleaner = TemporalStateCleanerGeneral::init(
                     options.get_past_temporal_clean_up(),
                     options.get_clean_up_step(),
                     options.get_clean_up_threshold(),
                 );
-                let mut cap = Some(if interval.get_start() == 0 {
-                    capability
-                } else {
-                    capability.delayed(&TDataTime::open(1))
-                });
+                // The owed-islands capability set: per-activation islands
+                // minted at arrival on the feedback-capable input, plus an open
+                // tail over the deadlock-safe inputs that FREEZES (never
+                // empties) once those drain, until the all-inputs EOS. Each arm
+                // is pinned by a traced teardown and a refuted alternative; see
+                // downgrade_owed_letpast.
+                let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(
+                    if interval.get_start() == 0 {
+                        capability
+                    } else {
+                        capability.delayed(&TDataTime::open(1))
+                    },
+                );
 
-                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
@@ -1367,11 +1369,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            time_notifier.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
-                            minimal_beta_cap
-                                .register_at(cap.as_ref(), tp + off_set, || {
-                                    time.delayed(&TimePoint(tp + off_set), 0)
-                                });
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
                             notifier.register_time_point(tp);
@@ -1530,12 +1527,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            time_notifier.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
-                            minimal_beta_cap
-                                .register_at(cap.as_ref(), tp + off_set, || {
-                                    time.delayed(&TimePoint(tp + off_set), 0)
-                                });
+                        if let Some((_tp, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
@@ -1594,10 +1586,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            minimal_beta_cap
-                                .register_at(cap.as_ref(), tp + off_set, || {
-                                    time.delayed(&TimePoint(tp + off_set), 0)
-                                });
+                            // Mint-at-arrival island for the feedback-capable
+                            // input, from the message itself (this input's
+                            // connection summary is By(off_set), so the mint is
+                            // always legal; a below-tail island is INCOMPARABLE
+                            // with the tail, so the set keeps it for THIS
+                            // activation's emissions). Dropped at the downgrade:
+                            // a persisted island pins the loop edge, which pins
+                            // the release floor, which is the only thing that
+                            // would retire the island -- the traced ~50% w4
+                            // teardown deadlock of an earlier attempt.
+                            caps.insert(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -1662,31 +1661,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            let emit_cap = if let Some(capas) = cap.as_mut() {
-                                Some(minimal_beta_cap.compare_and_get_lower(capas.clone()))
+                            // Emission from the owed set: an arrival-minted
+                            // island mints a re-surfaced round's tp EXACTLY when
+                            // it can; otherwise emit_from_set clamps to the tail,
+                            // which is the old `.max(floor)` terminal-emission
+                            // waiver, unchanged.
+                            if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                                output.session(&emit_cap).give_container(&mut send_result);
                             } else {
-                                minimal_beta_cap.get_capability()
-                            };
-                            // A LetPast feedback round can re-surface an aggregate whose range
-                            // starts one tp below the retained capability (at tp+off_set), and
-                            // delayed() below the capability aborts the worker. The verdict tp
-                            // lives in the emitted range, not the session capability, and the
-                            // accepted LetPast forms emit terminally, so clamping the session up
-                            // to the capability's own time preserves every verdict. Forward-only,
-                            // a no-op for the non-recursive operators (lowest_tp >= floor there).
-                            // Skip when no capability is held (retainer reset post-EOS): nothing
-                            // is left to emit, and unwrapping would abort + wedge the peers.
-                            if let Some(emit_cap) = emit_cap {
-                                let floor = emit_cap.time().unwrap();
-                                output
-                                    .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
-                                    .give_container(&mut send_result);
-                            } else {
-                                debug_assert!(false, "emission fallback with no retained capability");
+                                debug_assert!(false, "since_agg_let_past: emission from an empty owed set");
                             }
                         }
-
-                        minimal_beta_cap.reset_if(tp);
                     }
 
                     if let Some((frontier_tp, to_clean)) = state_cleaner
@@ -1727,39 +1712,24 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    let settled = crate::types::settled_floor([
-                        time_frontier.frontier(),
-                        lhs_frontier.frontier(),
-                    ]);
-                    time_notifier.for_each(&[&time_frontier, &lhs_frontier], |time, _| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            held_advance.notified(tp);
-                        }
-                    });
-                    held_advance.apply(cap.as_mut(), settled);
-
-                    // Keep the capability until every frontier feeding the
-                    // notifier-driven release has closed (see since_agg): the EOS
-                    // flush otherwise falls back to minimal_beta_cap, whose retained
-                    // capability may be stale or absent after reset_if.
-                    if [&time_frontier, &lhs_frontier, &rhs_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
-                        cap = None;
-                        // Also release the retained emission capability at EOS.
-                        // In the non-let_past twin this retainer just expires with
-                        // the operator, but since_agg_let_past runs INSIDE a
-                        // scope.feedback loop (LETPAST recursion): a still-held
-                        // capability keeps an outstanding time on the loop edge, so
-                        // the loop frontier never reaches Top and, under multiple
-                        // workers, every worker parks waiting on a peer that will
-                        // never advance -> teardown deadlock (~50% at w4). The EOS
-                        // flush above already emitted everything, so dropping it now
-                        // loses no verdict; reset_if alone cannot fire here because
-                        // the frontier is stuck precisely on the held capability.
-                        minimal_beta_cap.reset();
-                    }
+                    // Tail over time+lhs only (the rhs can carry the LETPAST
+                    // feedback; a tail waiting on the loop's own output
+                    // deadlocks the loop). Freeze-not-empty once time+lhs
+                    // drain; empty at the all-three EOS, which the traced
+                    // teardown shows is reachable with the capability held.
+                    crate::types::downgrade_owed_letpast(
+                        &mut caps,
+                        crate::types::settled_floor([
+                            time_frontier.frontier(),
+                            lhs_frontier.frontier(),
+                        ]),
+                        crate::types::settled_floor([
+                            time_frontier.frontier(),
+                            lhs_frontier.frontier(),
+                            rhs_frontier.frontier(),
+                        ])
+                        .is_none(),
+                    );
                     // I1 tripwire (parity with since_agg :1266): the key_index
                     // must stay in lockstep with the alpha map when the agenda is
                     // on -- one slot per alpha, keyed by its agenda_edge. Absent
@@ -2699,7 +2669,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
-        let top_chain = Antichain::from_elem(Top);
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
@@ -2756,30 +2725,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             summary,
             |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
-                let mut time_notifier: FrontierNotificator<TDataTime> =
-                    FrontierNotificator::default();
-                let mut minimal_beta_cap = MinimalCapabilityRetainer::init();
                 let mut state_cleaner = TemporalStateCleanerSpecial::init(
                     options.get_past_temporal_clean_up(),
                     options.get_clean_up_step(),
                 );
-                let mut cap = Some(if interval.get_start() == 0 {
-                    capability
-                } else {
-                    capability.delayed(&TDataTime::open(1))
-                });
+                // The owed-islands capability set: per-activation islands
+                // minted at arrival on the feedback-capable input, plus an open
+                // tail over the deadlock-safe inputs that FREEZES (never
+                // empties) once those drain, until the all-inputs EOS. Each arm
+                // is pinned by a traced teardown and a refuted alternative; see
+                // downgrade_owed_letpast.
+                let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(
+                    if interval.get_start() == 0 {
+                        capability
+                    } else {
+                        capability.delayed(&TDataTime::open(1))
+                    },
+                );
                 let mut highest_tp = 0;
 
-                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
-                            minimal_beta_cap
-                                .register_at(cap.as_ref(), tp + off_set, || {
-                                    time.delayed(&TimePoint(tp + off_set), 0)
-                                });
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
                             notifier.register_time_point(tp);
@@ -2812,10 +2780,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     data_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            minimal_beta_cap
-                                .register_at(cap.as_ref(), tp + off_set, || {
-                                    time.delayed(&TimePoint(tp + off_set), 0)
-                                });
+                            // Mint-at-arrival island for the feedback-capable
+                            // input, from the message itself (this input's
+                            // connection summary is By(off_set), so the mint is
+                            // always legal; a below-tail island is INCOMPARABLE
+                            // with the tail, so the set keeps it for THIS
+                            // activation's emissions). Dropped at the downgrade:
+                            // a persisted island pins the loop edge, which pins
+                            // the release floor, which is the only thing that
+                            // would retire the island -- the traced ~50% w4
+                            // teardown deadlock of an earlier attempt.
+                            caps.insert(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 // Old edge sampled BEFORE set_max_tp, which
                                 // can move it (I1).
@@ -2863,31 +2838,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            let emit_cap = if let Some(capas) = cap.as_mut() {
-                                Some(minimal_beta_cap.compare_and_get_lower(capas.clone()))
+                            // Emission from the owed set: an arrival-minted
+                            // island mints a re-surfaced round's tp EXACTLY when
+                            // it can; otherwise emit_from_set clamps to the tail,
+                            // which is the old `.max(floor)` terminal-emission
+                            // waiver, unchanged.
+                            if let Some(emit_cap) = crate::types::emit_from_set(&caps, lowest_tp) {
+                                output.session(&emit_cap).give_container(&mut send_result);
                             } else {
-                                minimal_beta_cap.get_capability()
-                            };
-                            // A LetPast feedback round can re-surface an aggregate whose range
-                            // starts one tp below the retained capability (at tp+off_set), and
-                            // delayed() below the capability aborts the worker. The verdict tp
-                            // lives in the emitted range, not the session capability, and the
-                            // accepted LetPast forms emit terminally, so clamping the session up
-                            // to the capability's own time preserves every verdict. Forward-only,
-                            // a no-op for the non-recursive operators (lowest_tp >= floor there).
-                            // Skip when no capability is held (retainer reset post-EOS): nothing
-                            // is left to emit, and unwrapping would abort + wedge the peers.
-                            if let Some(emit_cap) = emit_cap {
-                                let floor = emit_cap.time().unwrap();
-                                output
-                                    .session(&emit_cap.delayed(&TimePoint(lowest_tp.max(floor))))
-                                    .give_container(&mut send_result);
-                            } else {
-                                debug_assert!(false, "emission fallback with no retained capability");
+                                debug_assert!(false, "once_agg_let_past: emission from an empty owed set");
                             }
                         }
-
-                        minimal_beta_cap.reset_if(tp);
                     }
 
                     // GC only for finite intervals: an infinite Once must keep its earliest
@@ -2912,30 +2873,18 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    let settled = crate::types::settled_floor([time_frontier.frontier()]);
-                    time_notifier.for_each(&[&time_frontier], |time, _| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            held_advance.notified(tp + off_set);
-                        }
-                    });
-                    held_advance.apply(cap.as_mut(), settled);
-
-                    // Match once_agg: the notifier-driven release uses BOTH the time
-                    // and data frontiers, so the capability must survive until both
-                    // have closed or the EOS flush loses its primary emission path.
-                    if [&time_frontier, &data_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
-                        cap = None;
-                        // Release the retained emission capability at EOS: inside
-                        // the LETPAST scope.feedback loop a still-held capability
-                        // pins the loop edge open, so the loop frontier never
-                        // reaches Top and multi-worker teardown deadlocks (all
-                        // workers park). The EOS flush already emitted everything.
-                        // See since_agg_let_past for the full rationale.
-                        minimal_beta_cap.reset();
-                    }
+                    // Tail over the time input only (the data input can carry
+                    // the LETPAST feedback). Freeze-not-empty once time drains;
+                    // empty at the both-inputs EOS. See since_agg_let_past.
+                    crate::types::downgrade_owed_letpast(
+                        &mut caps,
+                        crate::types::settled_floor([time_frontier.frontier()]),
+                        crate::types::settled_floor([
+                            time_frontier.frontier(),
+                            data_frontier.frontier(),
+                        ])
+                        .is_none(),
+                    );
                 }
             },
         );

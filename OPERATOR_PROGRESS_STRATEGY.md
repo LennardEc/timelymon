@@ -468,6 +468,28 @@ source. Rebuild ALL release binaries before trusting a replay run. This also ret
 weakens design 2's hang readings (stale binary from design 1), though its oracle divergence alone
 refutes it.
 
+### ATTEMPT 3 SUCCEEDED -- the retainer is deleted, issue 1 is closed monitor-wide
+
+Executed per the plan below, and phase 0 changed the design before a line of operator code was
+written, which was the point. The traced teardown (TM_LP_TRACE on the deadlock fixture, both
+shapes, w4) showed: the retained capability is ALWAYS an open island at or above the cap's floor,
+so `retained_floor` would have been a no-op and was dropped from the design entirely; and the
+feedback input's frontier goes EMPTY while the capability is still held, so the all-inputs EOS is
+reachable and the circular-pinning theory behind both earlier failures was simply wrong. The
+trace also pinned design 2's divergence mechanism: it EMPTIED where the old code FROZE.
+
+What landed (`downgrade_owed_letpast`, three arms, each pinned by a trace and a refuted
+alternative): all-inputs EOS empties the set; live safe inputs give the ordinary forward-only
+tail; safe-drained-but-loop-live FREEZES the tail. Per-activation islands on the
+feedback-capable input only, minted from the message. The pair's retainer machinery, the
+vestigial notificators, `held_advance` and the EOS drops are deleted, and
+`MinimalCapabilityRetainer` has zero users: the module is gone.
+
+Verified: 535 tests x3; 30/30 replays; the deadlock hammer 60/60 TWICE (120 runs); LETPAST-agg
+pre-vs-post verdict sets identical (6/6, the one line-level diff resolving to batch grouping,
+stable across 3 repeated runs per side). Mutation checks prove the gates see the mechanism:
+freeze->empty reproduces design 2's oracle divergence line for line; never-EOS hangs 8/8.
+
 ### The plan for attempt 3 (retained_floor lag), written BEFORE attempting it
 
 Phase 0, OBSERVE FIRST -- both refutations came from guessing the retainer's envelope from its
