@@ -497,6 +497,13 @@ pub struct OperatorOptions {
     batch_delimiter: String,
     min_max_depth: (usize, usize),
     merged_connectives: bool,
+    /// `--settled-set-antijoin`: let an anti-join release its parked alphas
+    /// against the settled SET of the negated side rather than only its prefix.
+    settled_set_antijoin: bool,
+    /// Set per operator by the dataflow constructor: the negated side of THIS
+    /// anti-join is a base predicate, so its payload is covered by its stamp and
+    /// the settled set is a valid oracle. See section H of REUSE_LEDGER.md.
+    rhs_is_base_predicate: bool,
     future_temporal_clean_up: f64,
     past_temporal_clean_up: f64,
     relational_clean_up: f64,
@@ -520,6 +527,8 @@ impl OperatorOptions {
             batch_delimiter: String::from("#"),
             min_max_depth: (1, 5),
             merged_connectives: false,
+            settled_set_antijoin: false,
+            rhs_is_base_predicate: false,
             future_temporal_clean_up: 0.1,
             past_temporal_clean_up: 0.001,
             relational_clean_up: 0.1,
@@ -542,6 +551,8 @@ impl OperatorOptions {
             batch_delimiter: self.batch_delimiter.clone(),
             min_max_depth: self.min_max_depth.clone(),
             merged_connectives: self.merged_connectives,
+            settled_set_antijoin: self.settled_set_antijoin,
+            rhs_is_base_predicate: self.rhs_is_base_predicate,
             future_temporal_clean_up: self.future_temporal_clean_up.clone(),
             past_temporal_clean_up: self.past_temporal_clean_up.clone(),
             relational_clean_up: self.relational_clean_up.clone(),
@@ -566,6 +577,18 @@ impl OperatorOptions {
     /// pure no-op then). MultiTemporal towers are NOT covered by this flag.
     pub fn get_merged_connectives(&self) -> bool {
         self.merged_connectives
+    }
+    /// True only when the flag is on AND this operator's negated side is a base
+    /// predicate. Both halves are required: the set-shaped release is sound only
+    /// where the payload is covered by the stamp.
+    pub fn get_settled_set_release(&self) -> bool {
+        self.settled_set_antijoin && self.rhs_is_base_predicate
+    }
+    pub fn set_settled_set_antijoin(&mut self, v: bool) {
+        self.settled_set_antijoin = v
+    }
+    pub fn set_rhs_is_base_predicate(&mut self, v: bool) {
+        self.rhs_is_base_predicate = v
     }
     pub fn get_output_batch(&self) -> usize {
         self.output_batch

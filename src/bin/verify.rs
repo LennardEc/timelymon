@@ -175,6 +175,10 @@ pub struct ProgArgs {
     /// differentials for the merged-operator revival.
     #[structopt(long = "merged-connectives")]
     merged_connectives: bool,
+
+    /// EXPERIMENTAL: see timelymon --help. Default off.
+    #[structopt(long = "settled-set-antijoin")]
+    settled_set_antijoin: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -243,6 +247,7 @@ struct Config {
     keep_going: bool,
     step_batch: Option<usize>,
     merged_connectives: bool,
+    settled_set_antijoin: bool,
     oracle: Option<PathBuf>,
     gen_oracle: bool,
     verimon_log: Option<PathBuf>,
@@ -362,6 +367,7 @@ fn resolve_config(args: ProgArgs) -> Config {
         keep_going: args.keep_going,
         step_batch: args.step_batch,
         merged_connectives: args.merged_connectives,
+        settled_set_antijoin: args.settled_set_antijoin,
         oracle: args.oracle,
         gen_oracle: args.gen_oracle,
         verimon_log,
@@ -841,6 +847,7 @@ fn run_once(
     mode: InputMode,
     step_batch: Option<usize>,
     merged_connectives: bool,
+    settled_set_antijoin: bool,
 ) -> RunOutcome {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -866,6 +873,7 @@ fn run_once(
                         let mut options = default_options();
                         options.set_signature_file(sig.clone());
                         options.set_merged_connectives(merged_connectives);
+                        options.set_settled_set_antijoin(settled_set_antijoin);
                         options
                     },
                 );
@@ -1365,6 +1373,7 @@ fn main() {
                 mode.clone(),
                 cfg.step_batch,
                 cfg.merged_connectives,
+                cfg.settled_set_antijoin,
             );
             let diffs = if cfg.perf_only {
                 Vec::new()

@@ -431,6 +431,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
+        // Pilot: release against the settled SET instead of the prefix. Sound only
+        // where the negated side's payload is covered by its stamp, which holds for
+        // a base predicate (the source emits `Single(tp)` under `TimePoint(tp)`, and
+        // `distribute` preserves both). `prev_settled` replaces `new_frontier`'s
+        // scalar monotonicity check: the set is not totally ordered, so "did it
+        // advance" becomes "did it change".
+        let set_release = option.get_settled_set_release();
+        let mut prev_settled: Vec<Intervals> = Vec::new();
 
         let output_stream = self.binary_frontier(
             rhs_stream,
@@ -469,8 +477,18 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
-                    let tmp_beta_frontier =
-                        beta_frontier_to_info(rhs_frontier.frontier().scalar());
+                    // The settled set is the COMPLEMENT of the frontier, so it
+                    // carries the gaps that `scalar()` throws away.
+                    let settled_set: Vec<Intervals> = if set_release {
+                        settled_set_of(rhs_frontier.frontier())
+                    } else {
+                        Vec::new()
+                    };
+                    let tmp_beta_frontier = if set_release {
+                        BetaFrontierInfo::Elapsed(&settled_set)
+                    } else {
+                        beta_frontier_to_info(rhs_frontier.frontier().scalar())
+                    };
                     lhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             // todo if beta for this alpha is disqualifying the alpha (does insert_into_alpha_stash stores alphas below frontier??)
@@ -526,9 +544,22 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rhs_state_cleaner.register_time(time.time().clone());
                     });
 
-                    if new_frontier(&mut beta_frontier, rhs_frontier.frontier().scalar()) {
+                    let beta_advanced = if set_release {
+                        let changed = settled_set != prev_settled;
+                        if changed {
+                            prev_settled = settled_set.clone();
+                        }
+                        changed
+                    } else {
+                        new_frontier(&mut beta_frontier, rhs_frontier.frontier().scalar())
+                    };
+                    if beta_advanced {
                         for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
-                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
+                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
+                                BetaFrontierInfo::Elapsed(&settled_set)
+                            } else {
+                                beta_frontier
+                            });
                             if tmp_res.is_empty() {
                                 continue;
                             }
@@ -597,7 +628,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
                         for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
-                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(beta_frontier);
+                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
+                                BetaFrontierInfo::Elapsed(&settled_set)
+                            } else {
+                                beta_frontier
+                            });
                             if tmp_res.is_empty() {
                                 continue;
                             }
@@ -644,6 +679,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         > = HashMap::default();
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
+        // Pilot: release against the settled SET instead of the prefix. Sound only
+        // where the negated side's payload is covered by its stamp, which holds for
+        // a base predicate (the source emits `Single(tp)` under `TimePoint(tp)`, and
+        // `distribute` preserves both). `prev_settled` replaces `new_frontier`'s
+        // scalar monotonicity check: the set is not totally ordered, so "did it
+        // advance" becomes "did it change".
+        let set_release = option.get_settled_set_release();
+        let mut prev_settled: Vec<Intervals> = Vec::new();
 
         let output_stream = self.binary_frontier(
             rhs_stream,
@@ -665,8 +708,18 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
-                    let tmp_beta_frontier =
-                        beta_frontier_to_info(rhs_frontier.frontier().scalar());
+                    // The settled set is the COMPLEMENT of the frontier, so it
+                    // carries the gaps that `scalar()` throws away.
+                    let settled_set: Vec<Intervals> = if set_release {
+                        settled_set_of(rhs_frontier.frontier())
+                    } else {
+                        Vec::new()
+                    };
+                    let tmp_beta_frontier = if set_release {
+                        BetaFrontierInfo::Elapsed(&settled_set)
+                    } else {
+                        beta_frontier_to_info(rhs_frontier.frontier().scalar())
+                    };
                     lhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                             let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| {
@@ -718,9 +771,22 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         notificator.notify_at(time.delayed(&time.time(), 0));
                     });
 
-                    if new_frontier(&mut beta_frontier, rhs_frontier.frontier().scalar()) {
+                    let beta_advanced = if set_release {
+                        let changed = settled_set != prev_settled;
+                        if changed {
+                            prev_settled = settled_set.clone();
+                        }
+                        changed
+                    } else {
+                        new_frontier(&mut beta_frontier, rhs_frontier.frontier().scalar())
+                    };
+                    if beta_advanced {
                         for (alpha_key, (alpha, beta)) in stash.iter_mut() {
-                            let tmp_res = alpha.unpark_stashed_alphas(beta_frontier);
+                            let tmp_res = alpha.unpark_stashed_alphas(if set_release {
+                                BetaFrontierInfo::Elapsed(&settled_set)
+                            } else {
+                                beta_frontier
+                            });
                             if tmp_res.is_empty() {
                                 continue;
                             }
@@ -788,7 +854,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
                         for (alpha_key, (alpha, beta)) in stash.iter_mut() {
-                            let tmp_res = alpha.unpark_stashed_alphas(beta_frontier);
+                            let tmp_res = alpha.unpark_stashed_alphas(if set_release {
+                                BetaFrontierInfo::Elapsed(&settled_set)
+                            } else {
+                                beta_frontier
+                            });
                             if tmp_res.is_empty() {
                                 continue;
                             }
@@ -1401,5 +1471,41 @@ mod settled_set_from_frontier {
         let set: Vec<(usize, usize)> =
             settled_set_of(a.borrow()).iter().map(|i| i.flatten()).collect();
         assert_eq!(set, vec![(0, 2), (4, 6), (10, usize::MAX)]);
+    }
+}
+
+#[cfg(test)]
+mod settled_set_pilot {
+    use crate::types::OperatorOptions;
+
+    /// BOTH halves are required. The flag alone is not enough: the set-shaped
+    /// release is unsound wherever the negated side's payload is not covered by
+    /// its stamp, and every derived stream stamps a batch at its MINIMUM payload
+    /// time-point. See section H of REUSE_LEDGER.md.
+    #[test]
+    fn the_gate_needs_the_flag_and_a_base_predicate() {
+        let mut o = OperatorOptions::new();
+        assert!(!o.get_settled_set_release(), "off by default");
+
+        o.set_settled_set_antijoin(true);
+        assert!(
+            !o.get_settled_set_release(),
+            "the flag alone must not enable it: a derived rhs is min-stamped"
+        );
+
+        o.set_rhs_is_base_predicate(true);
+        assert!(o.get_settled_set_release(), "flag + base predicate enables it");
+
+        o.set_settled_set_antijoin(false);
+        assert!(
+            !o.get_settled_set_release(),
+            "a base predicate alone must not enable it while the flag is off"
+        );
+    }
+
+    /// The default path must stay bit-identical: the whole point of the flag.
+    #[test]
+    fn default_options_keep_the_prefix_gate() {
+        assert!(!OperatorOptions::new().get_settled_set_release());
     }
 }

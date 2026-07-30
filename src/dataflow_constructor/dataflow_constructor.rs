@@ -458,6 +458,16 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 (sig, at, stream)
             }
             Antijoin(e1, e2) => {
+                // The set-shaped release gate is sound only when the negated side's
+                // payload is covered by its stamp. A base predicate satisfies that:
+                // the source emits `vec![Single(tp)]` under a capability at
+                // `TimePoint(tp)`, and `distribute` (flat_map/exchange/map) changes
+                // neither. Any derived rhs stamps a batch at its MINIMUM payload
+                // time-point, so its gaps do not mean what the set would claim.
+                // See section H of REUSE_LEDGER.md.
+                let mut aj_options = options.clone();
+                aj_options.set_rhs_is_base_predicate(matches!(*e2, Fact(_, _)));
+
                 let (sig, at, lhs) =
                     self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
                 let (_, at1, rhs) =
@@ -473,7 +483,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 &at1,
                             ),
                             &at,
-                            options.clone(),
+                            aj_options.clone(),
                         )
                 } else {
                     lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1)
@@ -487,7 +497,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                             ),
                             &at,
                             &at1,
-                            options.clone(),
+                            aj_options.clone(),
                         )
                 };
                 (sig, at, stream)

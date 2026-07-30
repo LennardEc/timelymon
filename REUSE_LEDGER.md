@@ -440,3 +440,137 @@ whose offset matches the summary by construction.
 
 `cargo test --release`: 525 passed, 0 failed, 0 hangs, three consecutive runs.
 `tools/regression_replays.sh`: 30 ok, 0 FAIL (3 skips are prefix-free replays absent on this branch).
+
+## H. Why the anti-join set gate is blocked: min-stamping
+
+The proposed next step (switch the two anti-join gates from `beta_frontier_to_info(...scalar())` to
+`settled_set_of` wrapped in `BetaFrontierInfo::Elapsed`) is UNSOUND on the current representation.
+An adversarial audit found it and the mechanism was verified directly.
+
+**A batch is stamped at the MINIMUM time-point of its payload, not at a cover.** Every operator
+computes `lowest_tp = results.iter().map(|(_, vec)| vec[0].start()).min()` and emits under
+`delayed(&TimePoint(lowest_tp))`, while the payload is `Vec<TransmissionRange>` whose
+`Multiple(a, b)` spans many time-points. The invariant the codebase states for itself is
+`payload >= stamp` (relational_operators.rs, the cross_product GC comment), never `payload
+subset-of up-set(stamp)`.
+
+Under the total order that distinction did not exist: the up-set of `TimePoint(m)` was
+`{m, m+1, ...}`, so a min-stamp DID cover its payload and the prefix reading was sound. Under the
+interval order the up-set of `TimePoint(m)` is `{m}` alone. So:
+
+* **The floor-only reads are still sound**, which is why the committed swap is safe. `scalar()`,
+  `beta_frontier_to_info` and `settled_floor` all claim only `[0, floor-1]`, and every in-flight
+  stamp `t` satisfies `floor <= t <= min payload`, so no payload can land below the floor.
+* **`settled_set_of` is NOT a valid settledness oracle.** For a frontier
+  `{TimePoint(3), TimePoint(7)}` it reports `[4, 6]` settled, but the message stamped at 3 may
+  carry payload at 5. Releasing an alpha there is a SPURIOUS verdict. Its unit tests pass because
+  they only check the frontier-to-complement arithmetic, never the stamp-covers-payload premise.
+
+**And the gain is where the unsoundness is.** While any upstream operator still holds a capability
+the rhs antichain is a single open island, and `settled_set_of` then degenerates to exactly
+`ElapsedUpTo(floor-1)` -- this is already asserted by the existing test
+`an_open_island_settles_exactly_its_prefix`. Gaps appear only once held capabilities are retired,
+which is precisely the regime where min-stamping makes them wrong. So the swap as proposed is "no
+gain where it is safe, unsound where it gains", not "strictly increases progress".
+
+### The actual prerequisite
+
+Stamp batches with a COVERING time, `Interval(min_payload_tp, max_payload_tp)`. Then the
+antichain's up-set really does cover every in-flight payload and `settled_set_of` becomes correct
+by construction: the up-set of `Interval(4, 9)` is every time whose range fits inside [4, 9], i.e.
+exactly the payload, where `TimePoint(4)` covers only tp 4 and a total order had to read it as the
+infinite "4 and everything after".
+
+COST, corrected (an earlier draft of this section said "~40 sites" and undercounted). It is 40
+emission sites, but 60 sites read a message time as a SCALAR tp via
+`if let TimePoint(tp) = time.time()`, 54 of them in the temporal operators. Against an `Interval`
+stamp those stop matching and the handler silently skips, the same shape as section G's class 1.
+The consumer side is the bigger half.
+
+UNSOLVED PIECE, to settle before starting: a covering stamp can only be minted from an OPEN
+capability, because `TimePoint(m) <= Interval(m, n)` is FALSE. The post-EOS retainer fallback
+(section G) holds an EXACT message capability by construction, so it cannot emit one. And if any
+producer on a stream can still min-stamp, `settled_set_of` is unsound again -- the change is
+all-or-nothing per stream. The likely resolution is to stop an operator from dropping its own
+capability while it can still produce results, which removes that fallback path entirely.
+
+One worry raised against this was checked and is unfounded: a covering stamp does NOT weaken
+domination. `open(k) <= Interval(a, b)` iff `k <= a && b <= MAX`, which holds, so an open held
+capability still swallows message stamps and the frontier antichain does not grow. Note the dual,
+though: `TimePoint(m) <= Interval(m, n)` is FALSE, so a covering stamp cannot be minted from an
+exact capability -- only from an open one. That is the same rule as section G.
+
+### The narrow pilot that IS sound today
+
+When the negated side is a BASE PREDICATE the source emits `vec![Single(*tp)]` under a capability at
+`TimePoint(tp)` (source.rs), so payload equals the stamp's up-set exactly. For `p AND NOT q(...)`
+with `q` a fact, the set gate is sound as-is. That is the right first consumer of `Elapsed`: it
+exercises the whole set-shaped release path against a producer that already satisfies the premise,
+without waiting on the covering-stamp change.
+
+Also recorded, benign: the alpha STASH is invisible to `RangeStats` (`insert_into_alpha_stashed`
+passes `&mut 0, &mut 0`, and `min_max_len` reports only `satisfactions`), so GC sweeps
+over-trigger. That costs work, not correctness -- safety comes from the cut, not the trigger.
+
+## I. The base-predicate pilot: done, sound, and it buys almost nothing yet
+
+Wired the set-shaped release into both anti-join operators, restricted to the case section H
+proved sound, behind `--settled-set-antijoin` (default OFF, so the shipping path is unchanged).
+
+`OperatorOptions::get_settled_set_release()` is the conjunction of two things, and both are
+required: the CLI flag, and a per-operator `rhs_is_base_predicate` that the constructor sets with
+`matches!(*e2, Fact(_, _))` in the `Antijoin` arm. The flag alone must not enable it, because every
+derived stream is stamped at its MINIMUM payload time-point.
+
+Both premises were verified rather than assumed:
+* the source emits `vec![Single(tp)]` under the fact's own capability at `TimePoint(tp)`
+  (source.rs:142, `tp_opt` comes from `time.time()`), so payload equals the stamp's up-set;
+* `distribute` is `flat_map` -> `exchange` -> `map` (support_operators.rs:46), all of which preserve
+  the message time and clone ranges without splitting, so it cannot break that.
+
+All THREE release paths per operator were converted, not just the obvious one: the arriving-alpha
+gate, the frontier-advance unpark, and the EOS flush. The middle one needed a replacement for
+`new_frontier`'s scalar monotonicity check, since a settled set is not totally ordered: "did it
+advance" becomes "did it change", against a per-operator `prev_settled`.
+
+### What it measures
+
+Verdict sets are IDENTICAL flag-on vs flag-off across 4 formulas x 4 worker counts (16/16), so the
+pilot is verdict-neutral as required. The path is genuinely live, not inert: with the flag on, some
+batches split (`374-375` becomes `374` then `375`) because the two time-points are released
+separately.
+
+But the progress gain is essentially nil. On a trace with severe lateness on the negated side
+(B facts up to 120 tps late, sparse watermarks), output batch counts are:
+
+    w=1  542 vs 542      w=2  542 vs 542      w=4  542 vs 542      w=8  542 vs 543
+
+This is the prediction from section H, confirmed: while any upstream operator still HOLDS a
+capability the rhs antichain is the single open island `Interval(k, MAX)`, and `settled_set_of` then
+degenerates to exactly `ElapsedUpTo(k-1)`. The source downgrades its capability with
+`advance_held_tp`, which keeps it an open island, so gaps never appear mid-stream at all -- only in
+the narrow window at EOS where held capabilities are released and several exact message stamps are
+still in flight. That is where the single extra batch at w=8 comes from.
+
+So the gate is now correct and ready, and the thing that actually unlocks it is unchanged from
+section H: COVERING STAMPS (`Interval(min_payload, max_payload)`), plus operators that deliberately
+mint more than one capability. Until then this flag is a correctness-preserving no-op with a
+measurable-but-tiny effect at EOS.
+
+### Independent check on the committed swap
+
+While the pre-swap binary was built for comparison, `fb4032c2` and the swapped tree were diffed on
+verdict sets over 6 formulas x 2 worker counts: 12/12 IDENTICAL, including formula families the
+unit suite exercises only indirectly (SINCE, ONCE-over-anti-join). Good evidence the timestamp swap
+is verdict-preserving and not merely test-passing.
+
+### Pre-existing defect found in passing, NOT caused by this work
+
+`(ONCE [0,3] A(x0,x1)) AND NOT B(x0,x1)` yields 1366 verdict (tuple, tp) pairs at 1 worker and 1360
+at 6 workers, reproducibly, e.g. `('1,3', 86..88)` missing at w=6. Verdicts must not depend on
+worker count. Confirmed present at `fb4032c2` with the same 1366/1360 split, and flag-independent,
+so it predates both the swap and the pilot. Distinct from Bug 12 (a teardown wedge, no lost
+verdicts). Not investigated further.
+
+Gates: `cargo test --release` 527 passed / 0 failed / 0 hangs; `tools/regression_replays.sh` 30 ok
+/ 0 FAIL.

@@ -122,6 +122,16 @@ pub struct ProgArgs {
     /// Default off; off is guaranteed plan-identical to previous behavior.
     #[structopt(long = "merged-connectives")]
     merged_connectives: bool,
+
+    /// EXPERIMENTAL: let an anti-join whose negated side is a BASE PREDICATE
+    /// release its parked alphas against the settled SET of that side rather than
+    /// only its prefix, so a straggler at one time-point no longer withholds the
+    /// ones above it. Restricted to base predicates because only there is the
+    /// payload covered by the message stamp; any derived stream is stamped at its
+    /// MINIMUM payload time-point, which makes the gaps mean the wrong thing.
+    /// Default off; off is plan- and verdict-identical to previous behaviour.
+    #[structopt(long = "settled-set-antijoin")]
+    settled_set_antijoin: bool,
 }
 
 /// Main-thread pre-flight type check. Runs the same parse + plan + type
@@ -230,6 +240,7 @@ fn main() {
     options.set_relational_clean_up(args.relational_clean_up);
     options.set_clean_up_step(args.clean_up_step);
     options.set_merged_connectives(args.merged_connectives);
+    options.set_settled_set_antijoin(args.settled_set_antijoin);
 
     let out_put_mode = match args.mode_out_put {
         // 3 (disregard output) is documented in the README and legal.
