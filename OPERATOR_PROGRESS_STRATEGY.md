@@ -386,6 +386,38 @@ clamp; by the floors argument that branch is unreachable, but it is a clamp, not
 once_finite / since / agg family still runs the retainer (`compare_and_get_lower` +
 `get_capability` fallbacks) and is the follow-on conversion.
 
+### The follow-on: converting the once_finite / since family off the retainer
+
+Five operators still run the retainer, in two shapes. PLAIN (`since_finite`, `since_infinite`,
+`once_finite`): per-activation retention (`reset()` each activation); the f1c656f4 template
+applies directly, and the one non-mechanical step per operator is the once_infinite correction --
+their advance lists EXCLUDE an input today (since: time+lhs, no rhs; once_finite: time only) and
+the retained message capability covers emissions driven by the excluded input, so the tail must
+span ALL inputs or the emit path panics / clamp-stamps above payload.
+
+LETPAST (`since_agg_let_past`, `once_agg_let_past`, chosen under `get_is_in_let_past()`): the real
+work, for three reasons. (1) They sit INSIDE the feedback cycle, so a tail that waits on the
+feedback-carrying frontier waits on itself -- deadlock; this is why their advance lists are so
+narrow today. The tail must span only the non-feedback inputs. (2) `reset_if(tp)` is a hand-rolled
+SECOND island: a capability held across activations at an exact point below the tail. The honest
+conversion inserts the arrival-minted capability into the set and lets `downgrade` carry it while
+owed -- the first genuine multi-element capability set in the monitor, and the first published
+frontier with a real island antichain (where OPEN ISSUE 2 becomes live rather than theoretical).
+(3) The `lowest_tp.max(floor)` clamp is LOAD-BEARING there: a feedback round can re-surface an
+aggregate one tp below the retained capability, and the clamp stamps it up, justified in-code by
+the accepted LetPast forms emitting terminally. That is the one knowing waiver of the
+stamp-covers-payload invariant; it must stay documented.
+
+Failure mode of getting the cyclic tail wrong: a SPIN or deadlock, not a test failure. Gates: the
+letpast-agg-multiworker-deadlock replay (60 hammer runs) exists because this machinery deadlocked
+before; add timeout guards and include LETPAST formulas in the pre/post binary differential, which
+the recorded table does not cover.
+
+Order: plain group first, one operator per commit with the full battery; then the LetPast pair one
+at a time. Payoff at the end: `MinimalCapabilityRetainer` reaches zero users and the module is
+deleted; issue 1 closes monitor-wide; and the multi-island set the LetPast pair forces into
+existence is the precondition for per-key bounded hulls, which is what lets mid-stream gaps appear.
+
 ### The original statement of OPEN ISSUE 1, kept for the record
 
 `TimePoint(m) <= Interval(lo, hi)` iff `m <= lo && hi <= m`, i.e. only when `lo == hi == m`. So the
