@@ -511,4 +511,20 @@ else
   print "ok    prefix-free-identity-soak (60 random traces: stragglers, undated tps, ts ties)"
 fi
 
+# Repeated-run determinism (tools/flake_check.py). Every check above runs its
+# configuration ONCE, which is blind to a race. On 2026-07-31 an aggregation
+# operator converted to the owed-set discipline dropped verdicts at end of
+# stream when its capability set emptied before the EOS flush; the drop is
+# SILENT in release builds, showed up in roughly a quarter of runs at 4 workers
+# and never at 1 worker, so a single differential run passed and so did a
+# ten-run spot check. Verified to catch that commit (missing pairs all at the
+# last tp). Verdicts are compared as SETS with ranges expanded, so batching and
+# line order are not reported as flakes.
+if ! python3 tools/flake_check.py 12 --quiet; then
+  print "FAIL  flake-check :: see python3 tools/flake_check.py 12"
+  rc=1
+else
+  print "ok    flake-check (8 shapes x 12 runs, gapped stream, w4 + a w1 control)"
+fi
+
 exit $rc
