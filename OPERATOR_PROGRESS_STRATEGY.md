@@ -19,12 +19,18 @@ the single open tail. Widening step 1 is DONE: the guard is the recursive `subtr
 let-bound subtrees excluded; the pilot's syntactic match also had a hole, since a let-bound Fact
 is not a base predicate). Measured on the straggler fixture: a UNION negated side streams 727
 verdict lines through the gap (prefix gate: 0), sets identical. Widening step 2, the
-operator-internal hulls, is DONE for the once pair (see the "Operator-internal hulls" section):
-a TEMPORAL negated side (`ONCE [0,3] B`) now streams 592 verdict lines through the gap (prefix
-gate: 0), sets identical at 605 pairs, because the once operators publish per-island bounded
-claims instead of collapsing the gap at their tail. The collapse point demonstrated by step 1
-is removed for bounded past windows; unbounded windows (`ONCE [0,inf)`) still collapse, which
-is semantics, not a limitation (a straggler can affect every later time-point).
+operator-internal hulls, is DONE for the once pair AND the since pair (see the
+"Operator-internal hulls" and "Since-family hulls" sections): a TEMPORAL negated side now
+streams through the gap, `ONCE [0,3] B` at 592 lines and `B SINCE[0,3] C` at 767 lines (prefix
+gate: 0 for both), sets identical flag on/off, because the operators publish per-island bounded
+claims instead of collapsing the gap at their tail. The claim calculus is operator-generic: the
+since transfer cost one new inequality (the witness chain riding ts monotonicity) plus the
+guaranteed/best-effort claim split that is the general LETPAST composition rule for hulls. The
+collapse point demonstrated by step 1 is removed for bounded past windows; unbounded windows
+(`ONCE [0,inf)`, `SINCE [0,inf)`) still collapse, which is semantics, not a limitation (a
+straggler can affect every later time-point). Remaining in the family: neg_since (subscriber
+release machinery) and the aggregation ops (scalar release plane), both scoped in the
+since-hulls section.
 
 The earlier status, kept for history: **the monitor's soundness half is FINISHED and its
 behaviour is still prefix-only, by design.** Gaps are expressible (the interval swap), readable (`bounds()`
@@ -844,3 +850,61 @@ a live claim's reach wait for the claim to shrink, which is the design speaking,
 - OPEN ISSUE 2 (a non-zero summary discards the upper bound) is now LIVE for `By(k>=1)` edges
   feeding hull-publishing operators; the canonical resolution (per-edge summaries with widening
   on the feedback edge) is unchanged and unbuilt.
+
+## Since-family hulls: the claim calculus is operator-generic (widening step 2, part 2)
+
+Done 2026-07-31. `since_finite` and `since_infinite` publish per-island bounded claims through
+the generalised `owed_hulls` (the once helper, now taking the time frontier plus two classes of
+data frontiers) and emit via `emit_cover_partitioned`. On the straggler fixture
+`A AND NOT (B SINCE[0,3] C)` streams 767 of its verdicts with the straggler live (prefix gate:
+0), verdict sets identical at 781 pairs flag on and off; the strict-past `SINCE[1,3]` variant is
+identical at 849 pairs. The once formulas are unchanged (592/727/789), so the generalisation is
+a strict extension.
+
+### What transfers, and the one new argument
+
+The reach bound transfers to all three since triggers (date, alpha, beta arrival) through the
+witness chain: a satisfaction at `t` has a beta witness `j <= t` with
+`ts(t) <= ts(j) + window_end` and alphas on all of `(j, t]`, so a trigger at island tp `k`
+implies `j <= k` and the same `ts(u) + window_end` bound, `u` the first resolved date above the
+island. Alpha gaps only KILL satisfactions, which claims may over-approximate. The tail keeps
+the current topology: open floor over time+lhs (the lhs was already in the pre-hull floor), rhs
+opens excluded (the LETPAST deadlock), rhs bounded islands claimed.
+
+### The two defects the once design was still hiding, found by the parent assert
+
+1. **Merged claims lose single-parenthood.** Two separately parentable claims fused by the
+   adjacency merge into a span no single capability parents (observed: owed=[Interval(1,4)]
+   against caps={Interval(1,2), open(3)}). Same failure through the floor-truncation: a claim
+   stored as bounded-part + tail re-materialises WIDER than any element once the tail advances
+   (observed: owed=[Interval(1,4)] against caps={Interval(1,3), open(4)}). Claims are now
+   published one element per island, unmerged and untruncated; per island a full claim only
+   shrinks, so it stays parentable.
+2. **Feedback islands can regress the tail.** An island materialising out of a deliberately
+   ignored rhs open element can sit BELOW the capability floor; folding its unboundable reach
+   into the open floor regressed the tail (observed: owed=[open(1)] against caps={open(2)} in
+   the LetPast sentinel). Resolution: claims are split into GUARANTEED (time + tail-joining
+   inputs, whose islands only emerge inside the floor; a dropped claim is a bug and the
+   debug_assert stays) and BEST-EFFORT (feedback-capable inputs: bounded claims are pure
+   refinements over the pre-hull mint-at-arrival coverage, silently dropped when unparentable,
+   never folded into the floor). This is the general LETPAST composition rule for hulls: the
+   feedback plane may only ever REFINE the owed set, never widen it.
+
+### Verification
+
+Full debug suite 547/0 with both asserts armed (the LetPast sentinel and the worker-count
+equivalence tests were the two that caught the defects above under load), release suite x6,
+22/22 replays, verdict-set identity on five formulas (base, union, once, since, strict-past
+since), gap demo streaming on all four negated-side shapes.
+
+### What remains in the family
+
+- `neg_since`: different release machinery (frontier-driven compute_sats sweep, no mints, tail
+  over all three inputs). The witness-chain bound applies, but the claim geometry must be
+  restated over subscriber resolution; its sweep's scalar fallback (`max_tp.unwrap_or(0) + 1`)
+  needs auditing against claims first.
+- `since_agg` / `once_agg` / the letpast agg pair: their release plane is scalar
+  (`notifier.highest_tp` over `frontier.scalar()` collapses a gapped frontier to its minimum),
+  so hulls buy nothing until the aggregation release plane is islands-aware; that step should
+  also consult `GroupAggregationSeqs::lowest_pending_tp` as the output floor and needs a
+  hulls-aware `downgrade_owed_letpast`.

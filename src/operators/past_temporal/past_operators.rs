@@ -58,9 +58,10 @@ fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Option<usize> {
     None
 }
 
-/// The once operators' owed antichain on a gapped input: one bounded claim per
-/// pending input island, dilated to a SOUND bound on its emission reach, plus
-/// the time-driven open tail.
+/// The past temporal operators' owed antichain on a gapped input: one bounded
+/// claim per pending input island, dilated to a SOUND bound on its emission
+/// reach, plus the time-driven open tail (joined by the open floor of the
+/// deadlock-safe data inputs).
 ///
 /// Reach bound: an emission caused by a pending record on island `[a, b]`
 /// (a date arriving there, or a beta arriving there and matching resolved
@@ -68,7 +69,11 @@ fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Option<usize> {
 /// record's own ts is unknown, but ts monotonicity pins it below the first
 /// RESOLVED date `u` above the island, so every reachable `t` has
 /// `ts(t) <= ts(u) + window_end`; the claim ends just before the first
-/// resolved date beyond that bound. Both bounds are computed over the resolved
+/// resolved date beyond that bound. For a SINCE the same bound holds for all
+/// three triggers through the witness chain: a satisfaction at `t` has a beta
+/// witness `j <= t` with `ts(t) <= ts(j) + window_end` and alphas on all of
+/// `(j, t]`, so a trigger at island tp `k` implies `j <= k` and
+/// `ts(t) <= ts(j) + window_end <= ts(k) + window_end <= ts(u) + window_end`. Both bounds are computed over the resolved
 /// set, which only grows, so claims SHRINK activation over activation and stay
 /// parentable in the capability set.
 ///
@@ -82,19 +87,36 @@ fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Option<usize> {
 /// claimed; they mirror in-flight feedback messages and retire with them, and
 /// a strict-past loop (`By(k >= 1)`) never routes an island's own emissions
 /// below itself, so nothing pins teardown.
-fn once_owed_hulls(
+fn owed_hulls(
     time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
-    data_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+    tail_frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
+    island_frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
     obs_seq: &mut ObservationSequence,
     interval: &TimeInterval,
-) -> Vec<TDataTime> {
-    // Output floor: a `ONCE [k>=1, _]` never emits at tp 0 and its initial
-    // capability is open(1); a claim below the floor is unparentable, and an
-    // unparentable TAIL empties the capability set (observed: owed=[open(0)]
-    // against caps={open(1)} dropping every later time-driven emission).
+) -> (Vec<TDataTime>, Vec<TDataTime>) {
+    // Output floor: a `ONCE/SINCE [k>=1, _]` never emits at tp 0 and its
+    // initial capability is open(1); a claim below the floor is unparentable,
+    // and an unparentable TAIL empties the capability set (observed:
+    // owed=[open(0)] against caps={open(1)} dropping every later time-driven
+    // emission).
     let out_floor: usize = if interval.get_start() == 0 { 0 } else { 1 };
-    let tail = time_frontier
+    // Date pendency is a TIME-side fact: the resolved-tp walk is guarded by
+    // the time frontier's open floor alone (dates at/above it may never come).
+    // A data input's open floor says nothing about date delivery.
+    let date_tail = time_frontier
         .iter()
+        .filter_map(|el| el.bounds())
+        .filter(|(_, hi)| *hi == usize::MAX)
+        .map(|(lo, _)| lo)
+        .min();
+    // The owed OPEN floor additionally folds in the deadlock-safe data
+    // inputs' open elements (`tail_frontiers`, the lhs of a since): their
+    // pending region has no reach bound, exactly the pre-hull tail role.
+    // Feedback-capable inputs (`island_frontiers`) contribute NO open floor:
+    // waiting on the loop's own output deadlocks the loop.
+    let tail = std::iter::once(&time_frontier)
+        .chain(tail_frontiers.iter())
+        .flat_map(|f| f.iter())
         .filter_map(|el| el.bounds())
         .filter(|(_, hi)| *hi == usize::MAX)
         .map(|(lo, _)| lo.max(out_floor))
@@ -121,7 +143,7 @@ fn once_owed_hulls(
     let next_resolved = |from: usize| -> Option<usize> {
         let mut t = from;
         loop {
-            if tail.is_some_and(|f| t >= f) {
+            if date_tail.is_some_and(|f| t >= f) {
                 return None;
             }
             match date_pending.iter().find(|(a, b)| *a <= t && t <= *b) {
@@ -131,20 +153,45 @@ fn once_owed_hulls(
         }
     };
 
-    // One claim per island from BOTH inputs; islands whose reach cannot be
-    // bounded yet fold into the open floor.
-    let mut islands: Vec<(usize, usize)> = date_pending.clone();
+    // One claim per island, tagged by source class. GUARANTEED islands come
+    // from the time input and the tail-joining data inputs: they can only
+    // emerge from open elements already inside the floor, so their claims
+    // (and unboundable-reach folds into the open floor) always have a
+    // covering parent. BEST-EFFORT islands come from the feedback-capable
+    // inputs, whose open elements are deliberately outside the floor: an
+    // island emerging from one can sit BELOW the current capability floor,
+    // where a claim is unparentable and a fold would REGRESS the tail
+    // (observed: owed=[open(1)] against caps={open(2)} when a feedback
+    // message materialised under the tail). Their bounded claims are pure
+    // refinements over the pre-hull design (which covered these inputs by
+    // mint-at-arrival alone), so an unparentable one is dropped silently and
+    // an unboundable one is skipped, never folded into the floor.
+    let mut islands: Vec<(usize, usize, bool)> = date_pending
+        .iter()
+        .map(|&(a, b)| (a, b, true))
+        .collect();
     islands.extend(
-        data_frontier
+        tail_frontiers
             .iter()
+            .flat_map(|f| f.iter())
             .filter_map(|el| el.bounds())
-            .filter(|(_, hi)| *hi != usize::MAX),
+            .filter(|(_, hi)| *hi != usize::MAX)
+            .map(|(a, b)| (a, b, true)),
+    );
+    islands.extend(
+        island_frontiers
+            .iter()
+            .flat_map(|f| f.iter())
+            .filter_map(|el| el.bounds())
+            .filter(|(_, hi)| *hi != usize::MAX)
+            .map(|(a, b)| (a, b, false)),
     );
     islands.sort_unstable();
+    islands.dedup();
 
     let mut open_floor: Option<usize> = tail;
-    let mut claims: Vec<(usize, usize)> = Vec::new();
-    for (a, b) in islands {
+    let mut claims: Vec<(usize, usize, bool)> = Vec::new();
+    for (a, b, guaranteed) in islands {
         let a = a.max(out_floor);
         if a > b {
             continue; // entirely below the output floor: no emission possible
@@ -168,39 +215,39 @@ fn once_owed_hulls(
             let f = next_resolved(e.saturating_add(1))?;
             Some(f - 1)
         })();
-        match end {
-            Some(end) => claims.push((a, end)),
-            None => open_floor = Some(open_floor.map_or(a, |fl| fl.min(a))),
+        match (end, guaranteed) {
+            (Some(end), g) => claims.push((a, end, g)),
+            (None, true) => open_floor = Some(open_floor.map_or(a, |fl| fl.min(a))),
+            (None, false) => {} // feedback island: mints cover, never fold
         }
     }
 
-    // Merge overlapping claims, truncate under the open floor, emit.
+    // One owed element PER claim, deliberately NOT merged and NOT truncated
+    // under the open floor. Merging fuses two separately parentable claims
+    // into a span no single capability parents; truncation splits a claim's
+    // cover across bounded-part + tail, and when the tail later advances the
+    // claim re-materialises wider than any single element (observed:
+    // owed=[Interval(1,4)] against caps={Interval(1,3), open(4)}). Per
+    // island a full claim only shrinks, so untruncated separate elements
+    // stay parentable; the capability set minimises contained targets.
     claims.sort_unstable();
+    claims.dedup();
     let mut owed: Vec<TDataTime> = Vec::new();
-    let mut cur: Option<(usize, usize)> = None;
-    for (a, b) in claims {
+    let mut best_effort: Vec<TDataTime> = Vec::new();
+    for (a, b, guaranteed) in claims {
         if open_floor.is_some_and(|f| a >= f) {
-            continue;
+            continue; // fully covered by the open tail
         }
-        cur = Some(match cur {
-            None => (a, b),
-            Some((ca, cb)) if a <= cb.saturating_add(1) => (ca, cb.max(b)),
-            Some(prev) => {
-                owed.push(TDataTime::covering(prev.0, prev.1));
-                (a, b)
-            }
-        });
-    }
-    if let Some((ca, cb)) = cur {
-        let cb = open_floor.map_or(cb, |f| cb.min(f.saturating_sub(1)));
-        if ca <= cb {
-            owed.push(TDataTime::covering(ca, cb));
+        if guaranteed {
+            owed.push(TDataTime::covering(a, b));
+        } else {
+            best_effort.push(TDataTime::covering(a, b));
         }
     }
     if let Some(f) = open_floor {
         owed.push(TDataTime::open(f));
     }
-    owed
+    (owed, best_effort)
 }
 
 pub trait PastOperators<'scope, T: Timestamp> {
@@ -370,10 +417,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     options.get_clean_up_step(),
                     options.get_clean_up_threshold(),
                 );
-                // The owed-islands capability set, tail-only form: downgraded
-                // after every emission of an activation to the open tail at the
-                // settled floor over ALL inputs, and emptied once no input has a
-                // floor left. The old advance tracked a SUBSET of the inputs and
+                // The owed-islands capability set, hulls form: downgraded
+                // after every emission of an activation to the owed antichain
+                // of `owed_hulls` (bounded per-island claims plus the open
+                // tail over time+lhs; the rhs is feedback-capable and joins
+                // via islands only), and emptied once nothing is owed. The old advance tracked a SUBSET of the inputs and
                 // relied on retained message capabilities for emissions driven by
                 // the excluded ones -- the retainer/fallback machinery this deletes.
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(
@@ -698,10 +746,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
-                            output.session(&emit_cap).give_container(&mut send_result);
-                        } else {
-                            debug_assert!(false, "since_finite: emission from an empty owed set");
+                        // Partitioned emission: with a multi-island owed set a
+                        // batch spanning two islands has no single covering
+                        // element, so each part mints from its own island.
+                        let _ = (lowest_tp, highest_tp);
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
                         }
                     }
 
@@ -746,19 +798,27 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    // Downgrade after every emission of this activation. The tail
-                    // deliberately EXCLUDES the rhs: with `SINCE [a,b]`, a >= 1,
-                    // the rhs is a strict-past guard and may carry the LETPAST
-                    // feedback, and a tail waiting on the loop's own output
-                    // deadlocks the loop (observed: let_past_prev_almost_same_1
-                    // spinning). Rhs-driven emissions are covered by the
-                    // mint-at-arrival islands parked in the rhs input block.
-                    crate::types::downgrade_owed(
+                    // Downgrade after every emission of this activation. The
+                    // open tail deliberately EXCLUDES the rhs: with
+                    // `SINCE [a,b]`, a >= 1, the rhs is a strict-past guard and
+                    // may carry the LETPAST feedback, and a tail waiting on the
+                    // loop's own output deadlocks the loop (observed:
+                    // let_past_prev_almost_same_1 spinning). Rhs bounded
+                    // islands ARE claimed (they mirror in-flight messages and
+                    // retire with them); rhs same-activation emissions are
+                    // covered by the mint-at-arrival islands parked in the rhs
+                    // input block. Publish the owed HULLS so gaps in any input
+                    // pass THROUGH instead of collapsing at the tail; with no
+                    // bounded islands this is exactly the old time+lhs tail.
+                    crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        crate::types::settled_floor([
+                        owed_hulls(
                             time_frontier.frontier(),
-                            lhs_frontier.frontier(),
-                        ]),
+                            &[lhs_frontier.frontier()],
+                            &[rhs_frontier.frontier()],
+                            &mut obs_seq,
+                            &interval,
+                        ),
                     );
 
                     #[cfg(debug_assertions)]
@@ -838,10 +898,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     options.get_clean_up_step(),
                     options.get_clean_up_threshold(),
                 );
-                // The owed-islands capability set, tail-only form: downgraded
-                // after every emission of an activation to the open tail at the
-                // settled floor over ALL inputs, and emptied once no input has a
-                // floor left. The old advance tracked a SUBSET of the inputs and
+                // The owed-islands capability set, hulls form: downgraded
+                // after every emission of an activation to the owed antichain
+                // of `owed_hulls` (bounded per-island claims plus the open
+                // tail over time+lhs; the rhs is feedback-capable and joins
+                // via islands only), and emptied once nothing is owed. The old advance tracked a SUBSET of the inputs and
                 // relied on retained message capabilities for emissions driven by
                 // the excluded ones -- the retainer/fallback machinery this deletes.
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(
@@ -985,10 +1046,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
-                            output.session(&emit_cap).give_container(&mut send_result);
-                        } else {
-                            debug_assert!(false, "since_infinite: emission from an empty owed set");
+                        // Partitioned emission: with a multi-island owed set a
+                        // batch spanning two islands has no single covering
+                        // element, so each part mints from its own island.
+                        let _ = (lowest_tp, highest_tp);
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
                         }
                     }
 
@@ -1019,19 +1084,27 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    // Downgrade after every emission of this activation. The tail
-                    // deliberately EXCLUDES the rhs: with `SINCE [a,b]`, a >= 1,
-                    // the rhs is a strict-past guard and may carry the LETPAST
-                    // feedback, and a tail waiting on the loop's own output
-                    // deadlocks the loop (observed: let_past_prev_almost_same_1
-                    // spinning). Rhs-driven emissions are covered by the
-                    // mint-at-arrival islands parked in the rhs input block.
-                    crate::types::downgrade_owed(
+                    // Downgrade after every emission of this activation. The
+                    // open tail deliberately EXCLUDES the rhs: with
+                    // `SINCE [a,b]`, a >= 1, the rhs is a strict-past guard and
+                    // may carry the LETPAST feedback, and a tail waiting on the
+                    // loop's own output deadlocks the loop (observed:
+                    // let_past_prev_almost_same_1 spinning). Rhs bounded
+                    // islands ARE claimed (they mirror in-flight messages and
+                    // retire with them); rhs same-activation emissions are
+                    // covered by the mint-at-arrival islands parked in the rhs
+                    // input block. Publish the owed HULLS so gaps in any input
+                    // pass THROUGH instead of collapsing at the tail; with no
+                    // bounded islands this is exactly the old time+lhs tail.
+                    crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        crate::types::settled_floor([
+                        owed_hulls(
                             time_frontier.frontier(),
-                            lhs_frontier.frontier(),
-                        ]),
+                            &[lhs_frontier.frontier()],
+                            &[rhs_frontier.frontier()],
+                            &mut obs_seq,
+                            &interval,
+                        ),
                     );
                 }
             },
@@ -2549,9 +2622,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // islands this is exactly the old single tail.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        once_owed_hulls(
+                        owed_hulls(
                             time_frontier.frontier(),
-                            data_frontier.frontier(),
+                            &[],
+                            &[data_frontier.frontier()],
                             &mut obs_seq,
                             &interval,
                         ),
@@ -2783,9 +2857,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // islands this is exactly the old single tail.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        once_owed_hulls(
+                        owed_hulls(
                             time_frontier.frontier(),
-                            _data_frontier.frontier(),
+                            &[],
+                            &[_data_frontier.frontier()],
                             &mut obs_seq,
                             &interval,
                         ),

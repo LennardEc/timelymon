@@ -1259,15 +1259,17 @@ mod cover_target_arms {
 /// time-points, so the drop is sound-equivalent, just not gap-precise.
 pub fn downgrade_owed_hulls(
     caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
-    owed: Vec<TDataTime>,
+    owed: (Vec<TDataTime>, Vec<TDataTime>),
 ) {
+    let (guaranteed, best_effort) = owed;
     let current: Vec<TDataTime> = caps.iter().map(|c| c.time().clone()).collect();
-    let target: Vec<TDataTime> = owed
+    let mut target: Vec<TDataTime> = guaranteed
         .into_iter()
         .filter(|el| {
             let parented = current.iter().any(|c| c.less_equal(el));
-            // A dropped element is a LOST claim: any output later computed
-            // inside it becomes unmintable. Loud in debug so holes surface.
+            // A dropped GUARANTEED element is a LOST claim: any output later
+            // computed inside it becomes unmintable. Loud in debug so holes
+            // surface.
             debug_assert!(
                 parented,
                 "owed element {el:?} has no covering parent in caps {current:?}"
@@ -1275,6 +1277,15 @@ pub fn downgrade_owed_hulls(
             parented
         })
         .collect();
+    // Best-effort claims (feedback-input islands) are refinements over the
+    // pre-hull mint-at-arrival coverage: a feedback island can legitimately
+    // materialise BELOW the capability floor, where its claim has no parent;
+    // dropping it silently restores exactly the pre-hull behaviour.
+    target.extend(
+        best_effort
+            .into_iter()
+            .filter(|el| current.iter().any(|c| c.less_equal(el))),
+    );
     caps.downgrade(&target);
 }
 
