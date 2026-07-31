@@ -2123,6 +2123,55 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
+                    // ISLANDS-AWARE RELEASE (step 2), the same erosion as the
+                    // non-LETPAST aggregations: an aggregate at position p is
+                    // final when its whole WINDOW is settled, not when p is, so
+                    // over a settled region [s, e] the releasable positions are
+                    // [p0, e] with p0 the first p having ts(p) > ts(s) +
+                    // window_end. Purely additive to the scalar pass below, and
+                    // deliberately the ONLY half of the conversion done here:
+                    // step 3 would replace the capability handling, and this
+                    // operator's `downgrade_owed_letpast` carries freeze-not-empty
+                    // semantics that a hulls variant has to reproduce. Emission
+                    // still goes through the single covering `emit_cover_from_set`
+                    // whose owed set keeps an open tail, so the extra releases are
+                    // covered by the existing clamp waiver.
+                    if !interval.is_infinite() {
+                        let cut = crate::types::SettledCut::from_frontiers(
+                            &[
+                                time_frontier.frontier(),
+                                lhs_frontier.frontier(),
+                                rhs_frontier.frontier(),
+                            ],
+                            usize::MAX,
+                        );
+                        for (region_lo, region_hi) in cut.settled_regions() {
+                            let Some(ts_lo) = resolved_ts(&mut obs_seq, region_lo) else {
+                                continue;
+                            };
+                            let bound = ts_lo
+                                .saturating_add(interval.get_raw_end())
+                                .saturating_add(1);
+                            let InfinityIntervalsReturn::Literal(first) =
+                                obs_seq.associated_lower_bound_ts(bound)
+                            else {
+                                continue;
+                            };
+                            let first = first.max(region_lo);
+                            if first <= region_hi {
+                                aggreg.retain(|tup, agg| {
+                                    CleanUp::Keep
+                                        == agg.release_range(
+                                            first,
+                                            region_hi,
+                                            tup.clone(),
+                                            &mut results,
+                                        )
+                                });
+                            }
+                        }
+                    }
+
                     if let Some(tp) = notifier.highest_tp(vec![
                         time_frontier.frontier().scalar(),
                         lhs_frontier.frontier().scalar(),
@@ -3606,6 +3655,54 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             }
                         }
                     });
+
+                    // ISLANDS-AWARE RELEASE (step 2), the same erosion as the
+                    // non-LETPAST aggregations: an aggregate at position p is
+                    // final when its whole WINDOW is settled, not when p is, so
+                    // over a settled region [s, e] the releasable positions are
+                    // [p0, e] with p0 the first p having ts(p) > ts(s) +
+                    // window_end. Purely additive to the scalar pass below, and
+                    // deliberately the ONLY half of the conversion done here:
+                    // step 3 would replace the capability handling, and this
+                    // operator's `downgrade_owed_letpast` carries freeze-not-empty
+                    // semantics that a hulls variant has to reproduce. Emission
+                    // still goes through the single covering `emit_cover_from_set`
+                    // whose owed set keeps an open tail, so the extra releases are
+                    // covered by the existing clamp waiver.
+                    if !interval.is_infinite() {
+                        let cut = crate::types::SettledCut::from_frontiers(
+                            &[
+                                time_frontier.frontier(),
+                                data_frontier.frontier(),
+                            ],
+                            usize::MAX,
+                        );
+                        for (region_lo, region_hi) in cut.settled_regions() {
+                            let Some(ts_lo) = resolved_ts(&mut obs_seq, region_lo) else {
+                                continue;
+                            };
+                            let bound = ts_lo
+                                .saturating_add(interval.get_raw_end())
+                                .saturating_add(1);
+                            let InfinityIntervalsReturn::Literal(first) =
+                                obs_seq.associated_lower_bound_ts(bound)
+                            else {
+                                continue;
+                            };
+                            let first = first.max(region_lo);
+                            if first <= region_hi {
+                                aggreg.retain(|tup, agg| {
+                                    CleanUp::Keep
+                                        == agg.release_range(
+                                            first,
+                                            region_hi,
+                                            tup.clone(),
+                                            &mut results,
+                                        )
+                                });
+                            }
+                        }
+                    }
 
                     if let Some(tp) = notifier.highest_tp(vec![
                         time_frontier.frontier().scalar(),

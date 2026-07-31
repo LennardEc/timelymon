@@ -1483,3 +1483,35 @@ capability holder" (wrong), "OPEN ISSUE 2 not involved because the interval star
 the interval was read, the second conjunct was not). Each was corrected only by measuring one
 level closer to the symptom: the drop path, then the operator's published owed set, then the
 frontier arriving at the consumer, then the summary that produced it.
+
+## The LetPast agg pair: step 2 applied, and measured INERT
+
+Done 2026-07-31. `once_agg_let_past` and `since_agg_let_past` take the same erosion release as
+their non-LETPAST siblings. It is verdict-neutral and it buys NOTHING, which is the finding.
+
+| formula | before | after |
+|---|---|---|
+| `LETPAST rec(z,y) = (z <- CNT x; y (ONCE [0,4] A(x,y))) IN rec(z,y)` | 0 | 0 |
+| `LETPAST rec(z,y) = (z <- SUM x; y (B SINCE [0,6] A)) IN rec(z,y)` | 0 | 0 |
+
+Compare the non-LETPAST siblings, where the same step gave 0 -> 1421 and 0 -> 737.
+
+The reason is structural rather than a defect. Inside a LETPAST cycle the operator's own inputs
+include the feedback stream, whose frontier derives from its own output. The settled cut is the
+INTERSECTION over all inputs, so the loop's frontier binds and there are no settled regions above
+the straggler to release into. Excluding the feedback input from the cut would not be a fix but a
+soundness bug: the recursion genuinely constrains what is settled.
+
+**Step 3 is therefore not the next move here, and would not help.** The blocker is the cycle's own
+frontier, not this operator's release path or its capability handling, so converting the capability
+side (which needs a hulls-aware `downgrade_owed_letpast` reproducing the freeze-not-empty
+semantics, in the family with two already-refuted designs and a traced ~50% w4 teardown deadlock)
+would buy the same zero. The prior question is whether a gap can enter a LETPAST cycle at all
+under the current feedback wiring, and that is a progress-plane question about the loop, not about
+the aggregation.
+
+The step is kept rather than reverted for consistency: all four aggregation operators now compute
+releasability the same way, and an erosion present in three of four is its own hazard. Verified
+verdict-identical at 1 and 4 workers on three LETPAST shapes, debug suite 564/0, flake check
+12/12, 31/31 replays including `letpast-agg-multiworker-deadlock` (60 hammer runs at w4+w6) and
+the four `letpast-*-diff` VeriMon differentials.
