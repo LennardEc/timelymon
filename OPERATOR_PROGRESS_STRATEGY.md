@@ -1354,3 +1354,34 @@ the buggy commit) is the test that detects this class; it passes 12/12 on all ei
 debug suite 564/0, verdict sets identical to `b49b2e3b` in all 12 differential configurations,
 31/31 replays, and the step 3 payoff unchanged: `C AND NOT (z <- CNT ... ONCE [0,4] ...)` streams
 478 of 489 through the gap where the prefix gate streams 0.
+
+## since_agg: steps 2 and 3, with one payoff NOT achieved
+
+Done 2026-07-31. `since_agg` takes the same two steps as `once_agg`, with the parked-state floor
+built in from the start rather than learned the hard way.
+
+Measured on pf_straggler, verdict lines streamed before close:
+
+| formula | before | after |
+|---|---|---|
+| `z <- SUM x; y (B(x,y) SINCE [0,6] A(x,y))` (direct) | 0 | **737** of 761 |
+| `C(z,x1) AND NOT (z <- CNT x0; x1 (B SINCE [0,6] A))` | 0 | **0** (unchanged) |
+
+The second row is an honest negative and is NOT explained. The analogous `once_agg` composition
+streams 478 of 489, so the release side works and the guard is not the obstacle (`SinceAgg` is in
+`subtree_is_covering`'s recursive list, and both gates behave identically here, which is what a
+guard rejection would look like -- but the once case proves aggregations pass it). Things ruled
+out by measurement rather than argument:
+
+- NOT the parked-state floor collapsing the frontier: instrumented, it never fires on this
+  formula, so the hulls cover the parked state throughout.
+- NOT OPEN ISSUE 2: `[0,6]` gives this operator a `By(0)` summary, so nothing widens.
+- NOT the data shape: switching SUM to CNT (so `z` lands in `C`'s domain) changes nothing.
+
+So something between `since_agg`'s output and the anti-join's settled-set read is still scalar,
+and finding it is the next question rather than a guess to act on. The direct gain is real and
+the conversion is verdict-correct; the composition simply does not benefit yet.
+
+Verification: the repeated-run flake check passes 12/12 on all eight shapes (this is the check
+that catches the class of bug step 3 originally shipped), debug suite 564/0, verdict sets
+identical in all 12 differential configurations including a watermark trace, 31/31 replays.

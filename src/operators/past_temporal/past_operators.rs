@@ -1259,7 +1259,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     options.get_clean_up_step(),
                     options.get_clean_up_threshold(),
                 );
-                let mut cap = Some(capability);
+                // Owed-islands capability set (aggregation plane, step 3): the
+                // old single `cap` was notification-advanced to a scalar and
+                // min-stamped every batch, so no gap could leave this operator.
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
 
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier),
@@ -1540,6 +1544,50 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
+                    // ISLANDS-AWARE RELEASE (step 2), the same erosion as
+                    // `once_agg`: an aggregate at position p is final when its
+                    // whole WINDOW is settled, not when p is, so over a settled
+                    // region [s, e] the releasable positions are [p0, e] with p0
+                    // the first p having ts(p) > ts(s) + window_end. The settled
+                    // set here is the intersection of all THREE inputs. Purely
+                    // additive to the scalar pass below; skipped for an infinite
+                    // window, which reaches back forever.
+                    if !interval.is_infinite() {
+                        let cut = crate::types::SettledCut::from_frontiers(
+                            &[
+                                time_frontier.frontier(),
+                                lhs_frontier.frontier(),
+                                rhs_frontier.frontier(),
+                            ],
+                            usize::MAX,
+                        );
+                        for (region_lo, region_hi) in cut.settled_regions() {
+                            let Some(ts_lo) = resolved_ts(&mut obs_seq, region_lo) else {
+                                continue;
+                            };
+                            let bound = ts_lo
+                                .saturating_add(interval.get_raw_end())
+                                .saturating_add(1);
+                            let InfinityIntervalsReturn::Literal(first) =
+                                obs_seq.associated_lower_bound_ts(bound)
+                            else {
+                                continue;
+                            };
+                            let first = first.max(region_lo);
+                            if first <= region_hi {
+                                aggreg.retain(|tup, agg| {
+                                    CleanUp::Keep
+                                        == agg.release_range(
+                                            first,
+                                            region_hi,
+                                            tup.clone(),
+                                            &mut results,
+                                        )
+                                });
+                            }
+                        }
+                    }
+
                     if let Some(tp) = notifier.highest_tp(vec![
                         time_frontier.frontier().scalar(),
                         lhs_frontier.frontier().scalar(),
@@ -1548,19 +1596,18 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
+                    }
 
-                        if !results.is_empty() {
-                            if let Some(capa) = cap.as_mut() {
-                                let lowest_tp =
-                                    results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                                let mut send_result =
-                                    results
-                                        .drain()
-                                        .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                output
-                                    .session(&capa.delayed(&TimePoint(lowest_tp)))
-                                    .give_container(&mut send_result);
-                            }
+                    // One partitioned emission for BOTH passes: a batch spanning
+                    // two islands has no single covering element.
+                    if !results.is_empty() {
+                        let send_result = results
+                            .drain()
+                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
                         }
                     }
 
@@ -1617,19 +1664,44 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             }
                         },
                     );
-                    held_advance.apply(cap.as_mut(), settled);
+                    // The notification-driven scalar advance is replaced by the
+                    // owed-hull downgrade below.
+                    let _ = settled;
 
-                    // The frontier-driven release above needs ALL THREE frontiers
-                    // (notifier.highest_tp only fires the EOS flush once every input
-                    // has closed); dropping the capability when only time+lhs are
-                    // closed silently discards the entire unreleased tail if rhs
-                    // closes in a later activation (reverse mode: all verdicts).
-                    if [&time_frontier, &lhs_frontier, &rhs_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
+                    // Publish the owed HULLS. ALL THREE inputs join the open tail:
+                    // this operator parks no arrival mints, and the old comment
+                    // here recorded why every input must be in that floor --
+                    // dropping the capability once only time+lhs had closed
+                    // silently discarded the whole unreleased tail when rhs closed
+                    // in a later activation (reverse mode: all verdicts). Safe
+                    // outside a cycle by construction: the LETPAST variant is a
+                    // separate operator.
+                    let owed = owed_hulls(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        &[],
+                        &mut obs_seq,
+                        &interval,
+                    );
+                    // PARKED-STATE FLOOR, the same enforcement as `once_agg`: the
+                    // hulls describe what PENDING INPUT can cause, not what PARKED
+                    // state will emit, and the two diverge once the input loses
+                    // its open tail (a straggler leaves an island whose dilation
+                    // is a bounded claim, and parked aggregates above it lose
+                    // their capability -- dropped silently at emission).
+                    let mut owed = owed;
+                    if let Some(pending) =
+                        aggreg.values().filter_map(|a| a.lowest_pending_tp()).min()
                     {
-                        cap = None;
+                        let covered = owed.0.iter().chain(owed.1.iter()).any(|el| {
+                            el.bounds()
+                                .is_some_and(|(lo, hi)| lo <= pending && pending <= hi)
+                        });
+                        if !covered {
+                            owed.0.push(crate::types::TDataTime::open(pending));
+                        }
                     }
+                    crate::types::downgrade_owed_hulls(&mut caps, owed);
                     #[cfg(debug_assertions)]
                     if agenda_on {
                         debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
