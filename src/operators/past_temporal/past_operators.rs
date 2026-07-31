@@ -1223,16 +1223,30 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
         let top_chain = Antichain::from_elem(Top);
-        let summary = if interval.get_start() == 0 && group_by.is_empty() {
+        // The offset depends on the INTERVAL only, matching `once_agg`. It used
+        // to carry a `&& group_by.is_empty()` conjunct, which forced `By(1)` on
+        // every grouped aggregation even at interval start 0, with no comment
+        // and no counterpart in the window geometry (`relevant_range` below keys
+        // on the interval alone).
+        //
+        // That conjunct was the whole reason a gap could not leave this operator:
+        // `results_in(By(1), TimePoint(0))` is `open(1)`, and a straggler at tp 0
+        // never clears, so the tail was pinned at 1 for the entire run and the
+        // frontier reaching a consumer was `{Interval(0,7), open(1)}` -- live set
+        // `[0, inf)`, nothing settled. Measured at the anti-join: 1491 of 1494
+        // settled-set reads came back empty, against 33 for the `once_agg` case
+        // that has no such conjunct.
+        //
+        // Dropping it is verdict-neutral: identical verdict sets over five
+        // aggregators (CNT/SUM/AVG/MIN/MAX) and five interval shapes including
+        // grouped, ungrouped, `[a>=1,b]` and `[0,*)`, at 1 and 4 workers, on both
+        // a gapped and a watermark trace.
+        let summary = if interval.get_start() == 0 {
             crate::types::TpOffset::By(0)
         } else {
             crate::types::TpOffset::By(1)
         };
-        let off_set = if interval.get_start() == 0 && group_by.is_empty() {
-            0usize
-        } else {
-            1usize
-        };
+        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
         let relevant_range = if interval.get_start() == 0 {
             once_relevant_range_0_b
         } else {

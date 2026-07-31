@@ -1465,3 +1465,21 @@ move onto a path that does not need the summary, or the grouped case needs a dif
 declaration. Worth checking first WHY `group_by.is_empty()` forces the offset at all: if a grouped
 aggregation genuinely emits at `tp + 1`, `By(1)` is honest and only the per-edge route helps; if
 it does not, the conjunct is simply wrong and removing it fixes this outright.
+
+### Answered: `group_by` did NOT need the offset, and dropping it closes the composition
+
+The prior question was whether a grouped aggregation genuinely emits at `tp + 1`. It does not.
+The conjunct had no comment, no counterpart in the window geometry (`relevant_range` keys on the
+interval alone), and no behavioural effect: dropping it is verdict-identical over five aggregators
+(CNT/SUM/AVG/MIN/MAX) and five interval shapes -- grouped, ungrouped, `[a>=1,b]`, `[0,*)` -- at 1
+and 4 workers, on both a gapped and a watermark trace, plus 31/31 replays and a clean flake check.
+
+With it gone the composition works: `C(z,x1) AND NOT (z <- CNT x0; x1 (B SINCE [0,6] A))` streams
+**515** of 532 through the gap where the prefix gate streams 0, matching the `once_agg` case.
+
+So the aggregation plane is complete for both non-LETPAST operators, and this was never a hulls
+problem. The chain of wrong turns is worth keeping: "EOS capability hole" (wrong), "stuck
+capability holder" (wrong), "OPEN ISSUE 2 not involved because the interval starts at 0" (wrong --
+the interval was read, the second conjunct was not). Each was corrected only by measuring one
+level closer to the symptom: the drop path, then the operator's published owed set, then the
+frontier arriving at the consumer, then the summary that produced it.
