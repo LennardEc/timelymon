@@ -1911,6 +1911,25 @@ fn build_let_simple(name: String, args: Vec<Arg>, alpha: Expr, beta: Expr) -> Ex
 }
 
 fn build_let_past(name: String, args: Vec<Arg>, alpha: Expr, beta: Expr) -> Expr {
+    // PLANNER LOWERING: a LETPAST whose alpha never references the binding is
+    // not a recursion. The fixpoint it defines is alpha itself, so it is
+    // exactly LET, and VeriMon's own safety calculus says so: `safe_letpast`
+    // returning `Unused` is precisely "no recursive occurrence", with
+    // shadowing by inner Lets already handled by the walk.
+    //
+    // Lowering matters beyond tidiness. The LETPAST arm wires a timely
+    // feedback loop and builds the whole subtree with `is_in_let_past`, which
+    // keeps the widening `By(1)` summaries and routes aggregations to the
+    // *_let_past operator variants. A loop that carries no dependency still
+    // pins progress: any bounded claim at a straggler held in-cycle returns
+    // through the strict-past guard's summary as `open(lo + 1)`, so the
+    // subtree's published frontier can never carry a gap (measured:
+    // `[TimePoint(0), Interval(1, MAX)]` pinned for a whole run). A
+    // non-recursive binding gets none of that machinery and inherits the gap
+    // transparency of its body.
+    if slp(&name, args.len(), &alpha) == RecSafety::U {
+        return build_let_simple(name, args, alpha, beta);
+    }
     Expr::LetPast(name, args, Box::new(alpha), Box::new(beta))
 }
 
@@ -2393,6 +2412,59 @@ mod tests {
         );
 
         test_bool_formula(f, expected);
+    }
+
+    /// PLANNER LOWERING: a LETPAST whose alpha never references the binding
+    /// is exactly LET (safe_letpast = Unused), so it must not get the feedback
+    /// loop, the `is_in_let_past` operator variants, or the loop's progress
+    /// pin. A genuinely recursive one must keep all three.
+    #[test]
+    fn nonrecursive_letpast_lowers_to_let_simple() {
+        use crate::parser::formula_syntax_tree::{build_fact, build_let_past, build_once, build_disj};
+        // degenerate: alpha = A(x,y), never mentions rec
+        let f = build_let_past(
+            "rec",
+            vec![Arg::Var("x".into()), Arg::Var("y".into())],
+            build_fact("A", vec!["x", "y"]),
+            build_fact("rec", vec!["x", "y"]),
+        );
+        assert!(
+            matches!(generate_evaluation_plan(&f), Expr::LetSimple(..)),
+            "a non-recursive LETPAST must lower to LET"
+        );
+
+        // genuine: alpha references rec under a strict-past guard
+        let g = build_let_past(
+            "rec",
+            vec![Arg::Var("x".into()), Arg::Var("y".into())],
+            build_disj(
+                build_fact("B", vec!["x", "y"]),
+                build_once(build_fact("rec", vec!["x", "y"]), TimeInterval::new(1, TS::new(3))),
+            ),
+            build_fact("rec", vec!["x", "y"]),
+        );
+        assert!(
+            matches!(generate_evaluation_plan(&g), Expr::LetPast(..)),
+            "a genuinely recursive LETPAST must keep the loop"
+        );
+
+        // shadowed: the only `rec` occurrences in alpha sit under an inner LET
+        // binding the same (name, arity), so the OUTER binding is unused
+        let h = build_let_past(
+            "rec",
+            vec![Arg::Var("x".into()), Arg::Var("y".into())],
+            crate::parser::formula_syntax_tree::build_let_simple(
+                "rec",
+                vec![Arg::Var("x".into()), Arg::Var("y".into())],
+                build_fact("A", vec!["x", "y"]),
+                build_fact("rec", vec!["x", "y"]),
+            ),
+            build_fact("rec", vec!["x", "y"]),
+        );
+        assert!(
+            matches!(generate_evaluation_plan(&h), Expr::LetSimple(..)),
+            "occurrences shadowed by an inner Let do not make the outer binding recursive"
+        );
     }
 
     #[test]

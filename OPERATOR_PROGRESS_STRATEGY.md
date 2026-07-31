@@ -1558,3 +1558,33 @@ Two footnotes that keep the result honest:
 
 With this, the campaign's map is complete: every remaining "gap dies here" is either the future
 family (untouched) or semantically necessary.
+
+## Planner lowering: non-recursive LETPAST becomes LET
+
+Done 2026-07-31, in `build_let_past`: if VeriMon's own safety calculus (`safe_letpast`, the `slp`
+walk) reports the binding `Unused` in alpha, the node is built as `LetSimple`. That is the
+principled test, not a syntactic scan: shadowing by inner Lets is already handled by the walk
+(pinned by a test where alpha's only `rec` occurrences sit under an inner `LET rec`, which must
+still lower). A genuinely recursive binding keeps the loop, the `is_in_let_past` variants, and
+the widening summaries, all of which the cycle answer above shows are load-bearing there.
+
+Payoff on the straggler fixture: `LETPAST rec(z,y) = (z <- CNT x; y (ONCE [0,4] A(x,y))) IN
+rec(z,y)` streams **1421** of 1450 before close (was 0), identical to the plain aggregation,
+because the vacuous loop and its `open(lo+1)` pin are simply gone.
+
+Two honest notes:
+
+- An anti-join whose negated side is a lowered binding STILL streams 0: `subtree_is_covering`
+  returns false for `LetSimple` as well, a separate pre-existing conservatism ("binding
+  visibility"). Widening the guard to look through `LetSimple` by resolving the binding is its
+  own step, with its own audit; the lowering removes the loop pin, not that gate.
+- Coverage shift: the `letpast-*-diff` replays and the deadlock hammer use degenerate formulas,
+  so they now exercise the LOWERED path (and thereby oracle the lowering against VeriMon, which
+  is the right check for this change). Direct coverage of the `*_let_past` operators and the
+  feedback machinery narrows to the genuinely recursive tests (the sentinel among them); the
+  operators remain reachable by genuinely recursive aggregations.
+
+Verified: verdict sets identical to the pre-lowering binary in all 12 configurations (three
+degenerate agg shapes, the genuine recursion, a degenerate binding under an anti-join, a
+watermark trace; 1 and 4 workers), never vacuous; release suite x3 at 565/0; flake check 12/12;
+31/31 replays including all six letpast rows.
