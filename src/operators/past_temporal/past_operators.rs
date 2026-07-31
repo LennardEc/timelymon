@@ -3153,6 +3153,63 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
+                    // ISLANDS-AWARE RELEASE (aggregation plane, step 2). The
+                    // scalar pass below drains the settled PREFIX. On a gapped
+                    // input the settled set also has regions ABOVE the straggler
+                    // whose aggregates are already final, and a prefix drain
+                    // cannot reach them -- which is why this operator was the
+                    // last place a gap died.
+                    //
+                    // An aggregate parked at position p is final when its whole
+                    // WINDOW is settled, not when p is: the EROSION dual of the
+                    // dilation the hulls use. Over a settled region [s, e] the
+                    // releasable positions are [p0, e], where p0 is the first
+                    // position whose window starts above s, i.e. the first p
+                    // with ts(p) > ts(s) + window_end. The strict `+ 1` is not
+                    // an off-by-one: equal timestamps mean `associated_lower_
+                    // bound_ts(ts(s))` can land BELOW s, which would pull a live
+                    // time-point into the window. One ts unit of conservatism
+                    // buys the guarantee.
+                    //
+                    // Purely ADDITIVE: it releases only what the scalar pass
+                    // cannot reach, and leaves `released_up_to` to that pass
+                    // (`release_range` advances it only on a prefix release).
+                    // An infinite window reaches back forever, so nothing above
+                    // a live time-point is ever final and the whole pass is
+                    // skipped -- the same reason `once_infinite` publishes no
+                    // bounded claims.
+                    if !interval.is_infinite() {
+                        let cut = crate::types::SettledCut::from_frontiers(
+                            &[time_frontier.frontier(), data_frontier.frontier()],
+                            usize::MAX,
+                        );
+                        for (region_lo, region_hi) in cut.settled_regions() {
+                            let Some(ts_lo) = resolved_ts(&mut obs_seq, region_lo) else {
+                                continue;
+                            };
+                            let bound = ts_lo
+                                .saturating_add(interval.get_raw_end())
+                                .saturating_add(1);
+                            let InfinityIntervalsReturn::Literal(first) =
+                                obs_seq.associated_lower_bound_ts(bound)
+                            else {
+                                continue;
+                            };
+                            let first = first.max(region_lo);
+                            if first <= region_hi {
+                                aggreg.retain(|tup, agg| {
+                                    CleanUp::Keep
+                                        == agg.release_range(
+                                            first,
+                                            region_hi,
+                                            tup.clone(),
+                                            &mut results,
+                                        )
+                                });
+                            }
+                        }
+                    }
+
                     if let Some(tp) = notifier.highest_tp(vec![
                         time_frontier.frontier().scalar(),
                         data_frontier.frontier().scalar(),
@@ -3180,6 +3237,24 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // derived from the frontier floor; forward-only guard
                             // because a set-shaped frontier can revisit.
                             crate::types::advance_held_tp(capa, tp);
+                        }
+                    }
+
+                    // The islands pass can produce results in an activation where
+                    // the scalar pass does not run at all (its bound is the
+                    // frontier FLOOR, pinned by the straggler), so those would
+                    // otherwise sit unemitted. Emitting here, before any further
+                    // capability advance, keeps the existing mint valid.
+                    if !results.is_empty() {
+                        if let Some(capa) = cap.as_mut() {
+                            let lowest_tp =
+                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let mut send_result = results
+                                .drain()
+                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            output
+                                .session(&capa.delayed(&TimePoint(lowest_tp)))
+                                .give_container(&mut send_result);
                         }
                     }
 

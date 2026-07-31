@@ -1204,3 +1204,57 @@ so they can neither release per settled region nor benefit from publishing claim
 release islands-aware, floored by the already-present but never-consulted
 `GroupAggregationSeqs::lowest_pending_tp`, fixes producer and consumer at once. The future family
 (until/eventually/neg_until) is untouched by this campaign and is the other open direction.
+
+## The aggregation release plane, step 2: once_agg releases per settled region
+
+Done 2026-07-31. The aggregation operators were the last place a gap died. Step 1 (`7cafc3d0`)
+added the drain primitive; this wires it into `once_agg`.
+
+### The erosion
+
+`release`'s bound is the frontier FLOOR, so a straggler pins it and nothing is released. The fix
+is not a different scalar: an aggregate parked at position `p` is final when its whole WINDOW is
+settled, not when `p` is. That is the EROSION dual of the dilation the hulls use, and it makes the
+releasable set a union of RANGES, which is exactly what `release_range` exists for.
+
+Over a settled region `[s, e]` the releasable positions are `[p0, e]`, where `p0` is the first
+position whose window starts above `s`, i.e. the first `p` with `ts(p) > ts(s) + window_end`. The
+strict `+1` is load-bearing rather than an off-by-one: with equal timestamps
+`associated_lower_bound_ts(ts(s))` can land BELOW `s`, pulling a live time-point into the window.
+One ts unit of conservatism buys the guarantee.
+
+The pass is purely ADDITIVE. It releases only what the scalar pass cannot reach, and leaves
+`released_up_to` to that pass, since `release_range` advances it only on a prefix release. An
+infinite window reaches back forever, so nothing above a live time-point is ever final and the
+whole pass is skipped, for the same reason `once_infinite` publishes no bounded claims.
+
+Two supporting queries were added to `SettledCut`: `from_frontiers` (the settled set of several
+inputs is their INTERSECTION, so the live set is the UNION: islands accumulate, the tail is the
+lowest, and a drained input constrains nothing) and `settled_regions` (the settled regions below
+the tail, empty once drained so callers need no end-of-stream special case).
+
+### Measured
+
+On pf_straggler, verdict lines streamed before the input closes:
+
+| formula | before | after |
+|---|---|---|
+| `z <- CNT x; y (ONCE [0,4] A(x,y))` | 0 | **1421** of 1450 |
+| `z <- SUM x; y (ONCE [2,6] A(x,y))` | 0 | **1411** of 1440 |
+
+Larger than predicted: I expected step 2 to be release-side only with the gain waiting on step 3,
+but a TOP-LEVEL aggregation emits straight to the sink, so no downstream gate has to cooperate.
+The prediction holds for an aggregation feeding an anti-join, which still needs step 3.
+
+Verdict sets identical to `e31ee70a` in all 14 differential configurations (five aggregation
+shapes plus the infinite window at 1 and 4 workers, plus a watermark trace), never vacuous;
+`[0,*)` correctly gains nothing; debug suite 564/0; 30/30 replays.
+
+### What remains
+
+- Step 3: convert `once_agg` off its single scalar capability (`cap` + `advance_held_tp` +
+  `delayed(&TimePoint(lowest_tp))`, i.e. min-stamping) to a `CapabilitySet` with owed hulls and
+  partitioned emission. That is what lets the gap LEAVE the operator, so an aggregation feeding an
+  anti-join benefits.
+- The other three agg operators (`since_agg` and the LetPast pair) need the same two steps.
+- The future family remains untouched by this campaign.

@@ -1029,6 +1029,62 @@ impl SettledCut {
         best.unwrap_or(self.eos)
     }
 
+    /// Read SEVERAL live antichains at once. The settled set of a set of inputs
+    /// is the INTERSECTION of theirs, so the live set is the UNION: islands
+    /// accumulate and the tail is the lowest. An input that has drained
+    /// contributes no tail, and so constrains nothing.
+    pub fn from_frontiers(
+        frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
+        eos: usize,
+    ) -> Self {
+        let mut islands: Vec<(usize, usize)> = Vec::new();
+        let mut tail: Option<usize> = None;
+        for f in frontiers {
+            islands.extend(
+                f.iter()
+                    .filter_map(|el| el.bounds())
+                    .filter(|(_, hi)| *hi != usize::MAX),
+            );
+            let t = f
+                .iter()
+                .filter_map(|el| el.bounds())
+                .filter(|(_, hi)| *hi == usize::MAX)
+                .map(|(lo, _)| lo)
+                .min();
+            tail = match (tail, t) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, b) => b,
+            };
+        }
+        islands.sort_unstable();
+        Self { islands, tail, eos }
+    }
+
+    /// The settled regions strictly below the open tail, as CLOSED ranges.
+    ///
+    /// Empty when the input has drained (no tail): at that point every existing
+    /// path already releases everything, so a caller iterating these has nothing
+    /// to add and should not have to special-case end-of-stream.
+    pub fn settled_regions(&self) -> Vec<(usize, usize)> {
+        let tail = match self.tail {
+            Some(t) => t,
+            None => return Vec::new(),
+        };
+        let mut out = Vec::new();
+        let mut cur = 0usize;
+        for (lo, hi) in self.islands.iter() {
+            if *lo > cur {
+                out.push((cur, lo - 1));
+            }
+            cur = cur.max(hi.saturating_add(1));
+        }
+        if cur < tail {
+            out.push((cur, tail - 1));
+        }
+        out
+    }
+
     /// Scan ceiling: no record whose evidence starts at or above this can ever
     /// make progress, because the open tail is live all the way up. Records are
     /// visited in ascending order, so a scan may STOP here.
@@ -1553,6 +1609,33 @@ mod settled_cut {
         assert_eq!(top.bound_from(0), 42);
         assert_eq!(top.ceiling(), 42);
         assert_eq!(top.floor(), 42);
+    }
+
+    /// The union rule: several inputs are settled only where ALL are.
+    #[test]
+    fn from_frontiers_unions_the_live_sets() {
+        use timely::progress::Antichain;
+        let a = Antichain::from(vec![TDataTime::TimePoint(2), TDataTime::open(50)]);
+        let b = Antichain::from(vec![TDataTime::TimePoint(7), TDataTime::open(40)]);
+        let c = SettledCut::from_frontiers(&[a.borrow(), b.borrow()], 999);
+        assert_eq!(c.ceiling(), 40, "the LOWEST tail binds");
+        assert_eq!(c.settled_regions(), vec![(0, 1), (3, 6), (8, 39)]);
+        // a drained input constrains nothing
+        let empty: Antichain<TDataTime> = Antichain::new();
+        let d = SettledCut::from_frontiers(&[a.borrow(), empty.borrow()], 999);
+        assert_eq!(d.settled_regions(), vec![(0, 1), (3, 49)]);
+    }
+
+    /// A drained cut yields no regions: the caller's other paths handle EOS.
+    #[test]
+    fn settled_regions_is_empty_once_drained() {
+        use timely::progress::Antichain;
+        let empty: Antichain<TDataTime> = Antichain::new();
+        let c = SettledCut::from_frontiers(&[empty.borrow()], 42);
+        assert!(c.settled_regions().is_empty());
+        // and an island abutting the tail leaves no region above it
+        let f = Antichain::from(vec![TDataTime::TimePoint(0), TDataTime::open(1)]);
+        assert!(SettledCut::from_frontiers(&[f.borrow()], 9).settled_regions().is_empty());
     }
 
     /// A permanent skip cursor may only use `floor`: an island above it clears
