@@ -191,6 +191,126 @@ impl GroupAggregationSeqs {
         self.sats.clear();
     }
 
+    /// Release exactly the parked aggregates lying inside `[from, up_to]`,
+    /// keeping everything outside it. `release`'s prefix drain cannot express
+    /// this: on a gapped input the releasable positions are a RANGE, not a
+    /// prefix, because the aggregates whose window still overlaps a live
+    /// time-point stay parked BELOW the ones that are ready.
+    ///
+    /// `release_range(0, up_to)` is `release(up_to)` exactly, which is the
+    /// property `release_range_from_zero_matches_release` pins: same emissions,
+    /// same order, same survivors, same `released_up_to`.
+    ///
+    /// Partial aggregates split at both ends, mirroring `release`'s single-ended
+    /// split: the part inside the window is emitted at its own positions and the
+    /// remainders stay parked carrying the same aggregate value. Emission order
+    /// is ascending, as `sats` is sorted by position.
+    pub fn release_range(
+        self: &mut Self,
+        from: usize,
+        up_to: usize,
+        group: Vec<Constant>,
+        res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+    ) -> CleanUp {
+        if from > up_to {
+            // Empty window: nothing to do, and in particular NOTHING may be
+            // recorded as released.
+            return if self.sats.is_empty() { CleanUp::CleanUp } else { Keep };
+        }
+
+        fn rebuild(lo: usize, hi: usize, agg: Box<dyn AggregationLogic>) -> AggrInterval {
+            // Never a degenerate `Interval(x, x)`; the rest of the file assumes
+            // a one-tp span is a `Point`.
+            if lo == hi { Point(lo, agg) } else { Interval(lo, hi, agg) }
+        }
+
+        let mut kept: Vec<AggrInterval> = Vec::with_capacity(self.sats.len() + 1);
+        let mut emitted: Vec<AggrIntervalReturn> = Vec::new();
+        for aggr in self.sats.drain(..) {
+            let (lo, hi) = (aggr.lower(), aggr.upper());
+            // An INVERTED element (lower > upper) is "disjoint" from every
+            // window under this test, so it would never drain. It is not
+            // supposed to exist; `merge_multiple`'s missing `a == end -> Point`
+            // guard manufactures a degenerate `Interval(x, x)`, which a later
+            // insert turns into `Interval(x+1, x)`. `release`'s prefix scan
+            // happens to drain those because it tests the UPPER bound. Fail
+            // loudly in debug rather than leaking them silently.
+            debug_assert!(lo <= hi, "inverted aggregate {lo}..{hi} in sats");
+            if hi < from || lo > up_to {
+                kept.push(aggr); // disjoint from the window
+                continue;
+            }
+            let mut agg = match aggr {
+                Point(_, agg) => agg,
+                Interval(_, _, agg) => agg,
+            };
+            // Extract BEFORE cloning for the remainders, the same order
+            // `release`'s split arm uses.
+            let value = agg.extract();
+            if lo < from {
+                kept.push(rebuild(lo, from - 1, agg.clone()));
+            }
+            let (elo, ehi) = (lo.max(from), hi.min(up_to));
+            emitted.push(if elo == ehi {
+                RPoint(elo, value)
+            } else {
+                RInterval(elo, ehi, value)
+            });
+            if hi > up_to {
+                kept.push(rebuild(up_to + 1, hi, agg.clone()));
+            }
+        }
+        self.sats = kept;
+
+        let mut tmp_group = Vec::with_capacity(group.len() + 1);
+        tmp_group.push(Int(0));
+        tmp_group.extend(group);
+        for aggr in emitted {
+            match aggr {
+                RPoint(a, agg) => {
+                    tmp_group[0] = agg;
+                    transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res);
+                }
+                RInterval(a, b, agg) => {
+                    tmp_group[0] = agg;
+                    transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
+                }
+            }
+        }
+
+        // `released_up_to` is a scalar PREFIX bound: `range_insert` DISCARDS
+        // late inserts at or below it. A gapped release emits a SET of
+        // positions, which no scalar can represent, so this only advances on a
+        // genuine prefix release (`from == 0`), where it coincides with
+        // `release`'s unconditional advance.
+        //
+        // Testing what is PARKED instead (`sats.first().lower() > up_to`) is
+        // WRONG and was the first version here: a group with nothing parked
+        // below the window passes that test trivially, so `release_range(5, 10)`
+        // on a group holding only `Point(20)` would record 0..=10 as released
+        // and then silently discard the legitimate tp 3 arriving once the live
+        // island cleared. Parked is not the same as settled.
+        //
+        // The cost is under-claiming for `from > 0`: a re-arrival at an
+        // already-released tp above a still-parked prefix is not clamped, so it
+        // would be emitted twice. Callers must therefore not rely on this as a
+        // duplicate defence outside the prefix case; making it exact needs a
+        // released SET rather than a scalar, which is the next piece of work
+        // here and is why no caller exists yet.
+        if from == 0 {
+            self.released_up_to = Some(match self.released_up_to {
+                Some(old) => old.max(up_to),
+                None => up_to,
+            });
+        }
+
+        if self.sats.is_empty() {
+            CleanUp::CleanUp
+        } else {
+            Keep
+        }
+    }
+
     pub fn release(
         self: &mut Self,
         up_to: usize,
@@ -958,6 +1078,8 @@ mod test {
     use crate::parser::formula_syntax_tree::Decimal;
     use crate::types::TransmissionRange::{Multiple, Single};
     use crate::types::TransmissionType;
+    use crate::types::{TransmissionRange, Valuation};
+    use crate::operators::data_structures::types::CleanUp;
 
     #[allow(unused)]
     fn debug_result(v: &mut Vec<AggrInterval>) -> Vec<TransmissionType> {
@@ -1230,6 +1352,214 @@ mod test {
             ],
             debug_result(&mut aggreg.sats)
         );
+    }
+
+    // ---- release_range: the islands-aware release ----
+    //
+    // `release` drains a PREFIX, which cannot express a gapped settled set: with
+    // a live time-point low down, the releasable aggregates form a RANGE sitting
+    // ABOVE ones that must stay parked. These pin the new drain against the old
+    // one and against the parked-prefix invariant.
+
+    fn seeded() -> GroupAggregationSeqs {
+        // Distinct values per span so a mis-attributed aggregate is visible.
+        let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
+        a.insert(Int(1), vec![0..3usize]);   // [0,2]
+        a.insert(Int(10), vec![4..6usize]);  // [4,5]
+        a.insert(Int(100), vec![7..8usize]); // Point(7)
+        a.insert(Int(1000), vec![9..13usize]); // [9,12]
+        a
+    }
+
+    /// The equivalence the whole change rests on: on a WELL-FORMED sequence,
+    /// from 0 the range drain IS the prefix drain -- same emissions in the same
+    /// order, same survivors, same `released_up_to`. Checked at every cut point.
+    ///
+    /// "Well-formed" is load-bearing and is NOT a modelling convenience: an
+    /// adversarial differential over 504k random insert sequences found the two
+    /// diverging on sequences containing a DEGENERATE `Interval(x, x)`, which
+    /// `merge_multiple` manufactures for real (see
+    /// `release_range_differs_on_degenerate_spans_pre_existing_bug`).
+    #[test]
+    fn release_range_from_zero_matches_release_on_wellformed_sats() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        for up_to in 0..15usize {
+            let (mut a, mut b) = (seeded(), seeded());
+            let (mut ra, mut rb) = (HashMap::default(), HashMap::default());
+            let va = a.release(up_to, vec![Int(7)], &mut ra);
+            let vb = b.release_range(0, up_to, vec![Int(7)], &mut rb);
+            assert_eq!(va, vb, "verdict at up_to={up_to}");
+            assert_eq!(a.released_up_to, b.released_up_to, "released_up_to at {up_to}");
+            assert_eq!(
+                debug_result(&mut a.sats),
+                debug_result(&mut b.sats),
+                "survivors at up_to={up_to}"
+            );
+            let key = |m: HashMap<Valuation, Vec<TransmissionRange>>| {
+                let mut v: Vec<String> = m.into_iter().map(|e| format!("{e:?}")).collect();
+                v.sort();
+                v
+            };
+            assert_eq!(key(ra), key(rb), "emissions at up_to={up_to}");
+        }
+    }
+
+    /// RECORD of a PRE-EXISTING defect, found by adversarially differentialing
+    /// `release_range` against `release`. `merge_multiple` pushes
+    /// `Interval(a, end, agg)` with no `a == end -> Point` guard, unlike its
+    /// sibling `merge_one`, so ordinary overlapping inserts produce a degenerate
+    /// `Interval(x, x)`. `release` then emits it as `Multiple(x, x)` while
+    /// `release_range` normalises it to `Single(x)`.
+    ///
+    /// This pins the CURRENT behaviour of both so the divergence cannot be
+    /// mistaken for a regression. Fixing `merge_multiple` is a separate change:
+    /// it alters `release`'s own output on existing paths (a one-tp span would
+    /// print `1` instead of `1-1`) and so needs its own verdict differential.
+    /// A later insert on such a span also yields an INVERTED `Interval(x+1, x)`,
+    /// which `release_range` refuses to drain (see the debug_assert).
+    #[test]
+    fn release_range_differs_on_degenerate_spans_pre_existing_bug() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        let build = || {
+            let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
+            a.insert(Int(1), vec![0..1usize]);
+            a.insert(Int(1), vec![0..3usize]);
+            a.insert(Int(1), vec![0..2usize]);
+            a
+        };
+        // the degenerate span really is produced
+        assert_eq!(
+            vec![
+                (vec![Int(3)], vec![Single(0)]),
+                (vec![Int(2)], vec![Multiple(1, 1)]),
+                (vec![Int(1)], vec![Single(2)]),
+            ],
+            debug_result(&mut build().sats)
+        );
+
+        let (mut a, mut b) = (build(), build());
+        let (mut ra, mut rb) = (HashMap::default(), HashMap::default());
+        let _ = a.release(1, vec![], &mut ra);
+        let _ = b.release_range(0, 1, vec![], &mut rb);
+        let fmt = |m: HashMap<Valuation, Vec<TransmissionRange>>| {
+            let mut v: Vec<String> = m.into_iter().map(|e| format!("{e:?}")).collect();
+            v.sort();
+            v
+        };
+        let (ka, kb) = (fmt(ra), fmt(rb));
+        assert_ne!(ka, kb, "the divergence this test exists to record");
+        assert!(ka.iter().any(|s| s.contains("Multiple(1, 1)")), "release: {ka:?}");
+        assert!(kb.iter().any(|s| s.contains("Single(1)")), "release_range: {kb:?}");
+    }
+
+    /// The point of the method: aggregates BELOW the window stay parked while
+    /// ones inside it are released. `release` cannot do this at all.
+    #[test]
+    fn release_range_leaves_the_prefix_parked() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        let mut a = seeded();
+        let mut res = HashMap::default();
+        assert_eq!(CleanUp::Keep, a.release_range(4, 8, vec![Int(7)], &mut res));
+        // [0,2] is still parked, and so is [9,12].
+        assert_eq!(a.lowest_pending_tp(), Some(0));
+        let mut got: Vec<String> = res.into_iter().map(|e| format!("{e:?}")).collect();
+        got.sort();
+        let mut want: Vec<String> = vec![
+            (vec![Int(10), Int(7)], vec![Multiple(4, 5)]),
+            (vec![Int(100), Int(7)], vec![Single(7)]),
+        ]
+        .into_iter()
+        .map(|e| format!("{e:?}"))
+        .collect();
+        want.sort();
+        assert_eq!(want, got);
+    }
+
+    /// A window cutting through an aggregate keeps BOTH remainders, carrying the
+    /// same value, and emits only the middle.
+    #[test]
+    fn release_range_splits_at_both_ends() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
+        a.insert(Int(3), vec![0..10usize]); // [0,9]
+        let mut res = HashMap::default();
+        assert_eq!(CleanUp::Keep, a.release_range(4, 6, vec![], &mut res));
+        assert_eq!(
+            vec![format!("{:?}", (vec![Int(3)], vec![Multiple(4, 6)]))],
+            res.into_iter().map(|e| format!("{e:?}")).collect::<Vec<String>>()
+        );
+        assert_eq!(
+            vec![
+                (vec![Int(3)], vec![Multiple(0, 3)]),
+                (vec![Int(3)], vec![Multiple(7, 9)]),
+            ],
+            debug_result(&mut a.sats)
+        );
+    }
+
+    /// `released_up_to` means "everything at or below this is emitted", and late
+    /// inserts at or below it are DISCARDED. A range release that leaves a
+    /// prefix parked has not earned that claim; advancing it would silently drop
+    /// legitimate late data for the still-parked time-points.
+    #[test]
+    fn release_range_does_not_claim_a_parked_prefix_as_released() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        let mut a = seeded();
+        let mut res = HashMap::default();
+        let _ = a.release_range(4, 8, vec![], &mut res);
+        assert_eq!(a.released_up_to, None, "prefix [0,2] is still parked");
+
+        // and a late insert into that prefix must still be accepted
+        a.insert(Int(5), vec![1..2usize]);
+        assert_eq!(a.lowest_pending_tp(), Some(0));
+
+        // once the prefix goes, the claim is earned
+        let mut res2 = HashMap::default();
+        let _ = a.release_range(0, 8, vec![], &mut res2);
+        assert_eq!(a.released_up_to, Some(8));
+    }
+
+    /// The over-claim this method must never make: a group with nothing parked
+    /// below the window would pass a "is anything parked below?" test trivially,
+    /// so recording the window as released would discard the legitimate low
+    /// time-point that arrives once the live island clears.
+    #[test]
+    fn release_range_never_claims_an_unemitted_prefix() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
+        a.insert(Int(100), vec![20..21usize]);
+        let mut res = HashMap::default();
+        let _ = a.release_range(5, 10, vec![], &mut res);
+        assert!(res.is_empty(), "nothing was in [5,10]");
+        assert_eq!(a.released_up_to, None, "tps 0..=10 were never emitted");
+
+        // the late arrival must survive
+        a.insert(Int(7), vec![3..4usize]);
+        assert_eq!(a.lowest_pending_tp(), Some(3));
+    }
+
+    /// An empty window is a no-op, and in particular records nothing as
+    /// released.
+    #[test]
+    fn release_range_empty_window_is_a_no_op() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        let mut a = seeded();
+        let before = debug_result(&mut a.sats);
+        let mut res = HashMap::default();
+        assert_eq!(CleanUp::Keep, a.release_range(6, 5, vec![], &mut res));
+        assert!(res.is_empty());
+        assert_eq!(a.released_up_to, None);
+        assert_eq!(before, debug_result(&mut a.sats));
+    }
+
+    /// Draining the last survivor reports CleanUp, as `release` does.
+    #[test]
+    fn release_range_reports_cleanup_when_emptied() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
+        a.insert(Int(1), vec![3..5usize]);
+        let mut res = HashMap::default();
+        assert_eq!(CleanUp::CleanUp, a.release_range(0, 9, vec![], &mut res));
     }
 
     // Bug 6 support: the capability clamp reads the lowest parked position.
