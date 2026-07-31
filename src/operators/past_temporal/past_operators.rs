@@ -3086,7 +3086,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     options.get_past_temporal_clean_up(),
                     options.get_clean_up_step(),
                 );
-                let mut cap = Some(capability);
+                // Owed-islands capability set (aggregation plane, step 3). The
+                // old single `cap` was advanced by `advance_held_tp` to a scalar
+                // and stamped every batch at its MINIMUM, so this operator's
+                // output frontier could not carry a gap however much its release
+                // side had learned. The owed set publishes the hulls instead and
+                // each batch mints a covering stamp per island.
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut highest_tp = 0;
 
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
@@ -3218,43 +3225,24 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
 
-                        if !results.is_empty() {
-                            if let Some(capa) = cap.as_mut() {
-                                let lowest_tp =
-                                    results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                                let mut send_result =
-                                    results
-                                        .drain()
-                                        .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                output
-                                    .session(&capa.delayed(&TimePoint(lowest_tp)))
-                                    .give_container(&mut send_result);
-                            }
-                        }
-
-                        if let Some(capa) = cap.as_mut() {
-                            // `tp` here is the state cleaner's bound, already
-                            // derived from the frontier floor; forward-only guard
-                            // because a set-shaped frontier can revisit.
-                            crate::types::advance_held_tp(capa, tp);
-                        }
                     }
 
-                    // The islands pass can produce results in an activation where
-                    // the scalar pass does not run at all (its bound is the
-                    // frontier FLOOR, pinned by the straggler), so those would
-                    // otherwise sit unemitted. Emitting here, before any further
-                    // capability advance, keeps the existing mint valid.
+                    // One emission for BOTH release passes. There used to be two,
+                    // because the scalar pass emitted before its own
+                    // `advance_held_tp` and the islands pass had to emit after;
+                    // with the advance replaced by the end-of-activation
+                    // downgrade there is no ordering constraint left.
+                    //
+                    // Partitioned: a batch spanning two islands has no single
+                    // covering element, so each part mints from its own.
                     if !results.is_empty() {
-                        if let Some(capa) = cap.as_mut() {
-                            let lowest_tp =
-                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let mut send_result = results
-                                .drain()
-                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            output
-                                .session(&capa.delayed(&TimePoint(lowest_tp)))
-                                .give_container(&mut send_result);
+                        let send_result = results
+                            .drain()
+                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
                         }
                     }
 
@@ -3280,12 +3268,45 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    if [&time_frontier, &data_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
+                    // Publish the owed HULLS as the last statement of the
+                    // activation. This replaces both the scalar `advance_held_tp`
+                    // and the explicit end-of-stream `cap = None`: with every
+                    // input drained the hulls are empty and the set empties
+                    // itself, closing the output frontier.
+                    //
+                    // No separate floor for PARKED aggregates is needed, and that
+                    // is a property worth stating: an aggregate is parked exactly
+                    // because its window overlaps a live time-point, so it sits
+                    // either above the tail or inside the dilation of the island
+                    // that blocks it -- which is what the hull claims already
+                    // cover. `lowest_pending_tp` documents the invariant ("must
+                    // never downgrade past this position"), so it is asserted
+                    // rather than assumed: the earlier island-clamp bug in
+                    // `owed_hulls` was exactly this kind of silently-missing
+                    // claim.
+                    let owed = owed_hulls(
+                        time_frontier.frontier(),
+                        &[data_frontier.frontier()],
+                        &[],
+                        &mut obs_seq,
+                        &interval,
+                    );
+                    #[cfg(debug_assertions)]
                     {
-                        cap = None;
+                        if let Some(pending) =
+                            aggreg.values().filter_map(|a| a.lowest_pending_tp()).min()
+                        {
+                            let covered = owed.0.iter().chain(owed.1.iter()).any(|el| {
+                                el.bounds()
+                                    .is_some_and(|(lo, hi)| lo <= pending && pending <= hi)
+                            });
+                            debug_assert!(
+                                covered,
+                                "parked aggregate at {pending} is outside the owed set {owed:?}"
+                            );
+                        }
                     }
+                    crate::types::downgrade_owed_hulls(&mut caps, owed);
                 }
             },
         );
