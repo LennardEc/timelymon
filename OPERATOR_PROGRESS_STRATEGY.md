@@ -1619,3 +1619,30 @@ Pinned by four unit tests (composites, LETPAST-excludes-exactly-its-consumers, b
 to their alpha both locally and through the resolver, innermost shadowing wins) and verified:
 verdict sets identical in all 12 differential configurations including a twice-shadowed LET and
 a watermark trace, never vacuous; release suite x3 at 566/0; flake check 12/12; 31/31 replays.
+
+## Genuine recursion under the anti-join: the exclusion forfeits NOTHING (measured)
+
+The last 0 in the widening tables had two possible explanations the tp-0 fixture cannot separate:
+the guard's LETPAST exclusion, or semantic necessity. Recursion chains DOWNWARD, so the
+discriminating experiment is a straggler in the MIDDLE of the trace
+(`data/Regression/pf_straggler_mid.csv`: identical to pf_straggler, but tp 0 elapses and tp 150
+never does), where everything below the straggler is semantically settleable.
+
+| rhs on the mid fixture | prefix gate | settled gate |
+|---|---|---|
+| genuine recursion (`LETPAST rec = B OR ONCE[1,3] rec`) | **20** of 20 before close | 20 of 20 |
+| non-recursive control (`ONCE [0,3] B`) | 310 | **595** of 605 |
+
+The control proves the fixture exposes a real, exploitable gap. The recursion row shows that
+every verdict in the set lives below the straggler, and ALL of them stream under the PREFIX gate
+already: the settled machinery has nothing to add because above-straggler knowledge is
+transitively poisoned by the recursion, exactly as the cycle analysis predicted. Recursion
+converts any gap into a prefix, so the pinned `open(straggler+1)` tail the cycle publishes is not
+merely what the summaries force, it is the SEMANTIC OPTIMUM for a frontier-shaped release.
+
+One boundary case worth recording for the other research track: a recursion with a data-implied
+bound, e.g. `rec = B AND (...)`, has `rec(t) <= B(t)`, so `NOT rec` at a B-absent tp is knowable
+above the straggler WITHOUT the chain. No frontier can express that (it is per-VALUATION,
+data-dependent settledness, not control-flow progress); within the frontier paradigm the pin
+stays optimal, and that case is exactly where the per-predicate settledness track (branch
+`prefix_free`) begins.
