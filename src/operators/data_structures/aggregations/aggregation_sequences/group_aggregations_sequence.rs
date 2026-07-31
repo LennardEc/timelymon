@@ -535,7 +535,22 @@ fn merge_multiple(
                 //println!("  2    {:?}", (a,b));
                 let old = agg.clone();
                 agg.add_cst(cst.clone());
-                tail.push(Interval(a, end, agg));
+                // A one-time-point span must be a `Point`: `Interval(x, x)` is
+                // degenerate and the rest of the file does not expect it. This
+                // guard was missing here while every sibling site has it,
+                // including the one three lines below and the exact analogue in
+                // `merge_one`. Without it an insert whose end lands on the last
+                // overlapping element's start produced `Interval(x, x)`, which
+                // `release` then emitted as `Multiple(x, x)` (a one-tp verdict
+                // printing as "1-1"), and which a LATER insert turned into an
+                // inverted `Interval(x+1, x)` that breaks the sortedness
+                // `lowest_pending_tp` documents and underflow-panics
+                // `TransmissionRange::length()`.
+                if a == end {
+                    tail.push(Point(end, agg));
+                } else {
+                    tail.push(Interval(a, end, agg));
+                }
 
                 if end + 1 == b {
                     tail.push(Point(b, old));
@@ -1404,21 +1419,17 @@ mod test {
         }
     }
 
-    /// RECORD of a PRE-EXISTING defect, found by adversarially differentialing
-    /// `release_range` against `release`. `merge_multiple` pushes
-    /// `Interval(a, end, agg)` with no `a == end -> Point` guard, unlike its
-    /// sibling `merge_one`, so ordinary overlapping inserts produce a degenerate
-    /// `Interval(x, x)`. `release` then emits it as `Multiple(x, x)` while
-    /// `release_range` normalises it to `Single(x)`.
+    /// REGRESSION for the degenerate-span bug in `merge_multiple`, found by
+    /// adversarially differentialing `release_range` against `release`: the
+    /// `end < b` arm pushed `Interval(a, end, agg)` with no `a == end` guard,
+    /// so ordinary overlapping inserts produced `Interval(x, x)`. That made
+    /// `release` emit `Multiple(x, x)` for a single time-point, and a later
+    /// insert on such a span produced an inverted `Interval(x+1, x)`.
     ///
-    /// This pins the CURRENT behaviour of both so the divergence cannot be
-    /// mistaken for a regression. Fixing `merge_multiple` is a separate change:
-    /// it alters `release`'s own output on existing paths (a one-tp span would
-    /// print `1` instead of `1-1`) and so needs its own verdict differential.
-    /// A later insert on such a span also yields an INVERTED `Interval(x+1, x)`,
-    /// which `release_range` refuses to drain (see the debug_assert).
+    /// This pins BOTH halves: the span is now a `Point`, and the two drains
+    /// agree on the state that used to separate them.
     #[test]
-    fn release_range_differs_on_degenerate_spans_pre_existing_bug() {
+    fn merge_multiple_never_builds_a_degenerate_span() {
         use crate::building_blocks::fast_hash::FastMap as HashMap;
         let build = || {
             let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
@@ -1427,29 +1438,54 @@ mod test {
             a.insert(Int(1), vec![0..2usize]);
             a
         };
-        // the degenerate span really is produced
+        // was [Point(0), Interval(1,1), Point(2)]
         assert_eq!(
             vec![
                 (vec![Int(3)], vec![Single(0)]),
-                (vec![Int(2)], vec![Multiple(1, 1)]),
+                (vec![Int(2)], vec![Single(1)]),
                 (vec![Int(1)], vec![Single(2)]),
             ],
             debug_result(&mut build().sats)
         );
 
-        let (mut a, mut b) = (build(), build());
-        let (mut ra, mut rb) = (HashMap::default(), HashMap::default());
-        let _ = a.release(1, vec![], &mut ra);
-        let _ = b.release_range(0, 1, vec![], &mut rb);
+        // and the drains now agree at every cut point on that state
         let fmt = |m: HashMap<Valuation, Vec<TransmissionRange>>| {
             let mut v: Vec<String> = m.into_iter().map(|e| format!("{e:?}")).collect();
             v.sort();
             v
         };
-        let (ka, kb) = (fmt(ra), fmt(rb));
-        assert_ne!(ka, kb, "the divergence this test exists to record");
-        assert!(ka.iter().any(|s| s.contains("Multiple(1, 1)")), "release: {ka:?}");
-        assert!(kb.iter().any(|s| s.contains("Single(1)")), "release_range: {kb:?}");
+        for up_to in 0..4usize {
+            let (mut x, mut y) = (build(), build());
+            let (mut rx, mut ry) = (HashMap::default(), HashMap::default());
+            let vx = x.release(up_to, vec![], &mut rx);
+            let vy = y.release_range(0, up_to, vec![], &mut ry);
+            assert_eq!(vx, vy, "verdict at {up_to}");
+            assert_eq!(fmt(rx), fmt(ry), "emissions at {up_to}");
+            assert_eq!(
+                debug_result(&mut x.sats),
+                debug_result(&mut y.sats),
+                "survivors at {up_to}"
+            );
+        }
+    }
+
+    /// The inverted span the degenerate one used to spawn: this sequence built
+    /// `Interval(10, 9)` before the fix, which `release_range` could never drain
+    /// and whose `length()` underflow-panics.
+    #[test]
+    fn merge_one_never_builds_an_inverted_span() {
+        let mut a = GroupAggregationSeqs::init(AggFunc::Sum);
+        a.insert(Int(0), vec![8..11usize]);
+        a.insert(Int(3), vec![3..8usize]);
+        a.insert(Int(8), vec![9..14usize]);
+        a.insert(Int(7), vec![7..10usize]);
+        a.insert(Int(4), vec![9..10usize]);
+        for w in a.sats.windows(2) {
+            assert!(w[0].upper() < w[1].lower(), "unsorted/overlapping: {:?}", a.sats);
+        }
+        for e in a.sats.iter() {
+            assert!(e.lower() <= e.upper(), "inverted span: {e:?}");
+        }
     }
 
     /// The point of the method: aggregates BELOW the window stay parked while
