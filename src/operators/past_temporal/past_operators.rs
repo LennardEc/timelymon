@@ -3482,41 +3482,123 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     let lhs_frontier_inner = lhs_frontier.frontier();
-                    let frontier_lhs = lhs_frontier_inner.scalar();
-                    let max_relevant_tp = if let Some(TimePoint(curr_frontier_tp)) = frontier_lhs {
-                        curr_frontier_tp
-                    } else {
-                        max_tp.unwrap_or(0) + 1
+                    // ISLANDS-AWARE SWEEP BOUND. `compute_sats(f)` claims up to
+                    // `f - 1` and consults alpha evidence ONLY strictly inside
+                    // `(anchor, f)` for each of the key's subscribers, whose
+                    // anchors are all at or above the key's agenda slot (that
+                    // slot IS `min_tp`, the smallest beta anchor still stored).
+                    // So the sound bound for a key is the first LIVE tp at or
+                    // above its own anchor: every tp in between is settled on
+                    // the lhs, which is exactly the completeness the anti-
+                    // sequence assumes (an unreported alpha reads as a FALSE
+                    // alpha, so an unsettled tp inside the window would forge
+                    // evidence and emit spurious verdicts, silently).
+                    //
+                    // The old bound was the frontier's global `scalar()` floor,
+                    // which is this same quantity when the antichain holds no
+                    // BOUNDED element. That is NOT the same as "no ELAPSED in the
+                    // trace": a watermark-only run still shows `{TimePoint(t),
+                    // open(t+1)}` here, because the input mints exact stamps
+                    // (`delayed(&TimePoint(tp))`) while holding the open tail, and
+                    // `TimePoint(t)` is not dominated by `open(t+1)` under reverse
+                    // containment. Measured on a pure-watermark 60-tp trace, 26%
+                    // of hot-key visits sit on such a frontier and 60 of them are
+                    // swept here that the floor bound skipped. Those sweeps emit
+                    // NOTHING (the island abuts the tail, so the extra window
+                    // `(slot, key_bound)` is empty), which is why the verdict
+                    // stream is unchanged -- but that is a property of how the
+                    // source stamps, not a guarantee of this code. The guarantee
+                    // is only: identical whenever the antichain has no bounded
+                    // element. On a genuinely gapped frontier the old floor
+                    // collapses to the straggler and stops the sweep dead.
+                    let mut lhs_islands: Vec<(usize, usize)> = lhs_frontier_inner
+                        .iter()
+                        .filter_map(|el| el.bounds())
+                        .filter(|(_, hi)| *hi != usize::MAX)
+                        .collect();
+                    lhs_islands.sort_unstable();
+                    let lhs_tail: Option<usize> = lhs_frontier_inner
+                        .iter()
+                        .filter_map(|el| el.bounds())
+                        .filter(|(_, hi)| *hi == usize::MAX)
+                        .map(|(lo, _)| lo)
+                        .min();
+                    // EOS fallback, unchanged: a drained frontier (also `Top`,
+                    // which has no bounds) resolves everything observed.
+                    let eos_bound = max_tp.unwrap_or(0) + 1;
+                    let first_live_from = |m: usize| -> usize {
+                        let mut best: Option<usize> = None;
+                        for (lo, hi) in lhs_islands.iter() {
+                            if *hi >= m {
+                                let cand = (*lo).max(m);
+                                best = Some(best.map_or(cand, |b: usize| b.min(cand)));
+                            }
+                        }
+                        if let Some(t) = lhs_tail {
+                            let cand = t.max(m);
+                            best = Some(best.map_or(cand, |b| b.min(cand)));
+                        }
+                        best.unwrap_or(eos_bound)
                     };
 
-                    // max_relevant_tp is inclusive. Resolve only the HOT keys --
-                    // those with a pending subscriber at min_tp <= max_relevant_tp --
-                    // via the agenda, instead of scanning every alpha. Keys with no
-                    // pending subscriber (min_tp None) are absent from the index and
-                    // compute_sats would emit nothing for them, so skipping them is
-                    // verdict-neutral. `range(..(m+1, []))` yields exactly min_tp <= m.
-                    if max_relevant_tp > 0 {
-                        let hot: Vec<(usize, Vec<Constant>)> = key_index
-                            .range(..(max_relevant_tp + 1, Vec::new()))
-                            .cloned()
-                            .collect();
-                        for (old_min, tuple) in hot {
-                            let betas = alphas.get_mut(&tuple).unwrap();
-                            let range = state_cleaner.get_mut(&tuple);
-                            for (tup, vals) in
-                                betas.compute_sats(max_relevant_tp, &mut obs_seq, range)
-                            {
-                                if !vals.is_empty() {
-                                    ranges_to_result(tup, vals, &mut results);
-                                }
+                    // Resolve only the HOT keys via the agenda instead of
+                    // scanning every alpha. Keys with no pending subscriber
+                    // (min_tp None) are absent from the index and compute_sats
+                    // would emit nothing for them, so skipping them is
+                    // verdict-neutral. `range(..(m+1, []))` yields exactly
+                    // min_tp <= m. The selection bound is the OPEN tail, not the
+                    // collapsed floor: a key anchored above a straggler island
+                    // can still resolve, and under the old floor it was never
+                    // even considered.
+                    let hot_bound = lhs_tail.unwrap_or(eos_bound);
+                    let hot: Vec<(usize, Vec<Constant>)> = key_index
+                        .range(..(hot_bound.saturating_add(1), Vec::new()))
+                        .cloned()
+                        .collect();
+                    for (old_min, tuple) in hot {
+                        // Per-key bound. A key anchored INSIDE a live island
+                        // gets its own anchor back and claims nothing: the
+                        // straggler stays blocked, but it now blocks only the
+                        // keys actually anchored at it. This is per KEY, not per
+                        // subscriber, so one low anchor still holds back its
+                        // key's later betas; sharpening that is a compute_sats
+                        // signature change (its scan is a single `< frontier`
+                        // cut), not a parameter change.
+                        // Take the bound from the key's LIVE minimum, not from the
+                        // agenda snapshot. The slot is written from `min_tp()` at
+                        // insert and only GC moves it (upwards, by draining a
+                        // prefix), so today a stale slot is always LOW and hence
+                        // conservative -- but the slot is now the sweep's
+                        // SOUNDNESS input, not just a selection hint, and a slot
+                        // above the live minimum would let `first_live_from` skip
+                        // an island and claim across it. Reading the live value
+                        // removes the dependence on that direction entirely.
+                        let Some(betas) = alphas.get_mut(&tuple) else {
+                            // Stale agenda entry: GC dropped the key. The rebuild
+                            // below keeps this from happening; drop it rather than
+                            // aborting the worker if it ever does.
+                            key_index.remove(&(old_min, tuple));
+                            continue;
+                        };
+                        let key_bound = first_live_from(betas.min_tp().unwrap_or(old_min));
+                        if key_bound == 0 {
+                            continue;
+                        }
+                        let range = state_cleaner.get_mut(&tuple);
+                        for (tup, vals) in betas.compute_sats(key_bound, &mut obs_seq, range) {
+                            if !vals.is_empty() {
+                                ranges_to_result(tup, vals, &mut results);
                             }
-                            // compute_sats resolves subscribers, so the key's earliest
-                            // pending tp advances (or the key becomes done -> None).
-                            let new_min = betas.min_tp();
-                            key_index.remove(&(old_min, tuple.clone()));
-                            if let Some(nm) = new_min {
-                                key_index.insert((nm, tuple));
-                            }
+                        }
+                        // Re-slot the key. compute_sats does NOT advance min_tp
+                        // (it is the smallest stored ANCHOR, not a resolution
+                        // pointer; keys leave the agenda only through GC), so
+                        // this normally re-inserts the same slot; it is kept
+                        // because the GC drain CAN move it.
+                        let new_min = betas.min_tp();
+                        key_index.remove(&(old_min, tuple.clone()));
+                        if let Some(nm) = new_min {
+                            key_index.insert((nm, tuple));
                         }
                     }
                     #[cfg(debug_assertions)]
@@ -3545,7 +3627,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
-                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
+                        // Single covering emission, NOT the partitioned form:
+                        // this operator does not publish bounded claims (see the
+                        // downgrade below), so its owed set is always a single
+                        // open tail and the clamp-cover waiver applies.
+                        if let Some(emit_cap) =
+                            crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp)
+                        {
                             output.session(&emit_cap).give_container(&mut send_result);
                         } else {
                             debug_assert!(false, "neg_since: emission from an empty owed set");
@@ -3577,12 +3665,39 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let _ = alphas.remove(&key);
                             state_cleaner.remove_data(&key);
                         }
+                        // I1 restore, mirroring since_finite/since_agg: clean_up
+                        // both REMOVES keys and drains prefixes that raise a
+                        // survivor's min_tp, and this operator was the only
+                        // agenda-bearing one not rebuilding afterwards. A stale
+                        // entry used to be harmless because the pinned floor made
+                        // the sweep skip it; the islands-aware hot set selects the
+                        // whole agenda, so it would now be dereferenced. Keys with
+                        // no pending subscriber stay OUT of the index by design.
+                        key_index.clear();
+                        for (tup, betas) in alphas.iter_mut() {
+                            if let Some(m) = betas.min_tp() {
+                                key_index.insert((m, tup.clone()));
+                            }
+                        }
                     }
 
                     // Last statement on purpose: every emission above minted
                     // from the pre-downgrade set. The tail spans all THREE
                     // inputs; None (no floors anywhere) empties the set and
                     // closes the output frontier.
+                    // TAIL-ONLY, deliberately: this operator must NOT publish
+                    // bounded island claims. Its sweep bound is per KEY, so a key
+                    // anchored inside a live island defers ALL of its subscribers,
+                    // including betas anchored far above the island; when the
+                    // island finally clears, those emit across the whole trace,
+                    // which no island's window reach bounds. Publishing claims
+                    // here therefore dropped them at the emission (observed on
+                    // pf_straggler: `no mintable cover for [6,291]` against
+                    // caps=[Interval(0,5)], 114 verdicts lost). Sound hulls here
+                    // need PER-SUBSCRIBER resolution bounds, so that only betas
+                    // anchored inside the island are deferred and their reach is
+                    // genuinely window-bounded; that is a compute_sats signature
+                    // change across the four variants, not a parameter change.
                     crate::types::downgrade_owed(
                         &mut caps,
                         crate::types::settled_floor([

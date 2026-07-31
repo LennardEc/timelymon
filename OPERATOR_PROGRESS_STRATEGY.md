@@ -908,3 +908,90 @@ since), gap demo streaming on all four negated-side shapes.
   so hulls buy nothing until the aggregation release plane is islands-aware; that step should
   also consult `GroupAggregationSeqs::lowest_pending_tp` as the output floor and needs a
   hulls-aware `downgrade_owed_letpast`.
+
+## neg_since: the sweep goes islands-aware, the hulls are REFUTED (widening step 2, part 3)
+
+Done 2026-07-31. This operator splits into two halves and only one of them landed.
+
+### LANDED: the islands-aware sweep
+
+`neg_since` emits mostly from a per-activation sweep, `betas.compute_sats(bound)`, which was
+bounded by the lhs frontier's global `scalar()` FLOOR. On a gapped frontier that floor collapses
+to the straggler, so the sweep stopped dead and no amount of capability publishing would have
+helped: for this operator the RELEASE plane had to be fixed before the progress plane, the same
+shape of blocker the aggregation operators still have.
+
+The bound is now computed PER KEY as `first_live_from(min_tp)`: the first live tp at or above
+the key's own earliest beta anchor. Soundness rests on three facts established by reading the
+data structure, not by naming: `compute_sats(f)` claims up to `f - 1` and reads alpha evidence
+only strictly inside `(anchor, f)`; every subscriber's anchor is at or above `min_tp`; and every
+tp in `(min_tp, first_live_from(min_tp))` is settled by construction. Alpha completeness is
+load-bearing here in a way it is not elsewhere: an unreported alpha is INDISTINGUISHABLE from a
+false one (the anti-sequence's default is absence), so a bound not backed by real settledness
+forges evidence and emits spurious verdicts silently, with no retraction channel.
+
+Measured on pf_straggler, verdict sets identical to `6967861d` in all 40 configurations
+(4 window shapes x gapped/watermark traces x w1/w4, plus the bug4 fixtures):
+
+| formula | before close, old | before close, new |
+|---|---|---|
+| `(NOT A) SINCE [0,4] B` | 586 | 1826 |
+| `(NOT A) SINCE [2,7] B` | 0 | 1518 |
+
+The a-shape went from streaming NOTHING to streaming everything but the straggler-anchored keys.
+This is flag-independent: it is the default path, not `--settled-set-antijoin`.
+
+Two review findings were fixed with it. The agenda `key_index` was never rebuilt after GC, alone
+among the five agenda-bearing operators; a stale entry used to be unreachable because the pinned
+floor skipped the sweep, and the islands-aware hot set would have dereferenced it and aborted the
+worker. And the bound now reads the key's LIVE `min_tp` rather than the agenda snapshot, so it no
+longer depends on the (real but unenforced) fact that stale slots are always low.
+
+### REFUTED: publishing bounded claims from this operator
+
+Hulls were implemented here and REVERTED. The claim geometry is unsound for `neg_since` because
+its sweep bound is per KEY: a key anchored inside a live island defers ALL of its subscribers,
+including betas anchored far above the island, and when the island clears those emit across the
+whole trace. No island's window reach bounds them. Observed on pf_straggler with the hulls wired:
+
+```
+partitioned emission with no mintable cover for [6,291]: caps=[Interval(0, 5)]
+```
+
+`Interval(0,5)` is the correct dilation of the tp-0 island under `[0,4]`; the batch is that key's
+later betas resolving at EOS. 114 verdicts were dropped, silently in release. The pre-hull tail
+covered them only because it is an OPEN element at the straggler, which is exactly the collapse
+hulls are meant to remove.
+
+Sound hulls here need PER-SUBSCRIBER resolution bounds, so that only betas anchored inside the
+island are deferred and their reach is genuinely window-bounded. That is a `compute_sats`
+signature change across the four interval variants (its scan is a single `< alpha_frontier` cut
+per entry, so a closure `anchor -> bound` would thread through), not a parameter change. Until
+then `neg_since` keeps the tail-only downgrade and the single covering emission.
+
+### The general rule this establishes
+
+An operator may publish a bounded claim for an input island only if EVERY emission it defers on
+account of that island is bounded by the island's own reach. Deferral granularity must match
+claim granularity. The once and since pairs satisfy this because they defer per record; a
+per-key or per-batch deferral does not, and neither would a per-operator one.
+
+### Standing residual risk (recorded, not resolved)
+
+The sweep now trusts the frontier's ISLAND STRUCTURE, not just its floor. `cover_target`'s
+clamp-cover waiver lets a producer emit a payload below its stamp when nothing in its owed set
+reaches it; such a tp sits below the producer's open floor and therefore inside the newly swept
+window. Under the old floor bound it was only exposed if it was also below the floor. No
+executable trace was found (the reviewer tried), and the waiver is a documented pre-existing
+exception, but "settled on the lhs" is now load-bearing at island granularity and is only as
+strong as every upstream's claim geometry.
+
+### Correction to the since/once record
+
+The equivalence claim "no bounded islands = the watermark-only case" is FALSE and was corrected
+in the code comments. A watermark-only run still presents `{TimePoint(t), open(t+1)}`, because
+the input mints exact stamps while holding the open tail and `TimePoint(t)` is not dominated by
+`open(t+1)` under reverse containment. Measured: 26% of hot-key visits on a pure-watermark trace
+sit on such a frontier. Those sweeps emit nothing because the island abuts the tail, which is why
+the verdict stream is unchanged, but that is a property of how the source stamps, not a guarantee
+of the code. The guarantee is only: identical whenever the antichain has no bounded element.
