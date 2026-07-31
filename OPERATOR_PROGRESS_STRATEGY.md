@@ -1768,3 +1768,30 @@ eventually_infinite and next have NO EOS flush (their EOS branch only clears the
 betas are abandoned), unlike the until family and the aggs; and the drain-before-guard pattern
 (results.drain() outside the cap guard) exists at 11 sites but is unreachable as a loss on the
 current run paths.
+
+## The future owed-set conversion: first attempt REFUTED by the OOO differential
+
+Attempted 2026-07-31 on `eventually_finite` (the dual hull: claims dilated DOWNWARD through the
+last resolved date below an island, the trailing open tail derived from the frontier instead of
+notifications, CapabilitySet + partitioned emission replacing the notificator-advanced single
+capability) and REVERTED the same session. The straggler fixtures passed -- 620 pairs identical,
+the Bug 8 reproducer 300/300 clean, suite 566/0 -- and the differential then failed exactly where
+the hand-rolled geometry was weakest:
+
+- `t11_rand` (out-of-order WATERMARK trace, ts ties): 149 -> 303 pairs at BOTH worker counts.
+  MORE pairs than baseline means SPURIOUS verdicts: the published frontier under-claimed
+  somewhere, the classic anti-join released absences early, and the late positives arrived after
+  the fact.
+- `pf_straggler_mid` at w4: nondeterministic across runs (711/712/734/735 pairs), same signature.
+
+The requirement for attempt two, learned rather than assumed: the downward ts-inversion
+(`first-carrier(ts - window_end)`) has exactly the tie-and-partial-resolution hazards that
+`safe_cut_off` accumulated guards for over its bug history (the R1 first-carrier fix). A fresh
+implementation of that inversion inside the hulls relearns those bugs one differential at a time;
+attempt two must REUSE `safe_cut_off` (or extract its guarded core) for the downward reach, and
+must run the OOO watermark differential (`t11_rand`) from the FIRST build rather than as the
+final gate -- both straggler fixtures are ts=tp and tie-free, so they cannot see this class at
+all.
+
+Meanwhile the clamp fix (`2cd4e8dd`) stands: the crash is gone, the overshoot residue is
+documented, and the family's streaming numbers are unchanged.
