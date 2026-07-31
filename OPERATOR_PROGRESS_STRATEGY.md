@@ -1379,7 +1379,22 @@ out by measurement rather than argument:
 - NOT the data shape: switching SUM to CNT (so `z` lands in `C`'s domain) changes nothing.
 
 So something between `since_agg`'s output and the anti-join's settled-set read is still scalar,
-and finding it is the next question rather than a guess to act on. The direct gain is real and
+and finding it is the next question rather than a guess to act on.
+
+**Narrowed 2026-07-31 by measurement.** Tracing the owed set this operator actually publishes
+shows it IS correctly gapped: from activation 55 to the end of a 1791-activation run it is
+`[Interval(0, 7), Interval(k, MAX)]` with `k` advancing to 300, i.e. tps 8..k-1 settled. The only
+collapsed activations are the first 54, which is warm-up before enough dates resolve for the
+dilation to bound the straggler's claim. So the gap DOES leave the operator and the blocker is
+strictly downstream of it.
+
+That also rules out the remaining operator-local explanations, and sharpens the puzzle: the
+downstream path is IDENTICAL for the `once_agg` composition that works (same
+`C(z,x1) AND NOT (z <- CNT x0; x1 ...)` shape, same output attributes, same distribute, same
+`subtree_is_covering` acceptance, same `By(0)` summary). Two operators publishing gapped frontiers
+into the same consumer shape, one releasing and one not, means the next measurement to take is at
+the ANTI-JOIN: what `settled_set_of` sees on its rhs input in each case. Re-add the probe with an
+env-gated `eprintln!` of `owed` at the `downgrade_owed_hulls` call to reproduce the trace above. The direct gain is real and
 the conversion is verdict-correct; the composition simply does not benefit yet.
 
 Verification: the repeated-run flake check passes 12/12 on all eight shapes (this is the check
