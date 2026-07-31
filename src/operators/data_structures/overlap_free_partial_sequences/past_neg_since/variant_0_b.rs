@@ -26,7 +26,7 @@ pub fn insert_beta_variant_0_b(
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequence0A,
-    alpha_frontier: usize,
+    cut: &crate::types::SettledCut,
     obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
@@ -34,7 +34,7 @@ pub fn compute_beta(
     compute_beta_neg_0(
         &mut betas.subscribers,
         &mut betas.satisfactions,
-        alpha_frontier,
+        cut,
         // No cursor: time_updates consults obs_seq, so entries below the
         // frontier are NOT final (results change as timestamps resolve).
         None,

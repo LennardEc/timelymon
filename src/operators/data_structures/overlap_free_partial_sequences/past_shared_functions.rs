@@ -644,7 +644,7 @@ pub fn update_loop_a(
 pub(crate) fn compute_beta_neg_0<T, F>(
     subscribers: &mut HashMap<Vec<Constant>, PastSats0>,
     alpha_sats: &mut AntiPartialSequence,
-    alpha_frontier: usize,
+    cut: &crate::types::SettledCut,
     cursor: Option<&mut usize>,
     stats: &mut RangeStats,
     mut make_update: F,
@@ -701,11 +701,22 @@ where
                 .partition_point(|b| max(b.tp, b.highest_out) < skip_below);
             for (index, b) in beta.satisfactions.iter().enumerate().skip(start) {
                 let lower = max(b.tp, b.highest_out);
-                if lower >= alpha_frontier {
+                // PER-RECORD bound. This entry's evidence window starts at
+                // `lower + 1`, so its bound is the first live time-point at or
+                // above that, and only entries whose window actually crosses a
+                // gap are held back. `ceiling` is the tail: `lower` is monotone
+                // ascending over the entries, so once it reaches the tail no
+                // later entry can progress either and the scan may stop. An
+                // entry whose window is empty (`bound == lower + 1`, i.e.
+                // `lower + 1` is itself live) is skipped by `past_from_to`
+                // returning None, which is how the old `lower >= frontier`
+                // guard already handled its boundary case.
+                if lower >= cut.ceiling() {
                     break;
                 }
 
-                let Some(intervals) = alpha_sats.past_from_to(lower + 1, alpha_frontier) else {
+                let Some(intervals) = alpha_sats.past_from_to(lower + 1, cut.bound_from(lower + 1))
+                else {
                     continue;
                 };
                 let Some(update) = make_update(b.tp, intervals) else {
@@ -740,7 +751,11 @@ where
         // Every per-tuple loop above ran to a no-drop fixpoint, so the
         // swallowed-pending-update exception to frontier-finality cannot
         // survive this call and the cursor may always advance.
-        *c = max(*c, alpha_frontier.saturating_sub(1));
+        // The cursor is PERMANENT, so it may only advance below the lowest
+        // live time-point: an entry capped at an island can still progress
+        // once that island clears, and skipping it forever would lose its
+        // verdicts. With no islands `floor()` is the frontier, unchanged.
+        *c = max(*c, cut.floor().saturating_sub(1));
     }
     result
 }
@@ -811,13 +826,13 @@ fn update_loop_neg_0<T: Clone>(
 
 /// Shared negative-Since compute_beta for the a-lower-bound variants (a_b / a_inf),
 /// parameterized by the variant-specific `compute_sats` window computation.
-/// The parked scan breaks early on `tp >= alpha_frontier`: parked is sorted by
+/// The parked scan breaks early on `tp >= cut.ceiling()`: parked is sorted by
 /// tp (binary insertion in insert_into_park), so all later entries fail too.
 pub(crate) fn compute_beta_neg_a<F>(
     subscribers: &mut HashMap<Vec<Constant>, PastSatsA>,
     alpha_sats: &mut AntiPartialSequence,
     interval: TimeInterval,
-    alpha_frontier: usize,
+    cut: &crate::types::SettledCut,
     obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
     compute_sats: F,
@@ -834,10 +849,11 @@ where
         );
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
-            if b.tp >= alpha_frontier {
+            if b.tp >= cut.ceiling() {
                 break;
             }
-            let Some(intervals) = alpha_sats.past_from_to(b.tp + 1, alpha_frontier) else {
+            let Some(intervals) = alpha_sats.past_from_to(b.tp + 1, cut.bound_from(b.tp + 1))
+            else {
                 continue;
             };
             let Some((new_low, new_up)) = compute_sats(obs_seq, interval, b.tp, intervals) else {
@@ -882,7 +898,7 @@ where
         // merged run under-extended below the frontier, and under a frontier
         // jump no later invocation can still emit for it (capability
         // released) nor will it survive GC's gap-gated drain. Rescanning
-        // re-reads only alpha absence below alpha_frontier (complete
+        // re-reads only alpha absence below each entry's own bound (complete
         // evidence), so extra passes cannot over-claim; a dropped pass
         // strictly shrank beta.satisfactions, so at most len() passes run.
         let mut res = Vec::new();
@@ -890,10 +906,11 @@ where
             let mut updates = Vec::new();
             for (index, b) in beta.satisfactions.iter().enumerate() {
                 let lower = max(b.current_tp, b.highest_out);
-                if lower >= alpha_frontier {
+                if lower >= cut.ceiling() {
                     break;
                 }
-                let Some(intervals) = alpha_sats.past_from_to(lower + 1, alpha_frontier) else {
+                let Some(intervals) = alpha_sats.past_from_to(lower + 1, cut.bound_from(lower + 1))
+                else {
                     continue;
                 };
                 let Some((new_low, new_high)) =

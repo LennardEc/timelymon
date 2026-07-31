@@ -947,7 +947,15 @@ floor skipped the sweep, and the islands-aware hot set would have dereferenced i
 worker. And the bound now reads the key's LIVE `min_tp` rather than the agenda snapshot, so it no
 longer depends on the (real but unenforced) fact that stale slots are always low.
 
-### REFUTED: publishing bounded claims from this operator
+### RESOLVED 2026-07-31: the refutation below was acted on, per-record bounds landed
+
+The refuted design and its evidence are kept as written. The fix is `SettledCut` (types.rs), the
+per-RECORD generalisation of the scalar frontier: `compute_sats` now takes the cut instead of a
+scalar and asks it for a bound per satisfaction entry, relative to that entry's own evidence
+window. Deferral granularity now matches claim granularity, so the hulls are back on and
+`neg_since` publishes gapped output frontiers. See "Per-record resolution bounds" below.
+
+### REFUTED (as of the per-KEY bound): publishing bounded claims from this operator
 
 Hulls were implemented here and REVERTED. The claim geometry is unsound for `neg_since` because
 its sweep bound is per KEY: a key anchored inside a live island defers ALL of its subscribers,
@@ -995,3 +1003,70 @@ the input mints exact stamps while holding the open tail and `TimePoint(t)` is n
 sit on such a frontier. Those sweeps emit nothing because the island abuts the tail, which is why
 the verdict stream is unchanged, but that is a property of how the source stamps, not a guarantee
 of the code. The guarantee is only: identical whenever the antichain has no bounded element.
+
+## Per-record resolution bounds: `SettledCut`, and neg_since hulls land
+
+Done 2026-07-31. This closes the refutation recorded in the neg_since section above.
+
+### The type
+
+`SettledCut` (types.rs) is the per-record generalisation of the scalar frontier: the settled set
+of an input, as the complement of its live antichain, with three queries.
+
+- `bound_from(from)` is the EXCLUSIVE resolution bound for evidence read upwards from `from`: the
+  first live time-point at or above it, so `[from, bound)` is settled. A reader resolving one
+  record at a time asks with that record's own window start, so a gap blocks exactly the records
+  whose window crosses it.
+- `ceiling()` is the open tail: records are visited in ascending order, so a scan may STOP there.
+- `floor()` is the lowest live time-point. It is the ONLY value a permanent skip cursor may use,
+  because a record capped at an island resumes once that island clears.
+
+`SettledCut::scalar(f)` reproduces the pre-gap behaviour exactly: with no islands `bound_from` is
+`f` everywhere below `f`, and both `ceiling` and `floor` are `f`. The equivalence is now
+STRUCTURAL rather than measured, which is what the earlier equivalence refutation asked for (a
+watermark-only trace does carry bounded islands, so "no ELAPSED" was never the right hypothesis).
+Six unit tests pin all of this.
+
+### The change
+
+`compute_sats(alpha_frontier: usize, ..)` becomes `compute_sats(cut: &SettledCut, ..)` across the
+four `past_neg_since` interval variants and both shared sweep functions. The three scan loops now
+read `past_from_to(lower + 1, cut.bound_from(lower + 1))` and break at `cut.ceiling()`; the
+0_inf scan cursor advances by `cut.floor()`, not by the bound, since it is permanent. The
+operator builds one cut per activation from the lhs frontier and hands the same cut to every hot
+key; the per-key bound is gone. The `future_neg_until` family has its own copy of these functions
+and is untouched.
+
+The empty-window case needs no guard: when `bound_from(lower + 1) == lower + 1` (the window start
+is itself live) `past_from_to` returns None and the record is skipped, which is how the old
+`lower >= frontier` test already handled its own boundary.
+
+### Why this makes the hulls sound
+
+An emission held back by island `[p, q]` now comes from a record whose anchor is at or below `q`
+(a record anchored above `q` is not deferred at all). Its satisfaction at `t` has a beta witness
+`j <= q`, so `ts(t) <= ts(j) + window_end <= ts(u) + window_end` with `u` the first resolved date
+above `q`, and the record had already resolved below `p`, so `t >= p`. That is exactly the
+dilation of `[p, q]`, so the island's claim covers every deferral it causes. Under the per-key
+bound this failed because one low anchor deferred the whole key.
+
+### Verification
+
+Debug suite 553/0 with both soundness asserts armed, and specifically ZERO assert hits when
+streaming the gapped fixture through all four window shapes plus the anti-join composition, which
+is the precise failure that killed the per-key design. Release suite x6, 24/24 replays, and
+verdict sets identical to `6967861d` in all 40 differential configurations.
+
+Payoff on pf_straggler, `C AND NOT ((NOT A) SINCE [0,4] B)`: 422 verdict lines stream through the
+gap where the prefix gate emits 0.
+
+### What this does NOT fix: OPEN ISSUE 2, now measured
+
+A negated side with interval start `>= 1` still gains nothing: `(NOT A) SINCE [2,7] B` streams 2
+lines under both gates. This is not a neg_since limitation, and the since pair shows the same
+thing (`B SINCE[1,3] C`: 3 lines under both gates). The cause is the documented OPEN ISSUE 2: an
+interval start `>= 1` gives the operator a `By(1)` path summary, which discards the covering
+upper bound, so the island widens to an open tail crossing that edge and the gap collapses
+downstream. Gaps therefore pass through `[0, b]` operators and not through `[a >= 1, b]` ones.
+Per-edge summaries with widening confined to the feedback edge remain the canonical resolution,
+and this is now the largest remaining limitation on the producer side.

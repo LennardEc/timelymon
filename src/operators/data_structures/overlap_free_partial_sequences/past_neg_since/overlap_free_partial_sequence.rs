@@ -19,7 +19,7 @@ use std::ops::Range;
 pub trait OverlapFreePartialSequencesPast {
     fn compute_sats(
         self: &mut Self,
-        alpha_frontier: usize,
+        cut: &crate::types::SettledCut,
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
@@ -163,11 +163,11 @@ pub fn init_overlap_free_partial_neg_since(
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
     fn compute_sats(
         self: &mut Self,
-        alpha_frontier: usize,
+        cut: &crate::types::SettledCut,
         _obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_inf::compute_beta(self, alpha_frontier, stats)
+        variant_0_inf::compute_beta(self, cut, stats)
     }
 
     fn insert_alpha(
@@ -214,11 +214,11 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
     fn compute_sats(
         self: &mut Self,
-        alpha_frontier: usize,
+        cut: &crate::types::SettledCut,
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::compute_beta(self, alpha_frontier, obs_seq, stats)
+        variant_0_b::compute_beta(self, cut, obs_seq, stats)
     }
 
     fn insert_alpha(
@@ -272,11 +272,11 @@ fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, PastSats0>) -> Option<usi
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
     fn compute_sats(
         self: &mut Self,
-        alpha_frontier: usize,
+        cut: &crate::types::SettledCut,
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::compute_beta(self, alpha_frontier, obs_seq, stats)
+        variant_a_b::compute_beta(self, cut, obs_seq, stats)
     }
 
     fn insert_alpha(
@@ -323,11 +323,11 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
     fn compute_sats(
         self: &mut Self,
-        alpha_frontier: usize,
+        cut: &crate::types::SettledCut,
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::compute_beta(self, alpha_frontier, obs_seq, stats)
+        variant_a_inf::compute_beta(self, cut, obs_seq, stats)
     }
 
     fn insert_alpha(

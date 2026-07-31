@@ -957,6 +957,99 @@ pub fn advance_held_tp(cap: &mut timely::dataflow::operators::Capability<TDataTi
 /// Under a total order the notified time was always below the floor, so
 /// `min(notified, floor)` is a no-op on gapless input and the correction only
 /// binds once a frontier actually has gaps.
+/// The settled cut a consumer offers a sequence structure: which time-points
+/// are COMPLETE, as the complement of a live antichain.
+///
+/// This is the per-record generalisation of the single scalar frontier. A
+/// reader that resolves one record at a time asks for a bound relative to that
+/// record (`bound_from`), so a gap only blocks the records whose evidence
+/// window actually crosses it, instead of collapsing every bound to the
+/// straggler the way `scalar()` does.
+///
+/// `SettledCut::scalar(f)` reproduces the pre-gap behaviour EXACTLY: with no
+/// islands, `bound_from(x)` is `f` for every `x <= f`, and `ceiling`/`floor`
+/// are both `f`. That is a structural equivalence, not a contingent one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettledCut {
+    /// Bounded live islands, sorted ascending.
+    islands: Vec<(usize, usize)>,
+    /// Floor of the open live tail, if the input still has one.
+    tail: Option<usize>,
+    /// Bound to use where nothing is live: the input has drained, so every
+    /// observed time-point is settled.
+    eos: usize,
+}
+
+impl SettledCut {
+    /// The legacy scalar cut: `[0, frontier)` settled, `frontier` and up live.
+    pub fn scalar(frontier: usize) -> Self {
+        Self { islands: Vec::new(), tail: Some(frontier), eos: frontier }
+    }
+
+    /// Read a live antichain. `eos` is the bound once nothing is live at all.
+    /// `Top` carries no bounds and covers no time-point, so it contributes
+    /// neither an island nor a tail, matching `scalar()`'s fall-through.
+    pub fn from_frontier(
+        frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+        eos: usize,
+    ) -> Self {
+        let mut islands: Vec<(usize, usize)> = frontier
+            .iter()
+            .filter_map(|el| el.bounds())
+            .filter(|(_, hi)| *hi != usize::MAX)
+            .collect();
+        islands.sort_unstable();
+        let tail = frontier
+            .iter()
+            .filter_map(|el| el.bounds())
+            .filter(|(_, hi)| *hi == usize::MAX)
+            .map(|(lo, _)| lo)
+            .min();
+        Self { islands, tail, eos }
+    }
+
+    /// EXCLUSIVE resolution bound for evidence read upwards from `from`: the
+    /// first LIVE time-point at or above `from`, so `[from, bound)` is settled
+    /// and a reader may consume exactly that window. Equals `from` when `from`
+    /// is itself live, which yields an empty window and blocks the record.
+    pub fn bound_from(&self, from: usize) -> usize {
+        let mut best: Option<usize> = None;
+        for (lo, hi) in self.islands.iter() {
+            // An island covers a time-point at or above `from` iff `hi >= from`;
+            // the first such point is `max(lo, from)`.
+            if *hi >= from {
+                let cand = (*lo).max(from);
+                best = Some(best.map_or(cand, |b: usize| b.min(cand)));
+            }
+        }
+        if let Some(t) = self.tail {
+            let cand = t.max(from);
+            best = Some(best.map_or(cand, |b| b.min(cand)));
+        }
+        best.unwrap_or(self.eos)
+    }
+
+    /// Scan ceiling: no record whose evidence starts at or above this can ever
+    /// make progress, because the open tail is live all the way up. Records are
+    /// visited in ascending order, so a scan may STOP here.
+    pub fn ceiling(&self) -> usize {
+        self.tail.unwrap_or(self.eos)
+    }
+
+    /// The lowest live time-point. Everything below it is settled and can never
+    /// change again, which is the only thing a PERMANENT skip cursor may rely
+    /// on: a record capped at an island can still progress once that island
+    /// clears, so a cursor must not advance past the first island.
+    pub fn floor(&self) -> usize {
+        self.islands
+            .iter()
+            .map(|(lo, _)| *lo)
+            .chain(self.tail)
+            .min()
+            .unwrap_or(self.eos)
+    }
+}
+
 pub fn settled_floor<'a, I>(frontiers: I) -> Option<usize>
 where
     I: IntoIterator<Item = timely::progress::frontier::AntichainRef<'a, TDataTime>>,
@@ -1381,4 +1474,93 @@ pub fn emit_cover_partitioned(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod settled_cut {
+    use super::{SettledCut, TDataTime};
+    use timely::progress::Antichain;
+
+    fn cut_of(elems: Vec<TDataTime>, eos: usize) -> SettledCut {
+        let a = Antichain::from(elems);
+        SettledCut::from_frontier(a.borrow(), eos)
+    }
+
+    /// The equivalence the whole per-record change rests on: with no bounded
+    /// island the cut answers the single frontier value for every query, so a
+    /// reader threading it through is bit-identical to the scalar reader.
+    #[test]
+    fn scalar_answers_the_frontier_everywhere_below_it() {
+        let c = SettledCut::scalar(9);
+        for from in 0..=9 {
+            assert_eq!(c.bound_from(from), 9, "bound_from({from})");
+        }
+        assert_eq!(c.ceiling(), 9);
+        assert_eq!(c.floor(), 9);
+    }
+
+    /// An open tail alone is exactly the scalar cut, whatever the eos.
+    #[test]
+    fn open_tail_matches_scalar() {
+        let c = cut_of(vec![TDataTime::open(9)], 100);
+        for from in 0..=9 {
+            assert_eq!(c.bound_from(from), SettledCut::scalar(9).bound_from(from));
+        }
+        assert_eq!(c.ceiling(), 9);
+        assert_eq!(c.floor(), 9);
+    }
+
+    /// The point of the type: a straggler blocks only the records whose
+    /// evidence window starts inside it, not everything above it.
+    #[test]
+    fn a_straggler_blocks_only_itself() {
+        let c = cut_of(vec![TDataTime::TimePoint(0), TDataTime::open(96)], 300);
+        assert_eq!(c.bound_from(0), 0, "tp 0 is live, so a window opening there is empty");
+        for from in 1..=96 {
+            assert_eq!(c.bound_from(from), 96.max(from), "from={from}");
+        }
+        // The scalar reader collapses all of this to 0.
+        assert_eq!(c.floor(), 0);
+        assert_eq!(c.ceiling(), 96);
+    }
+
+    /// Several islands: each query lands on the next live point above it.
+    #[test]
+    fn islands_cut_at_the_next_live_point() {
+        let c = cut_of(
+            vec![TDataTime::TimePoint(5), TDataTime::Interval(20, 22), TDataTime::open(40)],
+            300,
+        );
+        assert_eq!(c.bound_from(0), 5);
+        assert_eq!(c.bound_from(5), 5);
+        assert_eq!(c.bound_from(6), 20);
+        assert_eq!(c.bound_from(21), 21);
+        assert_eq!(c.bound_from(23), 40);
+        assert_eq!(c.bound_from(50), 50);
+        assert_eq!(c.floor(), 5);
+        assert_eq!(c.ceiling(), 40);
+    }
+
+    /// A drained input settles everything observed; `Top` carries no bounds and
+    /// must behave the same, matching `scalar()`'s fall-through.
+    #[test]
+    fn drained_and_top_fall_through_to_eos() {
+        let drained = cut_of(vec![], 42);
+        assert_eq!(drained.bound_from(0), 42);
+        assert_eq!(drained.ceiling(), 42);
+        assert_eq!(drained.floor(), 42);
+        let top = cut_of(vec![TDataTime::Top], 42);
+        assert_eq!(top.bound_from(0), 42);
+        assert_eq!(top.ceiling(), 42);
+        assert_eq!(top.floor(), 42);
+    }
+
+    /// A permanent skip cursor may only use `floor`: an island above it clears
+    /// later, so anything derived from the ceiling would skip live records.
+    #[test]
+    fn floor_never_passes_the_first_island() {
+        let c = cut_of(vec![TDataTime::TimePoint(3), TDataTime::open(80)], 300);
+        assert_eq!(c.floor(), 3);
+        assert!(c.floor() <= c.ceiling());
+    }
 }
