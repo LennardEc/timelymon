@@ -1436,3 +1436,32 @@ correctness check passed throughout.
 Reproduce: env-gated `eprintln!` of `rhs_frontier.frontier()` and `settled_set_of(..)` at the
 `set_release` branch in `relational_operators.rs` (two sites), then run both formulas above with
 `--settled-set-antijoin`.
+
+### The holder, found: it is the SUMMARY, not a capability
+
+```rust
+// since_agg
+let summary = if interval.get_start() == 0 && group_by.is_empty() { By(0) } else { By(1) };
+// once_agg
+let summary = if interval.get_start() == 0 { By(0) } else { By(1) };
+```
+
+`z <- CNT x0; x1 (...)` groups by `x1`, so `group_by.is_empty()` is FALSE and `since_agg` takes
+the `By(1)` branch even though the interval starts at 0. `results_in(By(1), TimePoint(0))` is
+`open(1)`, and the straggler at tp 0 never clears, so the tail is pinned at 1 for the whole run.
+The frontier is then exactly `{Interval(0,7), open(1)}`: the observed shape, live set `[0, inf)`,
+nothing settled. `once_agg` has no `group_by` conjunct, gets `By(0)`, and its gap passes.
+
+Nothing holds a stuck capability. The tail never advances because a path summary widens a
+permanently-live time-point, which is OPEN ISSUE 2 in a form the interval alone does not reveal.
+This corrects the claim recorded above that "[0,6] gives a By(0) summary so OPEN ISSUE 2 is not
+involved": the interval was checked and the second conjunct was not.
+
+The fix is the per-edge treatment already applied to the once and since pairs (`Never` outside a
+LETPAST cycle, since the owed set is then the complete declaration), but it is NOT a drop-in here:
+`since_agg` parks `notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0))` at three
+sites, and minting through a `Never` summary is illegal. So either `off_set` and the notificator
+move onto a path that does not need the summary, or the grouped case needs a different
+declaration. Worth checking first WHY `group_by.is_empty()` forces the offset at all: if a grouped
+aggregation genuinely emits at `tp + 1`, `By(1)` is honest and only the per-edge route helps; if
+it does not, the conjunct is simply wrong and removing it fixes this outright.
