@@ -1061,16 +1061,19 @@ impl SettledCut {
         Self { islands, tail, eos }
     }
 
-    /// The settled regions strictly below the open tail, as CLOSED ranges.
+    /// The settled regions below the live tail, as CLOSED ranges.
     ///
-    /// Empty when the input has drained (no tail): at that point every existing
-    /// path already releases everything, so a caller iterating these has nothing
-    /// to add and should not have to special-case end-of-stream.
+    /// With no tail the input has DRAINED, and then everything outside the
+    /// remaining islands is settled, up to `eos`. This used to return empty in
+    /// that case, on the reasoning that a drained input means every other path
+    /// already releases everything. That is false whenever an island persists:
+    /// a straggler pins the scalar release at its own position, so nothing above
+    /// it is ever released and it all piles up for the end-of-stream flush.
     pub fn settled_regions(&self) -> Vec<(usize, usize)> {
-        let tail = match self.tail {
-            Some(t) => t,
-            None => return Vec::new(),
-        };
+        let tail = self.tail.unwrap_or(self.eos);
+        if tail == 0 {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         let mut cur = 0usize;
         for (lo, hi) in self.islands.iter() {
@@ -1626,16 +1629,30 @@ mod settled_cut {
         assert_eq!(d.settled_regions(), vec![(0, 1), (3, 49)]);
     }
 
-    /// A drained cut yields no regions: the caller's other paths handle EOS.
+    /// A DRAINED input settles everything outside its remaining islands, up to
+    /// `eos`. Returning empty here was a real defect: a straggler pins the
+    /// scalar release at its own position, so with no region reported nothing
+    /// above the straggler is released at all and it piles up for the
+    /// end-of-stream flush.
     #[test]
-    fn settled_regions_is_empty_once_drained() {
+    fn settled_regions_covers_a_drained_input() {
         use timely::progress::Antichain;
         let empty: Antichain<TDataTime> = Antichain::new();
-        let c = SettledCut::from_frontiers(&[empty.borrow()], 42);
-        assert!(c.settled_regions().is_empty());
-        // and an island abutting the tail leaves no region above it
-        let f = Antichain::from(vec![TDataTime::TimePoint(0), TDataTime::open(1)]);
-        assert!(SettledCut::from_frontiers(&[f.borrow()], 9).settled_regions().is_empty());
+        assert_eq!(
+            SettledCut::from_frontiers(&[empty.borrow()], 42).settled_regions(),
+            vec![(0, 41)],
+            "fully drained: everything observed is settled"
+        );
+        // drained except for a persistent straggler at 0
+        let f = Antichain::from(vec![TDataTime::TimePoint(0)]);
+        assert_eq!(
+            SettledCut::from_frontiers(&[f.borrow()], 300).settled_regions(),
+            vec![(1, 299)],
+            "the straggler stays live; everything above it is settled"
+        );
+        // an island abutting a LIVE tail still leaves no region above it
+        let g = Antichain::from(vec![TDataTime::TimePoint(0), TDataTime::open(1)]);
+        assert!(SettledCut::from_frontiers(&[g.borrow()], 9).settled_regions().is_empty());
     }
 
     /// A permanent skip cursor may only use `floor`: an island above it clears

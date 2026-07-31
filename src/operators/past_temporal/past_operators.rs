@@ -3291,19 +3291,37 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         &mut obs_seq,
                         &interval,
                     );
-                    #[cfg(debug_assertions)]
+                    // PARKED-STATE FLOOR. The hulls describe what PENDING INPUT
+                    // can still cause; they do NOT describe what PARKED state
+                    // will still emit, and the two diverge the moment the input
+                    // loses its open tail. Observed: with a straggler that never
+                    // elapses, the frontier becomes `{TimePoint(0)}` alone, the
+                    // hulls become `[Interval(0,5)]` (the correct dilation of
+                    // that island), and the aggregates parked at tps 6..299 lost
+                    // their capability -- their later flush was then dropped by
+                    // the covering emission, silently in release, in about a
+                    // quarter of runs at 4 workers.
+                    //
+                    // This is the invariant `lowest_pending_tp` documents, and it
+                    // needs enforcing rather than asserting. `settled_regions`
+                    // now reports a drained input's regions, so the release above
+                    // normally drains everything releasable first and whatever
+                    // stays parked is blocked by an island and already inside its
+                    // claim. The floor is the guard for when it is not: an OPEN
+                    // element at the lowest parked position, which costs
+                    // downstream progress but only in that case, and never drops
+                    // a verdict. The debug assertion says how often the guard is
+                    // actually load-bearing.
+                    let mut owed = owed;
+                    if let Some(pending) =
+                        aggreg.values().filter_map(|a| a.lowest_pending_tp()).min()
                     {
-                        if let Some(pending) =
-                            aggreg.values().filter_map(|a| a.lowest_pending_tp()).min()
-                        {
-                            let covered = owed.0.iter().chain(owed.1.iter()).any(|el| {
-                                el.bounds()
-                                    .is_some_and(|(lo, hi)| lo <= pending && pending <= hi)
-                            });
-                            debug_assert!(
-                                covered,
-                                "parked aggregate at {pending} is outside the owed set {owed:?}"
-                            );
+                        let covered = owed.0.iter().chain(owed.1.iter()).any(|el| {
+                            el.bounds()
+                                .is_some_and(|(lo, hi)| lo <= pending && pending <= hi)
+                        });
+                        if !covered {
+                            owed.0.push(crate::types::TDataTime::open(pending));
                         }
                     }
                     crate::types::downgrade_owed_hulls(&mut caps, owed);

@@ -1303,3 +1303,54 @@ claim) and zero hits, including on the gapped stream directly; release suite x3;
 `since_agg` and the LetPast agg pair need the same steps 2 and 3. The LetPast pair additionally
 needs a hulls-aware `downgrade_owed_letpast`, since its tail excludes the feedback input. The
 future family (until/eventually/neg_until) is untouched by this campaign.
+
+## The straggler-plus-drained-tail hole, diagnosed and fixed
+
+Step 3 (`5f34fc98`) was reverted for an intermittent verdict loss, then rediagnosed and reapplied
+(`2f82edaa` + this fix). Recorded because both my first theory and my first fix were wrong.
+
+### What it was NOT
+
+I called it an end-of-stream capability hole: the frontiers drain, the hulls go empty, the set
+empties, and the EOS flush has nothing to mint from. That was wrong, and the fix built on it (add
+an open floor WHEN THE HULLS ARE EMPTY) addressed a case that never occurs, which is why it made
+things worse rather than better.
+
+### What it is
+
+Tracing the drop path in a RELEASE build (debug timing masks the race) gives it directly:
+
+```
+[drop] range=[299,299] caps=[Interval(0, 5)]
+```
+
+The set is not empty. It holds one bounded claim, and `Interval(0, 5)` is the CORRECT dilation of
+the tp-0 straggler under a `[0,4]` window. In this fixture tp 0 never elapses, so once everything
+else has, the input frontier is `{TimePoint(0)}`: an island with NO open tail. The hulls then say
+"I owe only tps 0..5", while aggregates for tps 6..299 are still parked and will be flushed later.
+The downgrade that dropped the open tail dropped their capability with it.
+
+The general statement, which is the reusable part: **the hulls describe what PENDING INPUT can
+cause, not what PARKED STATE will emit.** Those coincide while an input is live and diverge the
+moment the tail goes. This is exactly the invariant `lowest_pending_tp` documents, and step 3
+asserted it instead of enforcing it.
+
+### The two fixes
+
+1. `settled_regions` returned empty when there was no tail, documented as "a drained input is
+   already released by every other path". False whenever an island persists: a straggler pins the
+   scalar release at its own position, so nothing above it is released and it all piles up for
+   the flush. A drained input now reports everything outside its islands as settled, up to `eos`.
+2. The parked-state floor is now ENFORCED, not asserted: if the lowest parked position is not
+   covered by the owed set, an open element is added at it. With fix 1 in place the release
+   normally drains everything releasable first, so whatever stays parked is blocked by an island
+   and already inside its claim; the floor is the guard for when it is not. It costs downstream
+   progress in that case and never costs a verdict.
+
+### Verification
+
+The repeated-run flake check (`tools/flake_check.py`, added after the revert and validated against
+the buggy commit) is the test that detects this class; it passes 12/12 on all eight shapes. Plus
+debug suite 564/0, verdict sets identical to `b49b2e3b` in all 12 differential configurations,
+31/31 replays, and the step 3 payoff unchanged: `C AND NOT (z <- CNT ... ONCE [0,4] ...)` streams
+478 of 489 through the gap where the prefix gate streams 0.
