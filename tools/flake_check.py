@@ -47,6 +47,23 @@ CONFIGS = [
     ("A(x0,x1) AND NOT (B(x0,x1) SINCE[1,3] C(x0,x1))", 4),
     ("C(x0,x1) AND NOT ((NOT A(x0,x1)) SINCE [0,4] B(x0,x1))", 4),
     ("z <- CNT x; y (ONCE [0,4] A(x,y))", 1),
+    # FUTURE family: eager emission + a trailing capability advanced by per-tp
+    # notifications that DO deliver above a live island (the types.rs hazard
+    # note); the clamps that keep that sound under gapped frontiers are argued
+    # in comments, not tested anywhere else. The mid-straggler fixture is the
+    # one that exercises notifications above the island.
+    ("A(x0,x1) AND NOT (EVENTUALLY [0,3] B(x0,x1))", 4),
+    ("A(x0,x1) AND NOT (B(x0,x1) UNTIL [2,6] C(x0,x1))", 4),
+    ("C(x0,x1) AND NOT ((NOT A(x0,x1)) UNTIL [0,4] B(x0,x1))", 4),
+    ("z <- CNT x; y (EVENTUALLY [0,4] A(x,y))", 4),
+]
+
+# A second trace for the future rows: the straggler in the MIDDLE, where
+# notifications above the island fire for half the trace.
+EXTRA_TRACE = "data/Regression/pf_straggler_mid.csv"
+EXTRA_CONFIGS = [
+    ("A(x0,x1) AND NOT (EVENTUALLY [0,3] B(x0,x1))", 4),
+    ("A(x0,x1) AND NOT (B(x0,x1) UNTIL [2,6] C(x0,x1))", 4),
 ]
 
 
@@ -71,8 +88,14 @@ def verdict_set(text):
 def once(formula, workers, trace_bytes):
     p = subprocess.run(
         [BIN, formula, "-s", SIG, "-m", "1", "-S", "1", "-w", str(workers)],
-        input=trace_bytes, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        input=trace_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
+    if p.returncode != 0:
+        # A dying process is its own finding, not an empty verdict set: print
+        # the evidence immediately so a crash cannot masquerade as agreement
+        # between empty runs (or as a flake of the surviving runs).
+        tail = p.stderr.decode(errors="replace").strip().splitlines()[-3:]
+        print(f"CRASH exit={p.returncode}: {' | '.join(tail)}")
     return verdict_set(p.stdout.decode())
 
 
@@ -84,15 +107,20 @@ def main():
 
     with open(TRACE, "rb") as f:
         trace_bytes = f.read()
+    with open(EXTRA_TRACE, "rb") as f:
+        extra_bytes = f.read()
 
     rc = 0
-    for formula, workers in CONFIGS:
+    jobs = [(f, w, trace_bytes, TRACE) for f, w in CONFIGS] + [
+        (f, w, extra_bytes, EXTRA_TRACE) for f, w in EXTRA_CONFIGS
+    ]
+    for formula, workers, tb, tname in jobs:
         tally = {}
         for _ in range(runs):
-            key = once(formula, workers, trace_bytes)
+            key = once(formula, workers, tb)
             tally[key] = tally.get(key, 0) + 1
 
-        label = f"{formula!r} w{workers}"
+        label = f"{formula!r} w{workers} [{tname.rsplit('/', 1)[-1]}]"
         if len(tally) == 1:
             size = len(next(iter(tally)))
             if size == 0:

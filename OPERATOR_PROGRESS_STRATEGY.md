@@ -1646,3 +1646,66 @@ above the straggler WITHOUT the chain. No frontier can express that (it is per-V
 data-dependent settledness, not control-flow progress); within the frontier paradigm the pin
 stays optimal, and that case is exactly where the per-predicate settledness track (branch
 `prefix_free`) begins.
+
+## The future family, mapped: mostly already transparent, two dead spots, one open anomaly
+
+Surveyed and measured 2026-07-31 (four structure readers over until/eventually/neg_until/the agg
+pair, plus gap-demo baselines on both fixtures).
+
+### What already works, and why (no code was needed)
+
+Every plain until/eventually shape streams through the gap TODAY: `EVENTUALLY [0,3]` 606/620,
+`UNTIL [0,3]` 764/781, `EVENTUALLY [1,3]` 647/662, `UNTIL [2,6]` 829/856, and on the
+mid-straggler fixture 605 and 765. The reason is structural, and it is worth stating because it
+is the mirror image of why the past family needed a campaign:
+
+- The future templates pass NO summary; every edge carries the default `By(0)`. For a future
+  operator that over-claims nothing: outputs land at or BELOW their triggering input, so an input
+  island propagated unchanged into the output frontier is a sound claim. There is no OPEN ISSUE 2
+  analogue because there are no widening summaries, and no LETPAST arm because the Rec_safety
+  gate maps every future operator to AnyRec.
+- Emission is EAGER (drained every activation, min-stamped from the single trailing capability),
+  so the published frontier is just the capability plus the pass-through islands, and the
+  capability's window-trailing advance (`safe_cut_off`) does not collapse the gap.
+
+### The two dead spots (measured 0, mechanism confirmed by the survey)
+
+1. `neg_until` under an anti-join: 0 of 421 streams. Its own copy of the scalar-bounded sweep
+   (`compute_beta_neg_0` in future_shared_functions.rs:926-1040 with a scalar `alpha_frontier`
+   and a frontier-finality scan cursor) plus min-stamped single-capability emission
+   (future_operators.rs:2539-2550). This is the neg_since disease, dualised: the fix is the
+   `SettledCut` per-record bound (`bound_from` is direction-agnostic), the ceiling stop, and the
+   floor-only cursor rule, threaded through the four future_neg_until variants. The
+   drain-before-guard hazard at :2542 (a drained batch is discarded if the cap died first) should
+   be fixed in the same pass.
+2. `until_agg` / `eventually_agg`: 0 both direct and composed. The scalar release plane
+   (`notifier.highest_tp` over `.scalar()`, until 1170-1174 / eventually 2257-2260) plus
+   min-stamping, PLUS a coupling the past aggs did not have: the capability must trail
+   `parked_min` (lowest parked position), so the release pin and the capability pin reinforce
+   each other. The fix is the DUAL erosion (a position is releasable when its window
+   `[ts(p)+a, ts(p)+b]` lies inside settled regions, i.e. regions erode from the TOP via the
+   `safe_cut_off` inversion) wired through `release_range`, which likely unpins `parked_min` and
+   the capability together. Whether a CapabilitySet (step 3) is needed at all is open: the
+   By(0) island pass-through may already carry the input islands, leaving only the trailing tail
+   to the capability. `eventually_agg [0,*)` has NO mid-stream release path at all (gate at
+   2261) and is 100% EOS-released, the furthest point from the discipline in either family.
+
+### An open anomaly, now instrumented
+
+Adding future-family rows to `tools/flake_check.py` immediately produced one failing pass:
+`A AND NOT (EVENTUALLY [0,3] B)` at w4 yielded ZERO verdicts in 2 of 12 runs, whole-process
+output loss, not an EOS trim. It did not recur: two full checker passes and a 60-run focused
+soak (roughly 400 runs total) were clean. Two candidate mechanisms from the survey, unconfirmed:
+the drain-before-guard silent discard, or a worker abort from the capability racing past an owed
+time-point (per-tp notifications DO deliver above a live island, the types.rs:953-959 hazard,
+and the clamps that keep the advance sound under gapped frontiers are argued in comments, not
+tested). The checker now captures exit codes and stderr tails, so the next occurrence
+self-classifies instead of masquerading as agreement between empty runs. The observation stands
+as the reason the future conversions should not be rushed: this family has a live race under
+gapped multi-worker streams that predates the campaign.
+
+### Order for the remaining work
+
+neg_until first (well-precedented, the neg_since playbook applies nearly verbatim), then the agg
+dual erosion, each with the full battery including the extended flake check. The eager pair needs
+no conversion, only the anomaly watched.
