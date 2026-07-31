@@ -1515,3 +1515,46 @@ releasability the same way, and an erosion present in three of four is its own h
 verdict-identical at 1 and 4 workers on three LETPAST shapes, debug suite 564/0, flake check
 12/12, 31/31 replays including `letpast-agg-multiworker-deadlock` (60 hammer runs at w4+w6) and
 the four `letpast-*-diff` VeriMon differentials.
+
+## ANSWERED: a gap ENTERS a LETPAST cycle but cannot SURVIVE one trip around it
+
+Measured 2026-07-31 by tracing the frontier an anti-join reads from a genuinely recursive
+subtree, `C(x,y) AND NOT (LETPAST rec(x,y) = (B(x,y) OR (ONCE [1,3] rec(x,y))) IN rec(x,y))`,
+on the straggler fixture. The published frontier is
+
+```
+[TimePoint(0), Interval(1, MAX)]     (1512 of 1527 reads)
+```
+
+Three layers to the answer, one per clause:
+
+1. **The gap enters.** `TimePoint(0)` is the external straggler island, visible inside and past
+   the cycle as an ISLAND, not collapsed into an `open(0)` prefix. The input protocol and the
+   hull publishing work through the loop boundary.
+2. **It cannot survive the loop.** The tail is pinned at `open(1)` forever. Any in-cycle operator
+   holding a bounded claim at the straggler (which it must, to cover its owed output there) has
+   that claim propagated around the loop, and the path passes through the strict-past guard's
+   `By(1)` summary, which widens `covering(0, e)` to `open(1)`. The loop edge re-injects that open
+   element into every in-cycle frontier, so the live set is `[0,0] union [1, inf) = [0, inf)` and
+   nothing above the straggler ever settles, inside the cycle or in what it publishes.
+3. **For genuine recursion this is CORRECT, not a defect.** `rec` at t depends on `rec` in a past
+   window, transitively chaining down to the straggler: even with bounded windows the dependency
+   CHAIN is unbounded, so no sound tracker could settle negative knowledge above an unresolved
+   time-point. The summary widening that pins the tail is the same widening that terminates
+   cyclic progress computation; a bound-preserving summary is either unsound (window reach
+   exceeds any static bound, OPEN ISSUE 2's original statement) or non-terminating (the antichain
+   closure grows). The progress plane is faithfully reporting the semantics.
+
+Two footnotes that keep the result honest:
+
+- POSITIVE verdicts stream regardless: the recursive formula itself streams 7243 of 7243 before
+  close under BOTH gates, because the in-cycle union/once emit satisfactions eagerly under
+  message capabilities. Only settledness-GATED consumers (anti-join negation, aggregation
+  release) are pinned, and those are exactly the ones semantics forces to wait.
+- The LETPAST formulas used throughout this campaign's aggregation work are DEGENERATE: their
+  bodies never reference `rec` (verified in the routed plan), yet the planner wires the feedback
+  loop anyway, so they inherit the pin vacuously. That is the one fixable artifact here, and the
+  fix is at the PLANNER (lower a non-recursive LETPAST to LetSimple), not in the progress plane.
+
+With this, the campaign's map is complete: every remaining "gap dies here" is either the future
+family (untouched) or semantically necessary.
