@@ -110,6 +110,154 @@ pub trait FutureOperators<'scope, T: Timestamp> {
     ) -> MonitorReturn<'scope, T>;
 }
 
+/// The future operators' owed antichain on a gapped input: the DUAL of the
+/// past family's `owed_hulls`. A future output at tp `t` depends on input over
+/// `[ts(t)+a, ts(t)+b]`, ABOVE `t`, so the open tail is the TRAILING floor and
+/// per-island claims dilate DOWNWARD.
+///
+/// The downward inversion (`first-carrier(ts - window_end)`) goes through
+/// `safe_cut_off`, NOT a fresh implementation: its guarded core is the
+/// accumulated bug history of exactly this lookup (the tp-vs-ts chained-query
+/// confusion under partially resolved timestamp ties destroyed live parked
+/// state, the fail1..fail4 repros). Attempt one of this conversion hand-rolled
+/// the inversion and was refuted by the OOO watermark differential with
+/// spurious verdicts at both worker counts.
+///
+/// Deriving the tail from the FRONTIER at the end of the activation, instead
+/// of from notifications, removes the Bug 8 race at its root: the frontier is
+/// causally consistent with every future delivery, while a notification
+/// delivers above a live island and races in-flight exchange batches. Claims
+/// shrink as resolution grows, so they stay parentable; unmerged and
+/// untruncated per the standing rules. All claims are GUARANTEED class:
+/// future operators cannot sit in LETPAST cycles.
+pub(crate) fn future_owed_hulls(
+    frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
+    time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+    obs_seq: &mut ObservationSequence,
+    window_end: usize,
+    floor_hwm: &mut usize,
+) -> (Vec<TDataTime>, Vec<TDataTime>) {
+    use crate::operators::past_temporal::past_operators::resolved_ts;
+    let mut date_pending: Vec<(usize, usize)> = time_frontier
+        .iter()
+        .filter_map(|el| el.bounds())
+        .filter(|(_, hi)| *hi != usize::MAX)
+        .collect();
+    date_pending.sort_unstable();
+    let date_tail = time_frontier
+        .iter()
+        .filter_map(|el| el.bounds())
+        .filter(|(_, hi)| *hi == usize::MAX)
+        .map(|(lo, _)| lo)
+        .min();
+    // Last resolved date strictly BELOW `from`, walking down over the pending
+    // islands; None when everything below is pending.
+    let prev_resolved = |from: usize| -> Option<usize> {
+        let mut t = from;
+        loop {
+            if t == 0 {
+                return None;
+            }
+            t -= 1;
+            if date_tail.is_some_and(|f| t >= f) {
+                continue;
+            }
+            match date_pending.iter().find(|(a, b)| *a <= t && t <= *b) {
+                Some((a, _)) => {
+                    if *a == 0 {
+                        return None;
+                    }
+                    t = *a; // the loop head decrements to a - 1
+                }
+                None => return Some(t), // resolution verified in low_reach
+            }
+        }
+    };
+    let next_resolved = |from: usize| -> Option<usize> {
+        let mut t = from;
+        loop {
+            if date_tail.is_some_and(|f| t >= f) {
+                return None;
+            }
+            match date_pending.iter().find(|(a, b)| *a <= t && t <= *b) {
+                Some((_, b)) => t = b + 1,
+                None => return Some(t),
+            }
+        }
+    };
+    // The guarded downward reach: 0 (maximally conservative) when unboundable.
+    // The resolution check is NOT redundant: `safe_cut_off`'s tp query falls
+    // back to the wrong segment for an unknown tp, so an unverified candidate
+    // would invert a garbage timestamp.
+    let mut low_reach = |v: Option<usize>| -> usize {
+        let Some(v) = v else { return 0 };
+        if resolved_ts(obs_seq, v).is_none() {
+            return 0;
+        }
+        safe_cut_off(v, window_end, obs_seq).unwrap_or(0)
+    };
+
+    let mut islands: Vec<(usize, usize)> = frontiers
+        .iter()
+        .flat_map(|f| f.iter())
+        .filter_map(|el| el.bounds())
+        .filter(|(_, hi)| *hi != usize::MAX)
+        .collect();
+    islands.sort_unstable();
+    islands.dedup();
+    let tail = frontiers
+        .iter()
+        .flat_map(|f| f.iter())
+        .filter_map(|el| el.bounds())
+        .filter(|(_, hi)| *hi == usize::MAX)
+        .map(|(lo, _)| lo)
+        .min();
+
+    // FORWARD-ONLY floor. `safe_cut_off`'s first-carrier answer moves
+    // BACKWARDS under partially resolved timestamp ties (its own comment says
+    // so); the old notification path swallowed that with `advance_held_tp`'s
+    // forward-only guard, and publishing the raw answer regressed the owed
+    // tail (observed on t11_rand: owed=[open(0)] against caps=[open(3)]; in
+    // release the filtered tail EMPTIED the set, the frontier closed early,
+    // and the anti-join released everything -- 149 -> 300+ spurious pairs).
+    // The high-water mark is sound, not a patch: every candidate is derived
+    // from a frontier it was valid against, the set of still-possible
+    // emissions only shrinks, so the max of past candidates remains a floor.
+    // Claims are clamped to it for the same reason, and stay parentable via
+    // the previous tail (f_prev <= f, so [max(lo, f), hi] is inside
+    // [f_prev, MAX]).
+    let mut open_floor: Option<usize> = match tail {
+        Some(t) => {
+            let cand = low_reach(prev_resolved(t)).max(*floor_hwm);
+            *floor_hwm = cand;
+            Some(cand)
+        }
+        None => None,
+    };
+    let mut owed: Vec<TDataTime> = Vec::new();
+    for (p, q) in islands {
+        let lo = low_reach(prev_resolved(p)).min(p).max(*floor_hwm);
+        match next_resolved(q + 1) {
+            Some(u) => {
+                if open_floor.is_some_and(|f| lo >= f) {
+                    continue; // fully under the tail
+                }
+                let hi = u.max(q);
+                if lo <= hi {
+                    owed.push(TDataTime::covering(lo, hi));
+                }
+            }
+            None => {
+                open_floor = Some(open_floor.map_or(lo, |f| f.min(lo).max(*floor_hwm)));
+            }
+        }
+    }
+    if let Some(f) = open_floor {
+        owed.push(TDataTime::open(f));
+    }
+    (owed, Vec::new())
+}
+
 impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     fn until_finite(
         self,
@@ -1575,18 +1723,22 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             Pipeline,
             "Eventually finite",
             move |capability, _info| {
-                let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
+                // The FrontierNotificator is GONE: its capability advance was
+                // the Bug 8 race. The owed-hull downgrade below derives the
+                // trailing floor from the FRONTIER instead.
                 let mut state_cleaner = TemporalStateCleanerSpecial::init(
                     options.get_future_temporal_clean_up(),
                     options.get_clean_up_step(),
                 );
-                let mut cap = Some(capability);
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                // Forward-only floor high-water mark; see future_owed_hulls.
+                let mut floor_hwm: usize = 0;
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
 
@@ -1753,7 +1905,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     data_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !betas.contains_key(&tuple) {
                                     betas.insert(
@@ -1796,15 +1947,15 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let mut send_result = results
+                        // Partitioned emission from the owed set; the waiver
+                        // bucket clamps under the open tail as everywhere else.
+                        let send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output
-                                .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
-                                .give_container(&mut send_result);
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
                         }
                     }
 
@@ -1830,37 +1981,26 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         state_cleaner.dynamic_adapting();
                     }
 
-                    notifier.for_each(&[&time_frontier, &data_frontier], |time, _| {
-                        if let Some(elapsed_tp) = safe_cut_off(
-                            time.time().clone().unwrap(),
-                            interval.get_raw_end(),
-                            &mut obs_seq,
-                        ) {
-                            if let Some(cap) = cap.as_mut() {
-                                // Forward-only, matching every other future operator
-                                // (until_finite / until_infinite / neg_until): safe_cut_off's
-                                // first-carrier lookup can move BACKWARDS under partially
-                                // resolved timestamp ties even though the notifier is
-                                // monotone, and a backward cap.downgrade panics the worker
-                                // (which then wedges its peers). Skipping a backward downgrade
-                                // is always safe -- it only holds the capability in place, and
-                                // the verdict tp lives in the emitted range, not the cap.
-                                crate::types::advance_held_tp(cap, elapsed_tp);
-                            }
-                        }
-                    });
+                    // (notification-driven advance removed; see the downgrade below)
 
-                    if [&data_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
-                        cap = None;
-                    }
+                    // Publish the owed HULLS as the last statement; with every
+                    // input drained they are empty and the set empties itself,
+                    // replacing the explicit EOS `cap = None`.
+                    crate::types::downgrade_owed_hulls(
+                        &mut caps,
+                        future_owed_hulls(
+                            &[time_frontier.frontier(), data_frontier.frontier()],
+                            time_frontier.frontier(),
+                            &mut obs_seq,
+                            interval.get_raw_end(),
+                            &mut floor_hwm,
+                        ),
+                    );
 
                     #[cfg(debug_assertions)]
-                    if cap.is_some() {
-                        // Activation-end I1 tripwire (cap-gated: the index is
-                        // never queried at/after EOS).
+                    if !caps.is_empty() {
+                        // Activation-end I1 tripwire (owed-gated: the index is
+                        // never queried once the owed set empties at EOS).
                         debug_assert_eq!(key_index.len(), betas.len(), "I1 size desync");
                         for (tup, beta) in betas.iter() {
                             debug_assert!(

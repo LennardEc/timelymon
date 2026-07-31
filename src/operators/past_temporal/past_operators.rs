@@ -46,7 +46,7 @@ use crate::operators::temporal_shared_functions::ranges_to_result;
 /// `tp` has been delivered (an exact `Literal` segment). The tp-indexed
 /// queries are unusable here: their bin location falls back to the last
 /// segment for unknown tps and returns another tp's timestamp.
-fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Option<usize> {
+pub(crate) fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Option<usize> {
     use crate::operators::data_structures::observation_sequence::InfinityIntervals;
     for seg in obs_seq.range_query(tp, tp) {
         if let InfinityIntervals::Literal(a, b) = seg {

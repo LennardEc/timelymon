@@ -1795,3 +1795,44 @@ all.
 
 Meanwhile the clamp fix (`2cd4e8dd`) stands: the crash is gone, the overshoot residue is
 documented, and the family's streaming numbers are unchanged.
+
+## The future owed-set conversion, attempt two: eventually_finite LANDS
+
+Done 2026-07-31, after the user rejected the "rare-window" framing of the overshoot residue --
+correctly: rarity was an unmeasured assumption doing load-bearing work. The strategy that
+followed: (0) measure what HEAD actually does when the race fires, at the verdict-SET level;
+(1) reconvert with `safe_cut_off` as the inversion and the OOO gates FIRST; (2) full battery.
+
+Phase 0, stated precisely: 0 of 300 loaded w4 runs diverge from the w1 reference set on either
+straggler fixture. That is a statement about the fixtures (the straggler pins the scalar release
+and the flag is off), not about safety; the published frontier still lies in the race window.
+
+Attempt two then failed its FIRST gate too, and the debug assert named the defect within
+minutes, at w1, deterministically:
+
+```
+owed element Interval(0, MAX) has no covering parent in caps [Interval(3, MAX)]
+```
+
+The owed TAIL had regressed. `safe_cut_off`'s first-carrier answer moves BACKWARDS under
+partially resolved timestamp ties -- its own comment says so -- and the old notification path
+swallowed exactly that with `advance_held_tp`'s forward-only guard. Publishing the raw answer
+regressed the tail; in release the filtered unparentable tail EMPTIED the capability set, the
+frontier closed early, and the anti-join released every absence: the 149 -> 300+ spurious pairs
+that refuted attempt one. Attempt one's failure was therefore never the hand-rolled inversion's
+tie handling per se, but the missing forward-only discipline; the swap to `safe_cut_off` was
+necessary (its guards are real) but not sufficient.
+
+The fix is a forward-only floor HIGH-WATER MARK in `future_owed_hulls`, and it is sound rather
+than a patch: every candidate is derived from a frontier it was valid against, the set of
+still-possible emissions only shrinks, so the max of past candidates remains a floor. Claims are
+clamped to it and stay parentable via the previous tail.
+
+With it, every gate passes: t11_rand exactly 149 pairs at w1 and six w4 runs, zero debug assert
+hits; the Bug 8 reproducer 300/300 clean (the race is structurally gone for this operator, not
+clamped around); streaming preserved (606/620 straggler, 605/620 mid); verdict sets identical to
+HEAD in all 22 differential configurations; suite 566/0; flake 12/12; 31/31 replays.
+
+Remaining: until_finite/until_infinite, eventually_infinite, neg_until and the future aggs are
+still on the notification path with the emission clamp. The playbook is now complete and tested:
+future_owed_hulls + forward-only hwm + partitioned emission, OOO gates first.
