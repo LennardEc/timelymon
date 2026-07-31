@@ -8,12 +8,13 @@ never elapses, 1..299 do) the prefix gate emits NOTHING before the close and
 the settled-set gate streams almost everything through the gap; the verdict
 SETS are identical either way.
 
-Usage: python3 tools/gap_demo.py [fixture] [formula]
+Exits nonzero if the two gates disagree, or if both produced nothing (a\nvacuous run proves neither correctness nor advantage).\n\nUsage: python3 tools/gap_demo.py [fixture] [formula]
 Defaults reproduce the numbers recorded in the commit that landed input
 islands: prefix 0/719, settled-set 789/6, 795 identical (tuple, tp) pairs.
 
 Run from the repo root with target/release/timelymon built.
 """
+import re
 import subprocess
 import sys
 import threading
@@ -55,6 +56,48 @@ def run(settled_set: bool):
     return events
 
 
+LINE = re.compile(r"\((.*?)\): Time point\(s\) (.*)$")
+
+
+def verdict_set(events):
+    """The (valuation, time-point) pairs a run reported, order-independent.
+
+    The advantage number is meaningless without this: a gate that streams more
+    could simply be emitting verdicts it has not earned. Ranges (`a-b`) are
+    expanded so the two gates' different batching cannot show up as a diff.
+    """
+    out = set()
+    for _, line in events:
+        m = LINE.match(line)
+        if not m:
+            continue
+        val = m.group(1)
+        for part in m.group(2).split(","):
+            part = part.strip()
+            if "-" in part:
+                lo, hi = part.split("-")
+                out.update((val, t) for t in range(int(lo), int(hi) + 1))
+            elif part:
+                out.add((val, int(part)))
+    return out
+
+
 if __name__ == "__main__":
-    run(False)
-    run(True)
+    prefix = run(False)
+    settled = run(True)
+    a, b = verdict_set(prefix), verdict_set(settled)
+    if a == b:
+        # An empty agreement is not agreement: it means the formula produced
+        # nothing on this fixture and the comparison proved nothing.
+        if not a:
+            print("verdict sets: BOTH EMPTY -- vacuous, this run demonstrates nothing")
+            sys.exit(2)
+        print(f"verdict sets: identical ({len(a)} pairs)")
+    else:
+        print(f"verdict sets: DIFFER  prefix={len(a)} settled={len(b)} "
+              f"only-in-prefix={len(a - b)} only-in-settled={len(b - a)}")
+        for pair in sorted(a - b)[:5]:
+            print(f"  lost by settled-set gate: {pair}")
+        for pair in sorted(b - a)[:5]:
+            print(f"  spurious in settled-set gate: {pair}")
+        sys.exit(1)
