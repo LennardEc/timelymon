@@ -1070,3 +1070,89 @@ upper bound, so the island widens to an open tail crossing that edge and the gap
 downstream. Gaps therefore pass through `[0, b]` operators and not through `[a >= 1, b]` ones.
 Per-edge summaries with widening confined to the feedback edge remain the canonical resolution,
 and this is now the largest remaining limitation on the producer side.
+
+## Per-edge summaries: OPEN ISSUE 2 closed for the once and since pairs
+
+Done 2026-07-31. Gaps now pass through `[a >= 1, b]` operators, which was the last producer-side
+limitation.
+
+### The recorded plan was wrong, and why
+
+The plan was "per-edge summaries with widening on the feedback edge". Two facts kill that form:
+
+1. **The feedback edge is already `By(0)`** (dataflow_constructor.rs:251). It is an identity wire,
+   and timely's feedback operator APPLIES its summary to message timestamps, so putting `By(1)`
+   there would re-time the recursion, changing semantics. The `+1` a LETPAST cycle needs for
+   termination comes from the operators inside it, and it has to stay there.
+2. **`By(1)` is already the tightest SOUND static summary** for `[a >= 1, b]`. An input at tp `t`
+   can cause output at `t+1` and, for a wide enough window, arbitrarily far above it, so the meet
+   of all reachable outputs is exactly `open(t+1)`. No bound-preserving shift is sound, and there
+   is no better static choice to switch to.
+
+So the fix is not a better summary. It is **no summary**.
+
+### What actually works: drop the summary where it is redundant
+
+Outside a cycle the summary contributes nothing the capability set does not already say. A
+message can only arrive on a time that was LIVE at the previous downgrade, and the owed set is
+computed from the input frontier, so the owed hulls already cover every message that can still
+arrive. The capability set alone is a complete declaration. `TpOffset::Never` resolves to `Top`,
+which constrains no frontier, and hands the whole job to the owed-set discipline this branch
+already built.
+
+Inside a LETPAST cycle the summary is NOT redundant: the tail there excludes the feedback-capable
+input, so that input's pending region is not covered by the owed set, the arrival mints have to
+carry it, and minting an open island needs a `By(k >= 1)` path. The cycle also needs a strictly
+advancing summary to terminate. So the choice is per EDGE, keyed on `is_in_let_past`:
+
+| operator, interval | in a LETPAST cycle | outside one |
+|---|---|---|
+| `[0, b]` | `By(0)`, mints exact points | `By(0)`, unchanged |
+| `[a >= 1, b]` | `By(1)`, feedback input islands-only, arrival mints | `Never`, ALL inputs join the tail, no mints |
+
+Applied to `once_finite`, `once_infinite`, `since_finite`, `since_infinite`. `neg_since` is
+excluded for now: it is built with `default_options()` (dataflow_constructor.rs:687, the only such
+call site in the file), so its `is_in_let_past` is always false and it cannot yet tell whether it
+sits in a cycle. Fixing that options bug is the prerequisite.
+
+### A latent soundness bug this exposed
+
+`owed_hulls` clamped the ISLAND to the operator's output floor before dilating, so a `[a >= 1, b]`
+operator dropped the claim for an island lying entirely below its floor. But such an island still
+has REACH above the floor: the operator cannot emit at tp 0, yet a record pending at tp 0 causes
+emissions at tps 1..dilate(0). The `By(1)` summary was covering that same span with `open(1)`, so
+the missing claim was invisible.
+
+Removing the summary made it live, and it showed up as an UNSOUND frontier advance rather than a
+lost verdict: with a straggler at tp 0, `SINCE[1,3]` published a bare `open(tail)` and declared
+tps 1..3 settled while they still depended on tp 0. The tell was the PREFIX gate suddenly
+streaming 846 lines where it had streamed 3. The clamp now applies to the CLAIM, after dilation,
+and an empty result means the island's whole reach really is below the floor. Both gates are back
+to their correct numbers.
+
+This is worth keeping as a pattern: a coarse declaration masking a missing finer one, where the
+symptom of removing the coarse one is not a crash but a frontier that advances too far.
+
+### Measured
+
+On pf_straggler, verdict lines streamed before the input closes (settled-set gate vs prefix gate),
+verdict sets identical in every row:
+
+| negated side | before | after |
+|---|---|---|
+| `ONCE [1,3] B` | 0 vs 0 | **635** vs 0 |
+| `ONCE [1,*) B` | 0 vs 0 | **35** vs 0 |
+| `B SINCE[1,3] C` | 3 vs 3 | **836** vs 3 |
+| `B SINCE[2,7] C` | 3 vs 3 | **835** vs 3 |
+| `ONCE [0,3] B` | 592 vs 0 | 592 vs 0 (unchanged) |
+| `B SINCE[0,3] C` | 767 vs 0 | 767 vs 0 (unchanged) |
+
+Debug suite 553/0 with both soundness asserts armed and zero hits, release suite x6, 24/24
+replays including the LETPAST deadlock hammers (the termination gate for a summary change), and
+verdict sets identical to `ef347724` in all 39 differential configurations.
+
+### What remains
+
+- `neg_since`, blocked on the `default_options()` bug above.
+- The aggregation operators, still blocked on their scalar release plane.
+- The future family (until/eventually/neg_until), untouched by this campaign.

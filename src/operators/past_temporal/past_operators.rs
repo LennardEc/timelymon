@@ -192,10 +192,15 @@ fn owed_hulls(
     let mut open_floor: Option<usize> = tail;
     let mut claims: Vec<(usize, usize, bool)> = Vec::new();
     for (a, b, guaranteed) in islands {
-        let a = a.max(out_floor);
-        if a > b {
-            continue; // entirely below the output floor: no emission possible
-        }
+        // The output floor clamps the CLAIM, not the island. An island wholly
+        // below the floor still has REACH above it: a `[a>=1, b]` operator
+        // cannot emit at tp 0, but a record pending at tp 0 causes emissions at
+        // tps 1..dilate(0). Clamping the island first dropped those claims
+        // entirely, which was invisible while the `By(1)` summary was covering
+        // the same span with `open(1)`, and became an unsound frontier advance
+        // the moment the summary went away (observed: a straggler at tp 0 with
+        // `SINCE[1,3]` publishing a bare `open(tail)` and declaring tps 1..3
+        // settled while they still depended on tp 0).
         let end: Option<usize> = (|| {
             if interval.is_infinite() {
                 return None; // an unbounded window reaches forever
@@ -215,8 +220,15 @@ fn owed_hulls(
             let f = next_resolved(e.saturating_add(1))?;
             Some(f - 1)
         })();
+        let a = a.max(out_floor);
         match (end, guaranteed) {
-            (Some(end), g) => claims.push((a, end, g)),
+            // An empty claim means the island's whole reach is below the
+            // operator's output floor, so it genuinely owes nothing for it.
+            (Some(end), g) => {
+                if a <= end {
+                    claims.push((a, end, g));
+                }
+            }
             (None, true) => open_floor = Some(open_floor.map_or(a, |fl| fl.min(a))),
             (None, false) => {} // feedback island: mints cover, never fold
         }
@@ -397,10 +409,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         } else {
             1usize
         };
+        // PER-EDGE SUMMARY (OPEN ISSUE 2); see the long note on `once_finite`.
+        // `By(1)` is the tightest SOUND static summary for a `[a>=1, b]` window
+        // and is exactly what collapses gaps (`TimePoint(p)` -> `open(p+1)`).
+        // Outside a cycle it is redundant, because the owed set already covers
+        // every message that can still arrive, so `Never` hands the job to the
+        // capability set. Inside a LETPAST cycle it is load-bearing: the tail
+        // excludes the feedback input there, so the arrival mints must carry it
+        // and the cycle needs a strictly advancing summary.
+        let in_cycle = options.get_is_in_let_past();
+        let covering_summary = interval.get_start() != 0 && !in_cycle;
         let summary = if interval.get_start() == 0 {
             crate::types::TpOffset::By(0)
-        } else {
+        } else if in_cycle {
             crate::types::TpOffset::By(1)
+        } else {
+            crate::types::TpOffset::Never
         };
 
         let output_stream = self.past_ternary_frontier(
@@ -669,6 +693,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // activation's emissions; the end-of-activation
                             // downgrade drops it, exactly the envelope the old
                             // per-activation retainer provided.
+                            // Under a `Never` summary nothing is mintable from
+                            // a message capability, and nothing needs to be: this
+                            // input joins the tail below, so the owed set already
+                            // covers this arrival's reach.
+                            if !covering_summary {
                             caps.insert(if off_set == 0 {
                                 // By(0) connection: only the exact point is
                                 // mintable. Safe: off_set = 0 cannot occur inside
@@ -692,6 +721,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 // downgrade, so teardown is unaffected.
                                 time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
                             });
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -812,13 +842,26 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // bounded islands this is exactly the old time+lhs tail.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        owed_hulls(
-                            time_frontier.frontier(),
-                            &[lhs_frontier.frontier()],
-                            &[rhs_frontier.frontier()],
-                            &mut obs_seq,
-                            &interval,
-                        ),
+                        if covering_summary {
+                            // No cycle: every data input joins the OPEN TAIL, so
+                            // the owed set covers each arrival and no mint is
+                            // needed. That is what makes `Never` safe here.
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                                &[],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        } else {
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[lhs_frontier.frontier()],
+                                &[rhs_frontier.frontier()],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        },
                     );
 
                     #[cfg(debug_assertions)]
@@ -878,10 +921,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         } else {
             1usize
         };
+        // PER-EDGE SUMMARY (OPEN ISSUE 2); see the long note on `once_finite`.
+        // `By(1)` is the tightest SOUND static summary for a `[a>=1, b]` window
+        // and is exactly what collapses gaps (`TimePoint(p)` -> `open(p+1)`).
+        // Outside a cycle it is redundant, because the owed set already covers
+        // every message that can still arrive, so `Never` hands the job to the
+        // capability set. Inside a LETPAST cycle it is load-bearing: the tail
+        // excludes the feedback input there, so the arrival mints must carry it
+        // and the cycle needs a strictly advancing summary.
+        let in_cycle = options.get_is_in_let_past();
+        let covering_summary = interval.get_start() != 0 && !in_cycle;
         let summary = if interval.get_start() == 0 {
             crate::types::TpOffset::By(0)
-        } else {
+        } else if in_cycle {
             crate::types::TpOffset::By(1)
+        } else {
+            crate::types::TpOffset::Never
         };
 
         let output_stream = self.past_ternary_frontier(
@@ -987,6 +1042,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // activation's emissions; the end-of-activation
                             // downgrade drops it, exactly the envelope the old
                             // per-activation retainer provided.
+                            // Under a `Never` summary nothing is mintable from
+                            // a message capability, and nothing needs to be: this
+                            // input joins the tail below, so the owed set already
+                            // covers this arrival's reach.
+                            if !covering_summary {
                             caps.insert(if off_set == 0 {
                                 // By(0) connection: only the exact point is
                                 // mintable. Safe: off_set = 0 cannot occur inside
@@ -1010,6 +1070,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 // downgrade, so teardown is unaffected.
                                 time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
                             });
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -1098,13 +1159,26 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // bounded islands this is exactly the old time+lhs tail.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        owed_hulls(
-                            time_frontier.frontier(),
-                            &[lhs_frontier.frontier()],
-                            &[rhs_frontier.frontier()],
-                            &mut obs_seq,
-                            &interval,
-                        ),
+                        if covering_summary {
+                            // No cycle: every data input joins the OPEN TAIL, so
+                            // the owed set covers each arrival and no mint is
+                            // needed. That is what makes `Never` safe here.
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                                &[],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        } else {
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[lhs_frontier.frontier()],
+                                &[rhs_frontier.frontier()],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        },
                     );
                 }
             },
@@ -2247,10 +2321,38 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         } else {
             1usize
         };
+        // PER-EDGE SUMMARY (OPEN ISSUE 2). `By(1)` is the tightest SOUND static
+        // summary for a `[a>=1, b]` window: an input at tp t can cause output at
+        // t+1 and, for a large enough window, arbitrarily far above it, so a
+        // bound-preserving shift would be a lie. It is also what collapses gaps,
+        // mapping a pending island `TimePoint(p)` to `open(p+1)`, which covers
+        // everything above p and leaves nothing settled downstream. No tighter
+        // STATIC summary exists, so the fix is not to choose a better one.
+        //
+        // Outside a cycle the summary is REDUNDANT and can be dropped entirely.
+        // A message only ever arrives on a time that was LIVE at the previous
+        // downgrade, and the owed set is computed from the input frontier, so it
+        // already covers every message that can still arrive: the capability set
+        // alone is a complete declaration of what this operator may emit. That is
+        // the owed-set discipline, and `Never` (resolving to `Top`, which
+        // constrains no frontier) hands the whole job to it.
+        //
+        // Inside a LETPAST cycle it is NOT redundant: there the tail excludes the
+        // feedback-capable input, so that input's pending region is not covered
+        // by the owed set and the arrival mints must carry it, which needs a
+        // `By(k>=1)` summary to mint an open island through. The cycle also needs
+        // a strictly advancing summary to terminate, and the feedback edge itself
+        // is `By(0)` (dataflow_constructor.rs:251, an identity wire whose
+        // timestamps must not be rewritten), so that advance has to live here.
+        // Hence per EDGE: widen only where a cycle needs it.
+        let in_cycle = options.get_is_in_let_past();
+        let covering_summary = interval.get_start() != 0 && !in_cycle;
         let summary = if interval.get_start() == 0 {
             crate::types::TpOffset::By(0)
-        } else {
+        } else if in_cycle {
             crate::types::TpOffset::By(1)
+        } else {
+            crate::types::TpOffset::Never
         };
 
         let once_relevant_range = if interval.get_start() == 0 {
@@ -2491,6 +2593,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // activation's emissions; the end-of-activation
                             // downgrade drops it, exactly the envelope the old
                             // per-activation retainer provided.
+                            // Under a `Never` summary nothing is mintable from
+                            // a message capability, and nothing needs to be: the
+                            // data input joins the tail below, so the owed set
+                            // already covers this arrival's reach.
+                            if !covering_summary {
                             caps.insert(if off_set == 0 {
                                 // By(0) connection: only the exact point is
                                 // mintable. Safe: off_set = 0 cannot occur inside
@@ -2514,6 +2621,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 // downgrade, so teardown is unaffected.
                                 time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
                             });
+                            }
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !betas.contains_key(&tuple) {
@@ -2622,13 +2730,26 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // islands this is exactly the old single tail.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        owed_hulls(
-                            time_frontier.frontier(),
-                            &[],
-                            &[data_frontier.frontier()],
-                            &mut obs_seq,
-                            &interval,
-                        ),
+                        if covering_summary {
+                            // No cycle: the data input joins the OPEN TAIL, so the
+                            // owed set covers every arrival and no mint is needed.
+                            // This is what makes the `Never` summary safe.
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[data_frontier.frontier()],
+                                &[],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        } else {
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[],
+                                &[data_frontier.frontier()],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        },
                     );
 
                     #[cfg(debug_assertions)]
@@ -2700,7 +2821,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
         let off_set = if interval.get_start() == 0 {
@@ -2708,10 +2829,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         } else {
             1usize
         };
+        // PER-EDGE SUMMARY (OPEN ISSUE 2); see the long note on `once_finite`.
+        // `By(1)` is the tightest SOUND static summary for a `[a>=1, b]` window
+        // and is exactly what collapses gaps (`TimePoint(p)` -> `open(p+1)`).
+        // Outside a cycle it is redundant, because the owed set already covers
+        // every message that can still arrive, so `Never` hands the job to the
+        // capability set. Inside a LETPAST cycle it is load-bearing: the tail
+        // excludes the feedback input there, so the arrival mints must carry it
+        // and the cycle needs a strictly advancing summary.
+        let in_cycle = options.get_is_in_let_past();
+        let covering_summary = interval.get_start() != 0 && !in_cycle;
         let summary = if interval.get_start() == 0 {
             crate::types::TpOffset::By(0)
-        } else {
+        } else if in_cycle {
             crate::types::TpOffset::By(1)
+        } else {
+            crate::types::TpOffset::Never
         };
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
@@ -2773,6 +2906,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // activation's emissions; the end-of-activation
                             // downgrade drops it, exactly the envelope the old
                             // per-activation retainer provided.
+                            // Under a `Never` summary nothing is mintable from
+                            // a message capability, and nothing needs to be: this
+                            // input joins the tail below, so the owed set already
+                            // covers this arrival's reach.
+                            if !covering_summary {
                             caps.insert(if off_set == 0 {
                                 // By(0) connection: only the exact point is
                                 // mintable. Safe: off_set = 0 cannot occur inside
@@ -2796,6 +2934,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 // downgrade, so teardown is unaffected.
                                 time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
                             });
+                            }
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !betas.contains_key(&tuple) {
@@ -2857,13 +2996,26 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // islands this is exactly the old single tail.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        owed_hulls(
-                            time_frontier.frontier(),
-                            &[],
-                            &[_data_frontier.frontier()],
-                            &mut obs_seq,
-                            &interval,
-                        ),
+                        if covering_summary {
+                            // No cycle: every data input joins the OPEN TAIL, so
+                            // the owed set covers each arrival and no mint is
+                            // needed. That is what makes `Never` safe here.
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[_data_frontier.frontier()],
+                                &[],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        } else {
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[],
+                                &[_data_frontier.frontier()],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        },
                     );
                 }
             },
