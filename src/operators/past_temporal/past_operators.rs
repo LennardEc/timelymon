@@ -3509,10 +3509,26 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut max_tp: Option<usize> = None;
 
+        // PER-EDGE SUMMARY (OPEN ISSUE 2); see the note on `once_finite`. Outside
+        // a cycle the summary is redundant, because the owed set is computed from
+        // the input frontiers and so already covers every message that can still
+        // arrive; `Never` resolves to `Top` and constrains no frontier, handing
+        // the job to the capability set. This operator needs no other change for
+        // it: unlike the since pair it parks NO arrival mints and every input
+        // already joins the open tail, which is exactly the precondition that
+        // makes dropping the summary safe.
+        //
+        // Reachable only now that this operator receives the caller's options
+        // (dataflow_constructor.rs, the NegSince arm): under `default_options()`
+        // `is_in_let_past` was pinned false, so it could not tell a cycle from a
+        // straight line and had to keep the widening unconditionally.
+        let in_cycle = options.get_is_in_let_past();
         let summary = if interval.get_start() == 0 {
             crate::types::TpOffset::By(0)
-        } else {
+        } else if in_cycle {
             crate::types::TpOffset::By(1)
+        } else {
+            crate::types::TpOffset::Never
         };
 
         let output_stream = self.past_ternary_frontier(

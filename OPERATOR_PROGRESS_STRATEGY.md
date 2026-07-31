@@ -1110,10 +1110,8 @@ advancing summary to terminate. So the choice is per EDGE, keyed on `is_in_let_p
 | `[0, b]` | `By(0)`, mints exact points | `By(0)`, unchanged |
 | `[a >= 1, b]` | `By(1)`, feedback input islands-only, arrival mints | `Never`, ALL inputs join the tail, no mints |
 
-Applied to `once_finite`, `once_infinite`, `since_finite`, `since_infinite`. `neg_since` is
-excluded for now: it is built with `default_options()` (dataflow_constructor.rs:687, the only such
-call site in the file), so its `is_in_let_past` is always false and it cannot yet tell whether it
-sits in a cycle. Fixing that options bug is the prerequisite.
+Applied to `once_finite`, `once_infinite`, `since_finite`, `since_infinite`, and (once the
+options bug below was fixed) `neg_since`. The whole PAST family is now gap-transparent.
 
 ### A latent soundness bug this exposed
 
@@ -1156,3 +1154,53 @@ verdict sets identical to `ef347724` in all 39 differential configurations.
 - `neg_since`, blocked on the `default_options()` bug above.
 - The aggregation operators, still blocked on their scalar release plane.
 - The future family (until/eventually/neg_until), untouched by this campaign.
+
+## neg_since joins the per-edge summaries; the `default_options()` bug is fixed
+
+Done 2026-07-31. The past family is now uniformly gap-transparent.
+
+### The options bug
+
+The `NegSince` arm passed `default_options()` instead of the caller's options: the only such call
+site in dataflow_constructor.rs, where every sibling arm (including `NegUntil`) passes
+`options.clone()`. Two consequences, one benign and one blocking:
+
+- The GC knobs (`past_temporal_clean_up`, `clean_up_step`, `clean_up_threshold`) never reached
+  this operator, so it was flat against those flags. Verdict-neutral, but it means every prior
+  measurement of neg_since GC behaviour was taken at the defaults regardless of what was passed.
+- `is_in_let_past` was pinned FALSE, so the operator could not tell a LETPAST cycle from a
+  straight line. That is what blocked the per-edge summary: without a trustworthy cycle flag it
+  had to keep the widening unconditionally.
+
+### The summary
+
+With the flag trustworthy, `neg_since` takes the same per-edge rule as the once and since pairs,
+and needs no other change for it. Unlike the since pair it parks NO arrival mints and every input
+already joins the open tail, which is exactly the precondition that makes dropping the summary
+safe: the owed set is the operator's complete declaration, so `Never` costs nothing.
+
+Measured on pf_straggler, verdict lines streamed before close (settled-set vs prefix), sets
+identical:
+
+| formula | before | after |
+|---|---|---|
+| `C AND NOT ((NOT A) SINCE [2,7] B)` | 2 vs 2 | **456** vs 2 |
+| `C AND NOT ((NOT A) SINCE [1,5] B)` | 2 vs 2 | **452** vs 2 |
+| `C AND NOT ((NOT A) SINCE [0,4] B)` | 422 vs 0 | 422 vs 0 (unchanged) |
+
+### Verification
+
+The GC-flag change is the risk here, not the summary: it alters GC tuning on a path whose replays
+were all measured against the defaults. Verdict sets identical to `f622d5f2` in all 42
+differential configurations, including the GC-sensitive bug4 fixtures (`t12_min`, `t12_noA3`,
+`t11_rand`) at both worker counts. Debug suite 553/0 with both soundness asserts armed and zero
+hits, release suite x6, 24/24 replays.
+
+### Where gaps still die
+
+Only the aggregation operators, and for the same reason on both sides: their release gate is
+`notifier.highest_tp` over `frontier.scalar()`, which collapses a gapped frontier to its minimum,
+so they can neither release per settled region nor benefit from publishing claims. Making that
+release islands-aware, floored by the already-present but never-consulted
+`GroupAggregationSeqs::lowest_pending_tp`, fixes producer and consumer at once. The future family
+(until/eventually/neg_until) is untouched by this campaign and is the other open direction.

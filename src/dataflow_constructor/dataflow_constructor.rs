@@ -13,7 +13,7 @@ use crate::dataflow_constructor::evaluation_plan_generator::{
 };
 use crate::parse_formula;
 use crate::types::{
-    default_options, extract_base_blue_prints, DistributeOperatorType, OperatorOptions, TDataTime,
+    extract_base_blue_prints, DistributeOperatorType, OperatorOptions, TDataTime,
     TransmissionType,
 };
 use timely::dataflow::operators::vec::Broadcast;
@@ -684,7 +684,13 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         &at,
                         &at1,
                         interval,
-                        default_options(),
+                        // The caller's options, matching every sibling arm. This
+                        // was `default_options()`, the only such call site in the
+                        // file: it withheld the GC flags from this operator and,
+                        // more importantly, pinned `is_in_let_past` to false, so
+                        // neg_since could not tell whether it sat inside a
+                        // LETPAST cycle.
+                        options.clone(),
                     );
                 (sig, attrs, stream)
             }
