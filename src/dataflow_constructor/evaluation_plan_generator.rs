@@ -99,48 +99,93 @@ pub enum Expr {
 ///   terminal-emission waiver re-surfaces feedback rounds below the tail), the
 ///   one recorded waiver of stamp-covers-payload. See the flip design points in
 ///   OPERATOR_PROGRESS_STRATEGY.md.
-/// * `Fact`s that are LET-BOUND at this point: the name resolves to an already
-///   built stream whose subtree is not visible here, so coverage cannot be
-///   established. Conservative false; threading coverage through the binding is
-///   the recorded follow-up.
-/// * `LetSimple`: conservative false for the same binding-visibility reason.
+/// * `Fact`s that are LET-BOUND at this point: resolved through the binding.
+///   A `LET` name inherits its alpha's covering status (`let_stream` is
+///   transparent-preserving); a `LETPAST` name is never covering (the waiver
+///   above). Bindings introduced inside `e` are tracked by the walk itself,
+///   innermost-first; enclosing ones are answered by the caller's `resolve`
+///   (None = unbound = base predicate).
 /// * `Error`: never.
-pub fn subtree_is_covering(e: &Expr, is_let_bound: &dyn Fn(&str, usize) -> bool) -> bool {
-    use Expr::*;
-    match e {
-        FULL | EMPTY | Equals(_, _, _) | VarEquals(_, _, _) => true,
-        Fact(name, args) => !is_let_bound(name, args.len()),
-        Not(inner)
-        | Once(inner, _)
-        | Eventually(inner, _)
-        | Next(inner, _)
-        | Prev(inner, _)
-        | MultiTemporal(_, inner)
-        | Aggregation(_, _, _, _, inner)
-        | OnceAgg(_, _, _, _, inner, _)
-        | EventuallyAgg(_, _, _, _, inner, _)
-        | Project(_, inner)
-        | ExtendVar(_, _, inner)
-        | ExtendVal(_, _, inner)
-        | Filter(_, _, inner, _)
-        | NegFilter(_, _, inner) => subtree_is_covering(inner, is_let_bound),
-        Join(a, b)
-        | UnionJoin(a, b)
-        | Antijoin(a, b)
-        | Since(a, b, _)
-        | Until(a, b, _)
-        | NegSince(a, b, _)
-        | NegUntil(a, b, _)
-        | SinceAgg(_, _, _, _, a, b, _)
-        | UntilAgg(_, _, _, _, a, b, _)
-        | TemporalConnectiveJoin(_, _, a, b)
-        | TemporalConnectiveUnion(_, _, a, b)
-        | TemporalConnectiveAntiJoin(_, _, a, b) => {
-            subtree_is_covering(a, is_let_bound) && subtree_is_covering(b, is_let_bound)
+pub fn subtree_is_covering(
+    e: &Expr,
+    resolve: &dyn Fn(&str, usize) -> Option<bool>,
+) -> bool {
+    fn walk(
+        e: &Expr,
+        env: &mut Vec<((String, usize), bool)>,
+        resolve: &dyn Fn(&str, usize) -> Option<bool>,
+    ) -> bool {
+        use Expr::*;
+        match e {
+            FULL | EMPTY | Equals(_, _, _) | VarEquals(_, _, _) => true,
+            Fact(name, args) => {
+                // Innermost binding wins (shadowing); then the enclosing scope
+                // the CALLER resolves; an unbound name is a base predicate.
+                if let Some((_, c)) = env
+                    .iter()
+                    .rev()
+                    .find(|((n, a), _)| n == name && *a == args.len())
+                {
+                    *c
+                } else {
+                    resolve(name, args.len()).unwrap_or(true)
+                }
+            }
+            Not(inner)
+            | Once(inner, _)
+            | Eventually(inner, _)
+            | Next(inner, _)
+            | Prev(inner, _)
+            | MultiTemporal(_, inner)
+            | Aggregation(_, _, _, _, inner)
+            | OnceAgg(_, _, _, _, inner, _)
+            | EventuallyAgg(_, _, _, _, inner, _)
+            | Project(_, inner)
+            | ExtendVar(_, _, inner)
+            | ExtendVal(_, _, inner)
+            | Filter(_, _, inner, _)
+            | NegFilter(_, _, inner) => walk(inner, env, resolve),
+            Join(a, b)
+            | UnionJoin(a, b)
+            | Antijoin(a, b)
+            | Since(a, b, _)
+            | Until(a, b, _)
+            | NegSince(a, b, _)
+            | NegUntil(a, b, _)
+            | SinceAgg(_, _, _, _, a, b, _)
+            | UntilAgg(_, _, _, _, a, b, _)
+            | TemporalConnectiveJoin(_, _, a, b)
+            | TemporalConnectiveUnion(_, _, a, b)
+            | TemporalConnectiveAntiJoin(_, _, a, b) => {
+                walk(a, env, resolve) && walk(b, env, resolve)
+            }
+            // The binding IS alpha's stream: `let_stream` re-emits the buffer
+            // under the incoming stamp (transparent-preserving), so the bound
+            // name inherits alpha's covering status exactly. Alpha itself is
+            // walked in the OUTER scope: a plain Let is not recursive, and the
+            // constructor builds alpha before installing the binding.
+            LetSimple(name, args, alpha, body) => {
+                let status = walk(alpha, env, resolve);
+                env.push(((name.clone(), args.len()), status));
+                let r = walk(body, env, resolve);
+                env.pop();
+                r
+            }
+            // The bound stream comes out of a feedback cycle whose emissions
+            // may be CLAMP-covered (the terminal-emission waiver), so the
+            // binding is never covering. The NODE's output is the body's
+            // stream, though, and a body that does not consume the binding is
+            // as covering as it ever was, so recurse rather than blanket-false.
+            LetPast(name, args, _alpha, body) => {
+                env.push(((name.clone(), args.len()), false));
+                let r = walk(body, env, resolve);
+                env.pop();
+                r
+            }
+            Error(_) => false,
         }
-        LetSimple(_, _, _, _) | LetPast(_, _, _, _) => false,
-        Error(_) => false,
     }
+    walk(e, &mut Vec::new(), resolve)
 }
 
 #[cfg(test)]
@@ -155,13 +200,13 @@ mod covering_subtree {
     fn iv() -> TimeInterval {
         TimeInterval::new(0, TS::FINITE(3))
     }
-    const FREE: fn(&str, usize) -> bool = |_, _| false;
+    /// Nothing in scope: every name is a base predicate.
+    const FREE: fn(&str, usize) -> Option<bool> = |_, _| None;
 
     /// The widening itself: composites of covering producers qualify where the
     /// pilot's `matches!(Fact)` did not.
     #[test]
     fn composites_of_covering_producers_qualify() {
-        let unbound = |n: &str, a: usize| FREE(n, a);
         for e in [
             fact("B"),
             UnionJoin(Box::new(fact("B")), Box::new(fact("C"))),
@@ -171,32 +216,86 @@ mod covering_subtree {
                 Box::new(fact("C")),
             ),
         ] {
-            assert!(subtree_is_covering(&e, &unbound), "{e:?}");
+            assert!(subtree_is_covering(&e, &FREE), "{e:?}");
         }
     }
 
-    /// The standing constraint: LETPAST anywhere in the subtree excludes it,
-    /// however deep.
+    /// The standing constraint: a name bound by LETPAST is never covering (the
+    /// clamp-cover waiver), so a body CONSUMING it is excluded however deep.
+    /// But the node's output is the body's stream, so a body that never touches
+    /// the binding is as covering as it ever was.
     #[test]
-    fn letpast_excludes_however_deep() {
-        let lp = LetPast(
+    fn letpast_excludes_exactly_its_consumers() {
+        let lp_consuming = LetPast(
             "rec".to_string(),
             vec![],
             Box::new(fact("A")),
-            Box::new(fact("A")),
+            Box::new(fact("rec")),
         );
-        let deep = UnionJoin(Box::new(fact("B")), Box::new(Once(Box::new(lp), iv())));
-        assert!(!subtree_is_covering(&deep, &|_, _| false));
+        let deep = UnionJoin(
+            Box::new(fact("B")),
+            Box::new(Once(Box::new(lp_consuming), iv())),
+        );
+        assert!(!subtree_is_covering(&deep, &FREE));
+
+        let lp_ignoring = LetPast(
+            "rec".to_string(),
+            vec![],
+            Box::new(fact("A")),
+            Box::new(fact("C")),
+        );
+        assert!(subtree_is_covering(&lp_ignoring, &FREE));
     }
 
-    /// A let-bound Fact is NOT a base predicate: the name resolves to a stream
-    /// whose subtree is invisible here. The pilot's syntactic check had exactly
-    /// this hole.
+    /// A LET binding inherits its alpha's covering status, both for bindings
+    /// the walk sees itself and for enclosing ones answered by `resolve`.
     #[test]
-    fn let_bound_facts_are_not_covering() {
-        let bound = |n: &str, a: usize| n == "rec" && a == 0;
-        assert!(!subtree_is_covering(&fact("rec"), &bound));
-        assert!(subtree_is_covering(&fact("B"), &bound));
+    fn let_bindings_resolve_to_their_alpha() {
+        // introduced inside the subtree: covering alpha -> covering use
+        let ls = LetSimple(
+            "r".to_string(),
+            vec![],
+            Box::new(fact("A")),
+            Box::new(fact("r")),
+        );
+        assert!(subtree_is_covering(&ls, &FREE));
+
+        // non-covering alpha (a LETPAST-consuming body) poisons the use
+        let bad_alpha = LetPast(
+            "rec".to_string(),
+            vec![],
+            Box::new(fact("A")),
+            Box::new(fact("rec")),
+        );
+        let ls_bad = LetSimple(
+            "r".to_string(),
+            vec![],
+            Box::new(bad_alpha),
+            Box::new(fact("r")),
+        );
+        assert!(!subtree_is_covering(&ls_bad, &FREE));
+
+        // enclosing bindings come from the resolver, either status
+        let enclosing = |n: &str, a: usize| (n == "r" && a == 0).then_some(true);
+        assert!(subtree_is_covering(&fact("r"), &enclosing));
+        let enclosing_bad = |n: &str, a: usize| (n == "r" && a == 0).then_some(false);
+        assert!(!subtree_is_covering(&fact("r"), &enclosing_bad));
+    }
+
+    /// Shadowing: the innermost binding wins over both an outer binding in the
+    /// walk's own env and the caller's resolver.
+    #[test]
+    fn innermost_binding_shadows() {
+        // outer resolver says "r" is NOT covering; an inner LET rebinds it to a
+        // covering alpha, and the use under the inner LET must see the inner one
+        let inner = LetSimple(
+            "r".to_string(),
+            vec![],
+            Box::new(fact("A")),
+            Box::new(fact("r")),
+        );
+        let outer_bad = |n: &str, a: usize| (n == "r" && a == 0).then_some(false);
+        assert!(subtree_is_covering(&inner, &outer_bad));
     }
 }
 

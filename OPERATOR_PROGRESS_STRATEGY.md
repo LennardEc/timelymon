@@ -1588,3 +1588,34 @@ Verified: verdict sets identical to the pre-lowering binary in all 12 configurat
 degenerate agg shapes, the genuine recursion, a degenerate binding under an anti-join, a
 watermark trace; 1 and 4 workers), never vacuous; release suite x3 at 565/0; flake check 12/12;
 31/31 replays including all six letpast rows.
+
+## `subtree_is_covering` resolves Let bindings (widening step 3)
+
+Done 2026-07-31. The guard's two conservative-false arms for bindings are replaced by resolution:
+
+- A `LET` name inherits its alpha's covering status, because `let_stream` is
+  transparent-preserving: the bound stream IS alpha's stream. Alpha is judged in the OUTER scope,
+  matching both non-recursive Let semantics and the constructor's build order.
+- A `LETPAST` name is never covering (the clamp-cover waiver stands), but the NODE's output is
+  the body's stream, so the walk recurses with the binding mapped false instead of blanket-false:
+  a body that never consumes the binding is as covering as it ever was.
+- Bindings introduced inside the checked subtree are tracked by the walk itself, innermost-first
+  (shadowing); ENCLOSING bindings are resolved by the caller through a new `covering_map` on the
+  constructor, which mirrors `let_map`'s install/shadow/restore exactly. The resolver returns
+  `Option<bool>`: `None` means unbound, i.e. a base predicate.
+
+Measured on the straggler fixture, verdict lines streamed before close (was 0 in every row):
+
+| formula | streams |
+|---|---|
+| `LETPAST rec(x,y) = (A(x,y)) IN (C(x,y) AND NOT rec(x,y))` (lowered, then resolved) | **518** of 522 |
+| `LET r(x,y) = (B(x,y) OR C(x,y)) IN (A(x,y) AND NOT r(x,y))` | **727** of 733 |
+| genuine recursion under the anti-join (control) | 0, correctly: still excluded |
+
+This composes the two previous steps: the planner lowering turns a vacuous LETPAST into a LET,
+and the guard now sees through the LET to the covering subtree beneath it.
+
+Pinned by four unit tests (composites, LETPAST-excludes-exactly-its-consumers, bindings resolve
+to their alpha both locally and through the resolver, innermost shadowing wins) and verified:
+verdict sets identical in all 12 differential configurations including a twice-shadowed LET and
+a watermark trace, never vacuous; release suite x3 at 566/0; flake check 12/12; 31/31 replays.

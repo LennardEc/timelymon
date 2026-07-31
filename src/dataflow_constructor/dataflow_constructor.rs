@@ -68,6 +68,11 @@ struct DataflowConstructor<'scope> {
     broadcast_time_stream: Option<Stream<'scope, TDataTime, Vec<usize>>>,
     expr_to_base: HashMap<Expr, (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
     type_system: TypeSystem,
+    /// Covering status of the bindings currently in scope, mirroring
+    /// `let_map`'s install/shadow/restore exactly. `subtree_is_covering`
+    /// resolves ENCLOSING bindings through this (bindings inside the checked
+    /// subtree are tracked by its own walk).
+    covering_map: HashMap<(String, usize), bool>,
 }
 
 pub fn create_dataflow<'scope, T: Timestamp>(
@@ -102,6 +107,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
         broadcast_time_stream: None,
         expr_to_base: mapping,
         type_system,
+        covering_map: HashMap::default(),
     };
     dataflow_constructor.create_stream(optimized_plan.clone(), options.clone());
 
@@ -267,6 +273,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // outer binding and restore it once beta is built.
                 let let_key = (pred.clone(), pred_args.len());
                 let shadowed = let_map.insert(let_key.clone(), (inferred_alpha_sig, stream));
+                // A LETPAST binding is never covering: the cycle's emissions
+                // may be CLAMP-covered (the terminal-emission waiver). In scope
+                // for alpha AND beta, like the stream binding above.
+                let shadowed_covering = self.covering_map.insert(let_key.clone(), false);
                 let mut new_options = options.clone();
                 new_options.set_is_in_let_past(true);
 
@@ -291,10 +301,18 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 );
                 match shadowed {
                     Some(outer) => {
-                        let_map.insert(let_key, outer);
+                        let_map.insert(let_key.clone(), outer);
                     }
                     None => {
                         let_map.remove(&let_key);
+                    }
+                }
+                match shadowed_covering {
+                    Some(outer) => {
+                        self.covering_map.insert(let_key, outer);
+                    }
+                    None => {
+                        self.covering_map.remove(&let_key);
                     }
                 }
                 (sig, beta_attrs, beta_stream)
@@ -318,15 +336,34 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // LetPast) looks up — and scope the binding to the IN body:
                 // save any shadowed outer binding, restore it after beta.
                 let let_key = (pred.clone(), pred_args.len());
+                // The binding inherits alpha's covering status (let_stream is
+                // transparent-preserving), judged in the OUTER scope, exactly
+                // like the stream itself. Mirrors let_map's scoping below.
+                let alpha_covering = {
+                    let cm = &self.covering_map;
+                    crate::dataflow_constructor::evaluation_plan_generator::subtree_is_covering(
+                        &alpha,
+                        &|n, a| cm.get(&(n.to_string(), a)).copied(),
+                    )
+                };
                 let shadowed = let_map.insert(let_key.clone(), (reorder_alpha_sig, ordered_alpha));
+                let shadowed_covering = self.covering_map.insert(let_key.clone(), alpha_covering);
                 let result =
                     self.create_stream_from_evaluation_plan(*beta.clone(), options.clone(), let_map);
                 match shadowed {
                     Some(outer) => {
-                        let_map.insert(let_key, outer);
+                        let_map.insert(let_key.clone(), outer);
                     }
                     None => {
                         let_map.remove(&let_key);
+                    }
+                }
+                match shadowed_covering {
+                    Some(outer) => {
+                        self.covering_map.insert(let_key, outer);
+                    }
+                    None => {
+                        self.covering_map.remove(&let_key);
                     }
                 }
                 result
@@ -467,9 +504,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // pilot's syntactic base-predicate match, which also had a hole:
                 // a let-bound Fact is not a base predicate.
                 let mut aj_options = options.clone();
+                let cm = &self.covering_map;
                 aj_options.set_rhs_is_covering(crate::dataflow_constructor::evaluation_plan_generator::subtree_is_covering(
                     &e2,
-                    &|n, a| let_map.contains_key(&(n.to_string(), a)),
+                    &|n, a| cm.get(&(n.to_string(), a)).copied(),
                 ));
 
                 let (sig, at, lhs) =
