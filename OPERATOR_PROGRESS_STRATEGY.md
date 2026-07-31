@@ -1690,7 +1690,7 @@ is the mirror image of why the past family needed a campaign:
    to the capability. `eventually_agg [0,*)` has NO mid-stream release path at all (gate at
    2261) and is 100% EOS-released, the furthest point from the discipline in either family.
 
-### An open anomaly, now instrumented
+### The anomaly, DIAGNOSED AND FIXED (see the section below); original record kept
 
 Adding future-family rows to `tools/flake_check.py` immediately produced one failing pass:
 `A AND NOT (EVENTUALLY [0,3] B)` at w4 yielded ZERO verdicts in 2 of 12 runs, whole-process
@@ -1709,3 +1709,62 @@ gapped multi-worker streams that predates the campaign.
 neg_until first (well-precedented, the neg_since playbook applies nearly verbatim), then the agg
 dual erosion, each with the full battery including the extended flake check. The eager pair needs
 no conversion, only the anomaly watched.
+
+## The zero-output anomaly: diagnosed, reproduced, fixed
+
+Resolved 2026-07-31. The anomaly was Bug 8's capability race alive on the NON-merged future
+path (the OpenBugs record says it was fixed only on the merged path).
+
+### Reproduction
+
+Amplified load is the trigger: 3 concurrent instances x 100 rounds of the exact failing config
+reproduced it 20 of 300 runs, and the stderr names the mechanism outright:
+
+```
+Attempted to delay Capability { time: Interval(239, MAX) } to TimePoint(238),
+which is not beyond the capability's time.
+```
+
+SIGABRT (-6). The overshoot deltas varied (1 to 24 time-points).
+
+### The full chain, each link verified
+
+1. The future family advances its single held capability from FRONTIER NOTIFICATIONS
+   (safe_cut_off in the notificator drain), and notifications deliver ABOVE a live straggler
+   island under the interval order (the documented types.rs hazard). No clamp ties the advance
+   to owed emissions: safe_cut_off clamps to the notified tp only, the forward-only guard
+   prevents only backward moves, and `HeldCapabilityAdvance::apply`'s floor clamp is not used
+   on this path.
+2. Under multi-worker exchange, a batch computed from in-flight data can produce results BELOW
+   a floor advanced in an earlier activation; the min-stamp `delayed(&TimePoint(lowest_tp))`
+   then panics. w1 is immune (single-threaded drain order), matching every observation.
+3. The panic hook aborts the process. On THIS formula shape the anti-join's scalar release is
+   pinned at 0 by the straggler, so every verdict prints in one EOS burst: any pre-EOS abort
+   yields exactly ZERO stdout lines, not a truncated set.
+4. The old checker (stderr=DEVNULL, no returncode check; Python's communicate swallows the
+   BrokenPipe) tallied the aborted run as an EMPTY VERDICT SET: "0 pairs x2, 620 pairs x10".
+
+An honest note on method: an adversarial reader REFUTED mechanism 1 from source-level timely
+causality arguments while the soak was busy reproducing it 20 times. Its structural findings all
+stand (the missing clamp, the overshoot, the ordering); its causality chain has a false step
+somewhere in the exchange/progress interplay. Empirics outrank derivation, again.
+
+### The fix, and what it deliberately does not fix
+
+All 14 future-family min-stamp sites now go through `min_stamp_clamped` (types.rs): the stamp is
+clamped UP to the capability's own floor when a batch reaches below it, the same
+terminal-emission clamp waiver the past family documents. The reproducer went from 20/300 aborts
+to 0/300; verdict sets are identical in all 14 differential configurations; full battery green.
+
+NOT fixed, recorded: the OVERSHOOT itself. A floor that advanced past an owed time-point is a
+progress over-claim, and a settled-SET reader on the flag path could act on it in the race
+window (spurious release). The scalar path is immune (the straggler pins its floor). The real
+repair is the future family's owed-set conversion, where the capability is downgraded to claims
+computed from pending state rather than notification cuts; that is the same work item as the
+family's two dead spots and now has one more reason on it.
+
+Two side findings from the refutation pass, recorded for the file: eventually_finite,
+eventually_infinite and next have NO EOS flush (their EOS branch only clears the cap; parked
+betas are abandoned), unlike the until family and the aggs; and the drain-before-guard pattern
+(results.drain() outside the cap guard) exists at 11 sites but is unreachable as a loss on the
+current run paths.

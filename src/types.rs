@@ -1109,6 +1109,34 @@ impl SettledCut {
     }
 }
 
+/// Min-stamp a batch from a single held capability, clamping the stamp UP to
+/// the capability's own floor when the batch reaches below it.
+///
+/// This is the terminal-emission clamp waiver applied at the stamping site: the
+/// stamp under-covers the payload (the one recorded exception to
+/// stamp-covers-payload), which downstream scalar readers tolerate by
+/// construction. The alternative was a PANIC: the future family's held
+/// capability is advanced from frontier notifications, which deliver above a
+/// live straggler island, and under multi-worker exchange a batch computed from
+/// in-flight data can reach below a floor advanced in an earlier activation.
+/// Observed as `Attempted to delay Capability { time: Interval(239, MAX) } to
+/// TimePoint(238)` aborting the worker in ~7% of loaded w4 runs, and as
+/// whole-process zero-output runs (this formula shape emits everything in one
+/// EOS burst, so any pre-EOS abort silences the run entirely).
+///
+/// The clamp fixes the CRASH, not the overshoot itself: a floor that advanced
+/// past an owed time-point is still a progress over-claim, which a settled-SET
+/// reader on the flag path could act on in the race window. That residue is
+/// recorded in OPERATOR_PROGRESS_STRATEGY.md and belongs to the future
+/// family's owed-set conversion.
+pub fn min_stamp_clamped(
+    cap: &timely::dataflow::operators::Capability<TDataTime>,
+    lowest_tp: usize,
+) -> timely::dataflow::operators::Capability<TDataTime> {
+    let floor = cap.time().bounds().map(|(lo, _)| lo).unwrap_or(0);
+    cap.delayed(&TDataTime::TimePoint(floor.max(lowest_tp)))
+}
+
 pub fn settled_floor<'a, I>(frontiers: I) -> Option<usize>
 where
     I: IntoIterator<Item = timely::progress::frontier::AntichainRef<'a, TDataTime>>,

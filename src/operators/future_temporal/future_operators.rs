@@ -428,7 +428,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {
                             output
-                                .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                 .give_container(&mut send_result);
                         }
                     }
@@ -526,7 +526,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                                 if let Some(capas) = cap.as_mut() {
                                     output
-                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                        .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                         .give_container(&mut send_result);
                                 }
                             }
@@ -692,7 +692,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {
                             output
-                                .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                 .give_container(&mut send_result);
                         }
                     }
@@ -806,7 +806,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                                 if let Some(capas) = cap.as_mut() {
                                     output
-                                        .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                        .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                         .give_container(&mut send_result);
                                 }
                             }
@@ -1219,7 +1219,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 )>>(
                                                 );
                                             output
-                                                .session(&cap.delayed(&TimePoint(lowest_tp)))
+                                                .session(&crate::types::min_stamp_clamped(cap, lowest_tp))
                                                 .give_container(&mut send_result);
                                         }
 
@@ -1256,7 +1256,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             )>>(
                                             );
                                         output
-                                            .session(&cap.delayed(&TimePoint(lowest_tp)))
+                                            .session(&crate::types::min_stamp_clamped(cap, lowest_tp))
                                             .give_container(&mut send_result);
                                     }
                                 }
@@ -1374,7 +1374,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                             if let Some(capas) = cap.as_mut() {
                                 output
-                                    .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                    .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                     .give_container(&mut send_result);
                             }
                         }
@@ -1444,7 +1444,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                             if let Some(capas) = cap.as_mut() {
                                 output
-                                    .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                    .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                     .give_container(&mut send_result);
                             }
                         }
@@ -1485,7 +1485,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                             if let Some(capas) = cap.as_mut() {
                                 output
-                                    .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                    .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                     .give_container(&mut send_result);
                             }
                         }
@@ -1803,7 +1803,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {
                             output
-                                .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                 .give_container(&mut send_result);
                         }
                     }
@@ -1955,7 +1955,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {
                             output
-                                .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                 .give_container(&mut send_result);
                         }
                     }
@@ -2288,7 +2288,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 )>>(
                                                 );
                                             output
-                                                .session(&cap.delayed(&TimePoint(lowest_tp)))
+                                                .session(&crate::types::min_stamp_clamped(cap, lowest_tp))
                                                 .give_container(&mut send_result);
                                         }
 
@@ -2343,7 +2343,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                             if let Some(capas) = cap.as_mut() {
                                 output
-                                    .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                    .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                     .give_container(&mut send_result);
                             }
                         }
@@ -2544,7 +2544,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if let Some(capas) = cap.as_mut() {
                             output
-                                .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                 .give_container(&mut send_result);
                         }
                     }
