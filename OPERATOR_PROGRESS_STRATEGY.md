@@ -1400,3 +1400,39 @@ the conversion is verdict-correct; the composition simply does not benefit yet.
 Verification: the repeated-run flake check passes 12/12 on all eight shapes (this is the check
 that catches the class of bug step 3 originally shipped), debug suite 564/0, verdict sets
 identical in all 12 differential configurations including a watermark trace, 31/31 replays.
+
+## FOUND: the since_agg composition is blocked by a stuck open capability at 1
+
+Diagnosed 2026-07-31 by instrumenting the anti-join's `settled_set_of` read and comparing the two
+compositions directly. Both use the same shape, `C(z,x1) AND NOT (z <- CNT x0; x1 ...)`.
+
+| | ONCE (works) | SINCE (does not) |
+|---|---|---|
+| `set_release` gate | on | on |
+| frontier reads | 1494 | 1494 |
+| EMPTY settled set | 33 | **1491** |
+| dominant rhs frontier | `[Interval(0,5), Interval(k, MAX)]`, k advancing 97, 98, 99 | `[Interval(0,7), Interval(1, MAX)]` x1448 |
+
+The gate is on in both cases and the bounded claim arrives intact: `Interval(0,7)` is exactly what
+`since_agg` publishes. What does NOT arrive is the advancing tail. The anti-join sees
+`Interval(1, MAX)` on 1448 of 1494 reads while the operator is publishing `open(k)` with `k`
+climbing to 300. Live set `[0,7] union [1, inf)` is `[0, inf)`, so nothing is settled and
+`settled_set_of` returns empty, which is precisely the 1491 empty reads.
+
+So this is NOT a gap-propagation problem and never was. Some operator on the path between
+`since_agg` and the anti-join holds an OPEN capability at time-point 1 and never downgrades it: a
+stuck capability, which pins the tail regardless of what any upstream operator learns. `open(1)`
+is the shape a minimum capability takes through a `By(1)` summary, or the initial
+`capability.delayed(&open(1))` that the `interval.get_start() != 0` operators use -- but this
+formula's interval starts at 0, so the holder is something else on that path, and the ONCE
+composition does not have it.
+
+Next step is to find the holder, not to change any gap logic: walk the operators the SINCE
+aggregation's plan introduces that the ONCE one does not (it has a second data input, so an extra
+distribute and its feeding subtree) and look for one whose capability is never advanced. The
+verdict-level effect is progress only; verdict SETS are identical either way, which is why every
+correctness check passed throughout.
+
+Reproduce: env-gated `eprintln!` of `rhs_frontier.frontier()` and `settled_set_of(..)` at the
+`set_release` branch in `relational_operators.rs` (two sites), then run both formulas above with
+`--settled-set-antijoin`.
