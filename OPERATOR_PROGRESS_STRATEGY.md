@@ -2225,3 +2225,55 @@ on t11_rand at 4 workers gives FOUR distinct verdict sets in six runs OF THE HEA
 cardinality 357, so it is a substitution rather than a loss). It is invisible to the battery because
 `flake_check.py` has no until_agg infinite row and the differentials run each configuration once.
 Filed as its own item; do not confuse it with a regression from the conversion.
+
+## Why the future family can never sit on a cycle: the LETPAST guard, checked against VeriMon
+
+Asked directly (2026-08-01) whether the increment that makes `By(k>0)` sound around the LETPAST
+cycle survives when the guard is a future operator. It does not, and the gate already enforces
+that. The experiment: build a genuinely recursive LETPAST with a past guard, confirm it against
+VeriMon, then swap the guard for its future dual. Trace is five time-points, `A` at tp 1 and tp 3;
+formula shape `LETPAST rec(x0,x1) = A(x0,x1) OR (<guard> rec(x0,x1)) IN rec(x0,x1)`, which computes
+"A has held" when the guard is past.
+
+| guard | VeriMon | TimelyMon | agree |
+|---|---|---|---|
+| `PREVIOUS [0,4]` | accepted, verdicts at tp 1-4 | accepted, IDENTICAL verdicts | yes |
+| `PREVIOUS [0,*)` | accepted | accepted, identical | yes |
+| `ONCE [1,4]` | accepted, identical verdicts | accepted, identical | yes |
+| `B SINCE [1,4]` | accepted | accepted | yes |
+| `ONCE [0,4]` | NOT monitorable | rejected, `Rec_safety` | yes |
+| `B SINCE [0,4]` | NOT monitorable | rejected, `Rec_safety` | yes |
+| `NEXT [0,4]` | NOT monitorable | rejected | yes |
+| `NEXT [1,4]` | NOT monitorable | rejected | yes |
+| `EVENTUALLY [0,4]` | NOT monitorable | rejected | yes |
+| `EVENTUALLY [1,4]` | NOT monitorable | rejected | yes |
+| `B UNTIL [0,4]` | NOT monitorable | rejected | yes |
+| `B UNTIL [1,4]` | NOT monitorable | rejected | yes |
+
+Twelve for twelve. `evaluation_plan_generator.rs:746` is a faithful port of VeriMon's `Rec_safety`
+and rejects before the dataflow is built.
+
+Two things this pins down that "LETPAST is past-only" states too loosely:
+
+**The operative property is STRICTLY past-guarded, not past.** `ONCE [0,4]` and `SINCE [0,4]` are
+PAST operators and are rejected, because a reflexive window lets `rec` at tp `t` depend on `rec` at
+tp `t`: offset 0, no increment, no fixpoint. Raising the lower bound to 1 makes the same operators
+legal. `PREVIOUS` is legal at any interval because it is inherently one time-point back. So the
+admissibility line is exactly the line between `By(0)` and `By(k>0)`, which is the same line
+timely's progress tracker draws, and it runs THROUGH the past operators rather than around them.
+
+**A strict offset does not rescue a future operator.** `EVENTUALLY [1,4]` and `NEXT [1,4]` have a
+strictly positive offset and are still rejected, under a SEPARATE error branch (`RecSafety::A`,
+line 749: "occurs under a future operator ... may only refer to the strict past"). Direction is
+checked before magnitude, and correctly: the fixpoint is computed by induction over the stream
+PREFIX, so a dependency on `t+k` is not merely slow to converge, it is not well-founded at all.
+
+Consequence for the future family just converted: none of `eventually_finite`, `until_finite`,
+`next`, `neg_until`, `eventually_agg`, `until_agg` can be constructed inside a feedback cycle,
+because no formula that would place one there survives plan generation. That matters because
+`future_owed_hulls` publishes claims that SHRINK monotonically toward a frontier rather than adding
+a fixed positive offset, which is the right discipline on an acyclic edge and precisely the wrong
+one on a back-edge, where timely needs a strictly increasing summary. The owed-set work is safe
+here by exclusion, not by construction, and that distinction is worth keeping: if the LETPAST guard
+rule were ever relaxed to admit a future operator, every one of these operators would need a real
+path summary first, and none of them has one.
