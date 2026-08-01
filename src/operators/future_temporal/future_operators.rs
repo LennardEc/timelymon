@@ -1040,7 +1040,26 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     options.get_clean_up_step(),
                     options.get_clean_up_threshold(),
                 );
-                let mut cap = Some(capability);
+                // Same gate as eventually_agg / neg_until: an infinite window
+                // has no bounded downward reach, so it keeps the min-stamped
+                // capability.
+                let gapped = !interval.is_infinite();
+                let (mut caps, mut cap) = if gapped {
+                    (
+                        timely::dataflow::operators::CapabilitySet::from_elem(capability),
+                        None,
+                    )
+                } else {
+                    (
+                        timely::dataflow::operators::CapabilitySet::new(),
+                        Some(capability),
+                    )
+                };
+                // Forward-only floor high-water mark; see future_owed_hulls.
+                let mut floor_hwm: usize = 0;
+                // Floor of the last open tail published; see the parked-state
+                // claim at the end of the activation.
+                let mut last_tail: Option<usize> = None;
                 // Highest position released by the [a,∞) gap-based release; a later key can
                 // report a numerically lower gap, so the bound must never move backwards.
                 let mut agg_released_until: Option<usize> = None;
@@ -1404,7 +1423,18 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             == agg.release(bound, tup.clone(), &mut results)
                                     });
 
-                                    if let Some(cap) = cap.as_mut() {
+                                    if gapped {
+                                        if !results.is_empty() {
+                                            let send_result = results
+                                                .drain()
+                                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                            for (emit_cap, mut part) in
+                                                crate::types::emit_cover_partitioned(&caps, send_result)
+                                            {
+                                                output.session(&emit_cap).give_container(&mut part);
+                                            }
+                                        }
+                                    } else if let Some(cap) = cap.as_mut() {
                                         if !results.is_empty() {
                                             let lowest_tp = results
                                                 .iter()
@@ -1441,7 +1471,18 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         == agg.release(bound, tup.clone(), &mut results)
                                 });
 
-                                if let Some(cap) = cap.as_mut() {
+                                if gapped {
+                                    if !results.is_empty() {
+                                        let send_result = results
+                                            .drain()
+                                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                        for (emit_cap, mut part) in
+                                            crate::types::emit_cover_partitioned(&caps, send_result)
+                                        {
+                                            output.session(&emit_cap).give_container(&mut part);
+                                        }
+                                    }
+                                } else if let Some(cap) = cap.as_mut() {
                                     if !results.is_empty() {
                                         let lowest_tp = results
                                             .iter()
@@ -1548,6 +1589,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             Some(parked_min) => bound.min(parked_min),
                                             None => bound,
                                         };
+                                        // On the gapped path the owed set
+                                        // published at the end of the activation
+                                        // IS the advance, and it already refuses
+                                        // to step over a live island, so the
+                                        // parked_min clamp above is not needed
+                                        // either.
                                         if let Some(cap) = cap.as_mut() {
                                             crate::types::advance_held_tp(cap, bound);
                                         }
@@ -1563,7 +1610,16 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // frontier FLOOR, pinned by the straggler), so emit here
                     // too. Runs before any capability advance below.
                     if !results.is_empty() {
-                        if let Some(capas) = cap.as_mut() {
+                        if gapped {
+                            let send_result = results
+                                .drain()
+                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, send_result)
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
+                        } else if let Some(capas) = cap.as_mut() {
                             let lowest_tp =
                                 results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                             let mut send_result = results
@@ -1583,19 +1639,68 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
 
                         if !results.is_empty() {
-                            let lowest_tp =
-                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let mut send_result = results
-                                .drain()
-                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            if let Some(capas) = cap.as_mut() {
+                            if gapped {
+                                let send_result = results
+                                    .drain()
+                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                for (emit_cap, mut part) in
+                                    crate::types::emit_cover_partitioned(&caps, send_result)
+                                {
+                                    output.session(&emit_cap).give_container(&mut part);
+                                }
+                            } else if let Some(capas) = cap.as_mut() {
+                                let lowest_tp =
+                                    results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                                let mut send_result = results
+                                    .drain()
+                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                                 output
                                     .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                     .give_container(&mut send_result);
                             }
                         }
 
-                        cap = None;
+                        if !gapped {
+                            cap = None;
+                        }
+                    }
+
+                    // Owed hulls as the LAST statement, plus the parked-state
+                    // claim. Identical treatment to eventually_agg; see the
+                    // commentary there for why the previous tail is re-published
+                    // rather than a fresh `open(parked_min)` synthesised.
+                    if gapped {
+                        let (mut owed, best_effort) = future_owed_hulls(
+                            &[
+                                time_frontier.frontier(),
+                                lhs_frontier.frontier(),
+                                rhs_frontier.frontier(),
+                            ],
+                            time_frontier.frontier(),
+                            &mut obs_seq,
+                            interval.get_raw_end(),
+                            &mut floor_hwm,
+                        );
+                        let still_parked = aggreg
+                            .values()
+                            .filter_map(|agg| agg.lowest_pending_tp())
+                            .min();
+                        let has_tail = owed
+                            .iter()
+                            .filter_map(|e| e.bounds())
+                            .any(|(_, hi)| hi == usize::MAX);
+                        if has_tail {
+                            last_tail = owed
+                                .iter()
+                                .filter_map(|e| e.bounds())
+                                .find(|(_, hi)| *hi == usize::MAX)
+                                .map(|(lo, _)| lo);
+                        } else if still_parked.is_some() {
+                            if let Some(t) = last_tail {
+                                owed.push(TDataTime::open(t));
+                            }
+                        }
+                        crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
                     }
                 }
             },
@@ -2290,7 +2395,27 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     options.get_future_temporal_clean_up(),
                     options.get_clean_up_step(),
                 );
-                let mut cap = Some(capability);
+                // Same gate as neg_until: an infinite window has no bounded
+                // downward reach (`safe_cut_off` is None for every tp), so it
+                // keeps the min-stamped capability. This operator serves both
+                // shapes, like neg_until and unlike eventually_finite.
+                let gapped = !interval.is_infinite();
+                let (mut caps, mut cap) = if gapped {
+                    (
+                        timely::dataflow::operators::CapabilitySet::from_elem(capability),
+                        None,
+                    )
+                } else {
+                    (
+                        timely::dataflow::operators::CapabilitySet::new(),
+                        Some(capability),
+                    )
+                };
+                // Forward-only floor high-water mark; see future_owed_hulls.
+                let mut floor_hwm: usize = 0;
+                // Floor of the last open tail published; see the parked-state
+                // claim at the end of the activation.
+                let mut last_tail: Option<usize> = None;
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -2568,7 +2693,31 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             == agg.release(bound, tup.clone(), &mut results)
                                     });
 
-                                    if let Some(cap) = cap.as_mut() {
+                                    if gapped {
+                                        if !results.is_empty() {
+                                            let send_result =
+                                                results.drain().collect::<Vec<(
+                                                    Valuation,
+                                                    Vec<TransmissionRange>,
+                                                )>>(
+                                                );
+                                            for (emit_cap, mut part) in
+                                                crate::types::emit_cover_partitioned(
+                                                    &caps,
+                                                    send_result,
+                                                )
+                                            {
+                                                output
+                                                    .session(&emit_cap)
+                                                    .give_container(&mut part);
+                                            }
+                                        }
+                                        // No `advance_held_tp`: the owed set
+                                        // published at the end of the activation
+                                        // IS the advance, and being derived from
+                                        // the frontiers it also claims BELOW a
+                                        // live island instead of stepping over it.
+                                    } else if let Some(cap) = cap.as_mut() {
                                         if !results.is_empty() {
                                             let lowest_tp = results
                                                 .iter()
@@ -2627,7 +2776,16 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // frontier FLOOR, pinned by the straggler), so emit here
                     // too. Runs before any capability advance below.
                     if !results.is_empty() {
-                        if let Some(capas) = cap.as_mut() {
+                        if gapped {
+                            let send_result = results
+                                .drain()
+                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, send_result)
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
+                        } else if let Some(capas) = cap.as_mut() {
                             let lowest_tp =
                                 results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
                             let mut send_result = results
@@ -2647,19 +2805,116 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
 
                         if !results.is_empty() {
-                            let lowest_tp =
-                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let mut send_result = results
-                                .drain()
-                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            if let Some(capas) = cap.as_mut() {
+                            if gapped {
+                                let send_result = results
+                                    .drain()
+                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                for (emit_cap, mut part) in
+                                    crate::types::emit_cover_partitioned(&caps, send_result)
+                                {
+                                    output.session(&emit_cap).give_container(&mut part);
+                                }
+                            } else if let Some(capas) = cap.as_mut() {
+                                let lowest_tp =
+                                    results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                                let mut send_result = results
+                                    .drain()
+                                    .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                                 output
                                     .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                     .give_container(&mut send_result);
                             }
                         }
 
-                        cap = None;
+                        if !gapped {
+                            cap = None;
+                        }
+                    }
+
+                    // Publish the owed HULLS as the LAST statement, after the
+                    // erosion release, the islands emission and the drained
+                    // flush have all run. That ordering is what makes a
+                    // parked-state floor unnecessary: everything this activation
+                    // can release has already been released when the set is
+                    // recomputed, and what stays parked sits below a live island
+                    // whose own bounded claim covers it -- the claim `floor_hwm`
+                    // used to erase, which is the defect that made the earlier
+                    // attempts at this operator look unfixable. With every input
+                    // drained the hulls are empty and the set empties itself,
+                    // which is what replaces `cap = None`.
+                    if gapped {
+                        let (mut owed, best_effort) = future_owed_hulls(
+                            &[time_frontier.frontier(), data_frontier.frontier()],
+                            time_frontier.frontier(),
+                            &mut obs_seq,
+                            interval.get_raw_end(),
+                            &mut floor_hwm,
+                        );
+                        // PARKED-STATE CLAIM. The frontier hulls describe
+                        // pending INPUT; an aggregation additionally owes a
+                        // verdict at every position still parked in its
+                        // sequences, and those are emitted later at their OWN
+                        // time-point (erosion release, or `release_all` at end
+                        // of stream). Near the top of a trace nothing is far
+                        // enough above to erode against, so those positions
+                        // survive to the EOS flush -- by which point the
+                        // frontiers are drained and the input-derived hulls are
+                        // empty. That is the whole gap: observed as
+                        // `caps=[Interval(0,1)]` (the input island at the
+                        // bottom) against a flush of tp 295-299 at the top.
+                        //
+                        // Added BELOW the tail rather than by lowering it, so
+                        // the trailing floor never regresses: a bounded claim
+                        // under the open tail is the same shape as an island
+                        // claim and is parented the same way. `release_all`
+                        // empties `sats`, so once the flush has run
+                        // `lowest_pending_tp` is None for every group, this
+                        // claim disappears and the set empties itself. That is
+                        // what makes the EOS latch unnecessary -- and computing
+                        // the floor from live parked POSITIONS rather than from
+                        // the presence of map entries is what keeps it from
+                        // pinning the frontier open forever.
+                        let parked = aggreg
+                            .values()
+                            .filter_map(|agg| agg.lowest_pending_tp())
+                            .min();
+                        // Only when the frontier-derived set has NO open tail.
+                        // While a tail exists it already covers everything from
+                        // its floor upward, and a separate bounded claim for the
+                        // parked span is worse than redundant: it STRADDLES the
+                        // island/tail boundary, and a claim has to sit inside a
+                        // single parent, not a union of two. Observed directly:
+                        // `owed element Interval(0,2) has no covering parent in
+                        // caps [Interval(0,1), Interval(2,MAX)]`, where the two
+                        // caps jointly covered it and neither did alone.
+                        // Re-publish the PREVIOUS tail rather than synthesising
+                        // one at the parked floor. `open(pk)` is both too coarse
+                        // and unparentable when parked state sits in two regions:
+                        // on pf_straggler the aggregate at tp 0 never releases
+                        // (the straggler never elapses) while 295-299 park at the
+                        // top, so `pk` is 0 and `open(0)` is inside neither
+                        // `Interval(0,1)` nor `Interval(295,MAX)` -- it needs both
+                        // at once, which no single parent provides. The last tail
+                        // this operator published IS still a held capability, so
+                        // re-publishing it is parentable by identity, and the
+                        // positions below it are covered by the island claims the
+                        // frontier still produces.
+                        let has_tail = owed
+                            .iter()
+                            .filter_map(|e| e.bounds())
+                            .any(|(_, hi)| hi == usize::MAX);
+                        if has_tail {
+                            last_tail = owed
+                                .iter()
+                                .filter_map(|e| e.bounds())
+                                .find(|(_, hi)| *hi == usize::MAX)
+                                .map(|(lo, _)| lo);
+                        } else if parked.is_some() {
+                            if let Some(t) = last_tail {
+                                owed.push(TDataTime::open(t));
+                            }
+                        }
+                        crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
                     }
                 }
             },

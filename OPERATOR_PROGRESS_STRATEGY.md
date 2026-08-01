@@ -2156,3 +2156,72 @@ Note on the earlier refutation: the previous attempt DID make the composition st
 I recorded that as the gain being real. It was not. It streamed because it closed the frontier too
 early, which is the same defect that lost the verdicts. A streaming gain measured while verdicts
 are being dropped is not a gain.
+
+## The future aggregation pair: LANDED. The hang was the island-claim bug all along.
+
+`eventually_agg` and `until_agg` were the last two future operators on the min-stamped path, and
+the recorded blocker was that converting them HANGS (twice, even with an explicit EOS latch). The
+diagnosis protocol filed for the next attempt was: instrument the owed set, try it without the
+parked floor, and if that terminates the floor is the cause.
+
+The protocol was not needed. Once `floor_hwm` stopped erasing island claims (previous section), the
+conversion TERMINATES on the first try, with no parked floor at all. The hang was never really
+about the aggregations: an owed set that keeps discarding the bounded claim for a live island can
+leave the operator holding a capability it can never legitimately downgrade, and the aggregations
+are simply where that surfaced as non-termination rather than as a dropped verdict. One bug, three
+symptoms (a hang, a verdict loss, and an abort), which is why chasing them separately kept failing.
+
+Three further things were needed, each found by running the debug asserts rather than by reasoning:
+
+1. **The infinite gate.** Both operators serve finite and infinite windows in one body, like
+   `neg_until`. Gated on `!interval.is_infinite()`.
+
+2. **A parked-state claim.** The frontier hulls describe pending INPUT. An aggregation additionally
+   owes a verdict at every position still parked in its sequences, released later at its OWN
+   time-point. Near the top of a trace nothing is far enough above to erode against, so those
+   positions survive to the end-of-stream `release_all` flush, by which point the frontiers have
+   drained and the input-derived hulls are empty. Observed exactly:
+   `no mintable cover for [295,299]: caps=[Interval(0,1)]`, the claim being the input island at the
+   BOTTOM of the trace while the flush was at the TOP.
+
+3. **Re-publish the previous tail, do not synthesise a new one.** Two intermediate attempts failed
+   in instructive ways. `covering(pk, tail-1)` gave
+   `owed element Interval(0,2) has no covering parent in caps [Interval(0,1), Interval(2,MAX)]`:
+   the two held capabilities covered it jointly and neither covered it alone, and a claim must sit
+   inside a SINGLE parent. `open(pk)` gave
+   `owed element Interval(0,MAX) has no covering parent in caps [Interval(0,1), Interval(295,MAX)]`
+   for the same reason: on pf_straggler the aggregate at tp 0 never releases (the straggler never
+   elapses) while 295-299 park at the top, so the parked floor is 0 and a single open claim from 0
+   is both too coarse and unparentable. What works is to remember the last open tail actually
+   published and re-publish it while any parked state remains: it is still a held capability, so it
+   is parentable by identity, and the positions below it are covered by the island claims the
+   frontier still produces. `release_all` empties `sats`, so `lowest_pending_tp` goes None for every
+   group after the flush, the claim disappears, and the set empties itself. Computing the floor from
+   live parked POSITIONS rather than from the presence of map entries is what keeps it from pinning
+   the frontier open forever, which is the shape the earlier hang would have taken.
+
+Verdict-identical to HEAD on 54 configurations (CNT/SUM/AVG/MIN, eventually and until, finite and
+infinite windows, over pf_straggler, pf_straggler_mid and t11_rand at 1 and 4 workers). Suite
+566/0, flake check 12x, replays 31 ok / 0 fail, debug asserts silent.
+
+Streaming is UNCHANGED for these two (1420 -> 1420, 748 -> 748 pre-EOS). That is expected and worth
+being explicit about: the dual erosion that landed earlier already did the gap-aware release, so
+the conversion changes what these operators PUBLISH on the progress plane, not what they emit. The
+value is downstream: a consumer now receives a gapped owed set instead of a single min-stamped
+scalar. Claiming a streaming win here would be the same mistake as the retracted 0 -> 421 claim.
+
+### Status of the future family
+
+Converted to the owed-set discipline: `eventually_finite`, `until_finite`, `next`, `neg_until`
+(finite), `eventually_agg` (finite), `until_agg` (finite). Every future operator except the
+infinite variants, which are deliberately out of scope: an unbounded future window can be
+discharged by a witness arbitrarily far ahead, so no progress is threadable through it and a user
+choosing one accepts that.
+
+### Separate finding: until_agg is nondeterministic on an infinite window at 4 workers
+
+Not caused by this work, and on an untouched code path. `z <- CNT x; y (B(x,y) UNTIL [0,*) A(x,y))`
+on t11_rand at 4 workers gives FOUR distinct verdict sets in six runs OF THE HEAD BINARY (all of
+cardinality 357, so it is a substitution rather than a loss). It is invisible to the battery because
+`flake_check.py` has no until_agg infinite row and the differentials run each configuration once.
+Filed as its own item; do not confuse it with a regression from the conversion.
