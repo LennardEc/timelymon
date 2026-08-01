@@ -2733,3 +2733,47 @@ Still open: the parked-below-floor gap itself. Capping the floor by the drain ma
 honest, but it does not answer whether a position parked below the window reach SHOULD have been
 released already. If it should, there is a separate lag in the erosion costing progress (not
 correctness) and worth finding; the probe now measures exactly that gap.
+
+## RECLASSIFICATION: step 2 is a mitigation, and the reverted step masked a real algorithm defect
+
+Corrected on the governing principle, which is worth stating plainly because two of my attempts
+violated it:
+
+  COMPLETENESS IS DECIDED BY TIMESTAMP AND COMPLETENESS INFORMATION ALONE. Parked elements do not
+  enter that computation. If the completeness information renders a time-point complete, it IS
+  complete, whether elements are parked there or not. Parked elements are GARBAGE, held temporarily
+  and cleaned up in a batch. If a parked element would ever fire at a COMPLETE time-point, the
+  operator's algorithm is incorrect.
+
+Two consequences.
+
+**Step 2 (`d29e8e05`) is a mitigation, not a fix.** Capping the published floor by
+`lowest_pending_tp` makes the promise honest and is verdict-identical to HEAD, but it derives the
+floor partly from parked state, which has no standing in it. It holds the frontier hostage to
+garbage. The zero measured progress cost is a property of the fixtures, not of the design. It is
+kept for now because it removes a crash and a verdict loss, but it must not be built on, and the
+floor's inputs should return to timestamps + completeness once the defect below is fixed.
+
+**The reverted release-rule attempt (`3fe6e012`) was not a failure -- it was a DETECTOR, and I
+misread it.** That version computed the floor from timestamps and completeness alone, which is the
+correct rule, and lost verdicts: 1451 -> 1425 and 1451 -> 1400 on the straggler traces, 530 -> 514
+on t11_rand. I recorded that as evidence against the floor computation. Under the principle above it
+is the opposite: those verdicts were emitted at time-points the completeness information had already
+declared complete, so by definition the OPERATOR is incorrect. The floor was right and the emission
+was late.
+
+So the open defect is not in the owed set at all. It is: the future aggregations emit satisfactions
+at time-points already complete. That is an algorithm bug in the resolution path, and the decidability
+condition it violates is a pure TIMESTAMP-DISTANCE condition on the entry's own position -- identical
+in shape for past and future, indifferent to whether an alpha or a beta occupies the time-points,
+differing only in direction. So the fault is either a distance check stricter than the reach
+computation (two expressions of one distance, again), or a resolution pass that fails to re-visit
+entries whose decidability a newly arrived timestamp has just unlocked. The closure drains the
+timestamp channel first precisely so a new timestamp can mutate existing entries; if that pass does
+not reach every entry the new timestamp decides, those entries resolve late, which is exactly what
+the lost verdicts are.
+
+NEXT DIAGNOSTIC, and it needs no new theory: re-apply `3fe6e012`, capture the (tuple, position) pairs
+it loses, and trace each one back to the activation where it was emitted and the activation where the
+completeness information had already made it complete. The gap between those two is the bug. The
+`TIMELYMON_COVERPROBE` detector already fires on exactly these emissions.
