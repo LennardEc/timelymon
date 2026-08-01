@@ -2785,28 +2785,49 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     });
 
-                    let lhs_frontier_inner = lhs_frontier.frontier();
-                    let frontier_lhs = lhs_frontier_inner.scalar();
-                    let max_relevant_tp = if let Some(TimePoint(curr_frontier_tp)) = frontier_lhs {
-                        curr_frontier_tp
-                    } else {
-                        max_tp.unwrap_or(0) + 1
-                    };
-
-                    if max_relevant_tp > 0 {
-                        // Tier-2 expiry agenda: only visit keys whose earliest pending
-                        // subscriber (min_tp) is <= max_relevant_tp. Keys with min_tp None
-                        // (no pending subscribers) are absent from the index and emit
-                        // nothing, so skipping them is verdict-neutral.
+                    // ISLANDS-AWARE SWEEP BOUND, the neg_since treatment applied
+                    // to the future dual. `compute_sats(f)` admits an entry only
+                    // when its POSITION is below `f` (`b.tp < f` / `lower < f` in
+                    // every variant); the evidence read `future_from_to(x)` takes
+                    // no upper bound and is clipped by the window through
+                    // obs_seq, so the gate is about entry positions, not evidence
+                    // extent. The sound bound for a key is therefore the first
+                    // LIVE tp at or above its earliest anchor: every position in
+                    // between is settled.
+                    //
+                    // The old bound was the lhs frontier's global `scalar()`
+                    // floor, which a straggler collapses to the straggler,
+                    // stopping the sweep dead. With no islands the two are the
+                    // same number for every hot key.
+                    let eos_bound = max_tp.unwrap_or(0) + 1;
+                    let cut = crate::types::SettledCut::from_frontiers(
+                        &[lhs_frontier.frontier()],
+                        eos_bound,
+                    );
+                    {
+                        // Hot keys: anchored below the open TAIL rather than
+                        // below the collapsed floor, so a key above a straggler
+                        // island is considered at all. Keys with min_tp None emit
+                        // nothing and stay out of the index, verdict-neutrally.
                         let hot: Vec<(usize, Vec<Constant>)> = key_index
-                            .range(..(max_relevant_tp + 1, Vec::new()))
+                            .range(..(cut.ceiling().saturating_add(1), Vec::new()))
                             .cloned()
                             .collect();
                         for (old_min, tuple) in hot {
-                            let betas = alphas.get_mut(&tuple).unwrap();
+                            let Some(betas) = alphas.get_mut(&tuple) else {
+                                key_index.remove(&(old_min, tuple));
+                                continue;
+                            };
+                            // Take the bound from the key's LIVE minimum, not the
+                            // agenda snapshot: the slot is the sweep's soundness
+                            // input now, not just a selection hint.
+                            let key_bound = cut.bound_from(betas.min_tp().unwrap_or(old_min));
+                            if key_bound == 0 {
+                                continue;
+                            }
                             let range = state_cleaner.get_mut(&tuple);
                             for (tup, vals) in
-                                betas.compute_sats(max_relevant_tp, &mut obs_seq, range)
+                                betas.compute_sats(key_bound, &mut obs_seq, range)
                             {
                                 let vals = dedup_new_ranges(&mut emitted_ranges, &tup, vals);
                                 ranges_to_result(tup, vals, &mut results);

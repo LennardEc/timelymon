@@ -1914,3 +1914,43 @@ configurations across three fixtures; suite 566/0; flake 12/12; 31/31 replays.
   release now sees regions, so publishing claims is the next increment; `parked_min` couples the
   two pins, so it should be done as one step, as it was for the past aggs.
 - Infinite variants: out of scope by decision, carrying the emission clamp.
+
+## neg_until: the islands-aware sweep. The finite future path is complete.
+
+Done 2026-07-31. `neg_until` was the last finite-path future operator, and it took the neg_since
+treatment rather than the hull treatment, because its RELEASE plane was the binding constraint:
+its sweep bound was the lhs frontier's global `scalar()` floor, which a straggler collapses to
+the straggler, stopping the sweep dead.
+
+The soundness argument transfers with one check that had to be made, not assumed: every variant
+admits an entry on its POSITION (`b.tp < f`, `lower < f`), while the evidence read
+`future_from_to(x)` takes NO upper bound and is clipped by the window through obs_seq. The gate
+is therefore about entry positions, not evidence extent, so the per-key bound is the first LIVE
+tp at or above the key's earliest anchor -- every position in between is settled. The bound is
+read from the key's live `min_tp` rather than the agenda snapshot, since it is now the sweep's
+soundness input rather than a selection hint, and stale agenda entries are dropped rather than
+dereferenced (the same two corrections neg_since needed).
+
+Measured: `(NOT A) UNTIL [0,4] B` goes 586 -> **1001** verdict lines streamed before close. The
+anti-join composition above it still streams 0, and that is the DS boundary, not a bug: the
+per-record `SettledCut` threading through the four `future_neg_until` variants and their own
+`compute_beta_neg_0` copy is what would let the operator publish a gapped frontier, and that plus
+the capability conversion is the remaining increment for this operator.
+
+### The finite future path, as it now stands
+
+| operator | release | capability | gap published |
+|---|---|---|---|
+| `eventually_finite` | eager | owed hulls + hwm | yes |
+| `until_finite` | eager | owed hulls + hwm | yes |
+| `next` | eager | one-step hulls + hwm | yes |
+| `until_agg` / `eventually_agg` | DUAL EROSION per region | min-stamped + clamp | not yet |
+| `neg_until` | per-key islands sweep | min-stamped + clamp | not yet |
+| infinite variants | unchanged | min-stamped + clamp | out of scope by decision |
+
+Every operator in the family retains `min_stamp_clamped`, so the Bug 8 crash class is closed
+family-wide; the three converted ones have it removed structurally rather than clamped.
+
+Battery for this change: t11_rand verdict-identical to HEAD at both worker counts with zero
+debug assert hits; 16 differential configurations across three fixtures identical, never vacuous;
+suite 566/0; flake 12/12; 31/31 replays including the four bug1 UNTIL repros and bug4.
