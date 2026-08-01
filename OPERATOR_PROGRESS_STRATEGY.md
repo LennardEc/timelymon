@@ -2406,7 +2406,7 @@ why w16 is the load-bearing row. This also RESOLVES two items recorded above as 
   as an outer SPURIOUS verdict. A flake row reporting extra verdicts was really a missing-verdict
   bug one operator down.
 
-## REGRESSION I INTRODUCED, open: a converted future aggregation under `prev` aborts the worker
+## RESOLVED: a converted future aggregation under `prev` aborted the worker
 
 Found by an audit of the LETPAST claim, not by the battery. Bisected against matched binaries, so
 the attribution is not a guess:
@@ -2466,3 +2466,54 @@ than reusing whichever batch triggered the flush. That is a real change to `prev
 Until then the composition aborts. It is a crash on valid, gate-accepted input, so it should be
 fixed or `562600c2` reverted; it is NOT covered by any battery row, which is its own finding: the
 battery has no formula placing a future aggregation directly under `prev`.
+
+
+### How the `prev` abort was actually resolved
+
+The three attempts recorded above all failed because I was diagnosing the wrong operator. Probing
+what `prev` actually receives settled it in one run:
+
+```
+[PREV-IN] batch_cap=TimePoint(1) incoming_sat_positions=[1]   <- consistent
+[PREV-IN] batch_cap=TimePoint(3) incoming_sat_positions=[2]   <- position BELOW the batch time
+```
+
+The producer emitted a satisfaction at position 2 under a capability at TimePoint(3). `prev` was
+behaving correctly and timely was right to reject the derived time; the batch was mislabelled
+before it arrived.
+
+That relabelling is DELIBERATE and lives in two places: `min_stamp_clamped`, and the WAIVER BUCKET
+of `emit_cover_partitioned`, which routes positions no capability covers through `cover_target` and
+mints them under the capability floor. Both exist so that an operator computing an output below its
+own floor does not crash: the position is genuinely unmintable, and relabelling upward is the least
+destructive thing available. The cost, unnoticed until now, is that the batch time becomes an UPPER
+BOUND with no relation to the positions inside it, and any consumer declaring a non-zero path
+summary derives an illegal time from it. `prev` is the only operator declaring `By(1)` on a data
+port, which is why it is the only place this surfaced.
+
+The fix keeps the normal path exactly as it was and adds a fallback for the mislabelled case alone:
+
+```rust
+if lowest_tp > batch_tp {          // derived time is legal under By(1)
+    output.session(&time.delayed(&TimePoint(lowest_tp), 0))...
+} else if let Some(capas) = cap.as_mut() {
+    output.session(&min_stamp_clamped(capas, lowest_tp))...
+}
+```
+
+This is why the earlier attempts failed and this does not. Using `cap` for EVERYTHING misdates
+verdicts, because `cap` has advanced past positions still owed. Lowering the notified advance to
+`lo` breaks LETPAST outright, because `prev`'s `By(1)` advance is what carries the increment around
+the cycle. The mislabelled case is disjoint from both: it previously aborted, so nothing depended
+on it, and the LETPAST path never enters the fallback.
+
+Verified: the crashing composition and its `until_agg` twin now exit 0; suite 573/0 three times;
+seven `prev` formulas pass 4/4 against VeriMon including `PREVIOUS [0,5] (z <- CNT x; y (EVENTUALLY
+[2,6] A(x,y)))` and a recursive `LETPAST ... PREVIOUS ... IN rec`; flake 12x; replays 31/0.
+
+STILL OPEN, and worth stating plainly: the relabelling itself is not fixed, only survived. A
+position emitted below its producer's floor is still a verdict at a time the producer had already
+promised was finished. `clip_to_held` narrowed how often the floor runs ahead of the claim, and the
+fallback stops the consumer aborting, but the honest fix is for an operator's owed set to cover
+everything it will emit, so the waiver bucket is never reached. Any future operator that declares a
+non-zero summary on a data port will hit this same wall.

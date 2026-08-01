@@ -2385,9 +2385,46 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            output
-                                .session(&time.delayed(&TimePoint(lowest_tp), 0))
-                                .give_container(&mut send_result);
+                            // This operator declares `By(1)` on the DATA port
+                            // (:2306), so a time derived from the incoming
+                            // capability must be at least `tp + 1`. Normally it
+                            // is: output at p derives from a satisfaction at
+                            // p-1, and a satisfaction at p-1 arrives under a
+                            // capability covering p-1.
+                            //
+                            // It is NOT when the producer RELABELLED the batch.
+                            // `min_stamp_clamped` and the waiver bucket of
+                            // `emit_cover_partitioned` both emit a position that
+                            // lies below the producer's capability floor under a
+                            // capability at that floor, deliberately: the
+                            // position is genuinely unmintable and relabelling
+                            // upward is what keeps the producer from crashing.
+                            // The batch time is then an upper bound with no
+                            // relation to the positions inside, and deriving
+                            // from it aborts here (observed:
+                            // `PREVIOUS [0,5] (z <- CNT x; y (EVENTUALLY [2,6]
+                            // A(x,y)))`, a batch at TimePoint(3) carrying a
+                            // satisfaction at position 2, so this operator tried
+                            // to emit at 3 from a capability at 3).
+                            //
+                            // Fall back to this operator's OWN capability for
+                            // exactly that case. It cannot regress the normal
+                            // path, which still derives from the input
+                            // capability and so keeps the LETPAST cycle's
+                            // increment intact -- that increment is why `cap`
+                            // may not simply be used for everything, and why the
+                            // notified advance below stays at `lo + 1`.
+                            let batch_tp =
+                                time.time().bounds().map(|(lo, _)| lo).unwrap_or(0);
+                            if lowest_tp > batch_tp {
+                                output
+                                    .session(&time.delayed(&TimePoint(lowest_tp), 0))
+                                    .give_container(&mut send_result);
+                            } else if let Some(capas) = cap.as_mut() {
+                                output
+                                    .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
+                                    .give_container(&mut send_result);
+                            }
                         }
                     });
 
