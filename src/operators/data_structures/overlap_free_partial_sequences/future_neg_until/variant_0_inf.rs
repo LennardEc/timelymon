@@ -24,13 +24,13 @@ pub fn insert_beta_variant_0_inf(
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequence0Inf,
-    alpha_frontier: usize,
+    cut: &crate::types::SettledCut,
     stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     compute_beta_neg_0(
         &mut betas.subscribers,
         &mut betas.satisfactions,
-        alpha_frontier,
+        cut,
         Some(&mut betas.scan_cursor),
         stats,
         |_, intervals| Some(intervals),

@@ -2821,13 +2821,15 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             // Take the bound from the key's LIVE minimum, not the
                             // agenda snapshot: the slot is the sweep's soundness
                             // input now, not just a selection hint.
-                            let key_bound = cut.bound_from(betas.min_tp().unwrap_or(old_min));
-                            if key_bound == 0 {
-                                continue;
-                            }
+                            // The CUT goes down: gating is per RECORD inside
+                            // compute_sats now (each entry admitted when its own
+                            // position is settled), so deferral granularity
+                            // matches claim granularity. That is the recorded
+                            // prerequisite for tightening this operator's
+                            // capability, which remains min-stamped for now.
                             let range = state_cleaner.get_mut(&tuple);
                             for (tup, vals) in
-                                betas.compute_sats(key_bound, &mut obs_seq, range)
+                                betas.compute_sats(&cut, &mut obs_seq, range)
                             {
                                 let vals = dedup_new_ranges(&mut emitted_ranges, &tup, vals);
                                 ranges_to_result(tup, vals, &mut results);

@@ -26,7 +26,7 @@ pub fn insert_beta_variant_a_inf(
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequenceAInf,
-    alpha_frontier: usize,
+    cut: &crate::types::SettledCut,
     obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
@@ -40,7 +40,7 @@ pub fn compute_beta(
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
             if let Some(intervals) = betas.satisfactions.future_from_to(b.tp) {
-                if b.tp < alpha_frontier {
+                if cut.bound_from(b.tp) > b.tp {
                     if let Some((new_low, new_up)) =
                         compute_sats(obs_seq, betas.interval, b.tp, intervals)
                     {
@@ -88,7 +88,7 @@ pub fn compute_beta(
             } else {
                 b.lowest_out
             };
-            if lower < alpha_frontier {
+            if cut.bound_from(lower) > lower {
                 if let Some(intervals) = betas.satisfactions.future_from_to(lower) {
                     if let Some((new_low, new_high)) =
                         time_update_neg(b.prev_tp, b.current_tp, intervals, betas.interval, obs_seq, compute_sats)

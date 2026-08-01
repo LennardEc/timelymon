@@ -926,7 +926,7 @@ pub fn clean_up_neg_future_a(
 pub(crate) fn compute_beta_neg_0<T, F>(
     subscribers: &mut HashMap<Vec<Constant>, FutureSats0>,
     alpha_sats: &mut AntiPartialSequence,
-    alpha_frontier: usize,
+    cut: &crate::types::SettledCut,
     cursor: Option<&mut usize>,
     stats: &mut RangeStats,
     mut make_update: F,
@@ -961,14 +961,21 @@ where
         // cleanup drains). enumerate().skip keeps absolute indices.
         let start = beta.satisfactions.partition_point(|b| b.tp < skip_below);
         for (index, b) in beta.satisfactions.iter().enumerate().skip(start) {
-            if b.tp < alpha_frontier {
+            // PER-RECORD gate. The entry is admitted when its own POSITION is
+            // settled, i.e. the first live tp at or above it is strictly above
+            // it. The old scalar `b.tp < alpha_frontier` is this test with the
+            // settled set assumed to be one prefix; with islands, settledness is
+            // not monotone over the entries, so the `else break` becomes a
+            // `continue` and only the TAIL terminates the scan.
+            if b.tp >= cut.ceiling() {
+                break;
+            }
+            if cut.bound_from(b.tp) > b.tp {
                 if let Some(intervals) = alpha_sats.future_from_to(b.tp) {
                     if let Some(update) = make_update(b.tp, intervals) {
                         updates.push((index, update));
                     }
                 }
-            } else {
-                break;
             }
         }
         let res = update_loop_neg_0(beta, updates, &mut extract);
@@ -990,7 +997,9 @@ where
         );
     }
     if let Some(c) = cursor {
-        *c = max(*c, alpha_frontier);
+        // PERMANENT skip cursor: only below the lowest LIVE time-point, since
+        // an entry capped at an island resumes once that island clears.
+        *c = max(*c, cut.floor());
     }
     result
 }

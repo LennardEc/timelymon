@@ -2020,3 +2020,51 @@ per-key sweep (`67ff88a3`) stands and is the first half of exactly that sequence
 Note for the next attempt: the straggler fixtures caught this and the OOO trace did not, the
 mirror image of the eventually_finite case where OOO caught what the stragglers missed. Both
 gates are load-bearing; run both from the first build.
+
+## neg_until's per-record sweep: LANDED. Its capability side is blocked on a reach disagreement.
+
+The forced prerequisite from the previous section is done. `compute_beta_neg_0` and all four
+`future_neg_until` variants now take a `&SettledCut` instead of a scalar `alpha_frontier`, so a
+beta entry is admitted when ITS OWN position is settled rather than when a whole key is:
+
+```rust
+if b.tp >= cut.ceiling() { break; }
+if cut.bound_from(b.tp) > b.tp { /* admit this record */ }
+```
+
+with the permanent skip cursor advanced only to `cut.floor()`, the one value a cursor may use.
+Deferral granularity now matches claim granularity, and the change is green on every gate: suite
+566/0, all 20 differential configurations verdict-identical to HEAD and none vacuous (1967 /
+1521 / 421 / 222 / 56 / 300 / 8 pairs across pf_straggler, pf_straggler_mid, t11_rand and t12_min
+at 1 and 4 workers), flake check 12x clean, replays 31 ok / 0 fail. Streaming under the anti-join
+improved 1001 -> 1045 without the capability change, purely from finer-grained admission.
+
+The capability conversion on top of it then failed in a NEW way, and the failure is informative
+enough to record rather than retry blindly. It builds, terminates, and keeps the OOO trace, but
+two unit tests abort at the partitioned emission:
+
+```
+partitioned emission with no mintable cover for [0,0]:
+  caps=[Interval(1, 5), Interval(1, 5), Interval(1, 5)] bucket_tps=[[(0, 0)]]
+```
+
+Every claim floors at tp 1 while the operator emits at tp 0. This is NOT the under-claim of the
+previous attempt. `future_owed_hulls` derives its downward reach from the window arithmetic via
+`safe_cut_off`: an output at `t` needs `ts(t) >= ts(witness) - b`, so the lowest reachable `t` is
+the first carrier of `ts(witness) - b`. The operator emitted BELOW that bound. So the operator's
+own emission and the reach model disagree about how far down this operator can write, and one of
+the two is wrong.
+
+That disagreement was previously invisible: `min_stamp_clamped` clamps such an emission up to the
+capability floor, which is why the min-stamped path is crash-free and verdict-correct while the
+tightened path aborts. The partitioned emission is the first thing that ever asked the question.
+
+Resolving it is a semantics question, not a plumbing one, and it must be answered before the
+capability is tightened: either `neg_until` over-emits at the bottom of a trace (and the clamp has
+been silently repairing it), or the reach bound is off by one carrier at the trace floor and
+`future_owed_hulls` must extend its open floor down to `SettledCut::floor()` for this operator.
+The way to tell them apart is to dump, for the failing fixture, the witness tp and its ts against
+`ts(0)` and `b`: if `ts(0) >= ts(witness) - b` the model is wrong, otherwise the emission is.
+
+Until then `neg_until` keeps its min-stamped capability. The per-record sweep is the durable gain
+and stands on its own.

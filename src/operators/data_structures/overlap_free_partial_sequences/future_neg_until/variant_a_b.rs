@@ -27,7 +27,7 @@ pub fn insert_beta_variant_a_b(
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequenceAB,
-    alpha_frontier: usize,
+    cut: &crate::types::SettledCut,
     obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
@@ -40,8 +40,11 @@ pub fn compute_beta(
         );
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
-            if b.tp >= alpha_frontier {
+            if b.tp >= cut.ceiling() {
                 break;
+            }
+            if cut.bound_from(b.tp) <= b.tp {
+                continue;
             }
             let Some(intervals) = betas.satisfactions.future_from_to(b.tp) else {
                 continue;
@@ -86,8 +89,11 @@ pub fn compute_beta(
         let mut updates = Vec::new();
         for (index, b) in beta.satisfactions.iter().enumerate() {
             let lower = min(b.prev_tp, b.lowest_out);
-            if lower >= alpha_frontier {
+            if lower >= cut.ceiling() {
                 break;
+            }
+            if cut.bound_from(lower) <= lower {
+                continue;
             }
             let Some(intervals) = betas.satisfactions.future_from_to(lower) else {
                 continue;
