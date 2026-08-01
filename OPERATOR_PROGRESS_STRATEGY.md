@@ -2218,13 +2218,101 @@ infinite variants, which are deliberately out of scope: an unbounded future wind
 discharged by a witness arbitrarily far ahead, so no progress is threadable through it and a user
 choosing one accepts that.
 
-### Separate finding: until_agg is nondeterministic on an infinite window at 4 workers
+### Separate finding, RESOLVED 2026-08-01: until_agg nondeterministic on an infinite window
 
-Not caused by this work, and on an untouched code path. `z <- CNT x; y (B(x,y) UNTIL [0,*) A(x,y))`
-on t11_rand at 4 workers gives FOUR distinct verdict sets in six runs OF THE HEAD BINARY (all of
-cardinality 357, so it is a substitution rather than a loss). It is invisible to the battery because
-`flake_check.py` has no until_agg infinite row and the differentials run each configuration once.
-Filed as its own item; do not confuse it with a regression from the conversion.
+Not caused by the owed-set work, and on an untouched code path. `z <- CNT x; y (B(x,y) UNTIL [0,*)
+A(x,y))` on t11_rand at 4 workers gave four to six distinct verdict sets in six runs OF THE HEAD
+BINARY, all of cardinality 357.
+
+The equal cardinality was misleading, and so was reading it as a release-ordering problem in
+`until_agg`. t11_rand contains exactly TWO tuples, `(3,4)` and `(7,8)`, so `CNT x` grouped by `y`
+can only ever be 1. Every diff was `(1,4)` turning into `(2,4)` at the same time point: not a
+substitution of which positions were released, but a wrong aggregate VALUE. The plain operator
+`B(x,y) UNTIL [0,*) A(x,y)` on the same trace emits the identical 357-element verdict SET in every
+run while emitting 357 to 361 PAIRS -- it was double-emitting time points, invisibly, because a set
+absorbs a duplicate and an aggregate does not. That also settles the worker question: 1 worker
+duplicated tp 36 too, deterministically. Multiple workers only varied HOW MANY positions got hit,
+which is what made it look like a race.
+
+Root cause is in the future 0-shape sequence (`FutureSat0`), not in `until_agg`. A single beta at
+`tp` outputs `[seq, tp]`, so `tp == highest_out` on arrival, but merging is asymmetric:
+`insert_handle_pred` / `insert_handle_succ` / `perform_alpha_merge_updates_0` MIN-fold `tp` to the
+group's lowest beta while max-folding `highest_out`. GC then expired groups on `beta.tp < gap_tp`,
+dropping entries that had already emitted output at or above the gap. With the record gone, the
+next beta to reach those positions re-derived them from an absent subscriber and emitted them a
+second time. Concretely: the group reached `tp=34, highest_out=36`, was expired at alpha gap 35,
+and the beta at 38 -- reaching back to 36 over the alpha run `[36,37]` -- re-emitted 36.
+
+The fix is to expire on the OUTPUT top: `beta.highest_out < gap_tp`. `highest_out >= tp` always, so
+it is strictly more conservative, and GC still converges as the frontier lifts the gap past the top.
+This is not a new invention: the a-shape already keeps both ends explicitly (`prev_tp` /
+`current_tp`, max-folded) and the past 0-shape max-folds its `tp`. The future 0-shape is the only
+place that collapsed the two ends into one min-folded field and then used it as the top. The
+invariant is now written down on `FutureSat0` itself.
+
+Applied at all three sites over that type: `future_until/variant_0_inf.rs`,
+`future_until/variant_0_b.rs`, and `future_shared_functions.rs::clean_up_neg_future_0` (neg_until's
+0-shape, which merges through the same `insert_into_satisfactions`).
+
+The `[0,b]` sibling was carrying the SAME defect with a different symptom, found by sweeping for
+duplicates rather than reasoning: plain `B(x,y) UNTIL [0,6] A(x,y)` at 4 workers disagreed across
+runs on the head binary, there as a MISSING verdict (356 vs 357) because a re-derivation over an
+already-cleaned alpha sequence computes a narrower range. Same one-line fix clears it.
+
+Battery: `flake_check.py` grew a third fixture group on t11_rand, because what these rows need is
+not a gapped frontier but DENSE INTERLEAVED alpha and beta on one key -- that is what merges
+several betas into one group whose emitted top outruns its `tp`, and pf_straggler is too sparse to
+build one. Two limits of that row are worth keeping in mind: a duplicate is invisible on the plain
+operator (the set is unchanged), so the CNT row is the load-bearing one; and `flake_check.py` only
+detects runs disagreeing with EACH OTHER, so it would never have caught the deterministic 1-worker
+duplicate. Correctness is pinned instead by
+`variant_0_inf::test::clean_up_keeps_a_group_that_already_emitted_above_the_gap`, which fails on the
+old predicate.
+
+### Still open: `UNTIL [0,b]` occasionally loses the LAST time point at 4 workers
+
+Found while sweeping for the duplicate above, and NOT the same bug. Plain `B(x,y) UNTIL [0,6]
+A(x,y)` on t11_rand at 4 workers drops `('3,4', 299)` -- the top time point of the trace -- in
+roughly 1-2% of runs. Matched 100-run samples on 2026-08-01: 2/100 with the `FutureSat0` GC fix in
+place, 1/100 on the binary without it, and 0/40 at 1 worker. So it is pre-existing, the fix neither
+caused nor cures it, and the shape is different: a position LOST at end of stream, not a position
+emitted twice mid-stream. The aggregating form of the same formula did not reproduce it in 40 runs.
+
+Deliberately left OUT of `flake_check.py` (the line is present but commented, with the measurement)
+so the battery does not go intermittently red for an open item. Re-enable it when fixing this: it is
+the cheapest reproducer available.
+
+### Still open: the battery itself has an intermittent row
+
+Worth knowing before reading a red run as a regression. `A(x0,x1) AND NOT (EVENTUALLY [0,3]
+B(x0,x1))` w4 on pf_straggler -- an ORIGINAL `flake_check.py` row, not one added on 2026-08-01 --
+occasionally emits an EXTRA verdict at `('0,1', 296)`. Measured 1/100 runs on the unmodified binary
+unloaded, and it also appeared 1/12 on the fixed binary while `regression_replays.sh` was running
+(the harness's own load makes it likelier). Pre-existing; the `FutureSat0` GC fix neither causes nor
+cures it. Two clean full-battery runs on either side of it are the practical way to tell this apart
+from a real regression, and the pristine binary is always available for a matched sample.
+
+### Still open: neg_until drops a verdict in ooo-tuple mode
+
+A THIRD pre-existing item, found while verifying the `FutureSat0` GC fix and measured against a
+matched control (the same HEAD built with the three predicates reverted, so the only difference is
+the fix). `(NOT A(x0,x1)) UNTIL [0,4] B(x0,x1)` on t11_rand, `--modes ooo-tuple --worker 1`, loses
+exactly one verdict, `[Int(3), Int(4)]` at tp 170, with no spurious additions:
+
+| binary | ooo-tuple failures |
+|---|---|
+| control, fix REVERTED | 7 / 12 |
+| with the fix | 3 / 8 |
+
+So it is emphatically not a regression: the failure already occurs at ~58% without the fix, and the
+fix cannot introduce something that frequent. If anything it is less frequent with the fix, though
+these samples are far too small to claim that. The other three delivery modes (in-order, reverse,
+ooo-epoch) pass every time, so it is specific to TUPLE-granular out-of-order delivery, which is the
+mode that produces partially resolved timestamp ties, the same condition `safe_cut_off`'s comment
+warns about. That is the place to start.
+
+It is invisible to `regression_replays.sh` because the neg_until rows there do not run ooo-tuple on
+t11_rand at this window.
 
 ## Why the future family can never sit on a cycle: the LETPAST guard, checked against VeriMon
 

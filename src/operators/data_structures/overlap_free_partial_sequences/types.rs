@@ -135,6 +135,25 @@ impl Ord for PastSatA {
     }
 }
 
+/// One merged group of betas for a future 0-shape (`[0,b]` / `[0,inf)`)
+/// subscriber.
+///
+/// A single beta at `tp` outputs `[seq, tp]`, so `tp == highest_out` on
+/// arrival. Merging is ASYMMETRIC and the two tp-ish fields drift apart:
+/// `insert_handle_pred` / `insert_handle_succ` / `perform_alpha_merge_updates_0`
+/// all MIN-fold `tp` while max-folding `highest_out`. So for a merged entry
+///
+///   tp          = the LOWEST beta tp in the group,
+///   highest_out = the HIGHEST beta tp in the group  (>= tp, always),
+///   [lowest_out, highest_out] = the output already EMITTED for the group.
+///
+/// The a-shape keeps both ends explicitly (`prev_tp` / `current_tp`, max-folded)
+/// and the past 0-shape max-folds its `tp`; this type is the odd one out, so
+/// `tp` alone must never be used as "how far up this entry reaches".
+/// In particular GC must expire on `highest_out`, not on `tp` -- dropping an
+/// entry that has already emitted at or above the cleanup bound destroys the
+/// record of that emission, and the next beta to reach those positions emits
+/// them a second time (duplicate verdict; under CNT/SUM it double-counts).
 #[derive(Hash, Eq, Clone, Debug)]
 pub struct FutureSat0 {
     pub(crate) tp: usize,

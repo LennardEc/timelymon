@@ -66,6 +66,40 @@ EXTRA_CONFIGS = [
     ("A(x0,x1) AND NOT (B(x0,x1) UNTIL [2,6] C(x0,x1))", 4),
 ]
 
+# A third trace for the future 0-shape (`[0,b]` / `[0,*)`) UNTIL. What these
+# rows need is not a gapped frontier but DENSE, INTERLEAVED alpha and beta on
+# the same key: that is what merges several betas into one FutureSat0 group,
+# which then carries an emitted output top above its own `tp` (2026-08-01 --
+# GC expired such a group on `tp`, so a later beta re-derived and re-emitted
+# positions it had already emitted). pf_straggler is too sparse to build one.
+#
+# Two caveats on what this row can and cannot see:
+#  - a duplicate is INVISIBLE to the plain operator here, because the verdict
+#    SET is unchanged; it takes an aggregation to turn the extra contribution
+#    into an observable (CNT reported z=2 for a group whose only x is 3), so
+#    the CNT row is the load-bearing one;
+#  - this file only detects runs DISAGREEING with each other. The underlying
+#    defect is deterministic and fires at 1 worker too; multiple workers only
+#    vary how many positions it hits. Correctness itself is pinned by
+#    variant_0_inf::test::clean_up_keeps_a_group_that_already_emitted_above_the_gap.
+DENSE_TRACE = "data/OpenBugs/t11_rand.csv"
+DENSE_SIG = "data/Linear/sig.sig"
+DENSE_CONFIGS = [
+    ("z <- CNT x; y (B(x,y) UNTIL [0,*) A(x,y))", 4),
+    ("z <- CNT x; y (B(x,y) UNTIL [0,6] A(x,y))", 4),
+    ("B(x,y) UNTIL [0,*) A(x,y)", 4),
+    # DELIBERATELY NOT ENABLED -- ("B(x,y) UNTIL [0,6] A(x,y)", 4).
+    # It is a genuine flake, but a DIFFERENT and still-open one, so enabling it
+    # would make the battery intermittently red for something this file cannot
+    # help anyone fix. Measured 2026-08-01, matched 100-run samples at 4
+    # workers: 2/100 on the fixed binary, 1/100 on the unmodified one, always
+    # the same drop -- ('3,4', 299), the LAST time point of the trace -- and
+    # 0/40 at 1 worker. Pre-existing, unaffected by the FutureSat0 GC fix, and
+    # a different shape from it (an end-of-stream flush losing the top position,
+    # not a merged group being expired early). Re-enable this line when that is
+    # fixed; it is the cheapest reproducer we have.
+]
+
 
 def verdict_set(text):
     """(valuation, time-point) pairs, order- and batching-independent."""
@@ -85,9 +119,9 @@ def verdict_set(text):
     return frozenset(out)
 
 
-def once(formula, workers, trace_bytes):
+def once(formula, workers, trace_bytes, sig):
     p = subprocess.run(
-        [BIN, formula, "-s", SIG, "-m", "1", "-S", "1", "-w", str(workers)],
+        [BIN, formula, "-s", sig, "-m", "1", "-S", "1", "-w", str(workers)],
         input=trace_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if p.returncode != 0:
@@ -109,15 +143,19 @@ def main():
         trace_bytes = f.read()
     with open(EXTRA_TRACE, "rb") as f:
         extra_bytes = f.read()
+    with open(DENSE_TRACE, "rb") as f:
+        dense_bytes = f.read()
 
     rc = 0
-    jobs = [(f, w, trace_bytes, TRACE) for f, w in CONFIGS] + [
-        (f, w, extra_bytes, EXTRA_TRACE) for f, w in EXTRA_CONFIGS
-    ]
-    for formula, workers, tb, tname in jobs:
+    jobs = (
+        [(f, w, trace_bytes, TRACE, SIG) for f, w in CONFIGS]
+        + [(f, w, extra_bytes, EXTRA_TRACE, SIG) for f, w in EXTRA_CONFIGS]
+        + [(f, w, dense_bytes, DENSE_TRACE, DENSE_SIG) for f, w in DENSE_CONFIGS]
+    )
+    for formula, workers, tb, tname, sig in jobs:
         tally = {}
         for _ in range(runs):
-            key = once(formula, workers, tb)
+            key = once(formula, workers, tb, sig)
             tally[key] = tally.get(key, 0) + 1
 
         label = f"{formula!r} w{workers} [{tname.rsplit('/', 1)[-1]}]"

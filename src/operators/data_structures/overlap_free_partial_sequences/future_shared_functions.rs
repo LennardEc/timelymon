@@ -864,7 +864,12 @@ pub fn clean_up_neg_future_0(
                 &mut subs.min_tp,
                 subs.max_tp,
                 stats,
-                |beta| beta.tp < gap_tp,
+                // Expire on the OUTPUT top, not on `tp` (see FutureSat0). The
+                // neg 0-shape merges through the same insert_into_satisfactions
+                // that min-folds `tp`, so it inherits the same hazard: an entry
+                // dropped while its emitted output still reaches at or above
+                // the gap gets its positions re-derived and re-emitted.
+                |beta| beta.highest_out < gap_tp,
                 |fs| fs.tp,
             );
             !subs.satisfactions.is_empty()

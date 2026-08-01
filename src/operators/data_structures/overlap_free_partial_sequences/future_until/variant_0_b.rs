@@ -249,7 +249,11 @@ pub fn clean_up(
             &mut subs.min_tp,
             subs.max_tp,
             stats,
-            |beta| beta.tp < frontier_tp,
+            // Expire on the OUTPUT top, not on `tp` (see FutureSat0): a merged
+            // entry min-folds `tp` to the group's lowest beta while its emitted
+            // output reaches `highest_out`. Dropping it early loses the record
+            // of what was already emitted for those positions.
+            |beta| beta.highest_out < frontier_tp,
             |fs| fs.tp,
         );
         !subs.satisfactions.is_empty()
