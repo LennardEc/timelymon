@@ -1307,6 +1307,47 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     });
 
+                    // DUAL EROSION (future aggregation release). Today's gate
+                    // takes the scalar frontier floor and releases below
+                    // `safe_cut_off(top, b)`, which is exactly this rule with
+                    // the settled set assumed to be ONE PREFIX. On a gapped
+                    // input the settled set is a union of regions, and every
+                    // region has its own erosion: over `[s, e]` a parked
+                    // position is final when its whole window lies at or below
+                    // `e`, i.e. strictly below `safe_cut_off(e, b)`. `e` is
+                    // settled, so its date is resolved and the inversion is the
+                    // same guarded one the scalar path uses.
+                    //
+                    // Purely ADDITIVE: it reaches only regions ABOVE the
+                    // straggler that the scalar floor can never see. Skipped for
+                    // infinite windows (no window top to erode against).
+                    if !interval.is_infinite() {
+                        let cut = crate::types::SettledCut::from_frontiers(
+                            &[time_frontier.frontier(),
+                                lhs_frontier.frontier(),
+                                rhs_frontier.frontier()],
+                            usize::MAX,
+                        );
+                        for (region_lo, region_hi) in cut.settled_regions() {
+                            let Some(a) =
+                                safe_cut_off(region_hi, interval.get_raw_end(), &mut obs_seq)
+                            else {
+                                continue;
+                            };
+                            if a > region_lo {
+                                aggreg.retain(|tup, agg| {
+                                    CleanUp::Keep
+                                        == agg.release_range(
+                                            region_lo,
+                                            a - 1,
+                                            tup.clone(),
+                                            &mut results,
+                                        )
+                                });
+                            }
+                        }
+                    }
+
                     if let Some(tp) = notifier.highest_tp(vec![
                         time_frontier.frontier().scalar(),
                         lhs_frontier.frontier().scalar(),
@@ -1498,6 +1539,23 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         },
                     );
 
+
+                    // The islands pass can produce results in an activation
+                    // where the scalar gate does not fire (its bound is the
+                    // frontier FLOOR, pinned by the straggler), so emit here
+                    // too. Runs before any capability advance below.
+                    if !results.is_empty() {
+                        if let Some(capas) = cap.as_mut() {
+                            let lowest_tp =
+                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let mut send_result = results
+                                .drain()
+                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            output
+                                .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
+                                .give_container(&mut send_result);
+                        }
+                    }
                     if [&lhs_frontier, &rhs_frontier, &time_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
@@ -1550,7 +1608,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             self.binary_frontier(time_stream, Pipeline, Pipeline, "Next", |capability, _| {
                 let mut notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
-                let mut cap = Some(capability);
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                // Forward-only floor high-water mark; see future_owed_hulls.
+                let mut floor_hwm: usize = 0;
 
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
@@ -1577,15 +1638,14 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
 
                         if !results.is_empty() {
-                            let lowest_tp =
-                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let mut send_result = results
+                            // Partitioned emission from the owed set.
+                            let send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            if let Some(capas) = cap.as_mut() {
-                                output
-                                    .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
-                                    .give_container(&mut send_result);
+                            for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, send_result)
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
                             }
                         }
                     });
@@ -1618,15 +1678,14 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
 
                         if !results.is_empty() {
-                            let lowest_tp =
-                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                            let mut send_result = results
+                            // Partitioned emission from the owed set.
+                            let send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            if let Some(capas) = cap.as_mut() {
-                                output
-                                    .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
-                                    .give_container(&mut send_result);
+                            for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, send_result)
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
                             }
                         }
                     });
@@ -1670,13 +1729,59 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             }
                         }
                     });
-                    held_advance.apply(cap.as_mut(), settled);
+                    // The notificator above still drives obs_seq GC; only the
+                    // CAPABILITY advance moves to the owed-hull downgrade below.
+                    // (`held_advance` already clamped by the settled floor, the
+                    // sanctioned clamp, so `next` never had the Bug 8 overshoot;
+                    // the conversion is for gap PUBLICATION, not race safety.)
+                    let _ = &held_advance;
 
-                    if [&data_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
+                    // Owed hulls for a ONE-STEP operator: an output at tp t reads
+                    // input at t+1, so a pending input island [p, q] owes outputs
+                    // over [p-1, q] and the open tail shifts down by one. No ts
+                    // arithmetic is involved (the horizon is one time-point
+                    // regardless of the interval), so `future_owed_hulls`'
+                    // window inversion does not apply and would only add its
+                    // failure modes. The forward-only high-water mark is kept:
+                    // the input floor can still regress under island retirement.
                     {
-                        cap = None;
+                        let mut owed: Vec<TDataTime> = Vec::new();
+                        let mut islands: Vec<(usize, usize)> = [
+                            data_frontier.frontier(),
+                            time_frontier.frontier(),
+                        ]
+                        .iter()
+                        .flat_map(|f| f.iter())
+                        .filter_map(|el| el.bounds())
+                        .filter(|(_, hi)| *hi != usize::MAX)
+                        .collect();
+                        islands.sort_unstable();
+                        islands.dedup();
+                        let in_tail = [data_frontier.frontier(), time_frontier.frontier()]
+                            .iter()
+                            .flat_map(|f| f.iter())
+                            .filter_map(|el| el.bounds())
+                            .filter(|(_, hi)| *hi == usize::MAX)
+                            .map(|(lo, _)| lo)
+                            .min();
+                        let open_floor = in_tail.map(|t| {
+                            let cand = t.saturating_sub(1).max(floor_hwm);
+                            floor_hwm = cand;
+                            cand
+                        });
+                        for (p, q) in islands {
+                            let lo = p.saturating_sub(1).max(floor_hwm);
+                            if open_floor.is_some_and(|f| lo >= f) {
+                                continue;
+                            }
+                            if lo <= q {
+                                owed.push(TDataTime::covering(lo, q));
+                            }
+                        }
+                        if let Some(f) = open_floor {
+                            owed.push(TDataTime::open(f));
+                        }
+                        crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                     }
                 }
             });
@@ -2386,6 +2491,45 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     });
 
+                    // DUAL EROSION (future aggregation release). Today's gate
+                    // takes the scalar frontier floor and releases below
+                    // `safe_cut_off(top, b)`, which is exactly this rule with
+                    // the settled set assumed to be ONE PREFIX. On a gapped
+                    // input the settled set is a union of regions, and every
+                    // region has its own erosion: over `[s, e]` a parked
+                    // position is final when its whole window lies at or below
+                    // `e`, i.e. strictly below `safe_cut_off(e, b)`. `e` is
+                    // settled, so its date is resolved and the inversion is the
+                    // same guarded one the scalar path uses.
+                    //
+                    // Purely ADDITIVE: it reaches only regions ABOVE the
+                    // straggler that the scalar floor can never see. Skipped for
+                    // infinite windows (no window top to erode against).
+                    if !interval.is_infinite() {
+                        let cut = crate::types::SettledCut::from_frontiers(
+                            &[time_frontier.frontier(), data_frontier.frontier()],
+                            usize::MAX,
+                        );
+                        for (region_lo, region_hi) in cut.settled_regions() {
+                            let Some(a) =
+                                safe_cut_off(region_hi, interval.get_raw_end(), &mut obs_seq)
+                            else {
+                                continue;
+                            };
+                            if a > region_lo {
+                                aggreg.retain(|tup, agg| {
+                                    CleanUp::Keep
+                                        == agg.release_range(
+                                            region_lo,
+                                            a - 1,
+                                            tup.clone(),
+                                            &mut results,
+                                        )
+                                });
+                            }
+                        }
+                    }
+
                     if let Some(tp) = notifier.highest_tp(vec![
                         time_frontier.frontier().scalar(),
                         data_frontier.frontier().scalar(),
@@ -2459,6 +2603,23 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
+
+                    // The islands pass can produce results in an activation
+                    // where the scalar gate does not fire (its bound is the
+                    // frontier FLOOR, pinned by the straggler), so emit here
+                    // too. Runs before any capability advance below.
+                    if !results.is_empty() {
+                        if let Some(capas) = cap.as_mut() {
+                            let lowest_tp =
+                                results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                            let mut send_result = results
+                                .drain()
+                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            output
+                                .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
+                                .give_container(&mut send_result);
+                        }
+                    }
                     if [&data_frontier, &time_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())

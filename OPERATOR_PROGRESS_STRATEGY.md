@@ -1865,3 +1865,52 @@ preserved (764 of 781 through the gap); suite 566/0; flake 12/12; 31/31 replays.
 
 Every unconverted operator retains min_stamp_clamped, so the crash class is closed family-wide;
 what the unconverted ones lack is the structural removal of the overshoot.
+
+## next and the future aggregations: the finite future path is converted
+
+Done 2026-07-31. Scope per the standing decision: the INFINITE variants are deliberately out.
+`eventually_infinite` in particular has no mid-stream release path at all, and a formula using an
+unbounded future window is a choice to forgo progress threading -- the operator cannot know when
+an unbounded future obligation is discharged, so the user assumes that risk.
+
+### `next`
+
+Structurally unlike the rest and treated as such. Its advance already clamped by
+`settled_floor` (the sanctioned clamp), so it never had the Bug 8 overshoot: the conversion is
+for gap PUBLICATION only. Its notificator is KEPT, because it also drives `obs_seq.clean_up_tp`;
+only the capability moves. The owed hulls are one-step, not window arithmetic: an output at `t`
+reads input at `t+1`, so a pending island `[p, q]` owes `[p-1, q]` and the tail shifts down by
+one. `future_owed_hulls`' ts inversion does not apply here and would only import its failure
+modes. The forward-only hwm is kept: the input floor can still regress under island retirement.
+
+### `until_agg` / `eventually_agg`: the DUAL EROSION
+
+The existing gate takes the scalar frontier floor and releases below `safe_cut_off(top, b)` --
+which is exactly the erosion rule with the settled set ASSUMED to be one prefix. The
+generalisation writes itself: over a settled region `[s, e]`, a parked position is final when its
+whole window lies at or below `e`, i.e. strictly below `safe_cut_off(e, b)`. `e` is settled, so
+its date is resolved and the inversion is the same guarded one the scalar path already trusts.
+Additive, reaching only regions ABOVE the straggler that the scalar floor can never see, and
+skipped for infinite windows (no window top to erode against). `release_range` (aggregation plane
+step 1) is the drain.
+
+Measured: `z <- CNT x; y (EVENTUALLY [0,4] A(x,y))` goes 0 -> **1420** of 1451 streamed before
+close. The past-agg experience repeated exactly: the release fix alone carries a top-level
+aggregation, because it emits straight to the sink.
+
+### Battery
+
+t11_rand verdict-identical to HEAD for every converted shape at both worker counts with zero
+debug assert hits (the OOO-gate-first protocol); verdict sets identical in all 32 differential
+configurations across three fixtures; suite 566/0; flake 12/12; 31/31 replays.
+
+### What is left, and why each is where it is
+
+- `neg_until`: the only remaining finite-path operator. Needs the neg_since sweep playbook
+  (SettledCut per-record bounds through its own `compute_beta_neg_0` copy and four variants)
+  before its capability conversion is worth anything -- its release side is scalar-bounded, so
+  converting capabilities alone would publish gaps nothing can use.
+- The future aggs' CAPABILITY side: still a single min-stamped cap (with the clamp). Their
+  release now sees regions, so publishing claims is the next increment; `parked_min` couples the
+  two pins, so it should be done as one step, as it was for the past aggs.
+- Infinite variants: out of scope by decision, carrying the emission clamp.
