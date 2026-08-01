@@ -236,7 +236,25 @@ pub(crate) fn future_owed_hulls(
     };
     let mut owed: Vec<TDataTime> = Vec::new();
     for (p, q) in islands {
-        let lo = low_reach(prev_resolved(p)).min(p).max(*floor_hwm);
+        // NO `floor_hwm` clamp here: the high-water mark is a TAIL argument
+        // (the trailing floor may not regress), and applying it to a BOUNDED
+        // island claim raises that claim to the tail floor, where the guard
+        // below then discards it as redundant. That erases the claim for
+        // exactly the time-points a live island still owes, which is the whole
+        // point of gapped progress. Observed on pf_straggler_mid: the island
+        // at tp 150 stayed live while the tail floor ran to 294, so the claim
+        // covering [145,151] was dropped every activation, the capability was
+        // released, and the end-of-stream flush of tp 146-149 had nothing to
+        // mint from (`caps=[]`) -- four verdicts silently lost in release.
+        //
+        // A bounded claim is bounded ABOVE, so it cannot hold the frontier
+        // open the way a regressing tail can. For a FIXED island `p`,
+        // `prev_resolved(p)` only moves up as dates resolve, so `lo` is
+        // monotone except where `safe_cut_off`'s first-carrier answer itself
+        // regresses under a timestamp tie; if that ever makes a claim
+        // unparentable, `downgrade_owed_hulls` asserts on it in debug rather
+        // than dropping it silently.
+        let lo = low_reach(prev_resolved(p)).min(p);
         match next_resolved(q + 1) {
             Some(u) => {
                 if open_floor.is_some_and(|f| lo >= f) {
@@ -2691,7 +2709,32 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             Pipeline,
             "Negative Until",
             move |capability, _| {
-                let mut cap = Some(capability);
+                // GATED conversion. The owed set is derived from the window's
+                // downward reach (`safe_cut_off` inverts `ts - b`), which does
+                // not exist for b = INFINITY: `safe_cut_off` returns None for
+                // every tp, so a published hull would under-claim and the
+                // partitioned emission would abort on a time-point still owed.
+                // That is not a defect to fix, it is the semantics: an
+                // unbounded future window can be discharged by a witness
+                // arbitrarily far ahead, so NO progress is threadable and the
+                // owed set is everything. Infinite variants keep the
+                // min-stamped capability (the pre-existing, correct path);
+                // finite ones publish hulls. neg_until is the only future
+                // operator serving both, which is why it alone hit this.
+                let gapped = !interval.is_infinite();
+                let (mut caps, mut cap) = if gapped {
+                    (
+                        timely::dataflow::operators::CapabilitySet::from_elem(capability),
+                        None,
+                    )
+                } else {
+                    (
+                        timely::dataflow::operators::CapabilitySet::new(),
+                        Some(capability),
+                    )
+                };
+                // Forward-only floor high-water mark; see future_owed_hulls.
+                let mut floor_hwm: usize = 0;
                 let mut state_cleaner = TemporalStateCleanerGeneral::init(
                     options.get_future_temporal_clean_up(),
                     options.get_clean_up_step(),
@@ -2858,7 +2901,23 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         let mut send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
+                        if gapped {
+                            if std::env::var_os("TIMELYMON_NUPROBE").is_some() {
+                                eprintln!(
+                                    "[EMIT] lowest={} caps={:?} tf={:?} lf={:?} rf={:?}",
+                                    lowest_tp,
+                                    caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>(),
+                                    time_frontier.frontier().to_vec(),
+                                    lhs_frontier.frontier().to_vec(),
+                                    rhs_frontier.frontier().to_vec(),
+                                );
+                            }
+                            for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, send_result)
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
+                        } else if let Some(capas) = cap.as_mut() {
                             output
                                 .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
                                 .give_container(&mut send_result);
@@ -2958,13 +3017,42 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             }
                         },
                     );
-                    held_advance.apply(cap.as_mut(), settled);
+                    if gapped {
+                        // Publish the owed HULLS; with every input drained they
+                        // are empty and the set empties itself, which is what
+                        // replaces the `cap = None` latch below.
+                        crate::types::downgrade_owed_hulls(
+                            &mut caps,
+                            future_owed_hulls(
+                                &[
+                                    time_frontier.frontier(),
+                                    lhs_frontier.frontier(),
+                                    rhs_frontier.frontier(),
+                                ],
+                                time_frontier.frontier(),
+                                &mut obs_seq,
+                                interval.get_raw_end(),
+                                &mut floor_hwm,
+                            ),
+                        );
+                        if std::env::var_os("TIMELYMON_NUPROBE").is_some() {
+                            eprintln!(
+                                "[DOWN] caps={:?} tf={:?} lf={:?} rf={:?}",
+                                caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>(),
+                                time_frontier.frontier().to_vec(),
+                                lhs_frontier.frontier().to_vec(),
+                                rhs_frontier.frontier().to_vec(),
+                            );
+                        }
+                    } else {
+                        held_advance.apply(cap.as_mut(), settled);
 
-                    if [&time_frontier, &lhs_frontier, &rhs_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
-                        cap = None;
+                        if [&time_frontier, &lhs_frontier, &rhs_frontier]
+                            .iter()
+                            .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
+                        {
+                            cap = None;
+                        }
                     }
 
                     // Bug 12 wedge probe (env-gated). Logs, per activation and

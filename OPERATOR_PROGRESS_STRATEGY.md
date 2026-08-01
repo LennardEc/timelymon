@@ -2068,3 +2068,91 @@ The way to tell them apart is to dump, for the failing fixture, the witness tp a
 
 Until then `neg_until` keeps its min-stamped capability. The per-record sweep is the durable gain
 and stands on its own.
+
+## neg_until's capability side: LANDED. Both of my diagnoses above were wrong; here is the real one.
+
+The section above blamed a reach disagreement ("the operator writes below the window reach"). That
+was WRONG, and so was the guess that preceded it. Two separate defects were hiding behind one
+assert, and only the second is interesting.
+
+### Defect 1: infinite windows have no reach, by construction
+
+The two failing tests were `[1,*)` and `[0,*)`. Every FINITE-interval test passed. `safe_cut_off`
+returns `None` whenever `upper_bound > current_ts`, so for `b = INFINITY` it returns None for every
+time-point and `low_reach` degrades to 0: there is no bounded downward reach to publish. That is
+not a bug to fix, it is the semantics. An unbounded future window can be discharged by a witness
+arbitrarily far ahead, so the owed set is genuinely everything and NO progress is threadable.
+
+`neg_until` is the only future operator serving both interval shapes in one operator body
+(`eventually_finite` and `until_finite` are dispatched away from their infinite counterparts by the
+planner), which is why it alone hit this. The conversion is therefore gated on
+`!interval.is_infinite()`: finite windows publish hulls, infinite ones keep the pre-existing
+min-stamped capability. This matches the standing directive that a user choosing an infinite future
+operator accepts that no progress is threaded through it.
+
+### Defect 2: the forward-only floor was a TAIL argument applied to ISLAND claims
+
+With the gate in place the unit tests passed, but `pf_straggler_mid` lost exactly four verdicts:
+`(4,4)@146`, `(4,4)@147`, `(3,3)@148`, `(3,3)@149`. The four time-points immediately below the
+never-elapsing straggler at tp 150. No extras, pure loss. Under debug asserts:
+
+```
+partitioned emission with no mintable cover for [146,149]: caps=[]
+```
+
+The capability set was EMPTY while those points were still owed. The probe (`TIMELYMON_NUPROBE`,
+kept in the operator alongside the existing `TIMELYMON_NUCAP` probe) showed why:
+
+```
+[DOWN] caps=[Interval(294, MAX)] lf=[TimePoint(150), Interval(299, MAX)]   <- island live, claim absent
+[DOWN] caps=[]                   lf=[TimePoint(150)]                       <- time plane drained first
+[EMIT] lowest=146 caps=[]                                                  <- flush, nothing to mint
+```
+
+In `future_owed_hulls` the tail branch runs first and sets `floor_hwm` from the tail's reach (294
+here). The island loop then computed `lo = low_reach(prev_resolved(150)).min(150).max(floor_hwm)`,
+which is `145.min(150).max(294) = 294`, and the very next line discards the claim as "fully under
+the tail" because `lo >= open_floor`. So the claim covering `[145,151]` was thrown away on EVERY
+activation, the capability protecting tp 146-149 was released, and the end-of-stream flush had
+nothing to mint from. In release that is a silent four-verdict loss.
+
+The high-water mark exists to stop the TRAILING floor regressing (t11_rand: `owed=[open(0)]`
+against `caps=[open(3)]`, which emptied the set and released 149 -> 300+ spurious pairs). That
+argument is about an unbounded tail. A BOUNDED island claim cannot hold the frontier open the way
+a regressing tail can, and clamping it to the tail floor erases precisely the claims for
+time-points below a live island, which is the entire point of gapped progress. The fix is to apply
+`floor_hwm` to the tail only. It is a fix to `future_owed_hulls`, so it benefits every future
+operator on the owed-set discipline, not just this one.
+
+Residual risk, recorded honestly: for a fixed island `p`, `prev_resolved(p)` only moves up as dates
+resolve, so `lo` is monotone EXCEPT where `safe_cut_off`'s own first-carrier answer regresses under
+a timestamp tie (a later-arriving tp with a smaller index carrying the same ts). If that ever makes
+an island claim unparentable, `downgrade_owed_hulls` asserts on it in debug rather than dropping it
+silently. It did not fire anywhere in the battery.
+
+### Result
+
+Verdict-identical to HEAD on every configuration: the full future family (eventually, until, next,
+the CNT aggregation, neg_until finite AND infinite) and a past-family control, across pf_straggler,
+pf_straggler_mid, t11_rand and t12_min at 1 and 4 workers. Suite 566/0, flake check 12x, replays
+31 ok / 0 fail.
+
+Verdicts released BEFORE end of stream (stdin held open, so EOS never arrives):
+
+| configuration | HEAD | now | total |
+|---|---|---|---|
+| `(NOT A) UNTIL [0,4] B` (pf_straggler) | 1835 | 1965 | 1967 |
+| `(NOT A) UNTIL [2,6] B` (pf_straggler) | 1375 | 1520 | 1521 |
+| `(NOT A) UNTIL [0,4] B` (mid-straggler) | 1654 | 1961 | 1967 |
+
+The operator now releases essentially everything a live straggler does not actually block, instead
+of parking it until end of stream. The anti-join COMPOSITION does not move yet (0 -> 0 on
+pf_straggler, 205 -> 203 on mid, the latter within the noise of a timed measurement): on
+pf_straggler the straggler is tp 0, so the owed tail is legitimately pinned at 0 and nothing above
+it can settle downstream. Threading that through the composition is the anti-join's own release
+gate, the next link, not this operator's.
+
+Note on the earlier refutation: the previous attempt DID make the composition stream 0 -> 421, and
+I recorded that as the gain being real. It was not. It streamed because it closed the frontier too
+early, which is the same defect that lost the verdicts. A streaming gain measured while verdicts
+are being dropped is not a gain.

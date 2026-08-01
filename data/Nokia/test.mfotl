@@ -1,0 +1,1 @@
+ONCE[0,*) EXISTS x2,db2. insert(x2,db2,y2,data)
