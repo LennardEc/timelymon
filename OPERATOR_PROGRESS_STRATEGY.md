@@ -1836,3 +1836,32 @@ HEAD in all 22 differential configurations; suite 566/0; flake 12/12; 31/31 repl
 Remaining: until_finite/until_infinite, eventually_infinite, neg_until and the future aggs are
 still on the notification path with the emission clamp. The playbook is now complete and tested:
 future_owed_hulls + forward-only hwm + partitioned emission, OOO gates first.
+
+## until_finite joins the owed-set discipline
+
+Done 2026-07-31, the playbook's first repeat application: ternary future_owed_hulls over all
+three frontiers, forward-only hwm, partitioned emission at BOTH the main site and the EOS
+flush_parked site (the flush runs before the downgrade, so parked emissions below the previous
+tail ride the waiver bucket: clamped stamp, payload intact). The FrontierNotificator and its
+three notify_at registrations are gone with the advance they served.
+
+Gates and battery: t11_rand exactly 319 pairs at w1 and w4, matching the HEAD baseline, zero
+debug assert hits; 200-run loaded w4 soak, 0 divergent or crashed at the SET level; streaming
+preserved (764 of 781 through the gap); suite 566/0; flake 12/12; 31/31 replays.
+
+### The remaining future-family ledger, precisely
+
+- `until_infinite` / `eventually_infinite`: their floors are DATA-dependent (per-key `has_gap`
+  minima; eventually_infinite has no mid-stream release at all), not window-arithmetic, so
+  `future_owed_hulls` does not apply as-is. The race-safety conversion for them is to keep their
+  gap-derived floor but compute it at end-of-activation from frontier-consistent state with the
+  hwm, instead of from notifications. Until then they carry the emission clamp.
+- `neg_until`: needs the neg_since playbook (SettledCut per-record sweep bounds through its own
+  compute_beta_neg_0 copy and four variants) PLUS this capability conversion.
+- `until_agg` / `eventually_agg`: the dual erosion (windows erode settled regions from the top
+  via safe_cut_off) through release_range, then the capability conversion; the parked_min
+  coupling means the release fix likely unpins both, per the past-agg experience.
+- `next`: still min-stamped with the clamp; smallest and lowest-risk, untouched.
+
+Every unconverted operator retains min_stamp_clamped, so the crash class is closed family-wide;
+what the unconverted ones lack is the structural removal of the overshoot.

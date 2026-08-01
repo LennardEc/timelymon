@@ -298,14 +298,17 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             Pipeline,
             "Until finite",
             move |capability, _| {
-                let mut notificator: FrontierNotificator<TDataTime> =
-                    FrontierNotificator::default();
+                // (FrontierNotificator removed: the owed-hull downgrade replaces the
+                // notification-driven advance; see the end of the activation.)
                 let mut state_cleaner = TemporalStateCleanerGeneral::init(
                     options.get_future_temporal_clean_up(),
                     options.get_clean_up_step(),
                     options.get_clean_up_threshold(),
                 );
-                let mut cap = Some(capability);
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                // Forward-only floor high-water mark; see future_owed_hulls.
+                let mut floor_hwm: usize = 0;
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -314,7 +317,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
 
@@ -482,7 +484,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
@@ -525,7 +526,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -569,15 +569,15 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     });
 
                     if !results.is_empty() {
-                        let lowest_tp =
-                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
-                        let mut send_result = results
+                        // Partitioned emission from the owed set; the waiver
+                        // bucket clamps under the open tail as everywhere else.
+                        let send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(capas) = cap.as_mut() {
-                            output
-                                .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
-                                .give_container(&mut send_result);
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
                         }
                     }
 
@@ -620,37 +620,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
-                    notificator.for_each(
-                        &[&time_frontier, &lhs_frontier, &rhs_frontier],
-                        |time, _| {
-                            if let Some((tp, _)) = time.time().bounds() {
-                                // Resolve the notified TIMEPOINT's TIMESTAMP and derive
-                                // the tp-domain release bound with safe_cut_off (the same
-                                // domain-correct chain the GC uses): the first timepoint
-                                // whose ts == ts(tp) - b, clamped to the frontier. No
-                                // future input (all at ts >= ts(tp)) can produce a verdict
-                                // below it, and every verdict at or above it stays
-                                // emittable at or above the bound. Guard forward-only:
-                                // notification drain order is not contractually monotone,
-                                // and skipping a downgrade is always safe.
-                                if !interval.is_infinite() {
-                                    if let Some(bound) =
-                                        safe_cut_off(tp, interval.get_raw_end(), &mut obs_seq)
-                                    {
-                                        if let Some(cap) = cap.as_mut() {
-                                            crate::types::advance_held_tp(cap, bound);
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                    );
+                    // (notification-driven advance removed; see the downgrade below)
 
                     if [&lhs_frontier, &rhs_frontier, &time_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
-                        if cap.is_some() {
+                        if !caps.is_empty() {
                             // End of stream: convert still-parked betas against the
                             // final observation sequence and emit, mirroring
                             // until_agg's release_all flush.
@@ -664,26 +640,42 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     });
                             }
                             if !results.is_empty() {
-                                let lowest_tp = results
-                                    .iter()
-                                    .map(|(_, vec)| vec[0].start())
-                                    .min()
-                                    .unwrap();
-                                let mut send_result = results
+                                // The flush runs BEFORE the downgrade below, so
+                                // the previous activation's owed set is still
+                                // held; parked emissions below its tail ride the
+                                // waiver bucket (clamped stamp, payload intact).
+                                let send_result = results
                                     .drain()
                                     .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                if let Some(capas) = cap.as_mut() {
-                                    output
-                                        .session(&crate::types::min_stamp_clamped(capas, lowest_tp))
-                                        .give_container(&mut send_result);
+                                for (emit_cap, mut part) in
+                                    crate::types::emit_cover_partitioned(&caps, send_result)
+                                {
+                                    output.session(&emit_cap).give_container(&mut part);
                                 }
                             }
                         }
-                        cap = None;
                     }
 
+                    // Publish the owed HULLS as the last statement; with every
+                    // input drained (and the flush above emitted) they are empty
+                    // and the set empties itself, replacing `cap = None`.
+                    crate::types::downgrade_owed_hulls(
+                        &mut caps,
+                        future_owed_hulls(
+                            &[
+                                time_frontier.frontier(),
+                                lhs_frontier.frontier(),
+                                rhs_frontier.frontier(),
+                            ],
+                            time_frontier.frontier(),
+                            &mut obs_seq,
+                            interval.get_raw_end(),
+                            &mut floor_hwm,
+                        ),
+                    );
+
                     #[cfg(debug_assertions)]
-                    if cap.is_some() {
+                    if !caps.is_empty() {
                         // Activation-end tripwires (cap-gated: the EOS flush
                         // mutates edges after the index is last queried).
                         debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
