@@ -128,8 +128,30 @@ pub trait FutureOperators<'scope, T: Timestamp> {
 /// causally consistent with every future delivery, while a notification
 /// delivers above a live island and races in-flight exchange batches. Claims
 /// shrink as resolution grows, so they stay parentable; unmerged and
-/// untruncated per the standing rules. All claims are GUARANTEED class:
-/// future operators cannot sit in LETPAST cycles.
+/// untruncated per the standing rules. All claims are GUARANTEED class.
+///
+/// The justification for that last part is narrower than it used to read here.
+/// The old wording, "future operators cannot sit in LETPAST cycles", is FALSE
+/// as literally stated: a future operator may appear inside a LETPAST alpha,
+/// and inside beta consuming the binding. `LETPAST P(x) = (A(x) UNTIL [0,5]
+/// B(x)) OR (PREVIOUS [0,5] P(x)) IN P(y)` is accepted by the gate and lowers
+/// to a real `LetPast` node with a feedback loop, with the UNTIL built inside
+/// it and `options.is_in_let_past == true`.
+///
+/// What VeriMon's `Rec_safety` actually enforces (`slp` / `check_let_past` in
+/// evaluation_plan_generator.rs) is that every RECURSIVE OCCURRENCE of the
+/// bound predicate is strictly past-guarded. So no future operator lies on a
+/// closed cyclic path, i.e. none is in the strongly connected component, which
+/// is the property this function needs: a claim here shrinks toward a frontier
+/// rather than adding a fixed positive offset, which is right on an acyclic
+/// edge and wrong on a back-edge. Being in the loop SCOPE is fine; being on the
+/// cycle is not, and only the latter is excluded.
+///
+/// That distinction is load-bearing, not pedantry: the gate lives only in the
+/// two binaries (main.rs, verify.rs). `create_dataflow` is public and does not
+/// call it, so a caller going through the library API can build a future
+/// operator into the cycle. Doing so is observable: it reports "Cycle detected
+/// without timestamp increment" and then hangs.
 pub(crate) fn future_owed_hulls(
     frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
     time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,

@@ -2365,3 +2365,64 @@ one on a back-edge, where timely needs a strictly increasing summary. The owed-s
 here by exclusion, not by construction, and that distinction is worth keeping: if the LETPAST guard
 rule were ever relaxed to admit a future operator, every one of these operators would need a real
 path summary first, and none of them has one.
+
+## REGRESSION I INTRODUCED, open: a converted future aggregation under `prev` aborts the worker
+
+Found by an audit of the LETPAST claim, not by the battery. Bisected against matched binaries, so
+the attribution is not a guess:
+
+```
+cat data/Regression/pf_straggler.csv | ./target/release/timelymon \
+  'PREVIOUS [0,5] (z <- CNT x; y (EVENTUALLY [2,6] A(x,y)))' \
+  -s data/Regression/pf_straggler.sig -m 1 -S 1 -w 1
+```
+
+| binary | result |
+|---|---|
+| pre-future-work (`67ff88a3`) | exit 0 |
+| HEAD minus the FutureSat0 GC fix | exit 134 |
+| HEAD | exit 134 |
+
+```
+Attempted to delay to a time (TimePoint(3)) not greater or equal to the operators
+input-output summary (Antichain { elements: [By(1)] }) applied to the capabilities time (TimePoint(3))
+```
+
+So `562600c2` (the future aggregation conversion) introduced it. It needs a CONVERTED future
+aggregation with a FINITE window feeding `prev`: `eventually_finite` under `prev` is fine, a past
+aggregation is fine, the still-min-stamped infinite aggregation is fine, `next`/`once` above it are
+fine, and the aggregation alone is fine. `until_agg` reproduces it as well as `eventually_agg`.
+
+Mechanism, from the backtrace (`InputCapability::delayed`, not the operator's own capability):
+`past_operators.rs:2389` emits the data path with `time.delayed(&TimePoint(lowest_tp), 0)`, where
+`time` is the DATA input capability, and the data port is the one carrying the `By(1)` summary
+declared at :2306. `prev`'s output at position p derives from data at p-1, so a batch arriving at
+tp completes positions belonging to EARLIER inputs; dating those with the triggering batch's
+capability is both a misattribution and a summary violation. While the aggregations min-stamped,
+data reached `prev` under a capability well below its own tp and the derived time stayed legal by
+accident. Tightening them removed that cover.
+
+TWO FIXES ATTEMPTED AND BOTH REVERTED, recorded so they are not retried:
+
+1. `held_advance.notified(lo + 1)` -> `notified(lo)` at :2410 alone. Does NOT fix the abort: the
+   abort is on the INPUT capability path, not on the operator's own held capability.
+2. Emitting the data path under `cap` with `min_stamp_clamped`, as the time-input path at :2347
+   already does. Fixes the abort, but MISDATES verdicts: `let_past_prev` and
+   `let_past_tainted_inspired` fail, and `PREVIOUS [0,5] (z <- CNT x; y (ONCE [2,6] A(x,y)))` goes
+   0/1 against VeriMon. The operator's capability has advanced past positions it still owes, so the
+   clamp moves verdicts up.
+3. Both together. WORSE: `notified(lo)` breaks LETPAST outright (`let_past_understand` 1/2/3,
+   `let_past_prev_almost_same_more_data2`), because `prev` is the operator whose `By(1)` carries the
+   increment around the LETPAST cycle. Its capability advance is load-bearing there and cannot be
+   loosened independently.
+
+That third result is the real constraint and the reason a quick fix is not available: `prev`'s
+capability discipline is simultaneously (a) the LETPAST cycle's progress guarantee and (b) the thing
+that must lag far enough to date late-completing outputs. Any fix has to satisfy both. The likely
+shape is to retain a per-position output capability minted from the input capability at a LEGAL time
+when the data arrives, and emit each completed position under its own retained capability, rather
+than reusing whichever batch triggered the flush. That is a real change to `prev`, not a one-liner.
+
+Until then the composition aborts. It is a crash on valid, gate-accepted input, so it should be
+fixed or `562600c2` reverted; it is NOT covered by any battery row, which is its own finding: the
+battery has no formula placing a future aggregation directly under `prev`.
