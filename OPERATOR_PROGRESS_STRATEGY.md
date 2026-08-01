@@ -2777,3 +2777,38 @@ NEXT DIAGNOSTIC, and it needs no new theory: re-apply `3fe6e012`, capture the (t
 it loses, and trace each one back to the activation where it was emitted and the activation where the
 completeness information had already made it complete. The gap between those two is the bug. The
 `TIMELYMON_COVERPROBE` detector already fires on exactly these emissions.
+
+## DIAGNOSTIC RESULT: confirmed against VeriMon. The operator emits real verdicts at complete time-points.
+
+Ran with the step-2 drain cap DISABLED, so the floor is computed without reference to parked state,
+on `z <- SUM x; y (EVENTUALLY [2,6] A(x,y))` over t11_rand at 1 worker:
+
+* `TIMELYMON_COVERPROBE` reports **110 distinct spans** reaching the WAIVER BUCKET -- positions
+  emitted with NO covering capability, which `cover_target` then relabels upward. They are spread
+  across the whole trace, including `[0,3]` at the very bottom.
+* VeriMon on the identical configuration: **4/4 runs passed.**
+
+Those two facts together settle it. The output is EXACTLY correct against the oracle, so every one
+of those waiver-bucket emissions is a REAL verdict that VeriMon expects. And each was emitted at a
+time-point the operator's own floor had already declared complete. By the governing criterion --
+a parked element firing at a complete time-point means the algorithm is incorrect -- the future
+aggregation's resolution path is incorrect, and this is ground truth rather than inference.
+
+It also closes the question about the reverted release-rule attempt (`3fe6e012`). That floor was
+correct by construction, computed from timestamps and completeness alone. It lost 51 verdicts
+because the waiver relabelling could no longer cover the late emissions. Those 51 were real. The
+floor was right; the emission is late. My record of that attempt as "refuted" was wrong, and the
+correction stands: it was a detector.
+
+What is now established, and what is not:
+* ESTABLISHED: real, oracle-confirmed verdicts are emitted after their time-points are complete;
+  today only the waiver bucket's relabelling keeps them, and the step-2 drain cap keeps them by
+  holding the floor down instead. Both are mitigations of the same defect.
+* NOT ESTABLISHED: which of the two candidate causes it is -- a decidability distance check stricter
+  than the reach computation, or a resolution pass that fails to re-visit entries a newly arrived
+  timestamp has just decided. The waiver spans are the exact work-list for answering that: each span
+  is a (position, activation) pair where the emission happened, and the completeness information for
+  that position was established in some earlier activation. The distance between the two is the bug.
+
+The `[0,3]` span is the cheapest place to start: positions at the very bottom of the trace,
+emitted late, on a 1-worker deterministic run.
