@@ -158,6 +158,13 @@ pub(crate) fn future_owed_hulls(
     obs_seq: &mut ObservationSequence,
     window_end: usize,
     floor_hwm: &mut usize,
+    // The lowest position this operator has NOT yet emitted and dropped, when
+    // it keeps parked state (`None` for operators that emit immediately). The
+    // published floor is a promise of completion, so it may never exceed what
+    // has actually been DRAINED, whatever the window arithmetic says is
+    // releasable. Applied as a cap, so it can only ever LOWER the floor: it
+    // cannot lose a verdict, only hold the frontier back.
+    drain_floor: Option<usize>,
 ) -> (Vec<TDataTime>, Vec<TDataTime>) {
     use crate::operators::past_temporal::past_operators::resolved_ts;
     let mut date_pending: Vec<(usize, usize)> = time_frontier
@@ -250,7 +257,10 @@ pub(crate) fn future_owed_hulls(
     // [f_prev, MAX]).
     let mut open_floor: Option<usize> = match tail {
         Some(t) => {
-            let cand = low_reach(prev_resolved(t)).max(*floor_hwm);
+            let mut cand = low_reach(prev_resolved(t)).max(*floor_hwm);
+            if let Some(d) = drain_floor {
+                cand = cand.min(d);
+            }
             *floor_hwm = cand;
             Some(cand)
         }
@@ -276,7 +286,10 @@ pub(crate) fn future_owed_hulls(
         // regresses under a timestamp tie; if that ever makes a claim
         // unparentable, `downgrade_owed_hulls` asserts on it in debug rather
         // than dropping it silently.
-        let lo = low_reach(prev_resolved(p)).min(p);
+        let mut lo = low_reach(prev_resolved(p)).min(p);
+        if let Some(d) = drain_floor {
+            lo = lo.min(d);
+        }
         match next_resolved(q + 1) {
             Some(u) => {
                 if open_floor.is_some_and(|f| lo >= f) {
@@ -711,6 +724,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             &mut obs_seq,
                             interval.get_raw_end(),
                             &mut floor_hwm,
+                            None,
                         ),
                     );
 
@@ -1692,6 +1706,14 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // commentary there for why the previous tail is re-published
                     // rather than a fresh `open(parked_min)` synthesised.
                     if gapped {
+                        // The drain floor: lowest position still parked after
+                        // every release pass of this activation. Passed as a cap
+                        // so the published floor can never claim completion of a
+                        // position this operator has not actually emitted.
+                        let drain_floor = aggreg
+                            .values()
+                            .filter_map(|agg| agg.lowest_pending_tp())
+                            .min();
                         let (mut owed, best_effort) = future_owed_hulls(
                             &[
                                 time_frontier.frontier(),
@@ -1702,6 +1724,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             &mut obs_seq,
                             interval.get_raw_end(),
                             &mut floor_hwm,
+                            drain_floor,
                         );
                         let still_parked = aggreg
                             .values()
@@ -2253,6 +2276,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             &mut obs_seq,
                             interval.get_raw_end(),
                             &mut floor_hwm,
+                            None,
                         ),
                     );
 
@@ -2882,12 +2906,21 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // drained the hulls are empty and the set empties itself,
                     // which is what replaces `cap = None`.
                     if gapped {
+                        // The drain floor: lowest position still parked after
+                        // every release pass of this activation. Passed as a cap
+                        // so the published floor can never claim completion of a
+                        // position this operator has not actually emitted.
+                        let drain_floor = aggreg
+                            .values()
+                            .filter_map(|agg| agg.lowest_pending_tp())
+                            .min();
                         let (mut owed, best_effort) = future_owed_hulls(
                             &[time_frontier.frontier(), data_frontier.frontier()],
                             time_frontier.frontier(),
                             &mut obs_seq,
                             interval.get_raw_end(),
                             &mut floor_hwm,
+                            drain_floor,
                         );
                         // PARKED-STATE CLAIM. The frontier hulls describe
                         // pending INPUT; an aggregation additionally owes a
@@ -3345,6 +3378,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 &mut obs_seq,
                                 interval.get_raw_end(),
                                 &mut floor_hwm,
+                                None,
                             ),
                         );
                         if std::env::var_os("TIMELYMON_NUPROBE").is_some() {

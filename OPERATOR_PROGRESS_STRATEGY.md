@@ -2690,3 +2690,46 @@ against EMISSION, and a floor can outrun one without outrunning the other. That 
 of why the last attempt looked clean -- it drove the parked count to zero while the emission was
 still escaping, and only a verdict differential caught it. Both must be silent, and the verdict
 differential remains the real gate.
+
+## Step 2: the published floor is capped by what was actually DRAINED. Landed.
+
+`future_owed_hulls` takes a `drain_floor: Option<usize>`, and the two aggregations pass the lowest
+position still parked AFTER every release pass of the activation. It is applied as a CAP on the open
+floor, on `floor_hwm` itself, and on the island claims, so it can only ever LOWER the floor. That
+direction is the whole safety argument: lowering cannot lose a verdict, only hold the frontier back.
+Operators that emit immediately pass `None` and are unchanged.
+
+This is deliberately NOT the previous attempt. That one replaced the floor with the complement of
+what the release rule said was RELEASABLE, which is an entitlement and ran ahead of the drain; it
+zeroed the parked probe while losing 51 verdicts. This caps the existing computation by the drain,
+a quantity the operator already tracks, and changes nothing else.
+
+Both detectors from step 1 go silent, on every configuration where they fired:
+
+| trace | formula | before (w1 / w4) | after |
+|---|---|---|---|
+| t11_rand | `CNT (EVENTUALLY [2,6])` | 110/110, 153/191 | 0 / 0 |
+| pf_straggler_mid | `CNT (EVENTUALLY [0,4])` | 288/145, 973/1303 | 0 / 0 |
+| t11_rand | `SUM (B UNTIL [0,6] A)` | 104/104, 128/160 | 0 / 0 |
+
+And the gate the last attempt failed: verdicts IDENTICAL to HEAD on twelve configurations at 1 and
+4 workers, none vacuous. Suite 575/0 three times, flake 12x, replays 31/0. VeriMon 4/4 at FOUR
+workers on four formulas.
+
+Two consequences beyond the aggregations themselves.
+
+**The `prev` abort is fixed at its source.** `PREVIOUS [0,5] (z <- CNT x; y (EVENTUALLY [2,6]
+A(x,y)))` now exits 0 AND passes 4/4 against VeriMon at four workers -- the configuration where the
+`prev` fallback still lost a verdict (290 against 291 time-points). With the producer no longer
+emitting below its floor, no batch is relabelled, so `prev` never enters the fallback at all. The
+fallback is now dead code on these paths but is NOT yet removed; that is step 4, and it needs its
+own battery.
+
+**No measurable progress cost.** Pre-EOS release is unchanged: 1420 -> 1420 on pf_straggler and
+1395 -> 1395 on pf_straggler_mid. The floor lowering was the risk I flagged and it did not
+materialise on these traces.
+
+Still open: the parked-below-floor gap itself. Capping the floor by the drain makes the promise
+honest, but it does not answer whether a position parked below the window reach SHOULD have been
+released already. If it should, there is a separate lag in the erosion costing progress (not
+correctness) and worth finding; the probe now measures exactly that gap.
