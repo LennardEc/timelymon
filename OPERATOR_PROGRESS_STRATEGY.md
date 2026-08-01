@@ -2652,3 +2652,41 @@ What survives, and what the next attempt needs:
   from the release rule will over-promise by exactly the entitlement-minus-drain gap;
 * the second probe worth having is floor-versus-EMISSION (assert every emitted position is covered
   by the set published in the same activation), which would have failed immediately here.
+
+## Step 1 of the fix strategy: the two detectors, landed
+
+Both env-gated, both inert by default, neither fixes anything. They exist because the previous
+attempt passed its own gate while losing 51 verdicts.
+
+**`TIMELYMON_COVERPROBE`** prints every span that reaches the WAIVER BUCKET of
+`emit_cover_partitioned` -- a position no held capability covers, which `cover_target` then mints
+under the floor, relabelling it upward. That path keeps the verdict but detaches the batch time from
+the positions inside it, which is what makes a downstream `By(1)` consumer derive an illegal time,
+and nothing else can see it: the existing assert fires only when even the relabelling fails. Under a
+correct owed set nothing reaches here, so silence is the acceptance criterion for the real fix. It
+is a print rather than a `debug_assert` precisely because HEAD depends on this path today.
+
+**`TIMELYMON_PARKPROBE` in `until_agg`**, so its zeros stop meaning "not probed".
+
+Measured on HEAD (`3fe6e012`):
+
+| trace | formula | w1 waiver / park | w4 waiver / park |
+|---|---|---|---|
+| t11_rand | `CNT (EVENTUALLY [2,6])` | 110 / 110 | 153 / 191 |
+| pf_straggler_mid | `CNT (EVENTUALLY [0,4])` | 288 / 145 | 973 / 1303 |
+| t11_rand | `SUM (B UNTIL [0,6] A)` | 104 / 104 | 128 / 160 |
+| t11_rand | `CNT (B UNTIL [2,6] A)` | 29 / 29 | 20 / 31 |
+
+Two results worth recording.
+
+**`until_agg` has the same defect.** Its zeros in the earlier sweep were "no probe", exactly as
+flagged; instrumented, it violates the invariant on every configuration tested. So the fix in step 2
+must land in both aggregations, and neither can be used as the other's control.
+
+**The two detectors are genuinely independent.** They agree at w1 on t11_rand (110/110, 104/104,
+29/29) and diverge sharply elsewhere (288 waiver against 145 park; 973 against 1303). So neither
+subsumes the other: the parked probe measures the floor against STATE, the waiver probe measures it
+against EMISSION, and a floor can outrun one without outrunning the other. That is the concrete form
+of why the last attempt looked clean -- it drove the parked count to zero while the emission was
+still escaping, and only a verdict differential caught it. Both must be silent, and the verdict
+differential remains the real gate.

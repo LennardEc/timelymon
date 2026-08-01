@@ -1735,6 +1735,25 @@ pub fn emit_cover_partitioned(
         let cap = if ix < elements.len() {
             caps.try_delayed(&TDataTime::covering(lo, hi))
         } else {
+            // THE WAIVER BUCKET IS THE SILENT LOSS PATH. A position lands here
+            // when NO held capability covers it, and `cover_target` then mints
+            // it under the floor instead -- relabelling it upward. That keeps
+            // the verdict but detaches the batch time from the positions inside
+            // it, which is what makes a downstream `By(1)` consumer derive an
+            // illegal time, and it is invisible to every other check: the
+            // assert below only fires when even the relabelling fails.
+            //
+            // Under a CORRECT owed set nothing reaches here, so this is the
+            // detector for "the published floor outran the emission". It is an
+            // env-gated print rather than a debug_assert because HEAD relies on
+            // this path today; the fix that removes that reliance is verified by
+            // requiring this to stay silent.
+            if std::env::var_os("TIMELYMON_COVERPROBE").is_some() {
+                eprintln!(
+                    "[WAIVER] uncovered span [{lo},{hi}] caps={:?}",
+                    caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
+                );
+            }
             // waiver bucket: clamp-cover under the minimal open element
             cover_target(
                 caps.iter().filter_map(|c| c.time().bounds()),

@@ -1707,6 +1707,23 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             .values()
                             .filter_map(|agg| agg.lowest_pending_tp())
                             .min();
+                        // Same regression check as eventually_agg: nothing may
+                        // remain parked below the published floor. Added so this
+                        // operator's zeros mean "clean" rather than "not probed".
+                        if std::env::var_os("TIMELYMON_PARKPROBE").is_some() {
+                            let floor = owed
+                                .iter()
+                                .filter_map(|e| e.bounds())
+                                .map(|(lo, _)| lo)
+                                .min();
+                            if let (Some(pk), Some(f)) = (still_parked, floor) {
+                                if pk < f {
+                                    eprintln!(
+                                        "[PARK-VIOLATION until_agg] parked_min={pk} < published_floor={f} owed={owed:?}"
+                                    );
+                                }
+                            }
+                        }
                         let has_tail = owed
                             .iter()
                             .filter_map(|e| e.bounds())
