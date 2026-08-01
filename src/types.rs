@@ -1461,17 +1461,43 @@ fn clip_to_held(current: &[TDataTime], el: &TDataTime) -> Option<TDataTime> {
     }
     // An element with no bounds is `Top`, which the check above already
     // settled for every non-empty `current`.
-    let (_, hi) = el.bounds()?;
+    let (lo, hi) = el.bounds()?;
     // Only a capability covering the element's TOP can host the clipped claim;
     // among those the one with the lowest floor keeps the most of it. `Top`
     // holds nothing bounded and drops out with `bounds()`.
-    current
+    let clipped = current
         .iter()
         .filter_map(|c| c.bounds())
         .filter(|(c_lo, c_hi)| *c_hi >= hi && *c_lo <= hi)
         .map(|(c_lo, _)| c_lo)
         .min()
-        .map(|c_lo| TDataTime::covering(c_lo, hi))
+        .map(|c_lo| TDataTime::covering(c_lo, hi));
+    if clipped.is_some() {
+        return clipped;
+    }
+    // Last resort: the claim lies ENTIRELY below the held floor, so there is
+    // no overlap to clip to and the rule above finds no host. `cover_target`
+    // still rescues it, by moving it up to the minimal OPEN element rather than
+    // clipping into it. That over-claims -- the result is not a subset of the
+    // original -- but it costs nothing, because the floor it moves to is a
+    // position the set already holds, and it is the difference between a live
+    // capability set and an EMPTY one. Emptying is the failure this whole
+    // function exists to prevent, so a redundant claim is the right trade.
+    //
+    // This is the case the second independent report of this defect was built
+    // on: `EVENTUALLY [0,3] B` owed [295,300] against caps [.., Interval(296,
+    // MAX)] at the end-of-stream transition, where the island claim is derived
+    // from the DATA tail while the time tail has already emptied, putting its
+    // `lo` under the forward-only floor already published. Dropped, the set
+    // emptied and the satisfaction computed one activation later for [296,299]
+    // was discarded; the anti-join above then released the parked alpha at
+    // tp 296 as settled and emitted a SPURIOUS verdict.
+    //
+    // The two rules are complementary and neither subsumes the other: this one
+    // only rescues through an OPEN element, while the clip above is the only
+    // one that can host a claim under a BOUNDED island.
+    cover_target(current.iter().filter_map(|c| c.bounds()), lo, hi)
+        .filter(|r| current.iter().any(|c| c.less_equal(r)))
 }
 
 #[cfg(test)]
@@ -1557,6 +1583,39 @@ mod clip_to_held_arms {
         assert_eq!(
             clip_to_held(&[TDataTime::covering(2, 6)], &TDataTime::covering(0, 40)),
             None
+        );
+    }
+
+    /// A claim lying ENTIRELY below the held floor has no overlap to clip into,
+    /// so the clip rule finds no host and the `cover_target` fallback carries
+    /// it. Without the fallback this returns None, and when it is the last
+    /// element the capability set EMPTIES -- the failure the whole function
+    /// exists to prevent.
+    #[test]
+    fn a_claim_wholly_below_the_floor_is_still_rescued() {
+        let held = [TDataTime::open(8)];
+        let rescued = clip_to_held(&held, &TDataTime::covering(0, 5)).expect("must not drop");
+        assert!(
+            held.iter().any(|c| c.less_equal(&rescued)),
+            "{rescued:?} is not mintable from {held:?}"
+        );
+    }
+
+    /// The two rules are complementary. Only the clip can host under a BOUNDED
+    /// island (`cover_target` rescues solely through an open element), and only
+    /// the fallback can rescue a claim wholly below the floor.
+    #[test]
+    fn the_clip_handles_what_cover_target_alone_cannot() {
+        let held = [TDataTime::covering(5, 20)];
+        assert_eq!(
+            clip_to_held(&held, &TDataTime::covering(0, 10)),
+            Some(TDataTime::covering(5, 10)),
+            "a bounded island must be usable as a host"
+        );
+        assert_eq!(
+            super::cover_target(held.iter().filter_map(|c| c.bounds()), 0, 10),
+            None,
+            "precondition: cover_target alone drops this, or the test proves nothing"
         );
     }
 }

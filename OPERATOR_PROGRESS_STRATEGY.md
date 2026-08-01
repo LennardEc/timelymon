@@ -2517,3 +2517,48 @@ promised was finished. `clip_to_held` narrowed how often the floor runs ahead of
 fallback stops the consumer aborting, but the honest fix is for an operator's owed set to cover
 everything it will emit, so the waiver bucket is never reached. Any future operator that declares a
 non-zero summary on a data port will hit this same wall.
+
+
+## Integrating the second, independent report of the dropped-claim defect
+
+Two sessions found the same defect and wrote equivalent-looking fixes. They are NOT duplicates, and
+checking that before discarding one was worth it: neither rule subsumes the other.
+
+* `clip_to_held` (landed first) raises a claim's floor into a capability that covers the claim's
+  TOP, bounded or open. It is the only one that can host a claim under a BOUNDED island.
+* `cover_target` (the second report) rescues only through an OPEN element, but it handles a claim
+  lying ENTIRELY below the held floor, where there is no overlap to clip into and `clip_to_held`
+  returns None.
+
+That second case is precisely the one that empties the set, and the second report's diagnosis names
+the mechanism the first did not: at the end-of-stream transition the island claim is derived from
+the DATA tail while the time tail has already emptied, which can put its `lo` under the forward-only
+floor already published. Observed as `EVENTUALLY [0,3] B` owing `[295,300]` against caps
+`[.., Interval(296,MAX)]`.
+
+`clip_to_held` now tries its own rule first and falls back to `cover_target`. The fallback
+OVER-claims, since the result is not a subset of the original, but it costs nothing (the floor it
+moves to is a position the set already holds) and it is the difference between a live capability set
+and an empty one. Three tests pin the complementary cases, including a precondition assertion that
+`cover_target` alone drops the bounded-island case, so the test cannot silently stop proving
+anything.
+
+Target symptom, `B(x,y) UNTIL [0,6] A(x,y)` on t11_rand, full set 357: 80/80 runs at w4 and 80/80 at
+w16. The neg-EVENTUALLY row: 120/120 at 620. Suite 575/0 three times, flake 12x, replays 31/0, and
+`B UNTIL [0,6] A`, `A AND NOT (EVENTUALLY [0,3] B)` and `z <- CNT x; y (EVENTUALLY [0,4] A)` each
+4/4 against VeriMon at FOUR workers.
+
+### CORRECTION to the `prev` fix above: it is incomplete at w > 1
+
+The fallback added in `1d996896` stops the abort, and `prev` passes 4/4 against VeriMon at ONE
+worker. At FOUR it LOSES verdicts: `PREVIOUS [0,5] (z <- CNT x; y (EVENTUALLY [2,6] A(x,y)))` on
+t11_rand reports 290 time-points against 291 expected, missing e.g. `(1,4)` and `(1,8)` at tp 64.
+Attributed by matched build: the loss is present WITHOUT the `clip_to_held` integration and absent
+at w1, so it comes from the `prev` fallback itself, not from the clip work.
+
+The cause is the fallback's `min_stamp_clamped`: when `prev`'s own capability floor has advanced
+past `lowest_tp` the clamp raises the emission, which at one worker never happens on this input and
+at four does. So the abort became a verdict loss -- better, and still wrong. The proper fix is the
+one already named at the end of the `prev` section: stop the producer relabelling in the first
+place, by making an owed set cover everything its operator will emit, so the waiver bucket is never
+reached and `prev` never sees a batch whose time is unrelated to its contents.
