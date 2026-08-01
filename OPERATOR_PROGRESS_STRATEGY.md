@@ -2607,3 +2607,48 @@ choice is the release bound: never claim completion beyond what has actually bee
 real fix rather than a mitigation, and it should dissolve the chain underneath it -- no position
 emitted below its producer's floor means no waiver bucket, no relabelled batch, and no `prev`
 fallback. The probe stays in, env-gated, as the regression check for it.
+
+## The release-rule floor: implemented, REFUTED by verdict loss, and the reason is exact
+
+Implemented the proposal (one predicate, evaluated on the same `SettledCut` the dual erosion uses,
+`floor_hwm` and the tail anchor deleted) and reverted it. Recorded because the failure is precise
+and rules out a whole shape of fix, not because it was close.
+
+`owed_from_release_rule(cut, obs_seq, b, has_tail)` computed, per settled region `[lo, hi]`,
+`a = safe_cut_off(hi, b)` and treated `[lo, a-1]` as RELEASED, publishing the complement as owed.
+
+It did what it was built to do. The parked-below-floor invariant went to ZERO everywhere it had
+been violated: t11_rand 110 -> 0 at w1, pf_straggler_mid ~1300 -> 0 at w4, at both worker counts and
+on all three traces. Suite 575/0.
+
+And it LOST VERDICTS on every finite window:
+
+| configuration | HEAD | release-rule floor |
+|---|---|---|
+| `CNT (EVENTUALLY [0,4])` pf_straggler w1 | 1451 | 1425 |
+| `CNT (EVENTUALLY [0,4])` pf_straggler_mid w1 | 1451 | 1400 |
+| `SUM (EVENTUALLY [2,6])` t11_rand w1 | 530 | 514 |
+| `CNT (EVENTUALLY [0,*))` t11_rand | 599 | 599 (infinite path, untouched) |
+
+THE ERROR, stated so it is not repeated: the release rule says which time-points MAY be released.
+The owed set must describe what the operator will still EMIT. Those are equal only if the operator
+actually drains everything the rule entitles it to, in the activation the rule first says so.
+`release_range(lo, a-1, ...)` does not: it returns per group and drains only what each group has
+complete, so entitlement runs ahead of the drain. Publishing the complement of the ENTITLEMENT is
+therefore the same over-promise as before, relocated from `floor_hwm` to the release rule and
+tightened, which is why the verdict loss is larger and deterministic rather than intermittent.
+
+The invariant going clean while verdicts vanish is the diagnostic: `parked_min >= floor` was
+satisfied by moving the floor above positions that were still going to be emitted, exactly the
+failure it was meant to detect. A probe that measures the floor against PARKED STATE cannot see a
+floor that outran the EMISSION, so it is necessary and not sufficient.
+
+What survives, and what the next attempt needs:
+* the rule itself is right, and the erosion already implements it correctly on the release side;
+* the floor must be derived from what has been DRAINED, not from what is releasable -- i.e. from
+  `release_range`'s actual return, which means that function has to report the highest position it
+  really emptied per activation, which it currently does not;
+* so the prerequisite is a drain-reporting `release_range`, and until that exists any floor computed
+  from the release rule will over-promise by exactly the entitlement-minus-drain gap;
+* the second probe worth having is floor-versus-EMISSION (assert every emitted position is covered
+  by the set published in the same activation), which would have failed immediately here.
