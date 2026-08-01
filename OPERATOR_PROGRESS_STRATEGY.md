@@ -1984,3 +1984,39 @@ WITHOUT the parked floor to isolate (unsound to ship, diagnostic only) and see i
 This is a BLOCKER on a known mechanism, not a scoping decision. Until it is resolved the two
 aggregations keep their min-stamped capability with `min_stamp_clamped` -- correct and
 crash-free, publishing no gaps.
+
+## neg_until's capability side: attempted, REFUTED by verdict LOSS. Blocked with a diagnosis.
+
+Attempted 2026-07-31 and reverted. `neg_until` emits eagerly, so it does NOT hit the aggregations'
+hang, and it converted cleanly on every structural gate: it terminates, the OOO trace is
+verdict-identical to HEAD at both worker counts (222 / 300 pairs) with zero debug assert hits, and
+the anti-join composition finally streams (0 -> 421 of 431).
+
+Then the straggler differential failed in the direction the OOO gate cannot see:
+
+| formula | HEAD | converted |
+|---|---|---|
+| `(NOT A) UNTIL [0,4] B` (pf_straggler) | 1967 | 1837 |
+| `(NOT A) UNTIL [0,4] B` (mid-straggler) | 1967 | 1656 |
+| `(NOT A) UNTIL [2,6] B` (mid-straggler) | 1521 | 762 |
+
+Verdict LOSS, plus `test_neg_until_property` and the worker-count equivalence test failing. The
+owed hulls UNDER-claim for this operator, so emissions it still owes fall outside the published
+set and are dropped at the covering emission.
+
+The mechanism, and why it differs from the operators where the transplant worked: `neg_until`'s
+sweep is still SCALAR-bounded per key, so it DEFERS emissions the way neg_since did -- and the
+deferral granularity does not match the claim granularity, which is the rule this campaign
+already learned once, on neg_since, in exactly this form. `future_owed_hulls` bounds a claim by
+the island's own window reach, but a key blocked at an island defers subscribers anchored far
+from it, whose emissions land outside that reach. The composition gain (0 -> 421) is real but was
+being bought with dropped verdicts elsewhere.
+
+So the ORDER is forced, and it is the neg_since order: the per-record `SettledCut` threading
+through the four `future_neg_until` variants and their `compute_beta_neg_0` copy must land FIRST,
+making deferral per-record; only then is the capability conversion sound. The operator-level
+per-key sweep (`67ff88a3`) stands and is the first half of exactly that sequence.
+
+Note for the next attempt: the straggler fixtures caught this and the OOO trace did not, the
+mirror image of the eventually_finite case where OOO caught what the stragglers missed. Both
+gates are load-bearing; run both from the first build.
