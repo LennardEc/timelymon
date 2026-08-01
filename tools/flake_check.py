@@ -82,22 +82,45 @@ EXTRA_CONFIGS = [
 #    defect is deterministic and fires at 1 worker too; multiple workers only
 #    vary how many positions it hits. Correctness itself is pinned by
 #    variant_0_inf::test::clean_up_keeps_a_group_that_already_emitted_above_the_gap.
+#
+# The rows below cover TWO distinct defects that both need this trace.
+# frontier that ends up with no OPEN element -- every remaining time-point its
+# own bounded island -- because that is when `future_owed_hulls` publishes only
+# bounded island claims and no `open(floor)` alongside them. A claim whose
+# downward reach is unboundable then carries `lo = 0`, and before the clip in
+# `types::clip_to_held` that claim was DROPPED as unparentable, taking the whole
+# capability set with it: the operator kept computing and every later verdict
+# was discarded for want of a capability to mint from. Losses were a TAIL
+# SUFFIX, per worker, from one time-point up to thirty (matched 400-run samples
+# at 4 workers, 2026-08-01: 13/400 before, 0/2300 after; 0 at 1 worker either
+# way, and identical verdict sets at w1/2/3/4/8/16 after).
+#
+# These rows carry a REPEAT MULTIPLIER (the third field) because the shared run
+# count is far too small for them. The rate is a few percent per run at 4
+# workers, so the battery's default 12 runs would miss a regression about one
+# time in six; the trace is tiny (37ms a run), so paying 5x here is free. More
+# workers cut the frontier into more islands and make the no-open-tail moment
+# likelier, which is why the w16 row is the load-bearing one -- matched 200-run
+# samples on the unfixed binary: 6.5% at w8 and 14.5% at w16, against 3.25% at
+# w4. The w4 row is kept because it is the configuration the defect was
+# reported in.
 DENSE_TRACE = "data/OpenBugs/t11_rand.csv"
 DENSE_SIG = "data/Linear/sig.sig"
+# (formula, workers, repeat multiplier)
 DENSE_CONFIGS = [
-    ("z <- CNT x; y (B(x,y) UNTIL [0,*) A(x,y))", 4),
-    ("z <- CNT x; y (B(x,y) UNTIL [0,6] A(x,y))", 4),
-    ("B(x,y) UNTIL [0,*) A(x,y)", 4),
-    # DELIBERATELY NOT ENABLED -- ("B(x,y) UNTIL [0,6] A(x,y)", 4).
-    # It is a genuine flake, but a DIFFERENT and still-open one, so enabling it
-    # would make the battery intermittently red for something this file cannot
-    # help anyone fix. Measured 2026-08-01, matched 100-run samples at 4
-    # workers: 2/100 on the fixed binary, 1/100 on the unmodified one, always
-    # the same drop -- ('3,4', 299), the LAST time point of the trace -- and
-    # 0/40 at 1 worker. Pre-existing, unaffected by the FutureSat0 GC fix, and
-    # a different shape from it (an end-of-stream flush losing the top position,
-    # not a merged group being expired early). Re-enable this line when that is
-    # fixed; it is the cheapest reproducer we have.
+    # FutureSat0 GC duplicate-emission rows. The CNT rows are load-bearing:
+    # a duplicate is invisible to the plain operator, whose verdict SET is
+    # unchanged by it.
+    ("z <- CNT x; y (B(x,y) UNTIL [0,*) A(x,y))", 4, 1),
+    ("z <- CNT x; y (B(x,y) UNTIL [0,6] A(x,y))", 4, 1),
+    ("B(x,y) UNTIL [0,*) A(x,y)", 4, 1),
+    # clip_to_held rows. This is the row the FutureSat0 session deliberately
+    # left DISABLED as a separate open flake (a lost tail suffix, reported as
+    # losing the last time point); the clip is what fixed it, so it is enabled
+    # here. w16 is the load-bearing one: more workers cut the frontier into
+    # more islands, making the no-open-tail moment likelier.
+    ("B(x,y) UNTIL [0,6] A(x,y)", 4, 5),
+    ("B(x,y) UNTIL [0,6] A(x,y)", 16, 5),
 ]
 
 
@@ -148,13 +171,14 @@ def main():
 
     rc = 0
     jobs = (
-        [(f, w, trace_bytes, TRACE, SIG) for f, w in CONFIGS]
-        + [(f, w, extra_bytes, EXTRA_TRACE, SIG) for f, w in EXTRA_CONFIGS]
-        + [(f, w, dense_bytes, DENSE_TRACE, DENSE_SIG) for f, w in DENSE_CONFIGS]
+        [(f, w, trace_bytes, TRACE, SIG, 1) for f, w in CONFIGS]
+        + [(f, w, extra_bytes, EXTRA_TRACE, SIG, 1) for f, w in EXTRA_CONFIGS]
+        + [(f, w, dense_bytes, DENSE_TRACE, DENSE_SIG, r) for f, w, r in DENSE_CONFIGS]
     )
-    for formula, workers, tb, tname, sig in jobs:
+    for formula, workers, tb, tname, sig, reps in jobs:
         tally = {}
-        for _ in range(runs):
+        n_runs = runs * reps
+        for _ in range(n_runs):
             key = once(formula, workers, tb, sig)
             tally[key] = tally.get(key, 0) + 1
 
@@ -165,12 +189,12 @@ def main():
                 print(f"FAIL  flake-check :: {label} produced NO verdicts -- vacuous")
                 rc = 1
             elif not quiet:
-                print(f"ok    flake-check {label}: {runs} runs agree ({size} pairs)")
+                print(f"ok    flake-check {label}: {n_runs} runs agree ({size} pairs)")
         else:
             union = frozenset().union(*tally)
             sizes = sorted((len(k), n) for k, n in tally.items())
             shape = ", ".join(f"{s} pairs x{n}" for s, n in sizes)
-            print(f"FAIL  flake-check :: {label} DISAGREES across {runs} runs: {shape}")
+            print(f"FAIL  flake-check :: {label} DISAGREES across {n_runs} runs: {shape}")
             for key, n in sorted(tally.items(), key=lambda kv: -kv[1]):
                 missing = sorted(union - key)[:3]
                 if missing:

@@ -1430,13 +1430,143 @@ mod cover_target_arms {
     }
 }
 
+/// The part of an owed element the current capabilities can still mint, or
+/// `None` when nothing held covers even its top.
+///
+/// An element reaching below the capability floor is not an INVALID claim, it
+/// is an OUT OF RANGE one: everything under the floor was given up in an
+/// earlier activation and cannot be emitted whatever the claim says, so the
+/// live content of `[lo, hi]` is `[max(lo, floor), hi]`. Clipping to that keeps
+/// the claim; the discarded part was never mintable in the first place, so
+/// nothing is lost by not claiming it.
+///
+/// Dropping the whole element instead -- which is what the parenting filter
+/// used to do whenever `less_equal` failed -- is unsound in the case that
+/// matters. When EVERY element of the owed set is dropped the capability set
+/// EMPTIES, and an empty set is a promise the operator is finished. It is not:
+/// it keeps computing, and `emit_cover_partitioned` then has no element to mint
+/// from and silently discards every later verdict. The future family makes that
+/// routine rather than exotic, because `future_owed_hulls` falls back to
+/// `lo = 0` whenever an island's downward reach is unboundable -- maximally
+/// conservative as a claim, and maximally destructive as a dropped one. It
+/// needs no gap in the trace, only an input frontier with no open tail, so that
+/// no `open(floor)` element is published alongside to catch the emission.
+///
+/// Measured on `data/OpenBugs/t11_rand.csv` at 4 workers before this clip,
+/// `B(x,y) UNTIL [0,6] A(x,y)` lost a TAIL SUFFIX of its verdicts in 28 of 200
+/// runs (from a single time-point up to thirty), and never at 1 worker.
+fn clip_to_held(current: &[TDataTime], el: &TDataTime) -> Option<TDataTime> {
+    if current.iter().any(|c| c.less_equal(el)) {
+        return Some(el.clone());
+    }
+    // An element with no bounds is `Top`, which the check above already
+    // settled for every non-empty `current`.
+    let (_, hi) = el.bounds()?;
+    // Only a capability covering the element's TOP can host the clipped claim;
+    // among those the one with the lowest floor keeps the most of it. `Top`
+    // holds nothing bounded and drops out with `bounds()`.
+    current
+        .iter()
+        .filter_map(|c| c.bounds())
+        .filter(|(c_lo, c_hi)| *c_hi >= hi && *c_lo <= hi)
+        .map(|(c_lo, _)| c_lo)
+        .min()
+        .map(|c_lo| TDataTime::covering(c_lo, hi))
+}
+
+#[cfg(test)]
+mod clip_to_held_arms {
+    use super::TDataTime::{self, TimePoint};
+    use super::clip_to_held;
+    use timely::order::PartialOrder;
+    const MAX: usize = usize::MAX;
+
+    /// An already-parentable element is returned untouched: the clip is a
+    /// rescue path, never a rewrite of a claim that was fine.
+    #[test]
+    fn a_parented_element_is_unchanged() {
+        let held = [TDataTime::open(7)];
+        for el in [TDataTime::covering(7, 20), TimePoint(9), TDataTime::open(12)] {
+            assert_eq!(clip_to_held(&held, &el), Some(el.clone()), "{el:?}");
+        }
+    }
+
+    /// The defect this exists for: `future_owed_hulls` falls back to `lo = 0`
+    /// when an island's downward reach is unboundable. Dropped, that claim
+    /// empties the capability set; clipped, it keeps exactly the live part.
+    #[test]
+    fn the_unboundable_fallback_keeps_its_live_part() {
+        let held = [TDataTime::open(278)];
+        assert_eq!(
+            clip_to_held(&held, &TDataTime::covering(0, 300)),
+            Some(TDataTime::covering(278, 300))
+        );
+    }
+
+    /// Whatever comes back is legal to downgrade to, which is the whole point:
+    /// `CapabilitySet::downgrade` PANICS on an element beyond nothing held.
+    #[test]
+    fn the_clipped_element_is_always_mintable() {
+        let held = [
+            TDataTime::covering(7, 14),
+            TDataTime::open(8),
+            TimePoint(3),
+        ];
+        for lo in 0..12usize {
+            for hi in lo..18usize {
+                let el = TDataTime::covering(lo, hi);
+                if let Some(clipped) = clip_to_held(&held, &el) {
+                    assert!(
+                        held.iter().any(|c| c.less_equal(&clipped)),
+                        "{el:?} clipped to {clipped:?}, beyond nothing in {held:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The clip never invents coverage: it only ever raises the floor, so the
+    /// result stays inside the claim it came from.
+    #[test]
+    fn the_clip_only_ever_raises_the_floor() {
+        let held = [TDataTime::open(9)];
+        for lo in 0..9usize {
+            let el = TDataTime::covering(lo, 30);
+            let (c_lo, c_hi) = clip_to_held(&held, &el).unwrap().bounds().unwrap();
+            assert_eq!((c_lo, c_hi), (9, 30), "claim from {lo}");
+        }
+    }
+
+    /// Lowest floor among the capabilities covering the TOP wins, so the clip
+    /// keeps as much of the claim as any single held element can host.
+    #[test]
+    fn the_widest_host_wins() {
+        let held = [TDataTime::open(20), TDataTime::open(11)];
+        assert_eq!(
+            clip_to_held(&held, &TDataTime::covering(0, 40)),
+            Some(TDataTime::covering(11, 40))
+        );
+    }
+
+    /// Nothing covering the element's top means there is genuinely nothing to
+    /// hold: an empty set stays empty, and a bounded cap cannot host a claim
+    /// reaching past its own ceiling.
+    #[test]
+    fn an_unhostable_claim_is_still_dropped() {
+        assert_eq!(clip_to_held(&[], &TDataTime::covering(0, 5)), None);
+        assert_eq!(
+            clip_to_held(&[TDataTime::covering(2, 6)], &TDataTime::covering(0, 40)),
+            None
+        );
+    }
+}
+
 /// Downgrade an owed set to a computed HULL antichain (several islands plus an
 /// optional open tail), the multi-island generalisation of `downgrade_owed`.
 ///
-/// Elements without a covering parent in the current set are dropped: holding
-/// them would be illegal, and their coverage window (the arrival activation)
-/// has already passed -- which is exactly the pre-hull behaviour for those
-/// time-points, so the drop is sound-equivalent, just not gap-precise.
+/// Guaranteed elements are CLIPPED to what the current set can still hold (see
+/// `clip_to_held`) rather than dropped, so a claim reaching below the
+/// capability floor keeps the part of itself that is still live.
 pub fn downgrade_owed_hulls(
     caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
     owed: (Vec<TDataTime>, Vec<TDataTime>),
@@ -1445,22 +1575,27 @@ pub fn downgrade_owed_hulls(
     let current: Vec<TDataTime> = caps.iter().map(|c| c.time().clone()).collect();
     let mut target: Vec<TDataTime> = guaranteed
         .into_iter()
-        .filter(|el| {
-            let parented = current.iter().any(|c| c.less_equal(el));
-            // A dropped GUARANTEED element is a LOST claim: any output later
-            // computed inside it becomes unmintable. Loud in debug so holes
-            // surface.
+        .filter_map(|el| {
+            let held = clip_to_held(&current, &el);
+            // A GUARANTEED element with nothing left to clip to is a LOST
+            // claim: any output later computed inside it becomes unmintable.
+            // Loud in debug so holes surface.
             debug_assert!(
-                parented,
+                held.is_some(),
                 "owed element {el:?} has no covering parent in caps {current:?}"
             );
-            parented
+            held
         })
         .collect();
     // Best-effort claims (feedback-input islands) are refinements over the
     // pre-hull mint-at-arrival coverage: a feedback island can legitimately
     // materialise BELOW the capability floor, where its claim has no parent;
-    // dropping it silently restores exactly the pre-hull behaviour.
+    // dropping it silently restores exactly the pre-hull behaviour. These are
+    // deliberately NOT clipped: a best-effort claim is the one class that can
+    // sit inside a LETPAST cycle, where holding a capability that the pre-hull
+    // code would have released risks a deadlock rather than a lost verdict.
+    // The guaranteed claims above carry the soundness obligation, and the
+    // future family -- which cannot sit on a cycle at all -- emits only those.
     target.extend(
         best_effort
             .into_iter()

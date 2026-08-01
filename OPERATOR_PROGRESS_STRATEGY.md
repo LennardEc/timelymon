@@ -2366,6 +2366,46 @@ here by exclusion, not by construction, and that distinction is worth keeping: i
 rule were ever relaxed to admit a future operator, every one of these operators would need a real
 path summary first, and none of them has one.
 
+## RESOLVED: dropping an unparentable owed element emptied the capability set
+
+`downgrade_owed_hulls` used to DROP any owed element with no covering parent. When every element
+was dropped the set EMPTIED, and an empty capability set is a promise the operator is finished. It
+is not: it keeps computing, and `emit_cover_partitioned` then has nothing to mint from and silently
+discards every later verdict. Losses were a TAIL SUFFIX, per worker.
+
+The trigger is in `future_owed_hulls`, so this is a defect in the owed-set work itself:
+`low_reach` falls back to `lo = 0` whenever an island's downward reach is unboundable. Maximally
+conservative as a claim, and maximally destructive as a dropped one. It needs no gap in the trace,
+only an input frontier that ends with no OPEN element, so no `open(floor)` is published alongside
+to catch the emission.
+
+The fix (`types::clip_to_held`) CLIPS rather than drops: the live content of `[lo, hi]` against a
+floor `f` is `[max(lo, f), hi]`. Everything under the floor was given up in an earlier activation
+and cannot be emitted whatever the claim says, so clipping loses nothing that was recoverable,
+while dropping loses everything that follows. Among the capabilities covering the element's TOP the
+one with the lowest floor is chosen, keeping as much of the claim as any single parent can host; an
+element no capability can host at all is still dropped, and the debug assert now fires on that
+case instead of on unparentability.
+
+Matched samples, `B(x,y) UNTIL [0,6] A(x,y)` on t11_rand, 60 runs each (full set is 357):
+
+| binary | w4 | w16 |
+|---|---|---|
+| before the clip | 11/60 runs short (335-356) | 20/60 runs short (320-356) |
+| with the clip | 60/60 at 357 | 60/60 at 357 |
+
+More workers cut the frontier into more islands and make the no-open-tail moment likelier, which is
+why w16 is the load-bearing row. This also RESOLVES two items recorded above as open:
+
+* "`UNTIL [0,b]` occasionally loses the LAST time point at 4 workers" was this, seen from its
+  cheapest end: the tail suffix is often just the top position.
+* "the battery itself has an intermittent row" was this too, one composition further out.
+  `A AND NOT (EVENTUALLY [0,3] B)` w4 on pf_straggler, matched 120-run samples: 2/120 spurious
+  before, 0/120 after. The causal chain is worth stating because it inverts the symptom: a verdict
+  LOST inside the EVENTUALLY leaves more of `A` surviving the anti-join, so an inner loss surfaces
+  as an outer SPURIOUS verdict. A flake row reporting extra verdicts was really a missing-verdict
+  bug one operator down.
+
 ## REGRESSION I INTRODUCED, open: a converted future aggregation under `prev` aborts the worker
 
 Found by an audit of the LETPAST claim, not by the battery. Bisected against matched binaries, so
