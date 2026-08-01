@@ -1954,3 +1954,33 @@ family-wide; the three converted ones have it removed structurally rather than c
 Battery for this change: t11_rand verdict-identical to HEAD at both worker counts with zero
 debug assert hits; 16 differential configurations across three fixtures identical, never vacuous;
 suite 566/0; flake 12/12; 31/31 replays including the four bug1 UNTIL repros and bug4.
+
+## The future aggregations' capability side: TWO ATTEMPTS, both HANG. Blocked, not deferred.
+
+Attempted twice 2026-07-31 and reverted both times. The conversion is the same transplant that
+worked for `eventually_finite`, `until_finite` and `next`: `CapabilitySet` + `future_owed_hulls`
++ forward-only hwm + partitioned emission + the parked-state floor. On the aggregations it makes
+the operator NON-TERMINATING: `z <- CNT x; y (EVENTUALLY [0,4] A(x,y))` at w4 on t11_rand runs
+past a 60s cap where HEAD finishes in under a second.
+
+What was ruled out: attempt one inferred the EOS close from empty hulls (as the eager operators
+do); attempt two kept an explicit EOS latch calling `caps.downgrade(&[])` on the same condition
+the old `cap = None` used. BOTH hang, so the close condition is not the cause.
+
+The leading unverified hypothesis, for whoever resumes: the PARKED-STATE FLOOR pins the set.
+`aggreg` is drained by `release_all` only INSIDE the EOS branch, and the floor publishes
+`open(lowest_pending_tp)` while anything is parked, so the operator's own output frontier can
+never advance past its backlog -- and in until_agg the release gate itself is downstream of that
+progress, which closes a cycle the eager operators do not have (their emission is eager and their
+state is not parked behind a release gate). If that is right, the fix is not a floor at all but
+the erosion-derived bound: the parked positions that are already releasable should be released
+BEFORE the downgrade, and only genuinely blocked ones should hold the capability.
+
+Diagnosis protocol for the next attempt, in this order: (1) instrument the owed set per
+activation and confirm whether `open(pending)` is present forever; (2) if so, try the conversion
+WITHOUT the parked floor to isolate (unsound to ship, diagnostic only) and see if it terminates;
+(3) if it does, the floor is the cause and the erosion-first ordering above is the fix.
+
+This is a BLOCKER on a known mechanism, not a scoping decision. Until it is resolved the two
+aggregations keep their min-stamped capability with `min_stamp_clamped` -- correct and
+crash-free, publishing no gaps.
