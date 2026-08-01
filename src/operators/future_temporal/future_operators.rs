@@ -2900,6 +2900,24 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             .values()
                             .filter_map(|agg| agg.lowest_pending_tp())
                             .min();
+                        // INVARIANT UNDER TEST: a parked position below the
+                        // published floor means [p, p+b] is settled, so p is
+                        // final and the release should already have fired.
+                        if std::env::var_os("TIMELYMON_PARKPROBE").is_some() {
+                            let floor = owed
+                                .iter()
+                                .filter_map(|e| e.bounds())
+                                .map(|(lo, _)| lo)
+                                .min();
+                            if let (Some(pk), Some(f)) = (parked, floor) {
+                                if pk < f {
+                                    eprintln!(
+                                        "[PARK-VIOLATION] parked_min={pk} < published_floor={f} owed={:?} hwm={}",
+                                        owed, floor_hwm
+                                    );
+                                }
+                            }
+                        }
                         // Only when the frontier-derived set has NO open tail.
                         // While a tail exists it already covers everything from
                         // its floor upward, and a separate bounded claim for the

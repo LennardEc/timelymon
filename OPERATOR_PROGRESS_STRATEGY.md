@@ -2562,3 +2562,48 @@ at four does. So the abort became a verdict loss -- better, and still wrong. The
 one already named at the end of the `prev` section: stop the producer relabelling in the first
 place, by making an owed set cover everything its operator will emit, so the waiver bucket is never
 reached and `prev` never sees a batch whose time is unrelated to its contents.
+
+## The parked-below-floor state is itself the bug, not something to clamp around
+
+My proposed fix (bound the published floor by `lowest_pending_tp`) was wrong IN KIND, and the
+argument that kills it is short: if a parked position `p` is below the window-reach floor, then
+`[p, p+b]` is entirely settled, so `p` is FINAL and the release must already have fired. Data cannot
+arrive below an elapsed input frontier, and the output floor is that frontier reached back by the
+window, so there is no branch in which a legitimately-parked position sits below the floor. Either
+the release failed, or the floor over-promised. Clamping the floor to accommodate it would hold the
+frontier back to accommodate a broken release -- the same category of mistake as the waiver bucket
+and `min_stamp_clamped`.
+
+Tested rather than argued (`TIMELYMON_PARKPROBE`, asserting `parked_min >= published_floor` at every
+activation of `eventually_agg`):
+
+| trace | formula | w1 | w4 |
+|---|---|---|---|
+| pf_straggler | `CNT (EVENTUALLY [2,6] A)` | 0 | 0 |
+| t11_rand | `CNT (EVENTUALLY [2,6] A)` | 110 | 134 |
+| t11_rand | `CNT (EVENTUALLY [0,4] A)` | 106 | 167 |
+| pf_straggler_mid | `CNT (EVENTUALLY [0,4] A)` | 145 | 1305 |
+
+The invariant is violated systematically, and at ONE worker, so it is not a race. The shape is a
+steady off-by-one or two:
+
+```
+[PARK-VIOLATION] parked_min=0   < published_floor=4   owed=[Interval(4,MAX)]   hwm=4
+[PARK-VIOLATION] parked_min=285 < published_floor=286 owed=[Interval(286,MAX)] hwm=286
+```
+
+`release` DRAINS what it emits (`drain(..ind+1)`, splitting the interval in the straddling case), so
+`lowest_pending_tp` is the lowest NOT-YET-EMITTED position and the probe is measuring the right
+thing. So the release really is lagging the floor.
+
+The cause is that the two are derived from DIFFERENT computations of the same boundary. The floor is
+`low_reach(prev_resolved(tail))`, off the minimum open element across the frontiers. The scalar
+release is `safe_cut_off(notifier.highest_tp([time.scalar(), data.scalar()]), b)`. Those agree only
+when the notifier's highest notified tp coincides with the last resolved date below the tail, and
+they routinely differ by one. The floor is published from the more advanced of the two.
+
+So the fix is to derive the published floor and the release bound from ONE quantity, and the natural
+choice is the release bound: never claim completion beyond what has actually been drained. That is a
+real fix rather than a mitigation, and it should dissolve the chain underneath it -- no position
+emitted below its producer's floor means no waiver bucket, no relabelled batch, and no `prev`
+fallback. The probe stays in, env-gated, as the regression check for it.
