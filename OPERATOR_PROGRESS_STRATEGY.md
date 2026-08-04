@@ -3080,3 +3080,24 @@ audit measured a hang, past-guarded control unaffected). The binaries still gate
 Remaining from the queue: neg_until's ooo-tuple drop (pre-existing, ~58% on the matched control,
 one verdict at tp 170, the only still-open correctness item) and flipping the waiver print to an
 assert once a broader fixture population confirms zero relabels.
+
+### The neg_until ooo-tuple drop is RESOLVED, by clip_to_held, confirmed by measurement
+
+The last open correctness item. On the matched control it failed 7/12 ooo-tuple runs (one verdict,
+`(3,4)@170`); on current HEAD it passes 25/25 plus 3x all-five-modes. At the control's rate, 25
+consecutive passes has probability about 1e-5, so the bug is gone, not hiding. Attribution by
+timeline: the 3/8 measurement predates `clip_to_held` (64b216fa/b72935df), and the symptom -- a
+single verdict lost when a claim fell below the floor -- is exactly the dropped-claim class that
+fix closed. neg_until publishes through `downgrade_owed_hulls` like the rest of the family, so it
+was cured collaterally.
+
+### Campaign status after the /goal run
+
+All five goals complete: losses attributed; the rule floor implemented, gated and made DEFAULT in
+both aggregations with the superseded computation deleted; next's island clamp fixed (zero relabels
+family-wide); prev's fallback removed with its w4 loss; three multi-worker VeriMon rows in the
+battery; create_dataflow gated at the library boundary; the ooo-tuple item confirmed resolved.
+Still recorded as future work, deliberately: flipping the waiver print to an assert (needs a
+broader fixture population than three traces), and migrating eventually_finite / until_finite /
+neg_until off future_owed_hulls onto the rule floor (they measure zero relabels today, so this is
+hygiene, not a defect).
