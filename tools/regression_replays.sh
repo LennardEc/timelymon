@@ -183,6 +183,25 @@ check "letpast-cnt-once-w4" 3 $V \
   --sig $S --log data/Regression/letpast_cov.csv \
   --modes in-order,reverse,ooo-tuple --step-batch 1 --worker 4
 
+# MULTI-WORKER VeriMon rows (2026-08-01). Every w4-only failure class this
+# campaign hit -- the until_agg duplicate, the tail-suffix loss, the prev
+# fallback's verdict loss -- was invisible to single-worker differentials. The
+# prev-over-aggregation composition is the canonical reproducer: it crashed,
+# then lost a verdict at w4 only, and now gates the producer/consumer
+# capability contract end to end.
+check "prev-over-agg-w4" 3 $V \
+  --formula 'PREVIOUS [0,5] (z <- CNT x; y (EVENTUALLY [2,6] A(x,y)))' \
+  --sig $S --log data/OpenBugs/t11_rand.csv \
+  --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 4
+check "until-agg-rulefloor-w4" 3 $V \
+  --formula 'z <- CNT x; y (B(x,y) UNTIL [0,6] A(x,y))' \
+  --sig $S --log data/OpenBugs/t11_rand.csv \
+  --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 4
+check "eventually-agg-rulefloor-w4" 3 $V \
+  --formula 'z <- SUM x; y (EVENTUALLY [2,6] A(x,y))' \
+  --sig $S --log data/OpenBugs/t11_rand.csv \
+  --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 4
+
 # (b) standalone: A(10,20,30) is killed by B(20,30,10); only A(40,50,60) survives.
 r3_bad=0
 for w in 1 4; do
