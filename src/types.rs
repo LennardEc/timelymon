@@ -1765,6 +1765,10 @@ pub fn emit_cover_partitioned(
         if let Some(cap) = cap {
             out.push((cap, bucket));
         } else {
+            if std::env::var_os("TIMELYMON_COVERPROBE").is_some() {
+                eprintln!("[DROPPED] span [{lo},{hi}] caps={:?}",
+                    caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>());
+            }
             debug_assert!(
                 false,
                 "partitioned emission with no mintable cover for [{lo},{hi}]: caps={:?} bucket_tps={:?}",

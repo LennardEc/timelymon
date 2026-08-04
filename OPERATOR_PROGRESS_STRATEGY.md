@@ -2857,3 +2857,31 @@ construction around it (the `top`/`has_tail`/`drained` handling) or from the sca
 emitting outside the accounted set. The attribution machinery is now in the tree, env-gated: the
 next diagnostic is to re-apply the release-rule floor WITH the probes and attribute the 51 losses
 the same way the 571 waivers were attributed here.
+
+## The 51 losses attributed: the entitlement-vs-drain gap is real, and it is exactly two populations
+
+Re-ran the release-rule floor behind `TIMELYMON_RULEFLOOR` with the path probes and a new
+`[DROPPED]` detector at the silent loss site in `emit_cover_partitioned` (the branch whose only
+witness was a compiled-out debug_assert). `CNT (EVENTUALLY [0,4])` on pf_straggler w1, deterministic:
+
+* base 1451, rule floor 1425, lost 26 pairs, extra 0;
+* lost time-points are EXACTLY {0} ∪ [295,299];
+* tp 0 was drained by the SCALAR release (notifier-lagged, one activation after decidability);
+  295-299 were drained only by the EOS flush; the erosion drained NEITHER population
+  (erosion 294 positions vs the rule's cursor at 300);
+* both drops happened under `caps=[Interval(300,MAX)]`, i.e. the complement had already counted
+  those positions as released.
+
+So the reverted attempt's loss is fully explained and the rule itself is untouched: the rule's
+entitlement is correct, but two drain paths lag it. The trailing window-width suffix of a settled
+region is entitled by the region probe yet sits parked until `release_all`, and an island position
+cleared late is drained by the notifier-lagged scalar path one activation after its decidability.
+The erosion, which IS activation-synchronous, covers everything else, which is why the losses are
+26 pairs and not hundreds.
+
+Design consequence, and it is the agreed single-resolve design with one sharpening: the resolve
+must DRAIN in the same activation everything the rule entitles (fold the EOS and scalar populations
+into the uniform resolve), and only then may the floor be the complement. Equivalently: the
+complement's cursor may advance only over spans actually drained this activation. Either phrasing
+kills both loss populations by construction; the first is the cleaner one because it also deletes
+the two lagging paths instead of compensating for them.

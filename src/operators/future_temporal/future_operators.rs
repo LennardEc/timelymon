@@ -123,6 +123,50 @@ pub trait FutureOperators<'scope, T: Timestamp> {
 /// the inversion and was refuted by the OOO watermark differential with
 /// spurious verdicts at both worker counts.
 ///
+/// Diagnostic (TIMELYMON_RULEFLOOR): the release-rule floor from the reverted
+/// attempt, byte-equivalent, kept behind an env gate so the 51-verdict loss can
+/// be attributed with the probes instead of re-deriving it by hand.
+fn owed_from_release_rule(
+    cut: &crate::types::SettledCut,
+    obs_seq: &mut ObservationSequence,
+    window_end: usize,
+    has_tail: bool,
+) -> Vec<TDataTime> {
+    let regions = cut.settled_regions();
+    let mut released: Vec<(usize, usize)> = Vec::new();
+    for (lo, hi) in regions.iter().copied() {
+        let Some(a) = safe_cut_off(hi, window_end, obs_seq) else {
+            continue;
+        };
+        if a > lo {
+            released.push((lo, a - 1));
+        }
+    }
+    let top = if has_tail {
+        cut.ceiling()
+    } else {
+        match regions.last() {
+            Some((_, hi)) => hi.saturating_add(1),
+            None => 0,
+        }
+    };
+    let mut owed: Vec<TDataTime> = Vec::new();
+    let mut cursor = 0usize;
+    for (lo, hi) in released {
+        if lo > cursor {
+            owed.push(TDataTime::covering(cursor, lo - 1));
+        }
+        cursor = cursor.max(hi.saturating_add(1));
+    }
+    if cursor < top {
+        owed.push(TDataTime::covering(cursor, top - 1));
+    }
+    if has_tail {
+        owed.push(TDataTime::open(cut.ceiling()));
+    }
+    owed
+}
+
 /// Diagnostic (TIMELYMON_RELPROBE): attribute released positions to the
 /// release path that produced them. `snap` records per-tuple range counts
 /// before a release block; `delta` prints the ranges appended since, tagged.
@@ -2951,7 +2995,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             .values()
                             .filter_map(|agg| agg.lowest_pending_tp())
                             .min();
-                        let (mut owed, best_effort) = future_owed_hulls(
+                        let (mut owed, mut best_effort) = future_owed_hulls(
                             &[time_frontier.frontier(), data_frontier.frontier()],
                             time_frontier.frontier(),
                             &mut obs_seq,
@@ -3040,6 +3084,30 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             if let Some(t) = last_tail {
                                 owed.push(TDataTime::open(t));
                             }
+                        }
+                        if std::env::var_os("TIMELYMON_RULEFLOOR").is_some() {
+                            let rc = crate::types::SettledCut::from_frontiers(
+                                &[time_frontier.frontier(), data_frontier.frontier()],
+                                usize::MAX,
+                            );
+                            let rdrained = time_frontier.frontier().is_empty()
+                                && data_frontier.frontier().is_empty();
+                            let rhas_tail = [time_frontier.frontier(), data_frontier.frontier()]
+                                .iter()
+                                .flat_map(|f| f.iter())
+                                .filter_map(|el| el.bounds())
+                                .any(|(_, hi)| hi == usize::MAX);
+                            owed = if rdrained {
+                                Vec::new()
+                            } else {
+                                owed_from_release_rule(
+                                    &rc,
+                                    &mut obs_seq,
+                                    interval.get_raw_end(),
+                                    rhas_tail,
+                                )
+                            };
+                            best_effort.clear();
                         }
                         crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
                     }
