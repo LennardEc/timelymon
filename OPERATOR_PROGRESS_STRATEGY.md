@@ -3028,3 +3028,19 @@ park and waiver probes silent at w4, suite 575/0, flake 12x, replays 31/0. Remai
 drain cap to a hard assert, flip the waiver probe to an assert, remove the prev fallback and the
 clip rescue branch -- one commit each behind the full battery; then step 3 (next's island-claim
 bug) and the queued items.
+
+### Teardown, first increment: the superseded computation is deleted from both aggregations
+
+The one-plane walk (`future_owed_hulls` call), the drain cap, `floor_hwm`, `last_tail` and the
+parked-state claim are gone from `eventually_agg` and `until_agg`; the rule floor is the only floor
+computation left in them. The parked-invariant probe survives in eventually_agg, now measuring the
+rule floor (until_agg's probe went with the excised block; re-add if wanted). Gates: verdicts
+identical on eight configurations at w1/w4, suite 575/0, flake 12x, replays clean.
+
+Teardown items still blocked, correctly: the `prev` fallback and `clip_to_held`'s rescue branch
+CANNOT be removed yet, because the non-aggregation future operators (eventually_finite,
+until_finite, next, neg_until) still publish via `future_owed_hulls` with `floor_hwm`, so they can
+still relabel emissions. The teardown completes only after the whole family migrates to the rule
+floor. Remaining queue: migrate the four non-agg future operators; step 3 (next's island-claim
+clamp bug -- note the migration SUBSUMES it, since the rule floor has no island clamp); the
+multi-worker VeriMon battery rows; neg_until's ooo-tuple drop; the ungated create_dataflow path.

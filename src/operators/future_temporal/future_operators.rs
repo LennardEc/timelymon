@@ -1166,13 +1166,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         Some(capability),
                     )
                 };
-                // Forward-only floor high-water mark; see future_owed_hulls.
-                let mut floor_hwm: usize = 0;
                 let mut ua_max_tp: Option<usize> = None;
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
                 // Floor of the last open tail published; see the parked-state
                 // claim at the end of the activation.
-                let mut last_tail: Option<usize> = None;
                 // Highest position released by the [a,∞) gap-based release; a later key can
                 // report a numerically lower gap, so the bound must never move backwards.
                 let mut agg_released_until: Option<usize> = None;
@@ -1788,58 +1785,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // every release pass of this activation. Passed as a cap
                         // so the published floor can never claim completion of a
                         // position this operator has not actually emitted.
-                        let drain_floor = aggreg
-                            .values()
-                            .filter_map(|agg| agg.lowest_pending_tp())
-                            .min();
-                        let (mut owed, mut best_effort) = future_owed_hulls(
-                            &[
-                                time_frontier.frontier(),
-                                lhs_frontier.frontier(),
-                                rhs_frontier.frontier(),
-                            ],
-                            time_frontier.frontier(),
-                            &mut obs_seq,
-                            interval.get_raw_end(),
-                            &mut floor_hwm,
-                            drain_floor,
-                        );
-                        let still_parked = aggreg
-                            .values()
-                            .filter_map(|agg| agg.lowest_pending_tp())
-                            .min();
-                        // Same regression check as eventually_agg: nothing may
-                        // remain parked below the published floor. Added so this
-                        // operator's zeros mean "clean" rather than "not probed".
-                        if std::env::var_os("TIMELYMON_PARKPROBE").is_some() {
-                            let floor = owed
-                                .iter()
-                                .filter_map(|e| e.bounds())
-                                .map(|(lo, _)| lo)
-                                .min();
-                            if let (Some(pk), Some(f)) = (still_parked, floor) {
-                                if pk < f {
-                                    eprintln!(
-                                        "[PARK-VIOLATION until_agg] parked_min={pk} < published_floor={f} owed={owed:?}"
-                                    );
-                                }
-                            }
-                        }
-                        let has_tail = owed
-                            .iter()
-                            .filter_map(|e| e.bounds())
-                            .any(|(_, hi)| hi == usize::MAX);
-                        if has_tail {
-                            last_tail = owed
-                                .iter()
-                                .filter_map(|e| e.bounds())
-                                .find(|(_, hi)| *hi == usize::MAX)
-                                .map(|(lo, _)| lo);
-                        } else if still_parked.is_some() {
-                            if let Some(t) = last_tail {
-                                owed.push(TDataTime::open(t));
-                            }
-                        }
+let mut owed: Vec<TDataTime>;
+                        let mut best_effort: Vec<TDataTime> = Vec::new();
                         // Rule floor, same as eventually_agg: gap-plus-tail
                         // complement of the accumulated entitlement over the
                         // three-plane cut; the computation above is overwritten
@@ -2605,8 +2552,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         Some(capability),
                     )
                 };
-                // Forward-only floor high-water mark; see future_owed_hulls.
-                let mut floor_hwm: usize = 0;
                 // Real EOS bound for the cut geometry (the neg_until fix): at
                 // the EOS transition the frontiers hold only covering TimePoint
                 // stamps, and a usize::MAX eos fabricates a phantom region.
@@ -2615,9 +2560,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 // released may never be re-claimed, so the complement is
                 // computed against this union, never from scratch.
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
-                // Floor of the last open tail published; see the parked-state
-                // claim at the end of the activation.
-                let mut last_tail: Option<usize> = None;
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -3055,104 +2997,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // drained the hulls are empty and the set empties itself,
                     // which is what replaces `cap = None`.
                     if gapped {
-                        // The drain floor: lowest position still parked after
-                        // every release pass of this activation. Passed as a cap
-                        // so the published floor can never claim completion of a
-                        // position this operator has not actually emitted.
-                        let drain_floor = aggreg
-                            .values()
-                            .filter_map(|agg| agg.lowest_pending_tp())
-                            .min();
-                        let (mut owed, mut best_effort) = future_owed_hulls(
-                            &[time_frontier.frontier(), data_frontier.frontier()],
-                            time_frontier.frontier(),
-                            &mut obs_seq,
-                            interval.get_raw_end(),
-                            &mut floor_hwm,
-                            drain_floor,
-                        );
-                        // PARKED-STATE CLAIM. The frontier hulls describe
-                        // pending INPUT; an aggregation additionally owes a
-                        // verdict at every position still parked in its
-                        // sequences, and those are emitted later at their OWN
-                        // time-point (erosion release, or `release_all` at end
-                        // of stream). Near the top of a trace nothing is far
-                        // enough above to erode against, so those positions
-                        // survive to the EOS flush -- by which point the
-                        // frontiers are drained and the input-derived hulls are
-                        // empty. That is the whole gap: observed as
-                        // `caps=[Interval(0,1)]` (the input island at the
-                        // bottom) against a flush of tp 295-299 at the top.
-                        //
-                        // Added BELOW the tail rather than by lowering it, so
-                        // the trailing floor never regresses: a bounded claim
-                        // under the open tail is the same shape as an island
-                        // claim and is parented the same way. `release_all`
-                        // empties `sats`, so once the flush has run
-                        // `lowest_pending_tp` is None for every group, this
-                        // claim disappears and the set empties itself. That is
-                        // what makes the EOS latch unnecessary -- and computing
-                        // the floor from live parked POSITIONS rather than from
-                        // the presence of map entries is what keeps it from
-                        // pinning the frontier open forever.
-                        let parked = aggreg
-                            .values()
-                            .filter_map(|agg| agg.lowest_pending_tp())
-                            .min();
-                        // INVARIANT UNDER TEST: a parked position below the
-                        // published floor means [p, p+b] is settled, so p is
-                        // final and the release should already have fired.
-                        if std::env::var_os("TIMELYMON_PARKPROBE").is_some() {
-                            let floor = owed
-                                .iter()
-                                .filter_map(|e| e.bounds())
-                                .map(|(lo, _)| lo)
-                                .min();
-                            if let (Some(pk), Some(f)) = (parked, floor) {
-                                if pk < f {
-                                    eprintln!(
-                                        "[PARK-VIOLATION] parked_min={pk} < published_floor={f} owed={:?} hwm={}",
-                                        owed, floor_hwm
-                                    );
-                                }
-                            }
-                        }
-                        // Only when the frontier-derived set has NO open tail.
-                        // While a tail exists it already covers everything from
-                        // its floor upward, and a separate bounded claim for the
-                        // parked span is worse than redundant: it STRADDLES the
-                        // island/tail boundary, and a claim has to sit inside a
-                        // single parent, not a union of two. Observed directly:
-                        // `owed element Interval(0,2) has no covering parent in
-                        // caps [Interval(0,1), Interval(2,MAX)]`, where the two
-                        // caps jointly covered it and neither did alone.
-                        // Re-publish the PREVIOUS tail rather than synthesising
-                        // one at the parked floor. `open(pk)` is both too coarse
-                        // and unparentable when parked state sits in two regions:
-                        // on pf_straggler the aggregate at tp 0 never releases
-                        // (the straggler never elapses) while 295-299 park at the
-                        // top, so `pk` is 0 and `open(0)` is inside neither
-                        // `Interval(0,1)` nor `Interval(295,MAX)` -- it needs both
-                        // at once, which no single parent provides. The last tail
-                        // this operator published IS still a held capability, so
-                        // re-publishing it is parentable by identity, and the
-                        // positions below it are covered by the island claims the
-                        // frontier still produces.
-                        let has_tail = owed
-                            .iter()
-                            .filter_map(|e| e.bounds())
-                            .any(|(_, hi)| hi == usize::MAX);
-                        if has_tail {
-                            last_tail = owed
-                                .iter()
-                                .filter_map(|e| e.bounds())
-                                .find(|(_, hi)| *hi == usize::MAX)
-                                .map(|(lo, _)| lo);
-                        } else if parked.is_some() {
-                            if let Some(t) = last_tail {
-                                owed.push(TDataTime::open(t));
-                            }
-                        }
+                        let mut owed: Vec<TDataTime>;
+                        let mut best_effort: Vec<TDataTime> = Vec::new();
                         // DEFAULT since the gate-verified flip: the rule floor
                         // (gap-plus-tail complement of accumulated entitlement)
                         // replaces the one-plane walk + drain cap computed
@@ -3218,6 +3064,26 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             best_effort.clear();
                             if std::env::var_os("TIMELYMON_RELPROBE").is_some() {
                                 eprintln!("[DOWN] owed={owed:?}");
+                            }
+                        }
+                        // Invariant probe on the published floor: nothing may
+                        // remain parked below it.
+                        if std::env::var_os("TIMELYMON_PARKPROBE").is_some() {
+                            let parked = aggreg
+                                .values()
+                                .filter_map(|agg| agg.lowest_pending_tp())
+                                .min();
+                            let floor = owed
+                                .iter()
+                                .filter_map(|e| e.bounds())
+                                .map(|(lo, _)| lo)
+                                .min();
+                            if let (Some(pk), Some(f)) = (parked, floor) {
+                                if pk < f {
+                                    eprintln!(
+                                        "[PARK-VIOLATION] parked_min={pk} < published_floor={f} owed={owed:?}"
+                                    );
+                                }
                             }
                         }
                         crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
