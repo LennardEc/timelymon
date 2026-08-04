@@ -896,7 +896,7 @@ fn check_agg(
 ///
 /// Children are checked before local rules, so messages point at the
 /// innermost violation and printed subformulas never contain Error nodes.
-fn monitorable(expr: &Expr) -> Result<(), String> {
+pub(crate) fn monitorable(expr: &Expr) -> Result<(), String> {
     match expr {
         FULL | EMPTY | Expr::Fact(_, _) | VarEquals(_, _, _) => Ok(()),
 

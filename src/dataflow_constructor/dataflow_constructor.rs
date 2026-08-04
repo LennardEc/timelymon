@@ -89,11 +89,19 @@ pub fn create_dataflow<'scope, T: Timestamp>(
     //println!("Optimized plan: {:?}", optimized_plan);
     //println!("EXPR: {}", print_expression_as_mfotl(optimized_plan.clone()));
 
-    // verify formula
-    // fn check_plan(plan) -> bool
-
-    // check let past
-    // fn check_let_past(plan) -> bool
+    // The two stubs that used to sit here were the intended enforcement point
+    // since this file's creation. Their absence was demonstrated by audit: a
+    // formula with a future operator ON the LETPAST cycle passes the parser,
+    // builds a feedback loop whose every summary is By(0), reports "Cycle
+    // detected without timestamp increment" and HANGS. The binaries gate
+    // earlier (check_monitorable, exit 2) and never reach this; the panic
+    // covers every other caller of the public API, where a loud rejection
+    // beats a silent non-terminating dataflow. Gated on the UNOPTIMIZED plan,
+    // matching check_monitorable.
+    if let Err(reason) = crate::dataflow_constructor::evaluation_plan_generator::monitorable(&plan)
+    {
+        panic!("formula is not monitorable: {reason}");
+    }
 
     let blue_prints = extract_base_blue_prints(optimized_plan.clone());
     let mut type_system = TypeSystem::build_type_system(options.get_signature_file());

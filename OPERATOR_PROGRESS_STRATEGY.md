@@ -3066,3 +3066,17 @@ w1 AND w4 (the fallback had lost a verdict at w4: 290 vs 291), suite 575/0, flak
 clean. Remaining queue: multi-worker VeriMon rows in the battery, neg_until's ooo-tuple drop, the
 ungated create_dataflow path, and flipping the waiver print to an assert once a broader fixture
 population confirms zero relabels.
+
+### The library API is gated: create_dataflow now enforces monitorability
+
+The two commented-out stubs in `create_dataflow` (present since the file's creation) are filled in:
+the plan-level `monitorable` check runs on the unoptimized plan and PANICS with the gate's own
+message on rejection. The audit's demonstrated failure -- a future operator on the LETPAST cycle
+building an all-By(0) loop, printing "Cycle detected without timestamp increment" and hanging --
+now dies immediately with the Rec_safety explanation (measured: rc 101 in under a second where the
+audit measured a hang, past-guarded control unaffected). The binaries still gate earlier with exit
+2 and never reach the panic. Suite 575/0, flake 12x, replays 34/0.
+
+Remaining from the queue: neg_until's ooo-tuple drop (pre-existing, ~58% on the matched control,
+one verdict at tp 170, the only still-open correctness item) and flipping the waiver print to an
+assert once a broader fixture population confirms zero relabels.
