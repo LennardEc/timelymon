@@ -3123,3 +3123,17 @@ only conservative. A gap-aware GC bound is the same erosion rule pointed at stat
 droppable when it lies more than a window above every unreleased gap. It is a memory improvement
 (state currently accumulates above a straggler), not a correctness one, and cleanup paths have
 historically carried deterministic-missing-verdict risk, so it should be its own gated change.
+
+### FAMILY MIGRATION COMPLETE: every finite future operator is on the rule floor, and future_owed_hulls is DELETED
+
+`eventually_finite` and `until_finite` migrated (immediate emitters, so drain-synchrony is trivial;
+until_finite's EOS flush of parked betas runs before the downgrade under the previous promise, the
+aggregations' argument). With them, `future_owed_hulls` lost its last caller and is deleted, along
+with `owed_from_release_rule` (the env-gated prototype) and the per-operator `floor_hwm` state. One
+construction remains for every finite future operator: accumulated safe_cut_off entitlement over
+the all-planes cut with real eos, published as bounded gaps plus one open tail. `next` keeps its
+bespoke one-step floor (no timestamp arithmetic to invert); infinite variants stay min-stamped by
+the standing decision.
+
+Gates: verdicts identical to the pre-migration binary on ten configurations at w1/w4 (plain and
+anti-join compositions, three fixtures), zero waivers, suite 575/0, flake 12x, replays 34/0.

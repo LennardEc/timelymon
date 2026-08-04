@@ -123,49 +123,6 @@ pub trait FutureOperators<'scope, T: Timestamp> {
 /// the inversion and was refuted by the OOO watermark differential with
 /// spurious verdicts at both worker counts.
 ///
-/// Diagnostic (TIMELYMON_RULEFLOOR): the release-rule floor from the reverted
-/// attempt, byte-equivalent, kept behind an env gate so the 51-verdict loss can
-/// be attributed with the probes instead of re-deriving it by hand.
-fn owed_from_release_rule(
-    cut: &crate::types::SettledCut,
-    obs_seq: &mut ObservationSequence,
-    window_end: usize,
-    has_tail: bool,
-) -> Vec<TDataTime> {
-    let regions = cut.settled_regions();
-    let mut released: Vec<(usize, usize)> = Vec::new();
-    for (lo, hi) in regions.iter().copied() {
-        let Some(a) = safe_cut_off(hi, window_end, obs_seq) else {
-            continue;
-        };
-        if a > lo {
-            released.push((lo, a - 1));
-        }
-    }
-    let top = if has_tail {
-        cut.ceiling()
-    } else {
-        match regions.last() {
-            Some((_, hi)) => hi.saturating_add(1),
-            None => 0,
-        }
-    };
-    let mut owed: Vec<TDataTime> = Vec::new();
-    let mut cursor = 0usize;
-    for (lo, hi) in released {
-        if lo > cursor {
-            owed.push(TDataTime::covering(cursor, lo - 1));
-        }
-        cursor = cursor.max(hi.saturating_add(1));
-    }
-    if cursor < top {
-        owed.push(TDataTime::covering(cursor, top - 1));
-    }
-    if has_tail {
-        owed.push(TDataTime::open(cut.ceiling()));
-    }
-    owed
-}
 
 /// Diagnostic (TIMELYMON_RELPROBE): attribute released positions to the
 /// release path that produced them. `snap` records per-tuple range counts
@@ -198,193 +155,6 @@ fn rel_probe_delta(
     }
 }
 
-/// Deriving the tail from the FRONTIER at the end of the activation, instead
-/// of from notifications, removes the Bug 8 race at its root: the frontier is
-/// causally consistent with every future delivery, while a notification
-/// delivers above a live island and races in-flight exchange batches. Claims
-/// shrink as resolution grows, so they stay parentable; unmerged and
-/// untruncated per the standing rules. All claims are GUARANTEED class.
-///
-/// The justification for that last part is narrower than it used to read here.
-/// The old wording, "future operators cannot sit in LETPAST cycles", is FALSE
-/// as literally stated: a future operator may appear inside a LETPAST alpha,
-/// and inside beta consuming the binding. `LETPAST P(x) = (A(x) UNTIL [0,5]
-/// B(x)) OR (PREVIOUS [0,5] P(x)) IN P(y)` is accepted by the gate and lowers
-/// to a real `LetPast` node with a feedback loop, with the UNTIL built inside
-/// it and `options.is_in_let_past == true`.
-///
-/// What VeriMon's `Rec_safety` actually enforces (`slp` / `check_let_past` in
-/// evaluation_plan_generator.rs) is that every RECURSIVE OCCURRENCE of the
-/// bound predicate is strictly past-guarded. So no future operator lies on a
-/// closed cyclic path, i.e. none is in the strongly connected component, which
-/// is the property this function needs: a claim here shrinks toward a frontier
-/// rather than adding a fixed positive offset, which is right on an acyclic
-/// edge and wrong on a back-edge. Being in the loop SCOPE is fine; being on the
-/// cycle is not, and only the latter is excluded.
-///
-/// That distinction is load-bearing, not pedantry: the gate lives only in the
-/// two binaries (main.rs, verify.rs). `create_dataflow` is public and does not
-/// call it, so a caller going through the library API can build a future
-/// operator into the cycle. Doing so is observable: it reports "Cycle detected
-/// without timestamp increment" and then hangs.
-pub(crate) fn future_owed_hulls(
-    frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
-    time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
-    obs_seq: &mut ObservationSequence,
-    window_end: usize,
-    floor_hwm: &mut usize,
-    // The lowest position this operator has NOT yet emitted and dropped, when
-    // it keeps parked state (`None` for operators that emit immediately). The
-    // published floor is a promise of completion, so it may never exceed what
-    // has actually been DRAINED, whatever the window arithmetic says is
-    // releasable. Applied as a cap, so it can only ever LOWER the floor: it
-    // cannot lose a verdict, only hold the frontier back.
-    drain_floor: Option<usize>,
-) -> (Vec<TDataTime>, Vec<TDataTime>) {
-    use crate::operators::past_temporal::past_operators::resolved_ts;
-    let mut date_pending: Vec<(usize, usize)> = time_frontier
-        .iter()
-        .filter_map(|el| el.bounds())
-        .filter(|(_, hi)| *hi != usize::MAX)
-        .collect();
-    date_pending.sort_unstable();
-    let date_tail = time_frontier
-        .iter()
-        .filter_map(|el| el.bounds())
-        .filter(|(_, hi)| *hi == usize::MAX)
-        .map(|(lo, _)| lo)
-        .min();
-    // Last resolved date strictly BELOW `from`, walking down over the pending
-    // islands; None when everything below is pending.
-    let prev_resolved = |from: usize| -> Option<usize> {
-        let mut t = from;
-        loop {
-            if t == 0 {
-                return None;
-            }
-            t -= 1;
-            if date_tail.is_some_and(|f| t >= f) {
-                continue;
-            }
-            match date_pending.iter().find(|(a, b)| *a <= t && t <= *b) {
-                Some((a, _)) => {
-                    if *a == 0 {
-                        return None;
-                    }
-                    t = *a; // the loop head decrements to a - 1
-                }
-                None => return Some(t), // resolution verified in low_reach
-            }
-        }
-    };
-    let next_resolved = |from: usize| -> Option<usize> {
-        let mut t = from;
-        loop {
-            if date_tail.is_some_and(|f| t >= f) {
-                return None;
-            }
-            match date_pending.iter().find(|(a, b)| *a <= t && t <= *b) {
-                Some((_, b)) => t = b + 1,
-                None => return Some(t),
-            }
-        }
-    };
-    // The guarded downward reach: 0 (maximally conservative) when unboundable.
-    // The resolution check is NOT redundant: `safe_cut_off`'s tp query falls
-    // back to the wrong segment for an unknown tp, so an unverified candidate
-    // would invert a garbage timestamp.
-    let mut low_reach = |v: Option<usize>| -> usize {
-        let Some(v) = v else { return 0 };
-        if resolved_ts(obs_seq, v).is_none() {
-            return 0;
-        }
-        safe_cut_off(v, window_end, obs_seq).unwrap_or(0)
-    };
-
-    let mut islands: Vec<(usize, usize)> = frontiers
-        .iter()
-        .flat_map(|f| f.iter())
-        .filter_map(|el| el.bounds())
-        .filter(|(_, hi)| *hi != usize::MAX)
-        .collect();
-    islands.sort_unstable();
-    islands.dedup();
-    let tail = frontiers
-        .iter()
-        .flat_map(|f| f.iter())
-        .filter_map(|el| el.bounds())
-        .filter(|(_, hi)| *hi == usize::MAX)
-        .map(|(lo, _)| lo)
-        .min();
-
-    // FORWARD-ONLY floor. `safe_cut_off`'s first-carrier answer moves
-    // BACKWARDS under partially resolved timestamp ties (its own comment says
-    // so); the old notification path swallowed that with `advance_held_tp`'s
-    // forward-only guard, and publishing the raw answer regressed the owed
-    // tail (observed on t11_rand: owed=[open(0)] against caps=[open(3)]; in
-    // release the filtered tail EMPTIED the set, the frontier closed early,
-    // and the anti-join released everything -- 149 -> 300+ spurious pairs).
-    // The high-water mark is sound, not a patch: every candidate is derived
-    // from a frontier it was valid against, the set of still-possible
-    // emissions only shrinks, so the max of past candidates remains a floor.
-    // Claims are clamped to it for the same reason, and stay parentable via
-    // the previous tail (f_prev <= f, so [max(lo, f), hi] is inside
-    // [f_prev, MAX]).
-    let mut open_floor: Option<usize> = match tail {
-        Some(t) => {
-            let mut cand = low_reach(prev_resolved(t)).max(*floor_hwm);
-            if let Some(d) = drain_floor {
-                cand = cand.min(d);
-            }
-            *floor_hwm = cand;
-            Some(cand)
-        }
-        None => None,
-    };
-    let mut owed: Vec<TDataTime> = Vec::new();
-    for (p, q) in islands {
-        // NO `floor_hwm` clamp here: the high-water mark is a TAIL argument
-        // (the trailing floor may not regress), and applying it to a BOUNDED
-        // island claim raises that claim to the tail floor, where the guard
-        // below then discards it as redundant. That erases the claim for
-        // exactly the time-points a live island still owes, which is the whole
-        // point of gapped progress. Observed on pf_straggler_mid: the island
-        // at tp 150 stayed live while the tail floor ran to 294, so the claim
-        // covering [145,151] was dropped every activation, the capability was
-        // released, and the end-of-stream flush of tp 146-149 had nothing to
-        // mint from (`caps=[]`) -- four verdicts silently lost in release.
-        //
-        // A bounded claim is bounded ABOVE, so it cannot hold the frontier
-        // open the way a regressing tail can. For a FIXED island `p`,
-        // `prev_resolved(p)` only moves up as dates resolve, so `lo` is
-        // monotone except where `safe_cut_off`'s first-carrier answer itself
-        // regresses under a timestamp tie; if that ever makes a claim
-        // unparentable, `downgrade_owed_hulls` asserts on it in debug rather
-        // than dropping it silently.
-        let mut lo = low_reach(prev_resolved(p)).min(p);
-        if let Some(d) = drain_floor {
-            lo = lo.min(d);
-        }
-        match next_resolved(q + 1) {
-            Some(u) => {
-                if open_floor.is_some_and(|f| lo >= f) {
-                    continue; // fully under the tail
-                }
-                let hi = u.max(q);
-                if lo <= hi {
-                    owed.push(TDataTime::covering(lo, hi));
-                }
-            }
-            None => {
-                open_floor = Some(open_floor.map_or(lo, |f| f.min(lo).max(*floor_hwm)));
-            }
-        }
-    }
-    if let Some(f) = open_floor {
-        owed.push(TDataTime::open(f));
-    }
-    (owed, Vec::new())
-}
 
 impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     fn until_finite(
@@ -435,8 +205,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 );
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                // Forward-only floor high-water mark; see future_owed_hulls.
-                let mut floor_hwm: usize = 0;
+                let mut fin_max_tp: Option<usize> = None;
+                let mut released_acc: Vec<(usize, usize)> = Vec::new();
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -445,6 +215,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
+                            fin_max_tp = Some(fin_max_tp.map_or(tp, |m: usize| m.max(tp)));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
 
@@ -736,21 +507,63 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // Publish the owed HULLS as the last statement; with every
                     // input drained (and the flush above emitted) they are empty
                     // and the set empties itself, replacing `cap = None`.
-                    crate::types::downgrade_owed_hulls(
-                        &mut caps,
-                        future_owed_hulls(
+                    // Rule floor (family-standard): gap-plus-tail complement
+                    // of the accumulated safe_cut_off entitlement over the
+                    // all-planes cut, real eos. For an immediate emitter the
+                    // drain-synchrony is trivial: everything computed is emitted
+                    // in the same activation, so the entitlement never releases
+                    // a position with anything left to emit; the EOS
+                    // flush of parked betas runs before this downgrade in the same
+                    // activation, under the previous promise, same as the aggregations.
+                    {
+                        let rc = crate::types::SettledCut::from_frontiers(
                             &[
                                 time_frontier.frontier(),
                                 lhs_frontier.frontier(),
                                 rhs_frontier.frontier(),
                             ],
-                            time_frontier.frontier(),
-                            &mut obs_seq,
-                            interval.get_raw_end(),
-                            &mut floor_hwm,
-                            None,
-                        ),
-                    );
+                            fin_max_tp.map_or(0, |m| m + 1),
+                        );
+                        let rdrained = time_frontier.frontier().is_empty()
+                            && lhs_frontier.frontier().is_empty()
+                            && rhs_frontier.frontier().is_empty();
+                        for (lo, hi) in rc.settled_regions() {
+                            let Some(a) =
+                                safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                            else {
+                                continue;
+                            };
+                            if a > lo {
+                                released_acc.push((lo, a - 1));
+                            }
+                        }
+                        released_acc.sort_unstable();
+                        let mut merged: Vec<(usize, usize)> = Vec::new();
+                        for (lo, hi) in released_acc.drain(..) {
+                            match merged.last_mut() {
+                                Some((_, mh)) if lo <= mh.saturating_add(1) => {
+                                    *mh = (*mh).max(hi)
+                                }
+                                _ => merged.push((lo, hi)),
+                            }
+                        }
+                        released_acc = merged;
+                        let owed = if rdrained {
+                            Vec::new()
+                        } else {
+                            let mut o: Vec<TDataTime> = Vec::new();
+                            let mut cursor = 0usize;
+                            for (lo, hi) in released_acc.iter().copied() {
+                                if lo > cursor {
+                                    o.push(TDataTime::covering(cursor, lo - 1));
+                                }
+                                cursor = cursor.max(hi.saturating_add(1));
+                            }
+                            o.push(TDataTime::open(cursor));
+                            o
+                        };
+                        crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    }
 
                     #[cfg(debug_assertions)]
                     if !caps.is_empty() {
@@ -2022,13 +1835,14 @@ let mut owed: Vec<TDataTime>;
                 );
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                // Forward-only floor high-water mark; see future_owed_hulls.
-                let mut floor_hwm: usize = 0;
+                let mut fin_max_tp: Option<usize> = None;
+                let mut released_acc: Vec<(usize, usize)> = Vec::new();
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
+                            fin_max_tp = Some(fin_max_tp.map_or(tp, |m: usize| m.max(tp)));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
 
@@ -2231,17 +2045,56 @@ let mut owed: Vec<TDataTime>;
                     // Publish the owed HULLS as the last statement; with every
                     // input drained they are empty and the set empties itself,
                     // replacing the explicit EOS `cap = None`.
-                    crate::types::downgrade_owed_hulls(
-                        &mut caps,
-                        future_owed_hulls(
+                    // Rule floor (family-standard): gap-plus-tail complement
+                    // of the accumulated safe_cut_off entitlement over the
+                    // all-planes cut, real eos. For an immediate emitter the
+                    // drain-synchrony is trivial: everything computed is emitted
+                    // in the same activation, so the entitlement never releases
+                    // a position with anything left to emit.
+                    {
+                        let rc = crate::types::SettledCut::from_frontiers(
                             &[time_frontier.frontier(), data_frontier.frontier()],
-                            time_frontier.frontier(),
-                            &mut obs_seq,
-                            interval.get_raw_end(),
-                            &mut floor_hwm,
-                            None,
-                        ),
-                    );
+                            fin_max_tp.map_or(0, |m| m + 1),
+                        );
+                        let rdrained = time_frontier.frontier().is_empty()
+                            && data_frontier.frontier().is_empty();
+                        for (lo, hi) in rc.settled_regions() {
+                            let Some(a) =
+                                safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                            else {
+                                continue;
+                            };
+                            if a > lo {
+                                released_acc.push((lo, a - 1));
+                            }
+                        }
+                        released_acc.sort_unstable();
+                        let mut merged: Vec<(usize, usize)> = Vec::new();
+                        for (lo, hi) in released_acc.drain(..) {
+                            match merged.last_mut() {
+                                Some((_, mh)) if lo <= mh.saturating_add(1) => {
+                                    *mh = (*mh).max(hi)
+                                }
+                                _ => merged.push((lo, hi)),
+                            }
+                        }
+                        released_acc = merged;
+                        let owed = if rdrained {
+                            Vec::new()
+                        } else {
+                            let mut o: Vec<TDataTime> = Vec::new();
+                            let mut cursor = 0usize;
+                            for (lo, hi) in released_acc.iter().copied() {
+                                if lo > cursor {
+                                    o.push(TDataTime::covering(cursor, lo - 1));
+                                }
+                                cursor = cursor.max(hi.saturating_add(1));
+                            }
+                            o.push(TDataTime::open(cursor));
+                            o
+                        };
+                        crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    }
 
                     #[cfg(debug_assertions)]
                     if !caps.is_empty() {
