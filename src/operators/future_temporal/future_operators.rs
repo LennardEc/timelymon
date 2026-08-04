@@ -123,6 +123,37 @@ pub trait FutureOperators<'scope, T: Timestamp> {
 /// the inversion and was refuted by the OOO watermark differential with
 /// spurious verdicts at both worker counts.
 ///
+/// Diagnostic (TIMELYMON_RELPROBE): attribute released positions to the
+/// release path that produced them. `snap` records per-tuple range counts
+/// before a release block; `delta` prints the ranges appended since, tagged.
+fn rel_probe_snap(
+    results: &HashMap<Valuation, Vec<TransmissionRange>>,
+) -> Option<std::collections::HashMap<Valuation, usize>> {
+    if std::env::var_os("TIMELYMON_RELPROBE").is_none() {
+        return None;
+    }
+    Some(results.iter().map(|(k, v)| (k.clone(), v.len())).collect())
+}
+
+fn rel_probe_delta(
+    tag: &str,
+    snap: &Option<std::collections::HashMap<Valuation, usize>>,
+    results: &HashMap<Valuation, Vec<TransmissionRange>>,
+) {
+    let Some(snap) = snap else { return };
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for (tup, vec) in results.iter() {
+        let old = snap.get(tup).copied().unwrap_or(0);
+        for r in vec.iter().skip(old) {
+            spans.push((r.start(), r.end()));
+        }
+    }
+    if !spans.is_empty() {
+        spans.sort_unstable();
+        eprintln!("[REL-{tag}] {spans:?}");
+    }
+}
+
 /// Deriving the tail from the FRONTIER at the end of the activation, instead
 /// of from notifications, removes the Bug 8 race at its root: the frontier is
 /// causally consistent with every future delivery, while a notification
@@ -2711,6 +2742,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // Purely ADDITIVE: it reaches only regions ABOVE the
                     // straggler that the scalar floor can never see. Skipped for
                     // infinite windows (no window top to erode against).
+                    let relsnap = rel_probe_snap(&results);
                     if !interval.is_infinite() {
                         let cut = crate::types::SettledCut::from_frontiers(
                             &[time_frontier.frontier(), data_frontier.frontier()],
@@ -2736,6 +2768,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
+                    rel_probe_delta("EROSION", &relsnap, &results);
+                    let relsnap = rel_probe_snap(&results);
                     if let Some(tp) = notifier.highest_tp(vec![
                         time_frontier.frontier().scalar(),
                         data_frontier.frontier().scalar(),
@@ -2755,6 +2789,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         CleanUp::Keep
                                             == agg.release(bound, tup.clone(), &mut results)
                                     });
+                                    rel_probe_delta("SCALAR", &relsnap, &results);
 
                                     if gapped {
                                         if !results.is_empty() {
@@ -2863,9 +2898,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
+                        let eossnap = rel_probe_snap(&results);
                         for (tup, agg) in aggreg.iter_mut() {
                             agg.release_all(tup.clone(), &mut results);
                         }
+                        rel_probe_delta("EOS", &eossnap, &results);
 
                         if !results.is_empty() {
                             if gapped {

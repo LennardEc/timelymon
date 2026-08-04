@@ -2812,3 +2812,48 @@ What is now established, and what is not:
 
 The `[0,3]` span is the cheapest place to start: positions at the very bottom of the trace,
 emitted late, on a 1-worker deterministic run.
+
+## ATTRIBUTION RESULT: every late emission comes from the EROSION, and the floor consults one plane
+
+`TIMELYMON_RELPROBE` tags each release path's positions (results-delta around the erosion, the
+scalar release and the EOS flush). Run with the drain cap disabled, w1, deterministic:
+
+| configuration | released per path | waiver positions | attribution |
+|---|---|---|---|
+| `SUM (EVENTUALLY [2,6])` t11_rand | erosion 514, scalar 0, EOS 16 | 283 | EROSION 283, others 0 |
+| `CNT (EVENTUALLY [0,4])` pf_straggler_mid | erosion 1400, scalar 30, EOS 21 | 288 | EROSION 288, others 0 |
+
+No position attributes to the scalar release or the EOS flush, and none is unattributed.
+
+This settles the late-emission question in the OPPOSITE direction from the reclassification at
+`7ebd3fc1`, and with measurement rather than inference. The erosion runs every activation,
+uniformly, over regions computed from BOTH frontiers, and it releases a position in the first
+activation where its own cut says the position is decidable. The emission is NOT late. The FLOOR's
+promise was early, because the two sides consult different completeness information:
+
+* the EROSION's cut is `SettledCut::from_frontiers([time, data])` -- both planes;
+* the FLOOR's open-tail walk (`prev_resolved`) skips only the TIME frontier's islands
+  (`date_pending` is built from `time_frontier` alone), so the anchor it lands on is time-complete
+  but possibly data-PENDING below.
+
+Whenever the time plane runs ahead of the data plane -- the normal streaming case, since ELAPSED
+events are cheap and data batches are not -- the floor promises completion of positions whose
+windows can still receive pending data. When those contributions arrive, the erosion correctly
+decides the positions, below the hwm-pinned floor, and the waiver bucket absorbs the emission.
+This also explains the fixture asymmetry with no residue: pf_straggler's straggler at tp 0 pins
+the tail itself, so the time plane can never run ahead, and that trace measures zero everywhere.
+
+By the governing criterion, completeness is decided by timestamps AND the completeness information
+of ALL channels. The one-plane walk is therefore the incorrect computation; the operator's release
+algorithm is not. The reclassification at `7ebd3fc1` ("the operator is incorrect, the floor was
+right") is corrected: the erosion is right, and the floor is wrong in exactly the way the original
+anchor critique said, plus one more plane than I had understood.
+
+Consequence for the single-resolve design: unchanged in shape, sharpened in content. The one cut
+must be the BOTH-planes cut, the floor must be the complement of what resolve decides over that
+cut, and the reverted release-rule attempt (`3fe6e012`) had exactly this structure -- so its 51
+lost verdicts CANNOT have come from the rule or the cut, and must have come from the complement
+construction around it (the `top`/`has_tail`/`drained` handling) or from the scalar/EOS paths
+emitting outside the accounted set. The attribution machinery is now in the tree, env-gated: the
+next diagnostic is to re-apply the release-rule floor WITH the probes and attribute the 51 losses
+the same way the 571 waivers were attributed here.
