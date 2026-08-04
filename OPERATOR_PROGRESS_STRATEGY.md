@@ -2885,3 +2885,25 @@ into the uniform resolve), and only then may the floor be the complement. Equiva
 complement's cursor may advance only over spans actually drained this activation. Either phrasing
 kills both loss populations by construction; the first is the cleaner one because it also deletes
 the two lagging paths instead of compensating for them.
+
+### Addendum: the dropped caps identify the geometry bug, and neg_until already has the fix
+
+The drop lines show `caps=[Interval(300, 18446744073709551614)]`, i.e. `covering(300, usize::MAX-1)`.
+My complement can only mint that shape through its `tail = None` branch with `eos = usize::MAX`:
+`settled_regions()` then fabricates a phantom region reaching `usize::MAX - 1`, and the `top`
+computation walks off the end of the trace. That state is the EOS TRANSITION, where the frontiers
+briefly hold only covering `TimePoint` stamps (no open element) before draining, and pf_straggler's
+tp 0 clears exactly in that zone, which is why both loss populations sit there.
+
+`neg_until` already handles this correctly: it tracks `max_tp` from its inputs and builds its cut
+with `eos_bound = max_tp.unwrap_or(0) + 1`, never `usize::MAX`. The erosion in the aggregations
+passes `usize::MAX` too and survives only because an undated phantom probe returns `None` and skips,
+which is conservative for a RELEASE but wrong for a FLOOR.
+
+So step 2's implementation constraints, now all measured rather than designed:
+1. the cut needs a real `eos` (track `max_tp` as neg_until does);
+2. the resolve must drain the rule's full entitlement in the same activation (the erosion already
+   does for interior spans; the EOS-transition and notifier-lag populations exist only because of
+   the phantom-region geometry, so constraint 1 may subsume them -- verify, do not assume);
+3. the floor is the complement of the entitlement over that corrected cut, and the parked probe
+   plus COVERPROBE plus the verdict differential are the gates, in that order.
