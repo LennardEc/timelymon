@@ -2551,6 +2551,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 };
                 // Forward-only floor high-water mark; see future_owed_hulls.
                 let mut floor_hwm: usize = 0;
+                // Real EOS bound for the cut geometry (the neg_until fix): at
+                // the EOS transition the frontiers hold only covering TimePoint
+                // stamps, and a usize::MAX eos fabricates a phantom region.
+                let mut agg_max_tp: Option<usize> = None;
                 // Floor of the last open tail published; see the parked-state
                 // claim at the end of the activation.
                 let mut last_tail: Option<usize> = None;
@@ -2559,6 +2563,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
+                            agg_max_tp = Some(agg_max_tp.map_or(tp, |m: usize| m.max(tp)));
                             notifier.register_time_point(tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
@@ -2790,7 +2795,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     if !interval.is_infinite() {
                         let cut = crate::types::SettledCut::from_frontiers(
                             &[time_frontier.frontier(), data_frontier.frontier()],
-                            usize::MAX,
+                            agg_max_tp.map_or(0, |m| m + 1),
                         );
                         for (region_lo, region_hi) in cut.settled_regions() {
                             let Some(a) =
@@ -3088,7 +3093,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         if std::env::var_os("TIMELYMON_RULEFLOOR").is_some() {
                             let rc = crate::types::SettledCut::from_frontiers(
                                 &[time_frontier.frontier(), data_frontier.frontier()],
-                                usize::MAX,
+                                agg_max_tp.map_or(0, |m| m + 1),
                             );
                             let rdrained = time_frontier.frontier().is_empty()
                                 && data_frontier.frontier().is_empty();

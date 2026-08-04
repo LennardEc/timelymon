@@ -2907,3 +2907,18 @@ So step 2's implementation constraints, now all measured rather than designed:
    the phantom-region geometry, so constraint 1 may subsume them -- verify, do not assume);
 3. the floor is the complement of the entitlement over that corrected cut, and the parked probe
    plus COVERPROBE plus the verdict differential are the gates, in that order.
+
+### Step 2 in progress: the eos geometry fix landed, necessary but NOT sufficient
+
+`eventually_agg` now tracks `agg_max_tp` and both cut constructions (erosion + rule floor) use
+`max_tp + 1` instead of `usize::MAX`, eliminating the phantom region. The DEFAULT path is
+verdict-neutral under it (1451 / 1451 / 530 unchanged, suite 575/0). But the gated rule floor still
+loses pairs: 23 on pf_straggler, 48 on pf_straggler_mid, 16 on t11_rand, now clustered at island
+boundaries (tp 146 sits directly below the mid fixture's permanent straggler at 150; tp 290 near
+the tail on t11_rand). So the drain-lag population at region boundaries is real independently of
+the EOS-transition geometry, and constraint 2 (same-activation drain of the full entitlement)
+stands. My hand-trace of the mid fixture says the complement SHOULD cover [145,150] at the
+pre-final downgrade, and the measurement says it does not, so the next probe is mechanical, not
+theoretical: print the owed set at every downgrade under TIMELYMON_RULEFLOOR on pf_straggler_mid
+w1 and find the downgrade that dropped coverage of tp 146. Everything needed is env-gated and in
+the tree.
