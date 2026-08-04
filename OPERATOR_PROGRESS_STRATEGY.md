@@ -3101,3 +3101,25 @@ Still recorded as future work, deliberately: flipping the waiver print to an ass
 broader fixture population than three traces), and migrating eventually_finite / until_finite /
 neg_until off future_owed_hulls onto the rule floor (they measure zero relabels today, so this is
 hygiene, not a defect).
+
+### neg_until migrated to the rule floor; the shadow-agenda harness removed
+
+`neg_until` (finite windows) now publishes the gap-plus-tail complement of accumulated entitlement
+over its three-plane cut with the real eos it already tracked, replacing `future_owed_hulls` +
+`floor_hwm` for this operator. The drain-synchronous argument is structural here: the per-record
+sweep admits a record when its position is alpha-settled, and a position inside a three-plane
+settled region is a fortiori alpha-settled, so everything the entitlement releases was admitted
+and emitted no later than the same activation. Gates: verdicts identical to the pre-migration
+binary on eight configurations (incl. the infinite window and the anti-join composition) at w1/w4,
+zero waivers, ooo-tuple 10/10, suite 575/0, flake 12x, replays 34/0.
+
+Also removed: the shadow-agenda validation harness (32 cfg blocks + the Cargo feature), landing
+scaffolding for the July expiry-agenda work whose behavior the battery gates directly.
+
+Deferred-emitter migration is now COMPLETE (both aggregations + neg_until). Remaining on the old
+construction: eventually_finite and until_finite, immediate emitters, zero relabels measured --
+hygiene. On the GC width question: the scalar `.scalar()` reads in the GC gates are NOT necessary,
+only conservative. A gap-aware GC bound is the same erosion rule pointed at state: evidence is
+droppable when it lies more than a window above every unreleased gap. It is a memory improvement
+(state currently accumulates above a straggler), not a correctness one, and cleanup paths have
+historically carried deterministic-missing-verdict risk, so it should be its own gated change.

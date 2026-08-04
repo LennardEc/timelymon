@@ -3015,8 +3015,7 @@ let mut owed: Vec<TDataTime>;
                         Some(capability),
                     )
                 };
-                // Forward-only floor high-water mark; see future_owed_hulls.
-                let mut floor_hwm: usize = 0;
+                let mut released_acc: Vec<(usize, usize)> = Vec::new();
                 let mut state_cleaner = TemporalStateCleanerGeneral::init(
                     options.get_future_temporal_clean_up(),
                     options.get_clean_up_step(),
@@ -3300,24 +3299,66 @@ let mut owed: Vec<TDataTime>;
                         },
                     );
                     if gapped {
-                        // Publish the owed HULLS; with every input drained they
-                        // are empty and the set empties itself, which is what
-                        // replaces the `cap = None` latch below.
-                        crate::types::downgrade_owed_hulls(
-                            &mut caps,
-                            future_owed_hulls(
+                        // Rule floor (same construction as the aggregations):
+                        // gap-plus-tail complement of the accumulated
+                        // safe_cut_off entitlement over the three-plane cut,
+                        // real eos. Replaces future_owed_hulls' one-plane tail
+                        // walk + floor_hwm for this operator. The per-record
+                        // sweep admits a record when its position is settled on
+                        // the alpha plane; a position inside a three-plane
+                        // settled region is a fortiori alpha-settled, so
+                        // everything the entitlement releases was admitted and
+                        // emitted in this activation or earlier -- the drain is
+                        // synchronous with the promise by the sweep's own gate.
+                        {
+                            let rc = crate::types::SettledCut::from_frontiers(
                                 &[
                                     time_frontier.frontier(),
                                     lhs_frontier.frontier(),
                                     rhs_frontier.frontier(),
                                 ],
-                                time_frontier.frontier(),
-                                &mut obs_seq,
-                                interval.get_raw_end(),
-                                &mut floor_hwm,
-                                None,
-                            ),
-                        );
+                                max_tp.map_or(0, |m| m + 1),
+                            );
+                            let rdrained = time_frontier.frontier().is_empty()
+                                && lhs_frontier.frontier().is_empty()
+                                && rhs_frontier.frontier().is_empty();
+                            for (lo, hi) in rc.settled_regions() {
+                                let Some(a) =
+                                    safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                                else {
+                                    continue;
+                                };
+                                if a > lo {
+                                    released_acc.push((lo, a - 1));
+                                }
+                            }
+                            released_acc.sort_unstable();
+                            let mut merged: Vec<(usize, usize)> = Vec::new();
+                            for (lo, hi) in released_acc.drain(..) {
+                                match merged.last_mut() {
+                                    Some((_, mh)) if lo <= mh.saturating_add(1) => {
+                                        *mh = (*mh).max(hi)
+                                    }
+                                    _ => merged.push((lo, hi)),
+                                }
+                            }
+                            released_acc = merged;
+                            let owed = if rdrained {
+                                Vec::new()
+                            } else {
+                                let mut o: Vec<TDataTime> = Vec::new();
+                                let mut cursor = 0usize;
+                                for (lo, hi) in released_acc.iter().copied() {
+                                    if lo > cursor {
+                                        o.push(TDataTime::covering(cursor, lo - 1));
+                                    }
+                                    cursor = cursor.max(hi.saturating_add(1));
+                                }
+                                o.push(TDataTime::open(cursor));
+                                o
+                            };
+                            crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                        }
                         if std::env::var_os("TIMELYMON_NUPROBE").is_some() {
                             eprintln!(
                                 "[DOWN] caps={:?} tf={:?} lf={:?} rf={:?}",
