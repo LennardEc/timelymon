@@ -3113,6 +3113,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 )
                             };
                             best_effort.clear();
+                            if std::env::var_os("TIMELYMON_RELPROBE").is_some() {
+                                eprintln!("[DOWN] owed={owed:?}");
+                            }
                         }
                         crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
                     }

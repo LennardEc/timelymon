@@ -2922,3 +2922,27 @@ pre-final downgrade, and the measurement says it does not, so the next probe is 
 theoretical: print the owed set at every downgrade under TIMELYMON_RULEFLOOR on pf_straggler_mid
 w1 and find the downgrade that dropped coverage of tp 146. Everything needed is env-gated and in
 the tree.
+
+### The remaining loss is at the COVERING-STAMP transition, and the trace pins the downgrade
+
+Full trace (env-gated `[DOWN]` print now in the tree; log preserved at the session scratchpad as
+`down.txt`): the last healthy downgrade published `owed=[Interval(145,150), Interval(295,299)]`,
+exactly the parked populations. The drop then occurred with `caps=[TimePoint(299), TimePoint(300)]`.
+`covering(a,a)` collapses to `TimePoint(a)`, so a LATER downgrade received a rule complement
+consisting of single-point claims at 299/300 and nothing else, meaning: at the covering-stamp EOS
+transition the frontier's `TimePoint` stamps become the only islands of the cut, the permanent
+straggler island at 150 VANISHES from the frontier, the rule's released spans jump to cover
+[0,~298] as ENTITLEMENT, and the complement stops claiming [145,150]/[295,299] while their entries
+are still parked (the erosion did not drain them in that same activation; the subsequent EOS
+`release_all` emitted them under the already-narrowed caps and they were dropped).
+
+So the failing invariant is precisely constraint 2, localized: at the transition activation the
+entitlement moves (island disappears from the frontier) but the drain does not happen in the same
+activation. Candidate mechanisms for the next session, in order of likelihood: (a) the erosion in
+the transition activation runs BEFORE the frontier movement is visible in the borrowed frontier
+handles, so it still sees the island while the downgrade (later in the same closure) sees the
+covering stamps -- a within-activation ordering skew between two reads of the same frontiers;
+(b) the erosion's release_range in that activation is gated off (probe or region shape) while the
+rule's complement is not. Distinguish by printing the erosion's cut AND the rule's cut in the same
+activation; if they differ, it is (a) and the fix is to build the cut ONCE per activation and hand
+the same value to both, which is the single-resolve design's core statement arriving bottom-up.
