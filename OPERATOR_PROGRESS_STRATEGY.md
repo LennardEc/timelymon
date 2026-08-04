@@ -2946,3 +2946,29 @@ covering stamps -- a within-activation ordering skew between two reads of the sa
 rule's complement is not. Distinguish by printing the erosion's cut AND the rule's cut in the same
 activation; if they differ, it is (a) and the fix is to build the cut ONCE per activation and hand
 the same value to both, which is the single-resolve design's core statement arriving bottom-up.
+
+### ROOT CAUSE OF THE RULE-FLOOR LOSS: the per-activation complement is not monotone
+
+The cut comparison disproved the skew hypothesis: erosion and rule see the SAME regions in each
+activation. The chain is instead visible end to end in the trace:
+
+* healthy downgrades publish `owed=[Interval(145,150), Interval(295,299)]` (correct);
+* but the caps at emission are `[TimePoint(299), TimePoint(300)]`, which are `cover_target`
+  RESCUES: `covering(145,150)` clamped up to an open tail at 299/300 collapses to a point;
+* that happens only when the claim is UNPARENTABLE, i.e. some EARLIER downgrade published a
+  complement that omitted `[145,150]`, the capability was released, and every later activation
+  that correctly re-claimed it could no longer be parented.
+
+So the defect is that the rule complement, recomputed from scratch each activation, is not
+MONOTONE: a transient over-entitlement (one probe answer fluctuating up under partially resolved
+timestamps, exactly the `safe_cut_off` regression the codebase already documents) releases a
+capability that can never be re-minted. One transient wrong answer is permanent. HEAD's
+`floor_hwm` was enforcing precisely this monotonicity, just anchored on the wrong plane.
+
+THE FIX DESIGN, now fully determined by measurements: accumulate the released spans across
+activations (`released_acc`, a merged span union, monotone by construction because drains are
+irreversible), union in each activation's entitlement ONLY when the same activation's resolve has
+drained it, and publish the complement of the ACCUMULATED union. Monotone promise, synchronous
+drain, both planes, real eos: every one of the four measured failure modes is closed by
+construction. This is the single-resolve design plus the one rule the campaign keeps re-learning:
+a promise may only ever shrink.

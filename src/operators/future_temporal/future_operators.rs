@@ -2797,6 +2797,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             &[time_frontier.frontier(), data_frontier.frontier()],
                             agg_max_tp.map_or(0, |m| m + 1),
                         );
+                        if std::env::var_os("TIMELYMON_RELPROBE").is_some() {
+                            eprintln!("[CUT-ERO] regions={:?}", cut.settled_regions());
+                        }
                         for (region_lo, region_hi) in cut.settled_regions() {
                             let Some(a) =
                                 safe_cut_off(region_hi, interval.get_raw_end(), &mut obs_seq)
@@ -3102,6 +3105,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 .flat_map(|f| f.iter())
                                 .filter_map(|el| el.bounds())
                                 .any(|(_, hi)| hi == usize::MAX);
+                            if std::env::var_os("TIMELYMON_RELPROBE").is_some() {
+                                eprintln!("[CUT-RULE] regions={:?} drained={rdrained}", rc.settled_regions());
+                            }
                             owed = if rdrained {
                                 Vec::new()
                             } else {
