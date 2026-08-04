@@ -3018,3 +3018,13 @@ infinite window and the anti-join composition, w1 and w4, none vacuous), suite 5
 replays 31/0. Remaining: replicate in until_agg, then the teardown (delete the dead computation,
 drain cap to hard assert, waiver probe to assert, prev fallback, clip rescue), each behind the
 battery.
+
+### until_agg on the rule floor too. Both aggregations now promise from timestamps and completeness alone.
+
+Same four ingredients over the three-plane cut (time, lhs, rhs). Gates: verdicts identical to the
+pre-flip binary on eight configurations (finite and infinite windows, three fixtures, w1 and w4),
+park and waiver probes silent at w4, suite 575/0, flake 12x, replays 31/0. Remaining: the teardown
+(step 4) -- delete the overwritten one-plane walk + drain cap in both aggregations, demote the
+drain cap to a hard assert, flip the waiver probe to an assert, remove the prev fallback and the
+clip rescue branch -- one commit each behind the full battery; then step 3 (next's island-claim
+bug) and the queued items.

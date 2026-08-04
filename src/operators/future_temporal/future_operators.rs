@@ -1168,6 +1168,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 };
                 // Forward-only floor high-water mark; see future_owed_hulls.
                 let mut floor_hwm: usize = 0;
+                let mut ua_max_tp: Option<usize> = None;
+                let mut released_acc: Vec<(usize, usize)> = Vec::new();
                 // Floor of the last open tail published; see the parked-state
                 // claim at the end of the activation.
                 let mut last_tail: Option<usize> = None;
@@ -1182,6 +1184,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
+                            ua_max_tp = Some(ua_max_tp.map_or(tp, |m: usize| m.max(tp)));
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
@@ -1789,7 +1792,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             .values()
                             .filter_map(|agg| agg.lowest_pending_tp())
                             .min();
-                        let (mut owed, best_effort) = future_owed_hulls(
+                        let (mut owed, mut best_effort) = future_owed_hulls(
                             &[
                                 time_frontier.frontier(),
                                 lhs_frontier.frontier(),
@@ -1836,6 +1839,59 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             if let Some(t) = last_tail {
                                 owed.push(TDataTime::open(t));
                             }
+                        }
+                        // Rule floor, same as eventually_agg: gap-plus-tail
+                        // complement of the accumulated entitlement over the
+                        // three-plane cut; the computation above is overwritten
+                        // and dies at the teardown step.
+                        {
+                            let rc = crate::types::SettledCut::from_frontiers(
+                                &[
+                                    time_frontier.frontier(),
+                                    lhs_frontier.frontier(),
+                                    rhs_frontier.frontier(),
+                                ],
+                                ua_max_tp.map_or(0, |m| m + 1),
+                            );
+                            let rdrained = time_frontier.frontier().is_empty()
+                                && lhs_frontier.frontier().is_empty()
+                                && rhs_frontier.frontier().is_empty();
+                            for (lo, hi) in rc.settled_regions() {
+                                let Some(a) =
+                                    safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                                else {
+                                    continue;
+                                };
+                                if a > lo {
+                                    released_acc.push((lo, a - 1));
+                                }
+                            }
+                            released_acc.sort_unstable();
+                            let mut merged: Vec<(usize, usize)> = Vec::new();
+                            for (lo, hi) in released_acc.drain(..) {
+                                match merged.last_mut() {
+                                    Some((_, mh)) if lo <= mh.saturating_add(1) => {
+                                        *mh = (*mh).max(hi)
+                                    }
+                                    _ => merged.push((lo, hi)),
+                                }
+                            }
+                            released_acc = merged;
+                            owed = if rdrained {
+                                Vec::new()
+                            } else {
+                                let mut o: Vec<TDataTime> = Vec::new();
+                                let mut cursor = 0usize;
+                                for (lo, hi) in released_acc.iter().copied() {
+                                    if lo > cursor {
+                                        o.push(TDataTime::covering(cursor, lo - 1));
+                                    }
+                                    cursor = cursor.max(hi.saturating_add(1));
+                                }
+                                o.push(TDataTime::open(cursor));
+                                o
+                            };
+                            best_effort.clear();
                         }
                         crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
                     }
