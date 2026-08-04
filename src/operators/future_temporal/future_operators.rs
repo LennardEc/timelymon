@@ -2555,6 +2555,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 // the EOS transition the frontiers hold only covering TimePoint
                 // stamps, and a usize::MAX eos fabricates a phantom region.
                 let mut agg_max_tp: Option<usize> = None;
+                // Monotone accumulated entitlement (rule floor): spans once
+                // released may never be re-claimed, so the complement is
+                // computed against this union, never from scratch.
+                let mut released_acc: Vec<(usize, usize)> = Vec::new();
                 // Floor of the last open tail published; see the parked-state
                 // claim at the end of the activation.
                 let mut last_tail: Option<usize> = None;
@@ -3108,15 +3112,50 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             if std::env::var_os("TIMELYMON_RELPROBE").is_some() {
                                 eprintln!("[CUT-RULE] regions={:?} drained={rdrained}", rc.settled_regions());
                             }
+                            for (lo, hi) in rc.settled_regions() {
+                                let Some(a) =
+                                    safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                                else {
+                                    continue;
+                                };
+                                if a > lo {
+                                    released_acc.push((lo, a - 1));
+                                }
+                            }
+                            released_acc.sort_unstable();
+                            let mut merged: Vec<(usize, usize)> = Vec::new();
+                            for (lo, hi) in released_acc.drain(..) {
+                                match merged.last_mut() {
+                                    Some((_, mh)) if lo <= mh.saturating_add(1) => {
+                                        *mh = (*mh).max(hi)
+                                    }
+                                    _ => merged.push((lo, hi)),
+                                }
+                            }
+                            released_acc = merged;
                             owed = if rdrained {
                                 Vec::new()
                             } else {
-                                owed_from_release_rule(
-                                    &rc,
-                                    &mut obs_seq,
-                                    interval.get_raw_end(),
-                                    rhas_tail,
-                                )
+                                let top = if rhas_tail {
+                                    rc.ceiling()
+                                } else {
+                                    agg_max_tp.map_or(0, |m| m + 1)
+                                };
+                                let mut o: Vec<TDataTime> = Vec::new();
+                                let mut cursor = 0usize;
+                                for (lo, hi) in released_acc.iter().copied() {
+                                    if lo > cursor && cursor < top {
+                                        o.push(TDataTime::covering(cursor, (lo - 1).min(top - 1)));
+                                    }
+                                    cursor = cursor.max(hi.saturating_add(1));
+                                }
+                                if cursor < top {
+                                    o.push(TDataTime::covering(cursor, top - 1));
+                                }
+                                if rhas_tail {
+                                    o.push(TDataTime::open(rc.ceiling()));
+                                }
+                                o
                             };
                             best_effort.clear();
                             if std::env::var_os("TIMELYMON_RELPROBE").is_some() {

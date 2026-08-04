@@ -2972,3 +2972,13 @@ drained it, and publish the complement of the ACCUMULATED union. Monotone promis
 drain, both planes, real eos: every one of the four measured failure modes is closed by
 construction. This is the single-resolve design plus the one rule the campaign keeps re-learning:
 a promise may only ever shrink.
+
+### Monotone accumulation implemented, losses UNCHANGED: the parenthood break is earlier
+
+The accumulated-union floor (monotone by construction, same three configs) loses the identical
+23/48/16 pairs. So the chain-break is not a transient over-claim in later activations: the caps are
+already degenerate (TimePoint rescues) before the traced window, and the first unparentable event
+lies further back. Next session's first command: add an env-gated print inside
+`downgrade_owed_hulls` at the clip/rescue branch (element, prior caps), run pf_straggler_mid w1
+under TIMELYMON_RULEFLOOR, and find the FIRST rescue -- that activation is the actual break. All
+machinery is env-gated in the tree; default path verdict-neutral, suite 575/0.
