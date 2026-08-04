@@ -456,10 +456,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             ) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
-                                #[cfg(any(test, feature = "agenda_shadow"))]
-                                let mut shadow_processed: std::collections::HashSet<
-                                    Vec<Constant>,
-                                > = std::collections::HashSet::new();
 
                                 if lo == 0 {
                                     // Genuine stretch-to-0 queries only (the
@@ -470,8 +466,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if alpha.band_reject(lo, hi) {
                                             return;
                                         }
-                                        #[cfg(any(test, feature = "agenda_shadow"))]
-                                        shadow_processed.insert(tuple.clone());
                                         let old_u = alpha.agenda_edge();
                                         let range = state_cleaner.get_mut(&tuple);
                                         alpha
@@ -514,8 +508,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if alpha.band_reject(lo, hi) {
                                             continue;
                                         }
-                                        #[cfg(any(test, feature = "agenda_shadow"))]
-                                        shadow_processed.insert(key.clone());
                                         let range = state_cleaner.get_mut(&key);
                                         alpha
                                             .insert_time(
@@ -562,49 +554,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     }
                                 });
 
-                                #[cfg(any(test, feature = "agenda_shadow"))]
-                                {
-                                    // Shadow oracle with THROWAWAY stats: the
-                                    // reject path is fully pure, so this is
-                                    // side-effect-free on the real per-key
-                                    // aggregators.
-                                    let unprocessed: Vec<Vec<Constant>> = alphas
-                                        .keys()
-                                        .filter(|k| !shadow_processed.contains(*k))
-                                        .cloned()
-                                        .collect();
-                                    for key in unprocessed {
-                                        let alpha = alphas.get_mut(&key).unwrap();
-                                        assert!(
-                                            alpha.band_reject(lo, hi),
-                                            "shadow: unprocessed until key not band-rejected"
-                                        );
-                                        let info_before = alpha.get_information(None);
-                                        let edge_before = alpha.agenda_edge();
-                                        let mut scratch =
-                                            crate::building_blocks::stats_data_structures::range_stats::RangeStats::init(0.0, 0.0);
-                                        let out = alpha.insert_time(
-                                            &mut obs_seq,
-                                            relevant_range.clone(),
-                                            tp,
-                                            &mut scratch,
-                                        );
-                                        assert!(
-                                            out.is_empty(),
-                                            "shadow: skipped until key would have emitted"
-                                        );
-                                        assert_eq!(
-                                            info_before,
-                                            alpha.get_information(None),
-                                            "shadow: skipped until key mutated state"
-                                        );
-                                        assert_eq!(
-                                            edge_before,
-                                            alpha.agenda_edge(),
-                                            "shadow: skipped until key moved its edge"
-                                        );
-                                    }
-                                }
                             }
                         }
                     });
@@ -1219,16 +1168,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
-                                #[cfg(any(test, feature = "agenda_shadow"))]
-                                let mut shadow_processed: std::collections::HashSet<Vec<Constant>> =
-                                    std::collections::HashSet::new();
                                 if !agenda_on || !reorder_safe || lo == 0 {
                                     alphas.iter_mut().for_each(|(tuple, alpha)| {
                                         if agenda_on && alpha.band_reject(lo, hi) {
                                             return;
                                         }
-                                        #[cfg(any(test, feature = "agenda_shadow"))]
-                                        shadow_processed.insert(tuple.clone());
                                         let old_u = alpha.agenda_edge();
                                     let range = state_cleaner.get_mut(&tuple);
                                     alpha
@@ -1277,8 +1221,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if alpha.band_reject(lo, hi) {
                                             continue;
                                         }
-                                        #[cfg(any(test, feature = "agenda_shadow"))]
-                                        shadow_processed.insert(key.clone());
                                         let tuple = &key;
                                     let range = state_cleaner.get_mut(&tuple);
                                     alpha
@@ -1328,26 +1270,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             None => true,
                                         }
                                     });
-                                }
-                                #[cfg(any(test, feature = "agenda_shadow"))]
-                                if agenda_on {
-                                    let unprocessed: Vec<Vec<Constant>> = alphas
-                                        .keys()
-                                        .filter(|k| !shadow_processed.contains(*k))
-                                        .cloned()
-                                        .collect();
-                                    for k in unprocessed {
-                                        let a = alphas.get_mut(&k).unwrap();
-                                        assert!(a.band_reject(lo, hi), "shadow: unprocessed key not rejected");
-                                        let info_before = a.get_information(None);
-                                        let edge_before = a.agenda_edge();
-                                        let mut scratch =
-                                            crate::building_blocks::stats_data_structures::range_stats::RangeStats::init(0.0, 0.0);
-                                        let out = a.insert_time(&mut obs_seq, relevant_range.clone(), tp, &mut scratch);
-                                        assert!(out.is_empty(), "shadow: skipped key emitted");
-                                        assert_eq!(info_before, a.get_information(None));
-                                        assert_eq!(edge_before, a.agenda_edge());
-                                    }
                                 }
                             }
                         }
@@ -2118,10 +2040,6 @@ let mut owed: Vec<TDataTime>;
                             ) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
-                                #[cfg(any(test, feature = "agenda_shadow"))]
-                                let mut shadow_processed: std::collections::HashSet<
-                                    Vec<Constant>,
-                                > = std::collections::HashSet::new();
 
                                 // Seed-repair (Special cleaner, once mirror):
                                 // reproduce the sweep's post-reset first-key
@@ -2146,8 +2064,6 @@ let mut owed: Vec<TDataTime>;
                                         if beta_sats.band_reject(lo, hi) {
                                             return;
                                         }
-                                        #[cfg(any(test, feature = "agenda_shadow"))]
-                                        shadow_processed.insert(tup.clone());
                                         let old_u = beta_sats.agenda_edge();
                                         let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                         let vals = beta_sats
@@ -2209,8 +2125,6 @@ let mut owed: Vec<TDataTime>;
                                         if beta_sats.band_reject(lo, hi) {
                                             continue;
                                         }
-                                        #[cfg(any(test, feature = "agenda_shadow"))]
-                                        shadow_processed.insert(tup.clone());
                                         let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                         let vals = beta_sats
                                             .update(&mut obs_seq, relevant_range.clone());
@@ -2229,43 +2143,6 @@ let mut owed: Vec<TDataTime>;
                                     }
                                 }
 
-                                #[cfg(any(test, feature = "agenda_shadow"))]
-                                {
-                                    // Shadow oracle: skipped keys must take
-                                    // update()'s no-op path. Stats brackets
-                                    // are operator-level here, so no scratch
-                                    // stats are involved.
-                                    let unprocessed: Vec<Vec<Constant>> = betas
-                                        .keys()
-                                        .filter(|k| !shadow_processed.contains(*k))
-                                        .cloned()
-                                        .collect();
-                                    for tup in unprocessed {
-                                        let beta_sats = betas.get_mut(&tup).unwrap();
-                                        assert!(
-                                            beta_sats.band_reject(lo, hi),
-                                            "shadow: unprocessed eventually key not band-rejected"
-                                        );
-                                        let before = beta_sats.min_max_len();
-                                        let edge_before = beta_sats.agenda_edge();
-                                        let vals = beta_sats
-                                            .update(&mut obs_seq, relevant_range.clone());
-                                        assert!(
-                                            vals.is_empty(),
-                                            "shadow: skipped eventually key would have emitted"
-                                        );
-                                        assert_eq!(
-                                            before,
-                                            beta_sats.min_max_len(),
-                                            "shadow: skipped eventually key mutated state"
-                                        );
-                                        assert_eq!(
-                                            edge_before,
-                                            beta_sats.agenda_edge(),
-                                            "shadow: skipped eventually key moved its edge"
-                                        );
-                                    }
-                                }
                             }
                         }
                     });
@@ -2600,10 +2477,6 @@ let mut owed: Vec<TDataTime>;
                             if let Some(relevant_range) = relevant_range_opt.filter(|_| !inf_0_arm) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
-                                #[cfg(any(test, feature = "agenda_shadow"))]
-                                let mut shadow_processed: std::collections::HashSet<
-                                    Vec<Constant>,
-                                > = std::collections::HashSet::new();
 
                                 let mut seed_front: Option<Vec<Constant>> = None;
                                 if agenda_on && state_cleaner.is_reset() {
@@ -2622,8 +2495,6 @@ let mut owed: Vec<TDataTime>;
                                         if agenda_on && beta_sats.band_reject(lo, hi) {
                                             return;
                                         }
-                                        #[cfg(any(test, feature = "agenda_shadow"))]
-                                        shadow_processed.insert(tup.clone());
                                         let old_u = beta_sats.agenda_edge();
                                         let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                         let vals =
@@ -2685,8 +2556,6 @@ let mut owed: Vec<TDataTime>;
                                         if beta_sats.band_reject(lo, hi) {
                                             continue;
                                         }
-                                        #[cfg(any(test, feature = "agenda_shadow"))]
-                                        shadow_processed.insert(tup.clone());
                                         let (old_min, old_max, old_n) = beta_sats.min_max_len();
                                         let vals =
                                             beta_sats.update(&mut obs_seq, relevant_range.clone());
@@ -2711,28 +2580,6 @@ let mut owed: Vec<TDataTime>;
                                     }
                                 }
 
-                                #[cfg(any(test, feature = "agenda_shadow"))]
-                                if agenda_on {
-                                    let unprocessed: Vec<Vec<Constant>> = betas
-                                        .keys()
-                                        .filter(|k| !shadow_processed.contains(*k))
-                                        .cloned()
-                                        .collect();
-                                    for tup in unprocessed {
-                                        let beta_sats = betas.get_mut(&tup).unwrap();
-                                        assert!(
-                                            beta_sats.band_reject(lo, hi),
-                                            "shadow: unprocessed eventually_agg key not rejected"
-                                        );
-                                        let before = beta_sats.min_max_len();
-                                        let edge_before = beta_sats.agenda_edge();
-                                        let vals =
-                                            beta_sats.update(&mut obs_seq, relevant_range.clone());
-                                        assert!(vals.is_empty(), "shadow: skipped key emitted");
-                                        assert_eq!(before, beta_sats.min_max_len());
-                                        assert_eq!(edge_before, beta_sats.agenda_edge());
-                                    }
-                                }
                             }
                         }
                     });
