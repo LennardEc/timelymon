@@ -3008,3 +3008,13 @@ real eos (`max_tp + 1`), never `usize::MAX`; (3) monotone ACCUMULATION of the en
 activations; (4) the gap-plus-tail antichain shape. Remaining to promote it from env gate to
 default: flip the gate, delete the drain cap and the one-plane walk for this operator, replicate in
 until_agg, then the step-4 mitigation teardown behind the full battery.
+
+### The rule floor is now eventually_agg's DEFAULT
+
+Flipped after the gate-verified measurements; the superseded computation (one-plane walk + drain
+cap) is left in place and overwritten, to be deleted in the teardown step. Gates on the flip:
+verdicts identical to the pre-flip binary on ten configurations (five formulas including the
+infinite window and the anti-join composition, w1 and w4, none vacuous), suite 575/0, flake 12x,
+replays 31/0. Remaining: replicate in until_agg, then the teardown (delete the dead computation,
+drain cap to hard assert, waiver probe to assert, prev fallback, clip rescue), each behind the
+battery.

@@ -3097,7 +3097,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 owed.push(TDataTime::open(t));
                             }
                         }
-                        if std::env::var_os("TIMELYMON_RULEFLOOR").is_some() {
+                        // DEFAULT since the gate-verified flip: the rule floor
+                        // (gap-plus-tail complement of accumulated entitlement)
+                        // replaces the one-plane walk + drain cap computed
+                        // above, which are left in place until the teardown
+                        // step and are overwritten here.
+                        {
                             let rc = crate::types::SettledCut::from_frontiers(
                                 &[time_frontier.frontier(), data_frontier.frontier()],
                                 agg_max_tp.map_or(0, |m| m + 1),
