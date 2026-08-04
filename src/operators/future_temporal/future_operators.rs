@@ -2033,7 +2033,15 @@ let mut owed: Vec<TDataTime>;
                             cand
                         });
                         for (p, q) in islands {
-                            let lo = p.saturating_sub(1).max(floor_hwm);
+                            // NO hwm clamp on a BOUNDED island claim (the
+                            // 7bc8ec2b rule, second copy): clamping raised lo
+                            // to the tail floor, where the guard below then
+                            // discarded EVERY island claim whenever a tail
+                            // existed, so a verdict inside a live island fell
+                            // into the waiver bucket and was stamped at the
+                            // tail (measured: 23 relabels at w4 on
+                            // pf_straggler_mid). The hwm is a TAIL argument.
+                            let lo = p.saturating_sub(1);
                             if open_floor.is_some_and(|f| lo >= f) {
                                 continue;
                             }

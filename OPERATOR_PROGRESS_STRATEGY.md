@@ -3044,3 +3044,13 @@ still relabel emissions. The teardown completes only after the whole family migr
 floor. Remaining queue: migrate the four non-agg future operators; step 3 (next's island-claim
 clamp bug -- note the migration SUBSUMES it, since the rule floor has no island clamp); the
 multi-worker VeriMon battery rows; neg_until's ooo-tuple drop; the ungated create_dataflow path.
+
+### Step 3 done: next's island clamp removed; the whole future family now emits without relabels
+
+The 7bc8ec2b defect's second copy, fixed the same way: no hwm clamp on bounded island claims. The
+23 w4 relabels go to 0; verdicts identical on six NEXT configurations at w1/w4; suite 575/0, flake
+12x, replays clean. A COVERPROBE sweep across the plain future family (eventually_finite,
+until_finite, next, neg_until) is now ZERO everywhere measured at both worker counts, and the two
+aggregations are on the rule floor. The producers no longer relabel on these fixtures, which
+unblocks the remaining teardown (prev fallback, waiver-to-assert) -- gated next on a broader sweep,
+since "zero on three fixtures" is not "zero".
