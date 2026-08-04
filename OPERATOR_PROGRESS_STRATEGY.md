@@ -2982,3 +2982,29 @@ lies further back. Next session's first command: add an env-gated print inside
 `downgrade_owed_hulls` at the clip/rescue branch (element, prior caps), run pf_straggler_mid w1
 under TIMELYMON_RULEFLOOR, and find the FIRST rescue -- that activation is the actual break. All
 machinery is env-gated in the tree; default path verdict-neutral, suite 575/0.
+
+### THE CORRECT FLOOR EXISTS: gap-plus-tail complement of the accumulated entitlement. Verdict-identical, all probes silent.
+
+The final piece was the antichain SHAPE, found by the rescue probe: the very first downgrade
+publishes `[TimePoint(0), open(1)]`, and any later ceiling-bounded complement piece
+(`covering(0, ceil-1)`) MERGES across that partition boundary -- jointly covered by two parents,
+singly by neither, so the single-parent rule rejects it, the rescue clamps it to a point at the
+tail, and every subsequent claim inherits degenerate caps. 1724 rescues on pf_straggler_mid, the
+first one at activation one.
+
+The correct shape has no ceiling piece at all: bounded gaps BETWEEN the accumulated released spans,
+then ONE open tail at the release's end (`open(cursor)`). Gaps shrink inside their parents and the
+tail floor only rises, so every element is single-parented by construction, and no rescue can fire.
+
+Under `TIMELYMON_RULEFLOOR` on eventually_agg, measured:
+* verdicts IDENTICAL to HEAD on all three loss configs (1451 / 1451 / 530), w1 and w4;
+* parked probe 0, waiver 0, dropped 0, at both worker counts;
+* suite 575/0.
+
+This floor consumes NOTHING but timestamps and completeness information: no parked state, no
+`floor_hwm`, no drain cap, no plane asymmetry. The four ingredients, each forced by a measured
+failure: (1) entitlement from `safe_cut_off` over settled regions of the BOTH-planes cut; (2) a
+real eos (`max_tp + 1`), never `usize::MAX`; (3) monotone ACCUMULATION of the entitlement across
+activations; (4) the gap-plus-tail antichain shape. Remaining to promote it from env gate to
+default: flip the gate, delete the drain cap and the one-plane walk for this operator, replicate in
+until_agg, then the step-4 mitigation teardown behind the full battery.

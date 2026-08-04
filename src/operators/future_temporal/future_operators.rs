@@ -3133,28 +3133,25 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
                             }
                             released_acc = merged;
+                            // Complement with NO ceiling-bounded piece: gaps
+                            // between accumulated released spans, then ONE open
+                            // tail at the release's end. A ceiling-bounded
+                            // piece merges across the previous antichain's
+                            // partition boundary every activation and is
+                            // unparentable under the single-parent rule; this
+                            // shape shrinks inside its parents by construction.
                             owed = if rdrained {
                                 Vec::new()
                             } else {
-                                let top = if rhas_tail {
-                                    rc.ceiling()
-                                } else {
-                                    agg_max_tp.map_or(0, |m| m + 1)
-                                };
                                 let mut o: Vec<TDataTime> = Vec::new();
                                 let mut cursor = 0usize;
                                 for (lo, hi) in released_acc.iter().copied() {
-                                    if lo > cursor && cursor < top {
-                                        o.push(TDataTime::covering(cursor, (lo - 1).min(top - 1)));
+                                    if lo > cursor {
+                                        o.push(TDataTime::covering(cursor, lo - 1));
                                     }
                                     cursor = cursor.max(hi.saturating_add(1));
                                 }
-                                if cursor < top {
-                                    o.push(TDataTime::covering(cursor, top - 1));
-                                }
-                                if rhas_tail {
-                                    o.push(TDataTime::open(rc.ceiling()));
-                                }
+                                o.push(TDataTime::open(cursor));
                                 o
                             };
                             best_effort.clear();

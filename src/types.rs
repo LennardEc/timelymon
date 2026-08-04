@@ -1636,6 +1636,11 @@ pub fn downgrade_owed_hulls(
         .into_iter()
         .filter_map(|el| {
             let held = clip_to_held(&current, &el);
+            if std::env::var_os("TIMELYMON_RESCUEPROBE").is_some() {
+                if held.as_ref() != Some(&el) {
+                    eprintln!("[RESCUE] el={el:?} -> {held:?} caps={current:?}");
+                }
+            }
             // A GUARANTEED element with nothing left to clip to is a LOST
             // claim: any output later computed inside it becomes unmintable.
             // Loud in debug so holes surface.
