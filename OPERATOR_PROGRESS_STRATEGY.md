@@ -3054,3 +3054,15 @@ until_finite, next, neg_until) is now ZERO everywhere measured at both worker co
 aggregations are on the rule floor. The producers no longer relabel on these fixtures, which
 unblocks the remaining teardown (prev fallback, waiver-to-assert) -- gated next on a broader sweep,
 since "zero on three fixtures" is not "zero".
+
+### Teardown complete for prev: the fallback is gone, and its w4 verdict loss with it
+
+With the producers fixed (rule floor in both aggregations, island clamp removed in next), a wide
+COVERPROBE sweep including the PREVIOUS-over-aggregation compositions measures ZERO relabels at
+both worker counts. The prev fallback is therefore removed: the data-path emission derives from the
+input capability again, unconditionally, and timely's own delayed() check is the tripwire if a
+relabelled batch ever reappears. Gates: the formerly-crashing composition exits 0, VeriMon 4/4 at
+w1 AND w4 (the fallback had lost a verdict at w4: 290 vs 291), suite 575/0, flake 12x, replays
+clean. Remaining queue: multi-worker VeriMon rows in the battery, neg_until's ooo-tuple drop, the
+ungated create_dataflow path, and flipping the waiver print to an assert once a broader fixture
+population confirms zero relabels.
