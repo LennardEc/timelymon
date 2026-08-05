@@ -3286,3 +3286,29 @@ Remaining in this area: `cross_product` still publishes `settled_floor` (it is o
 machinery already, so it is a small change), and the streaming payoff of the gapped anti-join is not
 yet visible on the current fixtures -- the pre-EOS counts are unchanged, so what has been bought so
 far is the correct SHAPE downstream, not yet more throughput.
+
+### cross_product on the gapped publication too: the relational family is complete
+
+`cross_product` already held a `CapabilitySet` and emitted through `emit_cover_from_set`, so only
+two things changed. The publication moves from `downgrade_owed(settled_floor(...))` to the
+complement of the settled intersection, the same rule as the anti-joins (a cross product is a join
+on no shared variables, so `compl_set (Join a b) = compl_set a INTER compl_set b` applies verbatim).
+And the emission moves from a SINGLE cover to `emit_cover_partitioned`, which had to change with it:
+once the owed set has gaps, a batch spanning `[lowest, highest]` can straddle one, and
+`emit_cover_from_set` would then clamp it under the tail -- relabelling the batch and detaching its
+time from its contents, which is exactly the defect that broke `prev`.
+
+Measured: 860 gapped publications at w1 and 809 at w4 on pf_straggler_mid, where there were none.
+Verdicts identical to the pre-conversion binary on eight configurations at w1/w4 (bare cross
+product, and with a past and a future operator on either side), VeriMon 3/3 on three formulas at
+BOTH worker counts, suite 576/0, flake 12x, replays 37/0 plus two new relational rows.
+
+STATUS: every operator that holds a capability now publishes a gapped owed set -- the whole finite
+future family, both anti-joins, and cross_product -- and join/union never needed one. The remaining
+scalar publications are the four INFINITE future variants, which is the standing deliberate
+exclusion, and the past family's `owed_hulls`, which is a different (already island-shaped)
+construction.
+
+Still not bought: throughput. Pre-EOS release counts are unchanged by both relational commits. The
+gapped shape is now correct end to end, but on these fixtures nothing downstream converts it into
+earlier output, and that is the next thing to measure rather than assume.

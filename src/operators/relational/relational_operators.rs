@@ -973,6 +973,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut cleaned_up_to = 0usize;
+                let mut cp_max_tp: Option<usize> = None;
                 move |(lhs_input, _lhs_frontier), (rhs_input, _rhs_frontier), output| {
                     lhs_input.for_each_time(|_time, data| {
                         for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
@@ -1039,14 +1040,26 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .map(|r| r.end())
                             .max()
                             .unwrap();
-                        let mut send_result = results
+                        let send_result = results
                             .drain()
                             .map(|(tup, data)| (tup, data))
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        if let Some(emit_cap) = crate::types::emit_cover_from_set(&caps, lowest_tp, highest_tp) {
-                            output.session(&emit_cap).give_container(&mut send_result);
-                        } else {
+                        cp_max_tp = Some(cp_max_tp.map_or(highest_tp, |m: usize| m.max(highest_tp)));
+                        // PARTITIONED, not a single cover. Once the owed set
+                        // below has gaps, a batch spanning [lowest, highest]
+                        // can straddle one, and `emit_cover_from_set` would
+                        // then clamp it under the tail -- relabelling the batch
+                        // and detaching its time from its contents, the defect
+                        // that broke `prev`. `lowest_tp`/`highest_tp` are kept
+                        // only for the emptiness assert.
+                        let _ = (lowest_tp, highest_tp);
+                        if caps.is_empty() {
                             debug_assert!(false, "cross_product: emission from an empty owed set");
+                        }
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
                         }
                     }
 
@@ -1075,13 +1088,34 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     // Last statement on purpose: every emission above minted
                     // from the pre-downgrade set.
-                    crate::types::downgrade_owed(
-                        &mut caps,
-                        crate::types::settled_floor([
-                            _lhs_frontier.frontier(),
-                            _rhs_frontier.frontier(),
-                        ]),
+                    // Owed = complement of the settled INTERSECTION of both
+                    // inputs, the same rule as the anti-joins
+                    // (`compl_set (Join a b) = compl_set a INTER compl_set b`;
+                    // a cross product is a join on no shared variables).
+                    let rc = crate::types::SettledCut::from_frontiers(
+                        &[_lhs_frontier.frontier(), _rhs_frontier.frontier()],
+                        cp_max_tp.map_or(0, |m| m + 1),
                     );
+                    let drained = _lhs_frontier.frontier().is_empty()
+                        && _rhs_frontier.frontier().is_empty();
+                    let owed = if drained {
+                        Vec::new()
+                    } else {
+                        let mut o: Vec<TDataTime> = Vec::new();
+                        let mut cursor = 0usize;
+                        for (lo, hi) in rc.settled_regions() {
+                            if lo > cursor {
+                                o.push(TDataTime::covering(cursor, lo - 1));
+                            }
+                            cursor = cursor.max(hi.saturating_add(1));
+                        }
+                        o.push(TDataTime::open(cursor));
+                        o
+                    };
+                    if std::env::var_os("TIMELYMON_RELOWED").is_some() && owed.len() > 1 {
+                        eprintln!("[REL-OWED-CP] gapped: {owed:?}");
+                    }
+                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
         );

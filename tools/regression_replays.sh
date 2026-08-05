@@ -220,6 +220,19 @@ check "plane-divergence-neg-w4" 3 $V \
   --sig $S --log data/OpenBugs/t11_rand.csv \
   --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 4
 
+# RELATIONAL GAPPED PUBLICATION (2026-08-02). The anti-joins and cross_product
+# now publish the complement of the settled INTERSECTION instead of a scalar
+# floor, and emit cover-partitioned. Measured gapped publications where there
+# were none: anti_join_equal_attrs 858 (w1) / 2072 (w4), cross_product 860/809.
+check "relational-antijoin-gapped-w4" 3 $V \
+  --formula 'A(x0,x1) AND NOT (EVENTUALLY [0,3] B(x0,x1))' \
+  --sig $S --log data/OpenBugs/t11_rand.csv \
+  --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 4
+check "relational-crossproduct-gapped-w4" 3 $V \
+  --formula 'A(x0,x1) AND (EVENTUALLY [0,3] B(x2,x3))' \
+  --sig $S --log data/OpenBugs/t11_rand.csv \
+  --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 4
+
 # (b) standalone: A(10,20,30) is killed by B(20,30,10); only A(40,50,60) survives.
 r3_bad=0
 for w in 1 4; do
