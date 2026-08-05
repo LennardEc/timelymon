@@ -3137,3 +3137,30 @@ the standing decision.
 
 Gates: verdicts identical to the pre-migration binary on ten configurations at w1/w4 (plain and
 anti-join compositions, three fixtures), zero waivers, suite 575/0, flake 12x, replays 34/0.
+
+## SOUNDNESS BUG in `settled_regions`: a region could reach past the tail. Found by formal comparison.
+
+`SettledCut::from_frontiers` UNIONS the islands of all frontiers but takes the MIN of their tails,
+so an island contributed by one frontier routinely sits ABOVE the tail contributed by another. The
+island loop in `settled_regions` pushed `(cur, lo - 1)` with no clamp against `tail`, so the gap
+below such an island was reported settled all the way up to it.
+
+Minimal case, now a unit test (`a_region_never_reaches_past_the_tail`): frontier A =
+`[covering(150,150), open(300)]`, frontier B = `[open(100)]`. Islands `[(150,150)]`, tail
+`min(300,100) = 100`, and the region reported is `(0,149)` -- claiming settledness for 100..149,
+every position of which can still receive input on B.
+
+This is an OVER-claim, the unsafe direction, and both consumers read it: the erosion released
+positions that were not settled, and the published floor promised their completion. The fix clamps
+each gap to `tail - 1` and stops at the first island at or above the tail.
+
+Verdicts are unchanged on the battery (same counts at w1/w4 across four configurations, suite
+576/0, flake 12x, replays 34/0), which locates the exposure precisely: it needs two input planes
+whose live sets DISAGREE across the tail boundary, and the current fixtures never build that shape.
+A three-plane operator (until, neg_until) on a trace with a straggler on one side and an advanced
+tail on another is the missing fixture, and it is the first thing to add.
+
+Found by comparing the implementation against `RefinedProgress.thy` / the range track, not by the
+battery: the formal side derives settledness of a compound from an INTERSECTION of the children's
+settled sets, which cannot over-claim by construction, and asking why the Rust reader could gave the
+counterexample directly.

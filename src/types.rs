@@ -1077,8 +1077,24 @@ impl SettledCut {
         let mut out = Vec::new();
         let mut cur = 0usize;
         for (lo, hi) in self.islands.iter() {
+            // CLAMP TO THE TAIL. `from_frontiers` UNIONS the islands of all
+            // frontiers but takes the MIN of their tails, so an island
+            // contributed by one frontier routinely sits ABOVE the tail
+            // contributed by another. Unclamped, the gap below such an island
+            // was reported settled all the way up to it, over-claiming
+            // settledness for every position between the true tail and the
+            // island (measured: tail 100 with an island at 150 reported
+            // (0,149)). Both the erosion and the published floor read this, so
+            // the over-claim released positions that could still receive input
+            // AND promised their completion.
             if *lo > cur {
-                out.push((cur, lo - 1));
+                let hi_clamped = (lo - 1).min(tail.saturating_sub(1));
+                if cur <= hi_clamped {
+                    out.push((cur, hi_clamped));
+                }
+            }
+            if *lo >= tail {
+                return out;
             }
             cur = cur.max(hi.saturating_add(1));
         }
@@ -1787,6 +1803,25 @@ pub fn emit_cover_partitioned(
 
 #[cfg(test)]
 mod settled_cut {
+    /// A region must never extend past the TAIL. `from_frontiers` unions the
+    /// islands of all frontiers but takes the MIN of their tails, so an island
+    /// contributed by one frontier can sit ABOVE the tail contributed by
+    /// another; the gap below that island is then only settled up to the tail.
+    #[test]
+    fn a_region_never_reaches_past_the_tail() {
+        // Frontier A: live island at 150, open tail at 300.
+        // Frontier B: open tail at 100 -> nothing at or above 100 is settled.
+        let a = Antichain::from(vec![TDataTime::covering(150, 150), TDataTime::open(300)]);
+        let b = Antichain::from(vec![TDataTime::open(100)]);
+        let cut = SettledCut::from_frontiers(&[a.borrow(), b.borrow()], 1000);
+        for (lo, hi) in cut.settled_regions() {
+            assert!(
+                hi < 100,
+                "region ({lo},{hi}) claims settledness at or above the tail 100"
+            );
+        }
+    }
+
     use super::{SettledCut, TDataTime};
     use timely::progress::Antichain;
 
