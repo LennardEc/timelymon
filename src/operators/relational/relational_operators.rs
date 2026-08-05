@@ -454,7 +454,19 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_clean_up_step(),
                 );
                 let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
-                let mut cap = Some(capability);
+                // GAPPED PUBLICATION. A relational operator has no window, so
+                // its owed set is the complement of what BOTH inputs have
+                // settled -- exactly the formal rule
+                // `compl_set (AntiJoin a b) = compl_set a INTER compl_set b`.
+                // `SettledCut::from_frontiers` already computes that
+                // intersection (islands union, tails min), so the owed set is
+                // the gaps between its settled regions plus one open tail. No
+                // accumulator is needed here, unlike the temporal floor: both
+                // input frontiers are monotone and there is no `safe_cut_off`
+                // inversion to regress, so the complement only shrinks.
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                let mut rel_max_tp: Option<usize> = None;
                 let lhs_idx = lhs_key_indices.clone();
 
                 let is_sorted = rhs_key_indices.is_sorted();
@@ -506,21 +518,18 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                 let join_res = anti_sats_beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
-                                    if let Some(capas) = cap.as_mut() {
-                                        let minimal =
-                                            join_res.iter().map(|v| v.start()).min().unwrap();
-                                        output
-                                            .session(&capas.delayed(&TimePoint(minimal)))
-                                            .give((tuple, join_res))
-                                    }
+                                    for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, vec![(tuple, join_res)])
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
                                 }
                             } else {
-                                if let Some(capas) = cap.as_mut() {
-                                    let minimal = tmp_res.iter().map(|v| v.start()).min().unwrap();
-                                    output
-                                        .session(&capas.delayed(&TimePoint(minimal)))
-                                        .give((tuple, tmp_res))
-                                }
+                                for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, vec![(tuple, tmp_res)])
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
                             }
                         }
 
@@ -573,11 +582,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if join_res.is_empty() {
                                 continue;
                             }
-                            if let Some(capas) = cap.as_mut() {
-                                let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                output
-                                    .session(&capas.delayed(&TimePoint(minimal)))
-                                    .give((alpha_key.clone(), join_res))
+                            for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
                             }
                         }
                     }
@@ -610,17 +618,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rhs_frontier.frontier(),
                     ]);
                     notifier.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
-                        match time.time().bounds() {
-                            Some((lo, _)) => held_advance.notified(lo),
-                            // Top: every time-point is settled, retire there
-                            None => {
-                                if let Some(capas) = cap.as_mut() {
-                                    crate::types::advance_held(capas, &TDataTime::Top);
-                                }
-                            }
+                        if let Some((lo, _)) = time.time().bounds() {
+                            rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
                         }
                     });
-                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&lhs_frontier, &rhs_frontier]
                         .iter()
@@ -647,15 +648,51 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if join_res.is_empty() {
                                 continue;
                             }
-                            if let Some(capas) = cap.as_mut() {
-                                let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                output
-                                    .session(&capas.delayed(&TimePoint(minimal)))
-                                    .give((alpha_key.clone(), join_res))
+                            for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
                             }
                         }
-                        cap = None;
                     }
+
+                    // Published as the LAST statement, so every emission above
+                    // minted from the pre-downgrade set. With both inputs
+                    // drained the regions cover everything, the complement is
+                    // empty, and the set empties itself -- which is what
+                    // replaces the `cap = None` latch.
+                    let rc = crate::types::SettledCut::from_frontiers(
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        rel_max_tp.map_or(0, |m| m + 1),
+                    );
+                    let drained = lhs_frontier.frontier().is_empty()
+                        && rhs_frontier.frontier().is_empty();
+                    let owed = if drained {
+                        Vec::new()
+                    } else {
+                        let mut o: Vec<TDataTime> = Vec::new();
+                        let mut cursor = 0usize;
+                        for (lo, hi) in rc.settled_regions() {
+                            if lo > cursor {
+                                o.push(TDataTime::covering(cursor, lo - 1));
+                            }
+                            cursor = cursor.max(hi.saturating_add(1));
+                        }
+                        o.push(TDataTime::open(cursor));
+                        o
+                    };
+                    if std::env::var_os("TIMELYMON_RELFRONT").is_some() {
+                        let li = lhs_frontier.frontier().iter().filter(|e| e.bounds().is_some_and(|(_, h)| h != usize::MAX)).count();
+                        let ri = rhs_frontier.frontier().iter().filter(|e| e.bounds().is_some_and(|(_, h)| h != usize::MAX)).count();
+                        if li > 0 || ri > 0 {
+                            eprintln!("[REL-FRONT] lhs_islands={li} rhs_islands={ri} lhs={:?} rhs={:?}",
+                                lhs_frontier.frontier().to_vec(), rhs_frontier.frontier().to_vec());
+                        }
+                    }
+                    if std::env::var_os("TIMELYMON_RELOWED").is_some() && owed.len() > 1 {
+                        eprintln!("[REL-OWED] gapped: {owed:?}");
+                    }
+                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
         );
@@ -703,7 +740,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_relational_clean_up(),
                     option.get_clean_up_step(),
                 );
-                let mut cap = Some(capability);
+                // Gapped publication; see `anti_join` for the argument. This
+                // is the variant the battery formulas route to, since
+                // `A(x0,x1) AND NOT phi(x0,x1)` has matching attributes.
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                let mut rel_max_tp: Option<usize> = None;
 
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
@@ -738,11 +780,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                if let Some(capas) = cap.as_mut() {
-                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                    output
-                                        .session(&capas.delayed(&TimePoint(minimal)))
-                                        .give((tuple, join_res))
+                                for (emit_cap, mut part) in
+                                    crate::types::emit_cover_partitioned(&caps, vec![(tuple, join_res)])
+                                {
+                                    output.session(&emit_cap).give_container(&mut part);
                                 }
                             }
                         }
@@ -792,11 +833,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                if let Some(capas) = cap.as_mut() {
-                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                    output
-                                        .session(&capas.delayed(&TimePoint(minimal)))
-                                        .give((alpha_key.clone(), join_res))
+                                for (emit_cap, mut part) in
+                                    crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
+                                {
+                                    output.session(&emit_cap).give_container(&mut part);
                                 }
                             }
                         }
@@ -836,17 +876,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rhs_frontier.frontier(),
                     ]);
                     notificator.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
-                        match time.time().bounds() {
-                            Some((lo, _)) => held_advance.notified(lo),
-                            // Top: every time-point is settled, retire there
-                            None => {
-                                if let Some(capas) = cap.as_mut() {
-                                    crate::types::advance_held(capas, &TDataTime::Top);
-                                }
-                            }
+                        if let Some((lo, _)) = time.time().bounds() {
+                            rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
                         }
                     });
-                    held_advance.apply(cap.as_mut(), settled);
 
                     if [&lhs_frontier, &rhs_frontier]
                         .iter()
@@ -864,17 +897,43 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                             let join_res = beta.anti_join(tmp_res);
                             if !join_res.is_empty() {
-                                if let Some(capas) = cap.as_mut() {
-                                    let minimal = join_res.iter().map(|v| v.start()).min().unwrap();
-                                    output
-                                        .session(&capas.delayed(&TimePoint(minimal)))
-                                        .give((alpha_key.clone(), join_res))
+                                for (emit_cap, mut part) in
+                                    crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
+                                {
+                                    output.session(&emit_cap).give_container(&mut part);
                                 }
                             }
                         }
 
-                        cap = None;
                     }
+
+                    // Owed = complement of the settled INTERSECTION; last
+                    // statement, so every emission above minted from the
+                    // pre-downgrade set.
+                    let rc = crate::types::SettledCut::from_frontiers(
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        rel_max_tp.map_or(0, |m| m + 1),
+                    );
+                    let drained = lhs_frontier.frontier().is_empty()
+                        && rhs_frontier.frontier().is_empty();
+                    let owed = if drained {
+                        Vec::new()
+                    } else {
+                        let mut o: Vec<TDataTime> = Vec::new();
+                        let mut cursor = 0usize;
+                        for (lo, hi) in rc.settled_regions() {
+                            if lo > cursor {
+                                o.push(TDataTime::covering(cursor, lo - 1));
+                            }
+                            cursor = cursor.max(hi.saturating_add(1));
+                        }
+                        o.push(TDataTime::open(cursor));
+                        o
+                    };
+                    if std::env::var_os("TIMELYMON_RELOWED").is_some() && owed.len() > 1 {
+                        eprintln!("[REL-OWED-EQ] gapped: {owed:?}");
+                    }
+                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
         );

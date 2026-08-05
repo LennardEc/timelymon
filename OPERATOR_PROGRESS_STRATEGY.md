@@ -3246,3 +3246,43 @@ on the first; unchanged elsewhere, so the gain is real but small -- the rescued 
 re-derive positions a later activation would have reached anyway. Verdicts identical on eight
 configurations at w1/w4, VeriMon 3/3 on four formulas at BOTH worker counts, suite 576/0, flake
 12x, replays 37/0.
+
+## Relational operators: gapped publication. The anti-joins converted; join/union needed nothing.
+
+Item 6 of the ordered work, and the survey shrank it before any code was written:
+
+| operator | holds a capability? | publication | action |
+|---|---|---|---|
+| `join`, `join_equal_attrs`, `union`, `union_equal_attrs` | NO | emits under the INPUT capability (`output.session(&time)`) | NONE NEEDED |
+| `anti_join`, `anti_join_equal_attrs` | single `cap` | min-stamped emission + `held_advance` over `settled_floor` | converted |
+| `cross_product` | `CapabilitySet` | `downgrade_owed` over `settled_floor` (scalar) | still scalar |
+
+The four join/union variants are already gap-transparent and always were: holding no capability,
+their output frontier is derived by timely as the meet of the input frontiers, which for a By(0)
+two-input operator is exactly `compl_set a INTER compl_set b`. The prerequisite recorded for this
+item ("relational emission must first be cover-partitioned because a derived stream is stamped at
+its MINIMUM payload time-point") applies only to the anti-joins, and is discharged by the same
+change: their emissions now go through `emit_cover_partitioned`.
+
+The owed set is simpler than the temporal one: a relational operator has no window, so there is no
+`safe_cut_off` inversion and no accumulator. Both input frontiers are monotone, so the complement of
+`SettledCut::from_frontiers(&[lhs, rhs]).settled_regions()` only shrinks by construction. Owed =
+gaps between the settled regions plus one open tail, published as the last statement, and it empties
+itself when both inputs drain (replacing the `cap = None` latch).
+
+MEASUREMENT NOTE worth keeping, because it nearly produced a wrong conclusion. `anti_join` converted
+first measured ZERO gapped publications, and so did the input frontiers, on every formula tried --
+which looked like "gaps never reach relational operators". They do: `A(x0,x1) AND NOT phi(x0,x1)`
+has MATCHING attributes and therefore routes to `anti_join_equal_attrs`, the variant that had not
+been converted and where the probe was not installed. Converted, it publishes gapped owed sets in
+858 activations at w1 and 2072 at w4 on pf_straggler_mid. The lesson is the one this campaign keeps
+paying for: a zero from a probe is only evidence once you have shown the probe is on the code path.
+
+Gates: verdicts identical to the pre-conversion binary on ten configurations at w1/w4 across three
+fixtures and five formula shapes (once, eventually, until, neg-until, since under the anti-join);
+VeriMon 3/3 on three formulas at BOTH worker counts; suite 576/0; flake 12x; replays 37/0.
+
+Remaining in this area: `cross_product` still publishes `settled_floor` (it is on the owed-set
+machinery already, so it is a small change), and the streaming payoff of the gapped anti-join is not
+yet visible on the current fixtures -- the pre-EOS counts are unchanged, so what has been bought so
+far is the correct SHAPE downstream, not yet more throughput.
