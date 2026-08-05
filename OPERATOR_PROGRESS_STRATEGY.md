@@ -3312,3 +3312,45 @@ construction.
 Still not bought: throughput. Pre-EOS release counts are unchanged by both relational commits. The
 gapped shape is now correct end to end, but on these fixtures nothing downstream converts it into
 earlier output, and that is the next thing to measure rather than assume.
+
+## Why throughput did not move: it does, and the lever is a flag that is off by default
+
+Measured rather than reasoned, and the answer inverts the conclusion recorded with the relational
+commits. Pre-EOS release on pf_straggler_mid at one worker:
+
+| formula | total | default | `--settled-set-antijoin` |
+|---|---|---|---|
+| `A AND NOT (EVENTUALLY [0,3] B)` | 620 | 297 (48%) | **598 (96%)** |
+| `A AND NOT (ONCE [0,3] B)` | 605 | 310 | **595** |
+| `A AND NOT B` | 795 | 389 | **789** |
+
+So the gapped publication work is the PRODUCER half, and it is complete. The CONSUMER half -- the
+anti-join actually releasing its parked alphas against the gapped set instead of a prefix -- sits
+behind `--settled-set-antijoin`, which defaults off. Every throughput measurement in this campaign
+that reported "unchanged" was taken on the default path, where the anti-join reads
+`BetaFrontierInfo::ElapsedUpTo(scalar)` and the gaps it is handed are discarded at the reader. That
+is the same class of mistake as the `anti_join` / `anti_join_equal_attrs` probe: a measurement on a
+code path that the configuration does not reach.
+
+Two corrections that follow.
+
+FIRST, the flag's help text was stale and is now fixed. It claimed the release is "restricted to
+base predicates because only there is the payload covered by the message stamp". The implementation
+has not been restricted to base predicates for some time: `subtree_is_covering`
+(evaluation_plan_generator.rs:109) is a full recursive walk that returns true for a base predicate
+AND for every operator whose children are covering; only a LETPAST binding and an error node are
+non-covering. So the flag already applies to `NOT (EVENTUALLY [0,3] B)`, which is exactly why that
+row above moves.
+
+SECOND, the soundness case for turning it on by default is now measured, not assumed. Twelve
+VeriMon configurations pass 3/3 WITH the flag: six formula shapes (bare negation, once, eventually,
+neg-until, since, until under the anti-join) at ONE and FOUR workers, on t11_rand. Combined with the
+producer-side work in this session -- both anti-joins and cross_product now emit cover-partitioned
+rather than min-stamped, so the "derived stream is stamped at its MINIMUM payload time-point"
+hazard that originally forced the restriction is gone from the relational family -- the original
+reason for the flag's caution no longer applies in the same form.
+
+NOT DONE, deliberately: flipping the default. That is a user-facing behaviour change to a research
+tool, the evidence is twelve configurations on one oracle-checkable fixture, and the straggler
+fixtures where the gain is largest are stream-only and therefore not VeriMon-checkable. The
+measurement is here; the decision is not mine to take unilaterally.

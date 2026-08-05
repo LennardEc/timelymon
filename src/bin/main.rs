@@ -123,12 +123,21 @@ pub struct ProgArgs {
     #[structopt(long = "merged-connectives")]
     merged_connectives: bool,
 
-    /// EXPERIMENTAL: let an anti-join whose negated side is a BASE PREDICATE
-    /// release its parked alphas against the settled SET of that side rather than
-    /// only its prefix, so a straggler at one time-point no longer withholds the
-    /// ones above it. Restricted to base predicates because only there is the
-    /// payload covered by the message stamp; any derived stream is stamped at its
-    /// MINIMUM payload time-point, which makes the gaps mean the wrong thing.
+    /// EXPERIMENTAL: let an anti-join release its parked alphas against the
+    /// settled SET of its negated side rather than only that side's prefix, so a
+    /// straggler at one time-point no longer withholds the ones above it.
+    ///
+    /// Applies wherever the negated subtree is COVERING (its payload is covered
+    /// by the message stamp), which `subtree_is_covering` decides by a recursive
+    /// walk: base predicates, and every operator whose children are covering. It
+    /// is NOT restricted to base predicates -- this text used to say so and was
+    /// stale; only a LETPAST binding and an error node are non-covering.
+    ///
+    /// This is the single largest throughput lever measured on the gapped path.
+    /// pf_straggler_mid, one worker, verdicts released before end of stream:
+    /// `A AND NOT (EVENTUALLY [0,3] B)` 297 -> 598 of 620; `A AND NOT (ONCE
+    /// [0,3] B)` 310 -> 595 of 605; `A AND NOT B` 389 -> 789 of 795.
+    ///
     /// Default off; off is plan- and verdict-identical to previous behaviour.
     #[structopt(long = "settled-set-antijoin")]
     settled_set_antijoin: bool,
