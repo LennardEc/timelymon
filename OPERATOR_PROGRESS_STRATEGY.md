@@ -3164,3 +3164,42 @@ Found by comparing the implementation against `RefinedProgress.thy` / the range 
 battery: the formal side derives settledness of a compound from an INTERSECTION of the children's
 settled sets, which cannot over-claim by construction, and asking why the Rust reader could gave the
 counterexample directly.
+
+### CORRECTION to the settled_regions commit: latent, not demonstrated, and masked by a known conservatism
+
+The previous entry called the over-claim "an over-claim in the unsafe direction, read by both the
+erosion and the published floor". The first half is proven (unit test); the second half was NOT
+measured, and measuring it changes the finding.
+
+Built the shape that triggers it. A LAGGING subformula under a three-plane operator makes one input
+plane's islands sit above another's tail; `TIMELYMON_CLAMPHIT` (env-gated, counts only clamps that
+do real work) measures:
+
+| configuration | w1 | w4 |
+|---|---|---|
+| `(EVENTUALLY [0,3] C) UNTIL [0,4] A` on pf_straggler_mid | 29 | 1423 |
+| `(NOT (EVENTUALLY [0,3] C)) UNTIL [0,4] A` | 29 | 1494 |
+| `B UNTIL [0,4] (EVENTUALLY [0,3] A)` | 26 | 1915 |
+| `(EVENTUALLY [0,3] C) UNTIL [0,4] A` on t11_rand | 0 | 700 |
+| EVERY pre-existing battery configuration | 0 | 0 |
+
+Then a MATCHED CONTROL with the clamp disabled, same binary otherwise: verdicts IDENTICAL to the
+clamped build at w1 and w4 (1379 both), and VeriMon passes 3/3 at both worker counts WITHOUT the
+clamp. So the over-claim is a contract violation of `settled_regions`, not a demonstrated verdict
+defect.
+
+The masking mechanism, and this is the part worth keeping: an over-claimed region has
+`region_hi` ABOVE the tail, so `region_hi` is unsettled and typically undated, so
+`safe_cut_off(region_hi, b)` returns None and BOTH consumers skip the region entirely via the
+`else { continue; }`. Conservatism source (1) -- the undated probe that forfeits a whole region --
+is what currently absorbs the over-claim.
+
+Two consequences. First, the clamp stays: it makes the function meet its contract, costs nothing
+measurable, and defence in depth is right for a set two consumers read. Second, and more important:
+ORDERED WORK ITEM 3 IS DANGEROUS WITHOUT IT. That item proposes adding a fallback probe so an
+undated `region_hi` retreats to a lower dated position instead of forfeiting the region -- which
+would remove exactly the mechanism masking this. Doing it before the clamp would have converted a
+latent contract violation into live verdict loss. The two must land in this order, and the
+CLAMPHIT probe is the regression check for it.
+
+Battery: three PLANE-DIVERGENCE rows added (the shape had zero coverage), replays 37 ok / 0 fail.

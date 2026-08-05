@@ -202,6 +202,24 @@ check "eventually-agg-rulefloor-w4" 3 $V \
   --sig $S --log data/OpenBugs/t11_rand.csv \
   --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 4
 
+# PLANE-DIVERGENCE rows (2026-08-02). A nested formula puts a LAGGING subformula
+# under a three-plane operator, so the islands of one input plane sit above the
+# tail of another -- the shape that exposed the settled_regions over-claim, and
+# the shape no other row in this file builds (measured: 29 clamp events at w1,
+# 1423 at w4, against 0 for every pre-existing configuration).
+check "plane-divergence-until-w1" 3 $V \
+  --formula '(EVENTUALLY [0,3] C(x0,x1)) UNTIL [0,4] A(x0,x1)' \
+  --sig $S --log data/OpenBugs/t11_rand.csv \
+  --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 1
+check "plane-divergence-until-w4" 3 $V \
+  --formula '(EVENTUALLY [0,3] C(x0,x1)) UNTIL [0,4] A(x0,x1)' \
+  --sig $S --log data/OpenBugs/t11_rand.csv \
+  --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 4
+check "plane-divergence-neg-w4" 3 $V \
+  --formula '(NOT (EVENTUALLY [0,3] C(x0,x1))) UNTIL [0,4] A(x0,x1)' \
+  --sig $S --log data/OpenBugs/t11_rand.csv \
+  --modes in-order,reverse,ooo-epoch --step-batch 1 --worker 4
+
 # (b) standalone: A(10,20,30) is killed by B(20,30,10); only A(40,50,60) survives.
 r3_bad=0
 for w in 1 4; do

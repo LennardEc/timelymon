@@ -1089,6 +1089,12 @@ impl SettledCut {
             // AND promised their completion.
             if *lo > cur {
                 let hi_clamped = (lo - 1).min(tail.saturating_sub(1));
+                if std::env::var_os("TIMELYMON_CLAMPHIT").is_some() && lo - 1 > hi_clamped {
+                    eprintln!(
+                        "[CLAMP-HIT] island lo={lo} would have claimed up to {} but tail={tail} caps it at {hi_clamped}",
+                        lo - 1
+                    );
+                }
                 if cur <= hi_clamped {
                     out.push((cur, hi_clamped));
                 }
