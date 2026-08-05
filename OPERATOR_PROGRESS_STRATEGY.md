@@ -3203,3 +3203,46 @@ latent contract violation into live verdict loss. The two must land in this orde
 CLAMPHIT probe is the regression check for it.
 
 Battery: three PLANE-DIVERGENCE rows added (the shape had zero coverage), replays 37 ok / 0 fail.
+
+## The undated-probe fallback: REFUTED by measurement. The real conservatism was a third branch.
+
+Instrumented all three `None` branches of `safe_cut_off` (`TIMELYMON_SKIPWHY`) before writing the
+fallback, and the planned item turned out to be dead:
+
+| branch | meaning | t11_rand w1 / w4 | pf_straggler_mid w1 / w4 |
+|---|---|---|---|
+| `SKIP-WINDOW` | dated, but `ts(tp) < b` | 55 / 116 | 37 / 147 |
+| `SKIP-UNDATED` | probe has no timestamp | **0 / 0** | **0 / 0** |
+| `SKIP-NOCARRIER` | no tp carries exactly `ts(tp) - b` | **1015 / 3367** | 0 / 0 |
+
+`SKIP-UNDATED` never fires. The clamp is why: after it, `region_hi <= tail - 1`, so the probe is
+always below the tail, hence settled, hence dated. The conservatism I had queued as item 3 was
+eliminated as a side effect of the soundness fix that had to precede it, which is a tidier outcome
+than the ordering warning I recorded. And `SKIP-WINDOW` is not conservatism at all: with
+`ts(tp) < b` no position at or below `tp` can have a closed window, so forfeiting is the correct
+answer.
+
+The live conservatism is the third branch, which I had not listed. `safe_cut_off` asks
+`associated_interval_ts_exact(cut_off, cut_off, Future)` for a time-point carrying EXACTLY the
+window edge, and forfeits the whole region when the edge falls between two observed timestamps --
+which is the normal case on an out-of-order trace with ties, and never happens on a dense one
+(hence 1015 vs 0). Every position whose timestamp is strictly below the edge is decidable whether
+or not the edge itself is carried.
+
+FIX: `safe_cut_off_succ`, which falls back to `associated_lower_bound_ts(cut_off)` -- the smallest
+RESOLVED tp with `ts >= cut_off`, the query the past family already uses for this
+(past_operators.rs:3193). Positions below it have `ts(p) + b < ts(tp)`, so their window closes
+strictly below the probe.
+
+Deliberately a SEPARATE function rather than a change to `safe_cut_off`: that function also drives
+GC bounds, where `None` means "clean nothing" and returning a bound instead would drop state
+earlier -- the direction that has historically produced missing verdicts. Only the seven
+release/promise call sites use the new one, and they use it on BOTH sides, so the identity that
+makes the floor sound is preserved.
+
+Measured effect: the fallback rescues 598 / 2236 probes (SUM EVENTUALLY [2,6], w1 / w4) and
+335 / 1470 (neg-UNTIL [0,4]); zero on the dense fixtures, as predicted. Pre-EOS release 514 -> 518
+on the first; unchanged elsewhere, so the gain is real but small -- the rescued probes mostly
+re-derive positions a later activation would have reached anyway. Verdicts identical on eight
+configurations at w1/w4, VeriMon 3/3 on four formulas at BOTH worker counts, suite 576/0, flake
+12x, replays 37/0.

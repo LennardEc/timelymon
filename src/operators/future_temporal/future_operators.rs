@@ -23,7 +23,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
-use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, safe_cut_off};
+use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, safe_cut_off, safe_cut_off_succ};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
@@ -529,7 +529,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             && rhs_frontier.frontier().is_empty();
                         for (lo, hi) in rc.settled_regions() {
                             let Some(a) =
-                                safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                                safe_cut_off_succ(hi, interval.get_raw_end(), &mut obs_seq)
                             else {
                                 continue;
                             };
@@ -1213,7 +1213,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         );
                         for (region_lo, region_hi) in cut.settled_regions() {
                             let Some(a) =
-                                safe_cut_off(region_hi, interval.get_raw_end(), &mut obs_seq)
+                                safe_cut_off_succ(region_hi, interval.get_raw_end(), &mut obs_seq)
                             else {
                                 continue;
                             };
@@ -1540,7 +1540,7 @@ let mut owed: Vec<TDataTime>;
                                 && rhs_frontier.frontier().is_empty();
                             for (lo, hi) in rc.settled_regions() {
                                 let Some(a) =
-                                    safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                                    safe_cut_off_succ(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
                                     continue;
                                 };
@@ -2060,7 +2060,7 @@ let mut owed: Vec<TDataTime>;
                             && data_frontier.frontier().is_empty();
                         for (lo, hi) in rc.settled_regions() {
                             let Some(a) =
-                                safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                                safe_cut_off_succ(hi, interval.get_raw_end(), &mut obs_seq)
                             else {
                                 continue;
                             };
@@ -2512,7 +2512,7 @@ let mut owed: Vec<TDataTime>;
                         }
                         for (region_lo, region_hi) in cut.settled_regions() {
                             let Some(a) =
-                                safe_cut_off(region_hi, interval.get_raw_end(), &mut obs_seq)
+                                safe_cut_off_succ(region_hi, interval.get_raw_end(), &mut obs_seq)
                             else {
                                 continue;
                             };
@@ -2729,7 +2729,7 @@ let mut owed: Vec<TDataTime>;
                             }
                             for (lo, hi) in rc.settled_regions() {
                                 let Some(a) =
-                                    safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                                    safe_cut_off_succ(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
                                     continue;
                                 };
@@ -3177,7 +3177,7 @@ let mut owed: Vec<TDataTime>;
                                 && rhs_frontier.frontier().is_empty();
                             for (lo, hi) in rc.settled_regions() {
                                 let Some(a) =
-                                    safe_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                                    safe_cut_off_succ(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
                                     continue;
                                 };

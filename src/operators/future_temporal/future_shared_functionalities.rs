@@ -108,6 +108,55 @@ pub(crate) fn eventually_relevant_range_a_inf_special(
     eventually_relevant_range_a_inf(ts + interval.get_start(), obs_seq, tp)
 }
 
+/// `safe_cut_off` with the exact-carrier lookup relaxed to a SUCCESSOR lookup.
+///
+/// Both compute the release boundary for a probe `tp`: the lowest position
+/// whose window is NOT closed by `tp`. `safe_cut_off` asks for a time-point
+/// carrying EXACTLY `ts(tp) - b` and forfeits the whole region when none does,
+/// which happens whenever the window edge falls between two observed
+/// timestamps -- measured on t11_rand at 1015 (SUM EVENTUALLY [2,6]) and 461
+/// (neg-UNTIL [0,4]) skips per run at one worker, 3367 and 1942 at four, and
+/// ZERO on the dense fixtures. That is pure conservatism: every position whose
+/// timestamp is strictly below the edge is decidable regardless of whether the
+/// edge itself is carried.
+///
+/// `associated_lower_bound_ts(cut_off)` answers it directly -- the smallest
+/// RESOLVED tp with `ts >= cut_off` -- and positions below it have
+/// `ts(p) + b < ts(tp)`, so their window closes strictly below the probe. The
+/// past family already uses this query for the same purpose
+/// (past_operators.rs:3193).
+///
+/// SEPARATE from `safe_cut_off` on purpose: that function also drives GC
+/// bounds, where `None` means "clean nothing" and handing back a bound instead
+/// would drop state earlier -- the direction that has historically produced
+/// missing verdicts. Only the release/promise pair calls this, and it calls it
+/// on BOTH sides, so the identity that makes the floor sound is preserved.
+pub(crate) fn safe_cut_off_succ(
+    tp: usize,
+    upper_bound: usize,
+    obs_seq: &mut ObservationSequence,
+) -> Option<usize> {
+    if let Some(exact) = safe_cut_off(tp, upper_bound, obs_seq) {
+        return Some(exact);
+    }
+    let Literal(current_ts) = obs_seq.associated_interval_tp(tp) else {
+        return None;
+    };
+    if upper_bound > current_ts {
+        return None;
+    }
+    let cut_off = current_ts - upper_bound;
+    match obs_seq.associated_lower_bound_ts(cut_off) {
+        Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
+            if std::env::var_os("TIMELYMON_SKIPWHY").is_some() {
+                eprintln!("[SUCC-RESCUE] tp={tp} cut_off={cut_off} -> {}", a.min(tp));
+            }
+            Some(a.min(tp))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn safe_cut_off(
     tp: usize,
     upper_bound: usize,
@@ -123,6 +172,12 @@ pub(crate) fn safe_cut_off(
     // missing UNTIL verdicts (data/OpenBugs fail1..fail4 delay repros).
     if let Literal(current_ts) = obs_seq.associated_interval_tp(tp) {
         if upper_bound > current_ts {
+            // DATED but the window reaches below timestamp 0: nothing at or
+            // below `tp` can have a closed window yet, so forfeiting is CORRECT
+            // rather than conservative, and no fallback probe can help.
+            if std::env::var_os("TIMELYMON_SKIPWHY").is_some() {
+                eprintln!("[SKIP-WINDOW] tp={tp} ts={current_ts} b={upper_bound}");
+            }
             return None;
         }
         let cut_off = current_ts - upper_bound;
@@ -132,9 +187,26 @@ pub(crate) fn safe_cut_off(
             // frontier_tp) can never reach into the undelivered suffix even on
             // adversarial timestamp shapes.
             Literal(a) | InfinityIntervalsReturn::Interval(a, _) => Some(a.min(tp)),
-            _ => None,
+            // NO CARRIER for the exact cut timestamp. This is the genuinely
+            // conservative branch: the window edge ts(tp)-b falls between two
+            // observed timestamps, so an exact-match lookup finds nothing and
+            // the whole region is forfeited, even though every position whose
+            // timestamp is strictly below the edge is decidable. A SUCCESSOR
+            // lookup (first tp with ts >= cut_off) answers it, which is what
+            // the past family already does.
+            _ => {
+                if std::env::var_os("TIMELYMON_SKIPWHY").is_some() {
+                    eprintln!("[SKIP-NOCARRIER] tp={tp} cut_off={cut_off}");
+                }
+                None
+            }
         }
     } else {
+        // UNDATED probe: the only case a fallback to a lower dated position in
+        // the same region could rescue.
+        if std::env::var_os("TIMELYMON_SKIPWHY").is_some() {
+            eprintln!("[SKIP-UNDATED] tp={tp}");
+        }
         None
     }
 }
