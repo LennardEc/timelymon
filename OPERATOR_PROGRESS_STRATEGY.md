@@ -3383,3 +3383,34 @@ and cross_product now emit cover-partitioned rather than min-stamped, so the "de
 stamped at its MINIMUM payload time-point" hazard that originally justified the flag's caution no
 longer exists in the relational family, and the covering gate handles the only remaining
 non-coverable case (LETPAST).
+
+## prev: dual-path publication (scalar in-cycle, gapped out-of-cycle). Correct, and the payoff is NIL.
+
+prev now branches on `is_in_let_past` (the only cycle in the monitor is LETPAST, so false == acyclic):
+
+* IN a LETPAST cycle: the EXACT original scalar mechanism, verbatim -- a single held capability
+  advanced by `held_advance`, output emitted under the INPUT capability. This is mandatory: the
+  CapabilitySet / owed-set machinery diverges the cycle's progress worklist even publishing a
+  single OPEN-TAIL capability (measured: LETPAST on a 70-tp trace hangs > 60s with the gapped path,
+  runs in 1s with scalar). So the divergence is the MECHANISM, not the island shape -- publishing
+  no islands at all still diverges. That refuted my first diagnosis.
+* OUT of a cycle: the gapped path every other operator uses -- CapabilitySet, emit_cover_partitioned,
+  the complement of the input settled regions shifted up by one (output t is final once input t-1
+  is).
+
+Correct: suite 575/0, VeriMon 3/3 at BOTH worker counts on plain prev, prev under an anti-join, and
+a nested `ONCE [0,3] (PREVIOUS [0,3] A)`; flake 12x; replays 39/0. LETPAST stays fast.
+
+THE PAYOFF IS ZERO, and the reason is structural, not a defect. prev is a +1 shift, so a straggler
+at one time-point blocks exactly ONE output position (the one directly above it), and the scalar
+path already handles that by advancing its floor to straggler+1. There is essentially no gap for
+prev to propagate. Measured pre-EOS release, scalar vs gapped, identical every time: 818/818 and
+855/855 for `PREVIOUS [0,3] A` on the two straggler fixtures, 2659/2659 for the nested ONCE case
+(whose 130 held-to-EOS verdicts are blocked by the ONCE, not by prev).
+
+So this closes the operator-coverage question -- prev DOES now propagate gapped progress when
+acyclic, the last capability-holder that did not -- while demonstrating that for prev specifically
+the gaps are one position wide and buy no throughput. The value is the coverage statement and the
+in-cycle scalar preservation (which is what keeps LETPAST tractable), not performance. Kept because
+the capability was asked for and is sound; a maintainer who judges the ~50 lines of dual-path
+branching not worth a one-position gap can revert to pure scalar without losing correctness.
