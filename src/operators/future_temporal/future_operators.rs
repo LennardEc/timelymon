@@ -124,37 +124,6 @@ pub trait FutureOperators<'scope, T: Timestamp> {
 /// spurious verdicts at both worker counts.
 ///
 
-/// Diagnostic (TIMELYMON_RELPROBE): attribute released positions to the
-/// release path that produced them. `snap` records per-tuple range counts
-/// before a release block; `delta` prints the ranges appended since, tagged.
-fn rel_probe_snap(
-    results: &HashMap<Valuation, Vec<TransmissionRange>>,
-) -> Option<std::collections::HashMap<Valuation, usize>> {
-    if std::env::var_os("TIMELYMON_RELPROBE").is_none() {
-        return None;
-    }
-    Some(results.iter().map(|(k, v)| (k.clone(), v.len())).collect())
-}
-
-fn rel_probe_delta(
-    tag: &str,
-    snap: &Option<std::collections::HashMap<Valuation, usize>>,
-    results: &HashMap<Valuation, Vec<TransmissionRange>>,
-) {
-    let Some(snap) = snap else { return };
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    for (tup, vec) in results.iter() {
-        let old = snap.get(tup).copied().unwrap_or(0);
-        for r in vec.iter().skip(old) {
-            spans.push((r.start(), r.end()));
-        }
-    }
-    if !spans.is_empty() {
-        spans.sort_unstable();
-        eprintln!("[REL-{tag}] {spans:?}");
-    }
-}
-
 
 impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     fn until_finite(
@@ -2499,15 +2468,11 @@ let owed: Vec<TDataTime>;
                     // Purely ADDITIVE: it reaches only regions ABOVE the
                     // straggler that the scalar floor can never see. Skipped for
                     // infinite windows (no window top to erode against).
-                    let relsnap = rel_probe_snap(&results);
                     if !interval.is_infinite() {
                         let cut = crate::types::SettledCut::from_frontiers(
                             &[time_frontier.frontier(), data_frontier.frontier()],
                             agg_max_tp.map_or(0, |m| m + 1),
                         );
-                        if std::env::var_os("TIMELYMON_RELPROBE").is_some() {
-                            eprintln!("[CUT-ERO] regions={:?}", cut.settled_regions());
-                        }
                         for (region_lo, region_hi) in cut.settled_regions() {
                             let Some(a) =
                                 safe_cut_off_succ(region_hi, interval.get_raw_end(), &mut obs_seq)
@@ -2528,8 +2493,6 @@ let owed: Vec<TDataTime>;
                         }
                     }
 
-                    rel_probe_delta("EROSION", &relsnap, &results);
-                    let relsnap = rel_probe_snap(&results);
                     if let Some(tp) = notifier.highest_tp(vec![
                         time_frontier.frontier().scalar(),
                         data_frontier.frontier().scalar(),
@@ -2549,7 +2512,6 @@ let owed: Vec<TDataTime>;
                                         CleanUp::Keep
                                             == agg.release(bound, tup.clone(), &mut results)
                                     });
-                                    rel_probe_delta("SCALAR", &relsnap, &results);
 
                                     if gapped {
                                         if !results.is_empty() {
@@ -2658,11 +2620,9 @@ let owed: Vec<TDataTime>;
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
                     {
-                        let eossnap = rel_probe_snap(&results);
                         for (tup, agg) in aggreg.iter_mut() {
                             agg.release_all(tup.clone(), &mut results);
                         }
-                        rel_probe_delta("EOS", &eossnap, &results);
 
                         if !results.is_empty() {
                             if gapped {
@@ -2717,9 +2677,6 @@ let owed: Vec<TDataTime>;
                             );
                             let rdrained = time_frontier.frontier().is_empty()
                                 && data_frontier.frontier().is_empty();
-                            if std::env::var_os("TIMELYMON_RELPROBE").is_some() {
-                                eprintln!("[CUT-RULE] regions={:?} drained={rdrained}", rc.settled_regions());
-                            }
                             for (lo, hi) in rc.settled_regions() {
                                 let Some(a) =
                                     safe_cut_off_succ(hi, interval.get_raw_end(), &mut obs_seq)
@@ -2763,9 +2720,6 @@ let owed: Vec<TDataTime>;
                                 o
                             };
                             best_effort.clear();
-                            if std::env::var_os("TIMELYMON_RELPROBE").is_some() {
-                                eprintln!("[DOWN] owed={owed:?}");
-                            }
                         }
                         // Invariant probe on the published floor: nothing may
                         // remain parked below it.
@@ -3029,16 +2983,6 @@ let owed: Vec<TDataTime>;
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         if gapped {
-                            if std::env::var_os("TIMELYMON_NUPROBE").is_some() {
-                                eprintln!(
-                                    "[EMIT] lowest={} caps={:?} tf={:?} lf={:?} rf={:?}",
-                                    lowest_tp,
-                                    caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>(),
-                                    time_frontier.frontier().to_vec(),
-                                    lhs_frontier.frontier().to_vec(),
-                                    rhs_frontier.frontier().to_vec(),
-                                );
-                            }
                             for (emit_cap, mut part) in
                                 crate::types::emit_cover_partitioned(&caps, send_result)
                             {
@@ -3204,15 +3148,6 @@ let owed: Vec<TDataTime>;
                                 o
                             };
                             crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
-                        }
-                        if std::env::var_os("TIMELYMON_NUPROBE").is_some() {
-                            eprintln!(
-                                "[DOWN] caps={:?} tf={:?} lf={:?} rf={:?}",
-                                caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>(),
-                                time_frontier.frontier().to_vec(),
-                                lhs_frontier.frontier().to_vec(),
-                                rhs_frontier.frontier().to_vec(),
-                            );
                         }
                     } else {
                         held_advance.apply(cap.as_mut(), settled);

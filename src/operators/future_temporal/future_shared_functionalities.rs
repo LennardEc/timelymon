@@ -148,9 +148,6 @@ pub(crate) fn safe_cut_off_succ(
     let cut_off = current_ts - upper_bound;
     match obs_seq.associated_lower_bound_ts(cut_off) {
         Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-            if std::env::var_os("TIMELYMON_SKIPWHY").is_some() {
-                eprintln!("[SUCC-RESCUE] tp={tp} cut_off={cut_off} -> {}", a.min(tp));
-            }
             Some(a.min(tp))
         }
         _ => None,
@@ -175,9 +172,6 @@ pub(crate) fn safe_cut_off(
             // DATED but the window reaches below timestamp 0: nothing at or
             // below `tp` can have a closed window yet, so forfeiting is CORRECT
             // rather than conservative, and no fallback probe can help.
-            if std::env::var_os("TIMELYMON_SKIPWHY").is_some() {
-                eprintln!("[SKIP-WINDOW] tp={tp} ts={current_ts} b={upper_bound}");
-            }
             return None;
         }
         let cut_off = current_ts - upper_bound;
@@ -195,18 +189,12 @@ pub(crate) fn safe_cut_off(
             // lookup (first tp with ts >= cut_off) answers it, which is what
             // the past family already does.
             _ => {
-                if std::env::var_os("TIMELYMON_SKIPWHY").is_some() {
-                    eprintln!("[SKIP-NOCARRIER] tp={tp} cut_off={cut_off}");
-                }
                 None
             }
         }
     } else {
         // UNDATED probe: the only case a fallback to a lower dated position in
         // the same region could rescue.
-        if std::env::var_os("TIMELYMON_SKIPWHY").is_some() {
-            eprintln!("[SKIP-UNDATED] tp={tp}");
-        }
         None
     }
 }

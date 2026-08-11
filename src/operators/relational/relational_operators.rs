@@ -656,17 +656,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         o.push(TDataTime::open(cursor));
                         o
                     };
-                    if std::env::var_os("TIMELYMON_RELFRONT").is_some() {
-                        let li = lhs_frontier.frontier().iter().filter(|e| e.bounds().is_some_and(|(_, h)| h != usize::MAX)).count();
-                        let ri = rhs_frontier.frontier().iter().filter(|e| e.bounds().is_some_and(|(_, h)| h != usize::MAX)).count();
-                        if li > 0 || ri > 0 {
-                            eprintln!("[REL-FRONT] lhs_islands={li} rhs_islands={ri} lhs={:?} rhs={:?}",
-                                lhs_frontier.frontier().to_vec(), rhs_frontier.frontier().to_vec());
-                        }
-                    }
-                    if std::env::var_os("TIMELYMON_RELOWED").is_some() && owed.len() > 1 {
-                        eprintln!("[REL-OWED] gapped: {owed:?}");
-                    }
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
@@ -900,9 +889,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         o.push(TDataTime::open(cursor));
                         o
                     };
-                    if std::env::var_os("TIMELYMON_RELOWED").is_some() && owed.len() > 1 {
-                        eprintln!("[REL-OWED-EQ] gapped: {owed:?}");
-                    }
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
@@ -1082,9 +1068,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         o.push(TDataTime::open(cursor));
                         o
                     };
-                    if std::env::var_os("TIMELYMON_RELOWED").is_some() && owed.len() > 1 {
-                        eprintln!("[REL-OWED-CP] gapped: {owed:?}");
-                    }
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
