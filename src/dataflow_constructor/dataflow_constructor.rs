@@ -13,8 +13,8 @@ use crate::dataflow_constructor::evaluation_plan_generator::{
 };
 use crate::parse_formula;
 use crate::types::{
-    extract_base_blue_prints, DistributeOperatorType, OperatorOptions, TDataTime,
-    TransmissionType,
+    downgrade_owed_hulls, emit_cover_partitioned, extract_base_blue_prints,
+    DistributeOperatorType, OperatorOptions, TDataTime, TransmissionRange, TransmissionType,
 };
 use timely::dataflow::operators::vec::Broadcast;
 use timely::dataflow::operators::ConnectLoop;
@@ -187,20 +187,74 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             Var(x) => panic!("Value stream cannot be built from unbound variable `{x}`"),
         };
 
+        // RANGE EMITTER (prototype). The value holds at EVERY existing
+        // time-point, so instead of one Single(tp) per tp it releases the
+        // newly-existing time-points as contiguous RANGES -- the offset since
+        // the last release. It is gap-aware: the time stream is out-of-order
+        // and holed, so ranges are the per-run coalesced offset, never a naive
+        // 0..tp. A coalesced range [lo,hi] needs a COVERING stamp (a capability
+        // at the interval hull `covering(lo,hi)`); a `TimePoint` capability can
+        // only delay forward to `Top`, never back to an interval, so the batch
+        // is minted through a `CapabilitySet` holding the input frontier's open
+        // tail via `emit_cover_partitioned`. The owed tail is CLIPPED to the
+        // input frontier: when the time stream closes (frontier empty), the set
+        // downgrades to nothing so the leaf drains instead of pinning the
+        // output frontier open forever. `IfCapability` re-runs the operator on
+        // frontier advance so the tail is dropped even with no new data.
         let output = unary_with_notify(
             self.time_stream.clone(),
             Pipeline,
             "Fixed Value Stream",
-            FrontierInterest::Never,
-            move |_cap, _info| {
-                move |(input, _frontier), output| {
+            FrontierInterest::IfCapability,
+            move |cap, _info| {
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(cap);
+                // Announced union of every time-point already released.
+                let mut emitted: Vec<(usize, usize)> = Vec::new();
+                move |(input, frontier), output| {
+                    let mut fresh: Vec<(usize, usize)> = Vec::new();
                     input.for_each_time(|time, _| {
                         if let Some((tp, _)) = time.time().bounds() {
-                            output
-                                .session(&time)
-                                .give((vec![val.clone()], vec![Single(tp)]));
+                            fresh.push((tp, tp));
                         }
-                    })
+                    });
+                    if !fresh.is_empty() {
+                        // Union the fresh points in; the DIFF is the offset.
+                        let cur = value_stream_merge(
+                            emitted.iter().chain(fresh.iter()).copied().collect(),
+                        );
+                        let new = value_stream_subtract(&cur, &emitted);
+                        emitted = cur;
+                        if !new.is_empty() {
+                            let ranges: Vec<TransmissionRange> = new
+                                .iter()
+                                .map(|(lo, hi)| {
+                                    if lo == hi {
+                                        Single(*lo)
+                                    } else {
+                                        TransmissionRange::Multiple(*lo, *hi)
+                                    }
+                                })
+                                .collect();
+                            let batch = vec![(vec![val.clone()], ranges)];
+                            for (emit_cap, mut part) in
+                                emit_cover_partitioned(&caps, batch)
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
+                        }
+                    }
+                    // Owed = the open tail at the input frontier's floor, which
+                    // covers every not-yet-arrived point (in-order or filling a
+                    // gap). When the frontier is empty the input is exhausted:
+                    // owe nothing so the capability set drains.
+                    let front: Vec<TDataTime> =
+                        frontier.frontier().iter().cloned().collect();
+                    let owed: Vec<TDataTime> = front
+                        .iter()
+                        .filter_map(|t| t.bounds().map(|(lo, _)| TDataTime::open(lo)))
+                        .collect();
+                    downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
         );
@@ -1179,4 +1233,40 @@ pub fn decide_default_type(default: SigType, agg_fn: AggFunc) -> Constant {
             AggFunc::Min => Flt(PlusInf),
         },
     }
+}
+
+/// Merge sorted-or-not (lo,hi) pairs into disjoint, coalesced ranges.
+fn value_stream_merge(mut v: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    v.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(v.len());
+    for (a, b) in v {
+        match out.last_mut() {
+            Some((_, mb)) if a <= mb.saturating_add(1) => *mb = (*mb).max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+/// `cur \ prev`, both sorted disjoint.
+fn value_stream_subtract(cur: &[(usize, usize)], prev: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for &(mut lo, hi) in cur {
+        for &(plo, phi) in prev {
+            if phi < lo || plo > hi {
+                continue;
+            }
+            if plo > lo {
+                out.push((lo, plo - 1));
+            }
+            lo = phi.saturating_add(1);
+            if lo > hi {
+                break;
+            }
+        }
+        if lo <= hi {
+            out.push((lo, hi));
+        }
+    }
+    out
 }
