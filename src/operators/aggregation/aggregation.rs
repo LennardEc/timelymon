@@ -78,50 +78,37 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
 
                 // The settled PREFIX, which is not what the notifications say.
                 //
-                // A notification at `tp` fires when nothing in the frontier is
-                // `<= TimePoint(tp)`, and under the interval order that is a claim
-                // about `tp` ALONE: distinct time-points are incomparable, so a
-                // frontier of `{TimePoint(3), TimePoint(7)}` delivers a
-                // notification at 5 while 3 is still live. Releasing up to the
-                // highest delivered notification would aggregate over time-points
-                // whose data has not arrived. Everything strictly below the
-                // frontier floor is settled, so clamp to that.
-                let settled_below = [
-                    notificator.frontier(0).floor_tp(),
-                    notificator.frontier(1).floor_tp(),
-                ]
-                .into_iter()
-                .flatten()
-                .min();
-
-                let mut min_cap = None;
-                let mut highest_tp = None;
+                // Release EACH settled time-point at its OWN capability. A
+                // FrontierNotificator delivers a notification exactly when the
+                // frontier passes that time, so every delivered `tp` is settled
+                // -- INCLUDING an island above a still-live gap. The old code
+                // took the highest delivered notification, clamped it to the
+                // scalar frontier FLOOR, and released a prefix up to there,
+                // which dropped every settled island above a straggler (a bare
+                // aggregation withheld all its verdicts above a gap, forever).
+                //
+                // The clamp existed to stop a prefix release from sweeping in a
+                // live intermediate time-point (the interval order makes
+                // distinct tps incomparable, so a notification at 5 can arrive
+                // while 3 is live). Releasing per delivered tp with
+                // `release_range(tp, tp)` removes that hazard at the source: it
+                // touches only the one settled point, never a range, so a live
+                // tp is never swept. This keeps the per-TIME-POINT semantics --
+                // unlike routing through `ONCE [0,0]`, which is a TIMESTAMP
+                // window and over-counts on ts ties.
                 while let Some((cap, _)) = notificator.next() {
                     if let TDataTime::TimePoint(tp) = cap.time().clone() {
-                        highest_tp = max_tp(highest_tp, tp);
-                    }
-                    if min_cap.is_none() {
-                        min_cap = Some(cap);
-                    }
-                }
-                if let Some(floor) = settled_below {
-                    // the floor itself is still live, so the last settled tp is floor-1
-                    highest_tp = match (highest_tp, floor.checked_sub(1)) {
-                        (Some(h), Some(f)) => Some(h.min(f)),
-                        _ => None,
-                    };
-                }
-
-                if let Some(cap) = min_cap {
-                    if let Some(tp) = highest_tp {
-                        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+                        let mut res: HashMap<Valuation, Vec<TransmissionRange>> =
+                            HashMap::default();
                         aggreg.retain(|tup, agg| {
-                            CleanUp::Keep == agg.release(tp, tup.clone(), &mut res)
+                            CleanUp::Keep == agg.release_range(tp, tp, tup.clone(), &mut res)
                         });
-                        let mut send_result = res
-                            .drain()
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        output.session(&cap).give_container(&mut send_result);
+                        if !res.is_empty() {
+                            let mut send_result = res
+                                .drain()
+                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            output.session(&cap).give_container(&mut send_result);
+                        }
                     }
                 }
             },

@@ -11,7 +11,13 @@ use crate::operators::aggregation::aggregation::get_group_by_indices;
 use crate::operators::non_temporal_shared_functions::{
     find_common_bound_variables, split_keys_ref,
 };
-use crate::operators::operator_templates::general_operators_template::{unary_sink, unary_with_notify};
+use crate::operators::operator_templates::general_operators_template::{
+    binary_sink, unary_sink, unary_with_notify,
+};
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::relational::relational_operators::settled_set_of;
+use crate::types::Intervals;
+use crate::dataflow_constructor::dataflow_constructor::TimeStream;
 use timely::progress::operate::FrontierInterest;
 
 use crate::types::DistributeSide::{LHS, RHS};
@@ -39,6 +45,16 @@ pub trait SupportOperators<'scope, T: Timestamp> {
     ) -> MonitorStream<'scope, T>;
     fn partition_hashing(self, bucket_size: usize) -> MonitorStream<'scope, T>;
     fn sink_costume(self, options: OperatorOptions) -> MonitorStream<'scope, T>;
+
+    /// Like `sink_costume` but also emits the root formula's ADVANCEMENT: as its
+    /// input frontier moves, the newly-settled time-points are printed as
+    /// `SETTLED: Time point(s) lo-hi`, interleaved with verdicts. Binary (it also
+    /// takes the time stream) so it holds an `obs_seq` dating every time-point.
+    fn sink_costume_with_progress(
+        self,
+        time_stream: TimeStream<'scope, T>,
+        options: OperatorOptions,
+    ) -> MonitorStream<'scope, T>;
 }
 
 impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
@@ -252,6 +268,145 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 
         out_stream
     }
+
+    fn sink_costume_with_progress(
+        self,
+        time_stream: TimeStream<'scope, TDataTime>,
+        options: OperatorOptions,
+    ) -> MonitorStream<'scope, TDataTime> {
+        let scope = self.scope();
+        let mode = options.get_output_mode();
+        let batch_size = options.get_output_batch();
+        // Dates every time-point (requested); the SETTLED line format is
+        // time-point only, so obs_seq is currently the sink's timestamp source
+        // for any future @ts extension, and it is populated (used) here.
+        let mut obs_seq = ObservationSequence::init();
+        let mut max_tp: usize = 0;
+        // Cumulative union of every settled range already announced; the diff
+        // against it is what gets emitted, so nothing is announced twice.
+        let mut announced: Vec<(usize, usize)> = Vec::new();
+        let mut pending: Vec<String> = Vec::with_capacity(batch_size);
+
+        binary_sink(
+            self,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            "Sink+Progress",
+            move |_info| {
+                move |(time_input, _time_frontier), (data_input, data_frontier)| {
+                    // (a) absorb timestamps: obs_seq gains every dated tp.
+                    time_input.for_each(|time, data| {
+                        if let Some((tp, _)) = time.time().bounds() {
+                            max_tp = max_tp.max(tp);
+                            if let Some(ts) = data.drain(..).next() {
+                                obs_seq.insert(tp, ts);
+                            }
+                        }
+                    });
+
+                    // (b) verdicts, exactly as the plain streaming sink.
+                    data_input.for_each(|_time, data| {
+                        for (val, sats) in data.drain(..) {
+                            let value = format_record(val.clone());
+                            for sat in sats {
+                                max_tp = max_tp.max(sat.end());
+                                let line = format!("{value}: Time point(s) {}", sat.stringify());
+                                if mode == 2 {
+                                    pending.push(line);
+                                } else {
+                                    println!("{line}");
+                                }
+                            }
+                        }
+                    });
+
+                    // (c) advancement: newly-settled ranges of the OUTPUT
+                    //     frontier, released like valuations (intervals).
+                    let settled = settled_set_of(data_frontier.frontier());
+                    for (lo, hi) in newly_settled_ranges(&settled, &mut announced, max_tp) {
+                        let line = if lo == hi {
+                            format!("SETTLED: Time point(s) {lo}")
+                        } else {
+                            format!("SETTLED: Time point(s) {lo}-{hi}")
+                        };
+                        if mode == 2 {
+                            pending.push(line);
+                        } else {
+                            println!("{line}");
+                        }
+                    }
+
+                    if mode == 2 && pending.len() >= batch_size {
+                        println!("{}", pending.join("\n"));
+                        pending.clear();
+                    }
+                }
+            },
+        );
+
+        empty(scope)
+    }
+}
+
+/// Newly-settled ranges: the current settled set (from `settled_set_of`, in
+/// time-points) minus everything already announced, capped at the highest real
+/// time-point (`settled_set_of` reports `Interval(_, usize::MAX)` when the
+/// frontier has no open tail, which must not be printed literally).
+fn newly_settled_ranges(
+    settled: &[Intervals],
+    announced: &mut Vec<(usize, usize)>,
+    max_tp: usize,
+) -> Vec<(usize, usize)> {
+    let mut cur: Vec<(usize, usize)> = settled
+        .iter()
+        .filter_map(|iv| match iv {
+            Intervals::Literal(k) => Some((*k, (*k).min(max_tp))),
+            Intervals::Interval(a, b) => Some((*a, (*b).min(max_tp))),
+            _ => None,
+        })
+        .filter(|(lo, hi)| lo <= hi)
+        .collect();
+    cur.sort_unstable();
+    let cur = merge_ranges(cur);
+    let new = subtract_ranges(&cur, announced);
+    *announced = merge_ranges(announced.iter().chain(cur.iter()).copied().collect());
+    new
+}
+
+fn merge_ranges(mut v: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
+    v.sort_unstable();
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(v.len());
+    for (a, b) in v {
+        match out.last_mut() {
+            Some((_, mb)) if a <= mb.saturating_add(1) => *mb = (*mb).max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+/// `cur \ prev`, both sorted disjoint, result sorted disjoint.
+fn subtract_ranges(cur: &[(usize, usize)], prev: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for &(mut lo, hi) in cur {
+        for &(plo, phi) in prev {
+            if phi < lo || plo > hi {
+                continue;
+            }
+            if plo > lo {
+                out.push((lo, plo - 1));
+            }
+            lo = phi.saturating_add(1);
+            if lo > hi {
+                break;
+            }
+        }
+        if lo <= hi {
+            out.push((lo, hi));
+        }
+    }
+    out
 }
 
 pub fn format_record(rec: Vec<Constant>) -> String {

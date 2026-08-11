@@ -3447,3 +3447,46 @@ at w1 and w4 on the anti-join / neg-until / aggregation shapes, suite 575/0, fla
 39/0. Measured: `A AND NOT B` with `A@3` then `>ELAPSED 3 @ 3<` now prints `(7,8): Time point(s) 3`
 immediately, and a following `>ELAPSED 5 @ 5<` prints `(9,9): Time point(s) 5`, each on its own
 elapse. LETPAST still terminates (0s on the 70-tp trace), i.e. the bound holds.
+
+## The bare (non-temporal) Aggregation converted to gap-aware release
+
+The last aggregation not participating in gapped progress. `z <- CNT x; y (A(x,y))` and friends build
+the bare `Aggregation` operator (`src/operators/aggregation/aggregation.rs`), which released against
+the SCALAR PREFIX FLOOR: it took the highest delivered notification, clamped to `floor_tp() - 1`, and
+released a prefix. So a verdict at a settled time-point sitting above a live gap (predecessors still
+pending) was dropped -- permanently, since the floor never advances past the gap, and not even at EOF
+(the source still holds the live gap islands there). Demonstrated: `A@3` + `>ELAPSED 3 @ 3<` with
+0-2 pending produced NOTHING; the anti-join and every temporal aggregation release such an island.
+
+TWO fixes tried. The first was a planner rewrite of bare `Aggregation` to `OnceAgg` with interval
+`[0,0]`, on the assumption `ONCE [0,0] phi == phi`. REFUTED by VeriMon: `ONCE [0,0]` is a TIMESTAMP
+window, not a tp window, so on a trace with ts ties it aggregates over A from every EARLIER tp
+sharing the current timestamp -- it over-counts (376 vs the correct 319 on t11_rand, dense). The
+bare aggregation is per-TIME-POINT; ONCE[0,0] is per-ts-class. Not equivalent. (This also corrects
+an earlier misread: the 319-vs-376 gap was ONCE[0,0] over-counting, NOT the bare operator dropping
+57 islands.)
+
+The landed fix is an operator change with no planner or CapabilitySet rewrite. A
+`FrontierNotificator` already delivers a notification exactly when the frontier passes a time, so
+every delivered `tp` is settled, ISLANDS INCLUDED. The bug was purely the scalar-floor clamp on top.
+Replace it with a per-delivered-tp release:
+
+```rust
+while let Some((cap, _)) = notificator.next() {
+    if let TDataTime::TimePoint(tp) = cap.time().clone() {
+        aggreg.retain(|tup, agg| Keep == agg.release_range(tp, tp, tup.clone(), &mut res));
+        if !res.is_empty() { output.session(&cap).give_container(&mut send_result); }
+    }
+}
+```
+
+The clamp existed to stop a PREFIX release from sweeping a live intermediate tp (interval-order
+incomparability: a notification at 5 can arrive while 3 is live). `release_range(tp, tp)` touches
+only the one settled point, never a range, so that hazard is gone at the source and per-tp semantics
+are exact.
+
+Gates: `A@3`+elapse-3 now emits `(1,8)@3`; a multi-island trace (data at 1,3,5, elapse 1,3,5, 0/2/4
+pending) emits `(1,9)@1 (2,9)@3 (1,8)@5` and nothing at the gaps; VeriMon 4/4 on ALL FOUR delivery
+modes for CNT/SUM/MAX/MIN with group-by and empty group-by (the check the planner rewrite failed);
+suite 575/0, flake 12x, replays 39/0. Every capability- or notify-holding operator now propagates
+gapped progress.

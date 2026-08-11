@@ -121,7 +121,17 @@ pub fn create_dataflow<'scope, T: Timestamp>(
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
         let (_, tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
-        (tmp_str.clone(), tmp_stream.sink_costume(options))
+        // Streaming modes (1/2) emit the settled-set advancement alongside
+        // verdicts; mode 0 (capture/batch, used by tests + the differential) is
+        // unchanged. Progress needs the time stream, hence the binary sink.
+        let out = match options.get_output_mode() {
+            1 | 2 => tmp_stream.sink_costume_with_progress(
+                dataflow_constructor.time_stream.clone(),
+                options,
+            ),
+            _ => tmp_stream.sink_costume(options),
+        };
+        (tmp_str.clone(), out)
     } else {
         panic!("Error - output stream missing");
     }
