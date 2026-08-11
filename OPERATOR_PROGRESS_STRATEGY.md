@@ -3526,3 +3526,25 @@ Scope, stated honestly: this is the ROOT formula's advancement -- the observable
 stream carries -- not the formalisation's per-subformula `S`, which would need a probe per operator
 and cannot ride a single output stream. Polarity matches: `settled_set_of` converts the internal
 owed (complement) set back to the settled set the formalisation publishes.
+
+## The progress sink is UNARY off the frontier (obs_seq and the time stream removed)
+
+The advancement is the OUTPUT frontier's settled set, and the frontier is pure time-points, so the
+sink needs only the frontier `unary_sink` already hands it -- no `obs_seq`, no time stream. An
+earlier binary version carried an `ObservationSequence` (requested, for a possible `@ts` line) but
+it was NEVER READ (the frontier is already tp-indexed), and it took the time stream only to learn
+the highest real tp. Both are gone. `progress_lines` reads the frontier, `settled_set_of` gives the
+settled ranges, the newly-settled ones print as `SETTLED: Time point(s) lo-hi`.
+
+The subtlety the frontier forces, and the bug the first cut caused: `settled_set_of` returns
+`Interval(_, usize::MAX)` when the frontier drains at end of stream, which must be capped at the
+last real tp. The first attempt took the cap from the frontier's open-tail `lo` -- but `open(k)`
+means live FROM k, so k is a FUTURE point, not settled, and it announced a spurious `SETTLED: k`
+one past the data (observed `SETTLED: 6` after data ending at 5). Corrected: the cap is the max
+BOUNDED settled endpoint seen (`Literal(k)` / `Interval(_, b<MAX)`) plus verdict tops, applied ONLY
+to the unbounded tail; bounded pieces keep their own top. Sound now -- never a point past the data.
+
+Measured identical to the time-stream version on every elapsed/watermarked input. The one residual
+gap is DEGENERATE: a tp that carries data but is never elapsed and yields no verdict settles only at
+EOS and the frontier never revealed it, so it is not announced. Sound (never over-claims); it is the
+inherent limit of reading off the frontier. Suite 575/0, flake 12x, replays 39/0, 0 new warnings.
