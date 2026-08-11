@@ -615,7 +615,12 @@ fn execute_from_stdin(
                                 if guard.admit_watermark(t) {
                                     islands.watermark(t);
                                 }
-                                worker.step();
+                                // Same as the elapse below: propagate to release.
+                                for _ in 0..64 {
+                                    if !worker.step() {
+                                        break;
+                                    }
+                                }
                             }
                             ParserReturn::Elapsed(tp, ts) => {
                                 // Date the tp first: the elapse may be the only
@@ -629,7 +634,17 @@ fn execute_from_stdin(
                                     }
                                 }
                                 islands.elapse(tp, tp);
-                                worker.step();
+                                // Propagate the completeness signal far enough
+                                // to actually RELEASE, not just one hop: a lone
+                                // elapse otherwise sits until a higher point or
+                                // EOF advances the frontier. Bounded so a cyclic
+                                // (LETPAST) or self-activating dataflow can never
+                                // spin; breaks early once the wave is quiescent.
+                                for _ in 0..64 {
+                                    if !worker.step() {
+                                        break;
+                                    }
+                                }
                             }
                             ParserReturn::Error(s) => {
                                 // stderr, not stdout: the stdout stream is the

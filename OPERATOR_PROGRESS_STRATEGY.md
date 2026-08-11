@@ -3414,3 +3414,36 @@ the gaps are one position wide and buy no throughput. The value is the coverage 
 in-cycle scalar preservation (which is what keeps LETPAST tractable), not performance. Kept because
 the capability was asked for and is sound; a maintainer who judges the ~50 lines of dual-path
 branching not worth a one-position gap can revert to pure scalar without losing correctness.
+
+## Elapse/watermark now RELEASE immediately, without needing a higher point
+
+A completeness signal (`>ELAPSED tp @ ts<` or a watermark) settles a time-point, but the release of
+the verdicts it unblocks was deferred: interactively, elapsing the highest point produced no output
+until a LATER point was completed or the stream ended. Root cause was NOT the gap machinery -- the
+source frontier is correct after an elapse (`live_islands` gives `{covering(0,2), open(4)}` for a
+lone elapse at 3, and `settled_set_of` correctly returns `{3}`) and the anti-join's release fires on
+`settled_set != prev_settled`. The cause was PROPAGATION: the interactive stdin loop did a single
+`worker.step()` per line, which advances the frontier one hop, not far enough to reach the consuming
+operator and bring its released output back out in the same activation. The next input line (another
+step) or EOF (the drain) is what used to flush it -- hence "needs a higher point".
+
+Fix: in `execute_from_stdin`, after an elapse or watermark, step the dataflow to QUIESCENCE instead
+of once. Bounded and early-breaking:
+
+```rust
+for _ in 0..64 {
+    if !worker.step() { break; }
+}
+```
+
+`while worker.step() {}` is unsafe -- a LETPAST cycle or a self-activating operator keeps returning
+`true` and it spins (verified: it hung after a second elapse). The cap makes it impossible to spin;
+the early break makes it free once the wave settles. 64 is a responsiveness heuristic, not a
+correctness bound -- a formula deeper than 64 operators simply releases at the next event as before,
+never wrong, just later.
+
+Changes only WHEN a verdict appears, never WHICH: batch runs end-of-stream identically, VeriMon 3/3
+at w1 and w4 on the anti-join / neg-until / aggregation shapes, suite 575/0, flake 12x, replays
+39/0. Measured: `A AND NOT B` with `A@3` then `>ELAPSED 3 @ 3<` now prints `(7,8): Time point(s) 3`
+immediately, and a following `>ELAPSED 5 @ 5<` prints `(9,9): Time point(s) 5`, each on its own
+elapse. LETPAST still terminates (0s on the 70-tp trace), i.e. the bound holds.
