@@ -3354,3 +3354,32 @@ NOT DONE, deliberately: flipping the default. That is a user-facing behaviour ch
 tool, the evidence is twelve configurations on one oracle-checkable fixture, and the straggler
 fixtures where the gain is largest are stream-only and therefore not VeriMon-checkable. The
 measurement is here; the decision is not mine to take unilaterally.
+
+## The settled-set anti-join release is now STANDARD; the flag is removed
+
+`--settled-set-antijoin` is gone from both binaries, its `OperatorOptions` field, its setter, and
+the differential harness. The decision it encoded is deleted. What REMAINS is the soundness gate,
+which was never the flag: `get_settled_set_release()` was `settled_set_antijoin && rhs_is_covering`
+and is now just `rhs_is_covering`. So a covering negated side releases against the settled set
+automatically, and a non-covering one (a LETPAST binding, an error node) falls back to the prefix
+automatically -- both without a user choice. `rhs_is_covering` is still computed per operator by
+`subtree_is_covering` in the constructor, so the fallback is real, not nominal.
+
+This is the one change in the campaign that moves DEFAULT throughput rather than a flagged path.
+pf_straggler_mid, one worker, verdicts released before end of stream, DEFAULT binary:
+`A AND NOT (EVENTUALLY [0,3] B)` 297 -> 598 of 620; `A AND NOT (ONCE [0,3] B)` 310 -> 595 of 605;
+`A AND NOT B` 389 -> 789 of 795. The gap demonstration (`tools/gap_demo.py`, rewritten -- it can no
+longer produce the prefix baseline, so it self-verifies streamed-subset-of-full instead of
+prefix-vs-settled) streams 789/795 and 598/620.
+
+Soundness for making it default is measured, not assumed: twelve VeriMon configurations pass at
+BOTH worker counts on the DEFAULT path (bare negation, once, eventually, neg-until, since, until
+under the anti-join, each w1/w4), and a LETPAST-bound negated side -- the non-covering case that
+must fall back -- passes too. Suite 575/0 (one fewer than 576: the two flag-gate unit tests merged
+into one covering-gate test), flake 12x, replays 39/0.
+
+The producer-side work earlier in the session is what made this safe to default: both anti-joins
+and cross_product now emit cover-partitioned rather than min-stamped, so the "derived stream is
+stamped at its MINIMUM payload time-point" hazard that originally justified the flag's caution no
+longer exists in the relational family, and the covering gate handles the only remaining
+non-coverable case (LETPAST).

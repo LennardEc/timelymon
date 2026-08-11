@@ -516,13 +516,13 @@ pub struct OperatorOptions {
     batch_delimiter: String,
     min_max_depth: (usize, usize),
     merged_connectives: bool,
-    /// `--settled-set-antijoin`: let an anti-join release its parked alphas
-    /// against the settled SET of the negated side rather than only its prefix.
-    settled_set_antijoin: bool,
     /// Set per operator by the dataflow constructor: every producer in the
     /// negated side's subtree is COVERING (payload within the stamp), so the
-    /// settled set is a valid oracle. Recursive check with a LETPAST exclusion;
-    /// see `subtree_is_covering`.
+    /// settled set is a valid oracle. This is the SOLE gate on set-shaped
+    /// release now that the `--settled-set-antijoin` flag is gone: a covering
+    /// negated side releases against the settled set, a non-covering one (a
+    /// LETPAST binding) against the prefix, both automatically. Recursive
+    /// check; see `subtree_is_covering`.
     rhs_is_covering: bool,
     future_temporal_clean_up: f64,
     past_temporal_clean_up: f64,
@@ -547,7 +547,6 @@ impl OperatorOptions {
             batch_delimiter: String::from("#"),
             min_max_depth: (1, 5),
             merged_connectives: false,
-            settled_set_antijoin: false,
             rhs_is_covering: false,
             future_temporal_clean_up: 0.1,
             past_temporal_clean_up: 0.001,
@@ -571,7 +570,6 @@ impl OperatorOptions {
             batch_delimiter: self.batch_delimiter.clone(),
             min_max_depth: self.min_max_depth.clone(),
             merged_connectives: self.merged_connectives,
-            settled_set_antijoin: self.settled_set_antijoin,
             rhs_is_covering: self.rhs_is_covering,
             future_temporal_clean_up: self.future_temporal_clean_up.clone(),
             past_temporal_clean_up: self.past_temporal_clean_up.clone(),
@@ -601,11 +599,10 @@ impl OperatorOptions {
     /// True only when the flag is on AND this operator's negated side is a
     /// covering subtree. Both halves are required: the set-shaped release is
     /// sound only where every stamp on the stream covers its payload.
+    /// Set-shaped release is used exactly when the negated side is covering;
+    /// there is no separate flag (removed 2026-08-02, made standard).
     pub fn get_settled_set_release(&self) -> bool {
-        self.settled_set_antijoin && self.rhs_is_covering
-    }
-    pub fn set_settled_set_antijoin(&mut self, v: bool) {
-        self.settled_set_antijoin = v
+        self.rhs_is_covering
     }
     pub fn set_rhs_is_covering(&mut self, v: bool) {
         self.rhs_is_covering = v

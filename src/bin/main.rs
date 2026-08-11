@@ -123,24 +123,6 @@ pub struct ProgArgs {
     #[structopt(long = "merged-connectives")]
     merged_connectives: bool,
 
-    /// EXPERIMENTAL: let an anti-join release its parked alphas against the
-    /// settled SET of its negated side rather than only that side's prefix, so a
-    /// straggler at one time-point no longer withholds the ones above it.
-    ///
-    /// Applies wherever the negated subtree is COVERING (its payload is covered
-    /// by the message stamp), which `subtree_is_covering` decides by a recursive
-    /// walk: base predicates, and every operator whose children are covering. It
-    /// is NOT restricted to base predicates -- this text used to say so and was
-    /// stale; only a LETPAST binding and an error node are non-covering.
-    ///
-    /// This is the single largest throughput lever measured on the gapped path.
-    /// pf_straggler_mid, one worker, verdicts released before end of stream:
-    /// `A AND NOT (EVENTUALLY [0,3] B)` 297 -> 598 of 620; `A AND NOT (ONCE
-    /// [0,3] B)` 310 -> 595 of 605; `A AND NOT B` 389 -> 789 of 795.
-    ///
-    /// Default off; off is plan- and verdict-identical to previous behaviour.
-    #[structopt(long = "settled-set-antijoin")]
-    settled_set_antijoin: bool,
 }
 
 /// Main-thread pre-flight type check. Runs the same parse + plan + type
@@ -249,7 +231,6 @@ fn main() {
     options.set_relational_clean_up(args.relational_clean_up);
     options.set_clean_up_step(args.clean_up_step);
     options.set_merged_connectives(args.merged_connectives);
-    options.set_settled_set_antijoin(args.settled_set_antijoin);
 
     let out_put_mode = match args.mode_out_put {
         // 3 (disregard output) is documented in the README and legal.

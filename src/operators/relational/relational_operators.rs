@@ -1532,34 +1532,29 @@ mod settled_set_from_frontier {
 mod settled_set_pilot {
     use crate::types::OperatorOptions;
 
-    /// BOTH halves are required. The flag alone is not enough: the set-shaped
-    /// release is sound only where every stamp on the negated stream covers its
-    /// payload, which the constructor establishes recursively (LETPAST and
-    /// let-bound subtrees excluded). See OPERATOR_PROGRESS_STRATEGY.md.
+    /// The covering subtree is now the SOLE gate (the `--settled-set-antijoin`
+    /// flag was removed 2026-08-02 and set-shaped release made standard). A
+    /// covering negated side releases against the settled set; a non-covering
+    /// one (a LETPAST binding) against the prefix. See
+    /// OPERATOR_PROGRESS_STRATEGY.md.
     #[test]
-    fn the_gate_needs_the_flag_and_a_base_predicate() {
+    fn the_gate_is_the_covering_subtree() {
         let mut o = OperatorOptions::new();
-        assert!(!o.get_settled_set_release(), "off by default");
-
-        o.set_settled_set_antijoin(true);
         assert!(
             !o.get_settled_set_release(),
-            "the flag alone must not enable it: the subtree must be covering"
+            "a bare option carries no covering info, so it stays on the safe prefix path"
         );
 
         o.set_rhs_is_covering(true);
-        assert!(o.get_settled_set_release(), "flag + covering subtree enables it");
+        assert!(
+            o.get_settled_set_release(),
+            "a covering negated side enables set-shaped release, with no flag"
+        );
 
-        o.set_settled_set_antijoin(false);
+        o.set_rhs_is_covering(false);
         assert!(
             !o.get_settled_set_release(),
-            "a covering subtree alone must not enable it while the flag is off"
+            "a non-covering negated side falls back to the prefix"
         );
-    }
-
-    /// The default path must stay bit-identical: the whole point of the flag.
-    #[test]
-    fn default_options_keep_the_prefix_gate() {
-        assert!(!OperatorOptions::new().get_settled_set_release());
     }
 }

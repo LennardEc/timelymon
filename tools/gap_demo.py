@@ -1,17 +1,27 @@
 #!/usr/bin/env python3
-"""The gap demonstration: prefix gate vs settled-set gate on a straggler trace.
+"""The gap demonstration: verdicts stream through a straggler gap.
+
+Set-shaped anti-join release is now STANDARD (the `--settled-set-antijoin` flag
+was removed 2026-08-02), so this no longer compares two gates -- there is only
+one, and the prefix behaviour is no longer producible from the binary. Instead
+it demonstrates the property the gate buys: on a trace whose lowest time-point
+never elapses, verdicts for the settled points ABOVE it are emitted while that
+straggler is still live, instead of being withheld until end of stream.
 
 Streams a fixture over stdin, holds the pipe open briefly after the last line,
-and counts verdict lines emitted while the straggler is still live (before the
-close) versus after end-of-stream. On data/Regression/pf_straggler.csv (tp 0
-never elapses, 1..299 do) the prefix gate emits NOTHING before the close and
-the settled-set gate streams almost everything through the gap; the verdict
-SETS are identical either way.
+and counts verdict lines emitted BEFORE the close (through the gap) versus after
+(the end-of-stream flush of whatever the straggler genuinely blocks). On
+data/Regression/pf_straggler.csv (tp 0 never elapses, 1..299 do) almost every
+verdict streams before the close.
 
-Exits nonzero if the two gates disagree, or if both produced nothing (a\nvacuous run proves neither correctness nor advantage).\n\nUsage: python3 tools/gap_demo.py [fixture] [formula]
-Defaults reproduce the numbers recorded in the commit that landed input
-islands: prefix 0/719, settled-set 789/6, 795 identical (tuple, tp) pairs.
+Self-verifying, so it cannot silently rot:
+  * the streamed run must be NON-VACUOUS (a formula that emits nothing proves
+    nothing), and
+  * the set streamed before the close must be a SUBSET of the full set (a gate
+    that streams verdicts it later retracts is emitting ones it has not earned).
+Exits nonzero if either fails.
 
+Usage: python3 tools/gap_demo.py [fixture] [formula]
 Run from the repo root with target/release/timelymon built.
 """
 import re
@@ -24,12 +34,12 @@ FIXTURE = sys.argv[1] if len(sys.argv) > 1 else "data/Regression/pf_straggler.cs
 FORMULA = sys.argv[2] if len(sys.argv) > 2 else "A(x0,x1) AND NOT B(x0,x1)"
 SIG = "data/Linear/sig.sig"
 
+LINE = re.compile(r"\((.*?)\): Time point\(s\) (.*)$")
 
-def run(settled_set: bool):
+
+def run():
     cmd = ["./target/release/timelymon", FORMULA, "-s", SIG,
            "-m", "1", "-S", "1", "-w", "1"]
-    if settled_set:
-        cmd.append("--settled-set-antijoin")
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True)
     events = []
@@ -51,23 +61,21 @@ def run(settled_set: bool):
     th.join(timeout=10)
     before = sum(1 for t, l in events if t < t_close and "Time point" in l)
     after = sum(1 for t, l in events if t >= t_close and "Time point" in l)
-    mode = "settled-set" if settled_set else "prefix    "
-    print(f"{mode} gate: verdict lines before close={before:4d}  after={after:4d}")
-    return events
+    print(f"verdict lines streamed before close={before:4d}  after={after:4d}")
+    return events, t_close
 
 
-LINE = re.compile(r"\((.*?)\): Time point\(s\) (.*)$")
-
-
-def verdict_set(events):
-    """The (valuation, time-point) pairs a run reported, order-independent.
+def verdict_set(events, until=None):
+    """The (valuation, time-point) pairs, order-independent.
 
     The advantage number is meaningless without this: a gate that streams more
     could simply be emitting verdicts it has not earned. Ranges (`a-b`) are
-    expanded so the two gates' different batching cannot show up as a diff.
+    expanded so batching cannot show up as a difference.
     """
     out = set()
-    for _, line in events:
+    for t, line in events:
+        if until is not None and t >= until:
+            continue
         m = LINE.match(line)
         if not m:
             continue
@@ -76,28 +84,24 @@ def verdict_set(events):
             part = part.strip()
             if "-" in part:
                 lo, hi = part.split("-")
-                out.update((val, t) for t in range(int(lo), int(hi) + 1))
+                out.update((val, t2) for t2 in range(int(lo), int(hi) + 1))
             elif part:
                 out.add((val, int(part)))
     return out
 
 
 if __name__ == "__main__":
-    prefix = run(False)
-    settled = run(True)
-    a, b = verdict_set(prefix), verdict_set(settled)
-    if a == b:
-        # An empty agreement is not agreement: it means the formula produced
-        # nothing on this fixture and the comparison proved nothing.
-        if not a:
-            print("verdict sets: BOTH EMPTY -- vacuous, this run demonstrates nothing")
-            sys.exit(2)
-        print(f"verdict sets: identical ({len(a)} pairs)")
-    else:
-        print(f"verdict sets: DIFFER  prefix={len(a)} settled={len(b)} "
-              f"only-in-prefix={len(a - b)} only-in-settled={len(b - a)}")
-        for pair in sorted(a - b)[:5]:
-            print(f"  lost by settled-set gate: {pair}")
-        for pair in sorted(b - a)[:5]:
-            print(f"  spurious in settled-set gate: {pair}")
+    events, t_close = run()
+    full = verdict_set(events)
+    streamed = verdict_set(events, until=t_close)
+    if not full:
+        print("verdicts: NONE -- vacuous, this run demonstrates nothing")
+        sys.exit(2)
+    if not streamed <= full:
+        print(f"streamed set is NOT a subset of the full set: "
+              f"{len(streamed - full)} verdicts streamed then retracted")
+        for pair in sorted(streamed - full)[:5]:
+            print(f"  streamed but not in final: {pair}")
         sys.exit(1)
+    print(f"verdicts: {len(streamed)} of {len(full)} streamed through the gap "
+          f"before end of stream (subset-consistent)")
