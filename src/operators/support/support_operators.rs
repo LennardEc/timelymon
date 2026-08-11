@@ -11,13 +11,9 @@ use crate::operators::aggregation::aggregation::get_group_by_indices;
 use crate::operators::non_temporal_shared_functions::{
     find_common_bound_variables, split_keys_ref,
 };
-use crate::operators::operator_templates::general_operators_template::{
-    binary_sink, unary_sink, unary_with_notify,
-};
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::operator_templates::general_operators_template::{unary_sink, unary_with_notify};
 use crate::operators::relational::relational_operators::settled_set_of;
 use crate::types::Intervals;
-use crate::dataflow_constructor::dataflow_constructor::TimeStream;
 use timely::progress::operate::FrontierInterest;
 
 use crate::types::DistributeSide::{LHS, RHS};
@@ -45,16 +41,6 @@ pub trait SupportOperators<'scope, T: Timestamp> {
     ) -> MonitorStream<'scope, T>;
     fn partition_hashing(self, bucket_size: usize) -> MonitorStream<'scope, T>;
     fn sink_costume(self, options: OperatorOptions) -> MonitorStream<'scope, T>;
-
-    /// Like `sink_costume` but also emits the root formula's ADVANCEMENT: as its
-    /// input frontier moves, the newly-settled time-points are printed as
-    /// `SETTLED: Time point(s) lo-hi`, interleaved with verdicts. Binary (it also
-    /// takes the time stream) so it holds an `obs_seq` dating every time-point.
-    fn sink_costume_with_progress(
-        self,
-        time_stream: TimeStream<'scope, T>,
-        options: OperatorOptions,
-    ) -> MonitorStream<'scope, T>;
 }
 
 impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
@@ -219,23 +205,35 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
             ),
             1 => {
                 unary_sink(self.clone(), Pipeline, "Stdout", move |_| {
-                    move |(data_input, _data_frontier)| {
+                    // Advancement state: every settled range already announced,
+                    // and the highest real time-point (to cap the settled tail).
+                    // Both derived from the OUTPUT FRONTIER -- pure time-points,
+                    // no obs_seq, no time stream.
+                    let mut announced: Vec<(usize, usize)> = Vec::new();
+                    let mut max_tp: usize = 0;
+                    move |(data_input, data_frontier)| {
+                        let mut tmp_res = Vec::with_capacity(4);
                         data_input.for_each_time(|_time, data| {
-                            let mut tmp_res = Vec::with_capacity(4);
                             for (val, sats) in data.flat_map(|d| d.drain(..)) {
                                 let value = format_record(val.clone());
                                 for sat in sats {
+                                    max_tp = max_tp.max(sat.end());
                                     tmp_res.push(format!(
                                         "{value}: Time point(s) {}",
                                         sat.stringify()
                                     ));
                                 }
                             }
-
-                            if !tmp_res.is_empty() {
-                                println!("{}", tmp_res.join("\n"));
-                            }
                         });
+                        progress_lines(
+                            data_frontier.frontier(),
+                            &mut announced,
+                            &mut max_tp,
+                            &mut tmp_res,
+                        );
+                        if !tmp_res.is_empty() {
+                            println!("{}", tmp_res.join("\n"));
+                        }
                     }
                 });
                 empty(self.scope())
@@ -243,22 +241,30 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
             2 => {
                 let batch_size = options.get_output_batch();
                 let mut res = Vec::with_capacity(batch_size);
+                let mut announced: Vec<(usize, usize)> = Vec::new();
+                let mut max_tp: usize = 0;
 
                 unary_sink(self.clone(), Pipeline, "Stdout Batch", move |_| {
-                    move |(data_input, _data_frontier)| {
+                    move |(data_input, data_frontier)| {
                         data_input.for_each_time(|_time, data| {
                             for (val, sats) in data.flat_map(|d| d.drain(..)) {
                                 let value = format_record(val.clone());
                                 for sat in sats {
+                                    max_tp = max_tp.max(sat.end());
                                     res.push(format!("{value}: Time point(s) {}", sat.stringify()));
                                 }
                             }
-
-                            if res.len() >= batch_size {
-                                println!("{}", res.join("\n"));
-                                res.clear();
-                            }
                         });
+                        progress_lines(
+                            data_frontier.frontier(),
+                            &mut announced,
+                            &mut max_tp,
+                            &mut res,
+                        );
+                        if res.len() >= batch_size {
+                            println!("{}", res.join("\n"));
+                            res.clear();
+                        }
                     }
                 });
                 empty(self.scope())
@@ -268,106 +274,63 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 
         out_stream
     }
+}
 
-    fn sink_costume_with_progress(
-        self,
-        time_stream: TimeStream<'scope, TDataTime>,
-        options: OperatorOptions,
-    ) -> MonitorStream<'scope, TDataTime> {
-        let scope = self.scope();
-        let mode = options.get_output_mode();
-        let batch_size = options.get_output_batch();
-        // Dates every time-point (requested); the SETTLED line format is
-        // time-point only, so obs_seq is currently the sink's timestamp source
-        // for any future @ts extension, and it is populated (used) here.
-        let mut obs_seq = ObservationSequence::init();
-        let mut max_tp: usize = 0;
-        // Cumulative union of every settled range already announced; the diff
-        // against it is what gets emitted, so nothing is announced twice.
-        let mut announced: Vec<(usize, usize)> = Vec::new();
-        let mut pending: Vec<String> = Vec::with_capacity(batch_size);
-
-        binary_sink(
-            self,
-            time_stream,
-            Pipeline,
-            Pipeline,
-            "Sink+Progress",
-            move |_info| {
-                move |(time_input, _time_frontier), (data_input, data_frontier)| {
-                    // (a) absorb timestamps: obs_seq gains every dated tp.
-                    time_input.for_each(|time, data| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            max_tp = max_tp.max(tp);
-                            if let Some(ts) = data.drain(..).next() {
-                                obs_seq.insert(tp, ts);
-                            }
-                        }
-                    });
-
-                    // (b) verdicts, exactly as the plain streaming sink.
-                    data_input.for_each(|_time, data| {
-                        for (val, sats) in data.drain(..) {
-                            let value = format_record(val.clone());
-                            for sat in sats {
-                                max_tp = max_tp.max(sat.end());
-                                let line = format!("{value}: Time point(s) {}", sat.stringify());
-                                if mode == 2 {
-                                    pending.push(line);
-                                } else {
-                                    println!("{line}");
-                                }
-                            }
-                        }
-                    });
-
-                    // (c) advancement: newly-settled ranges of the OUTPUT
-                    //     frontier, released like valuations (intervals).
-                    let settled = settled_set_of(data_frontier.frontier());
-                    for (lo, hi) in newly_settled_ranges(&settled, &mut announced, max_tp) {
-                        let line = if lo == hi {
-                            format!("SETTLED: Time point(s) {lo}")
-                        } else {
-                            format!("SETTLED: Time point(s) {lo}-{hi}")
-                        };
-                        if mode == 2 {
-                            pending.push(line);
-                        } else {
-                            println!("{line}");
-                        }
-                    }
-
-                    if mode == 2 && pending.len() >= batch_size {
-                        println!("{}", pending.join("\n"));
-                        pending.clear();
-                    }
-                }
-            },
-        );
-
-        empty(scope)
+/// Emit the OUTPUT frontier's newly-settled ranges as `SETTLED: Time point(s)
+/// lo-hi`, appended to `out`. The frontier is pure time-points, so the settled
+/// set (its complement via `settled_set_of`) needs nothing else -- no obs_seq,
+/// no time stream. `max_tp` is refreshed from the frontier's own bounds so the
+/// unbounded `Interval(_, MAX)` that `settled_set_of` returns for a tail-less
+/// frontier (i.e. at end of stream) is capped at the last real time-point.
+fn progress_lines(
+    frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+    announced: &mut Vec<(usize, usize)>,
+    max_tp: &mut usize,
+    out: &mut Vec<String>,
+) {
+    let settled = settled_set_of(frontier);
+    for (lo, hi) in newly_settled_ranges(&settled, announced, max_tp) {
+        out.push(if lo == hi {
+            format!("SETTLED: Time point(s) {lo}")
+        } else {
+            format!("SETTLED: Time point(s) {lo}-{hi}")
+        });
     }
 }
 
-/// Newly-settled ranges: the current settled set (from `settled_set_of`, in
-/// time-points) minus everything already announced, capped at the highest real
-/// time-point (`settled_set_of` reports `Interval(_, usize::MAX)` when the
-/// frontier has no open tail, which must not be printed literally).
+/// Current settled set (from `settled_set_of`, in time-points) minus everything
+/// already announced, capped at `max_tp`. Monotone: the announced union only
+/// grows, so nothing is emitted twice.
 fn newly_settled_ranges(
     settled: &[Intervals],
     announced: &mut Vec<(usize, usize)>,
-    max_tp: usize,
+    max_tp: &mut usize,
 ) -> Vec<(usize, usize)> {
-    let mut cur: Vec<(usize, usize)> = settled
+    // A BOUNDED settled piece is a real time-point; its top raises the
+    // high-water mark that later caps the unbounded end-of-stream tail. The
+    // open-tail lo is NOT used -- it is the first LIVE (future) point, not a
+    // settled one, and using it announced a spurious point one past the data.
+    for iv in settled {
+        match iv {
+            Intervals::Literal(k) => *max_tp = (*max_tp).max(*k),
+            Intervals::Interval(_, b) if *b != usize::MAX => *max_tp = (*max_tp).max(*b),
+            _ => {}
+        }
+    }
+    let cap = *max_tp;
+    let cur: Vec<(usize, usize)> = settled
         .iter()
         .filter_map(|iv| match iv {
-            Intervals::Literal(k) => Some((*k, (*k).min(max_tp))),
-            Intervals::Interval(a, b) => Some((*a, (*b).min(max_tp))),
-            _ => None,
+            Intervals::Literal(k) => Some((*k, *k)),
+            // Cap ONLY the unbounded tail (the `Interval(_, MAX)` that
+            // `settled_set_of` returns when the frontier drains at EOS);
+            // a real bounded region keeps its own top.
+            Intervals::Interval(a, b) => {
+                Some((*a, if *b == usize::MAX { cap } else { *b }))
+            }
         })
         .filter(|(lo, hi)| lo <= hi)
         .collect();
-    cur.sort_unstable();
     let cur = merge_ranges(cur);
     let new = subtract_ranges(&cur, announced);
     *announced = merge_ranges(announced.iter().chain(cur.iter()).copied().collect());
@@ -386,7 +349,7 @@ fn merge_ranges(mut v: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     out
 }
 
-/// `cur \ prev`, both sorted disjoint, result sorted disjoint.
+/// `cur \ prev`, both sorted disjoint.
 fn subtract_ranges(cur: &[(usize, usize)], prev: &[(usize, usize)]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for &(mut lo, hi) in cur {

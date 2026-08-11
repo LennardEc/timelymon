@@ -121,17 +121,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
 
     if dataflow_constructor.stream_exists(optimized_plan.clone()) {
         let (_, tmp_str, tmp_stream) = dataflow_constructor.get_stream(optimized_plan.clone());
-        // Streaming modes (1/2) emit the settled-set advancement alongside
-        // verdicts; mode 0 (capture/batch, used by tests + the differential) is
-        // unchanged. Progress needs the time stream, hence the binary sink.
-        let out = match options.get_output_mode() {
-            1 | 2 => tmp_stream.sink_costume_with_progress(
-                dataflow_constructor.time_stream.clone(),
-                options,
-            ),
-            _ => tmp_stream.sink_costume(options),
-        };
-        (tmp_str.clone(), out)
+        (tmp_str.clone(), tmp_stream.sink_costume(options))
     } else {
         panic!("Error - output stream missing");
     }
@@ -194,9 +184,6 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let val_type = constant_to_type(value.clone());
         let val = match value {
             Cst(x) => x,
-            // Unreachable behind assert_standalone_equality: a variable rhs denotes no
-            // evaluable unit relation (this arm previously leaked the variable NAME as a
-            // string constant, so `x = y` joined against the literal "y").
             Var(x) => panic!("Value stream cannot be built from unbound variable `{x}`"),
         };
 
