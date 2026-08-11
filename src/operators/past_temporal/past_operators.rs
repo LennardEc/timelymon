@@ -2205,22 +2205,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     options.get_past_temporal_clean_up(),
                     options.get_clean_up_step(),
                 );
-                // GAPPED publication. prev's output at t derives from input at
-                // t-1, a pure +1 shift in the time-point domain with NO window
-                // inversion, so its owed set is the input's owed set shifted up
-                // by one: the simplest gapped operator. By(1) is declared as the
-                // edge summary (unchanged), which is what widens an island to an
-                // open tail when it crosses the LETPAST cycle -- so gaps
-                // published here reach an ACYCLIC consumer intact and collapse
-                // to a tail only around a cycle, exactly as required.
-                let mut caps =
-                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                let mut prev_max_tp: Option<usize> = None;
+                let mut cap = Some(capability);
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
-                            prev_max_tp = Some(prev_max_tp.map_or(tp, |m: usize| m.max(tp)));
                             notifier.register_time_point(tp);
                             time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
@@ -2245,11 +2235,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            let _ = lowest_tp;
-                            for (emit_cap, mut part) in
-                                crate::types::emit_cover_partitioned(&caps, send_result)
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
+                            if let Some(capas) = cap.as_mut() {
+                                output
+                                    .session(&capas.delayed(&TimePoint(lowest_tp)))
+                                    .give_container(&mut send_result);
                             }
                         }
                     });
@@ -2289,15 +2278,21 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let mut send_result = results
                                 .drain()
                                 .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                            // Emit under prev's OWN capability set (its owed
-                            // output positions), cover-partitioned so a batch
-                            // spanning a gap is split rather than relabelled.
-                            let _ = (time, lowest_tp);
-                            for (emit_cap, mut part) in
-                                crate::types::emit_cover_partitioned(&caps, send_result)
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
-                            }
+                            // Emit under the input capability: prev's output
+                            // at p derives from data at p-1, so the derived
+                            // time respects the By(1) summary PROVIDED the
+                            // producer never relabels a batch (a position below
+                            // the producer's floor stamped at the floor). Since
+                            // the rule-floor migration the whole future family
+                            // publishes floors that cover every emission
+                            // (COVERPROBE sweep zero), so the fallback that
+                            // absorbed relabelled batches is gone; if a
+                            // relabelled batch ever reappears, timely's own
+                            // delayed() check aborts here, which is the
+                            // intended tripwire, not a defect in prev.
+                            output
+                                .session(&time.delayed(&TimePoint(lowest_tp), 0))
+                                .give_container(&mut send_result);
                         }
                     });
 
@@ -2314,36 +2309,27 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.dynamic_adapting();
                     }
 
-                    // Owed = complement of the input settled regions shifted
-                    // UP by one (output t is final once input t-1 is). Uses both
-                    // the time and data frontiers, unlike the old scalar path
-                    // that read only the time frontier.
-                    let rc = crate::types::SettledCut::from_frontiers(
-                        &[time_frontier.frontier(), data_frontier.frontier()],
-                        prev_max_tp.map_or(0, |m| m + 1),
-                    );
-                    let drained = time_frontier.frontier().is_empty()
-                        && data_frontier.frontier().is_empty();
-                    let owed = if drained {
-                        Vec::new()
-                    } else {
-                        let mut o: Vec<TDataTime> = Vec::new();
-                        let mut cursor = 0usize;
-                        for (lo, hi) in rc.settled_regions() {
-                            // output settled [lo+1, hi+1]; position 0 is the
-                            // empty PREVIOUS, settled as soon as tp 0 exists, so
-                            // a region starting at 0 keeps its 0.
-                            let olo = if lo == 0 { 0 } else { lo + 1 };
-                            let ohi = hi + 1;
-                            if olo > cursor {
-                                o.push(TDataTime::covering(cursor, olo - 1));
+                    let settled = crate::types::settled_floor([time_frontier.frontier()]);
+                    time_notifier.for_each(&[&time_frontier], |time, _| {
+                        match time.time().bounds() {
+                            Some((lo, _)) => held_advance.notified(lo + 1),
+                            None => {
+                                if let Some(capa) = cap.as_mut() {
+                                    crate::types::advance_held(capa, &TDataTime::Top);
+                                }
                             }
-                            cursor = cursor.max(ohi.saturating_add(1));
                         }
-                        o.push(TDataTime::open(cursor));
-                        o
-                    };
-                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                        {
+                        }
+                    });
+                    held_advance.apply(cap.as_mut(), settled);
+
+                    if [&time_frontier]
+                        .iter()
+                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
+                    {
+                        cap = None;
+                    }
                 }
             },
         );
