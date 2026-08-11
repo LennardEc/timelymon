@@ -430,12 +430,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
         let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
-        // Pilot: release against the settled SET instead of the prefix. Sound only
-        // where the negated side's payload is covered by its stamp, which holds for
-        // a base predicate (the source emits `Single(tp)` under `TimePoint(tp)`, and
-        // `distribute` preserves both). `prev_settled` replaces `new_frontier`'s
-        // scalar monotonicity check: the set is not totally ordered, so "did it
-        // advance" becomes "did it change".
         let set_release = option.get_settled_set_release();
         let mut prev_settled: Vec<Intervals> = Vec::new();
 
@@ -454,18 +448,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_clean_up_step(),
                 );
                 let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
-                // GAPPED PUBLICATION. A relational operator has no window, so
-                // its owed set is the complement of what BOTH inputs have
-                // settled -- exactly the formal rule
-                // `compl_set (AntiJoin a b) = compl_set a INTER compl_set b`.
-                // `SettledCut::from_frontiers` already computes that
-                // intersection (islands union, tails min), so the owed set is
-                // the gaps between its settled regions plus one open tail. No
-                // accumulator is needed here, unlike the temporal floor: both
-                // input frontiers are monotone and there is no `safe_cut_off`
-                // inversion to regress, so the complement only shrinks.
-                let mut caps =
-                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
+
+                let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
                 let lhs_idx = lhs_key_indices.clone();
 
@@ -478,15 +462,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 } else {
                     Box::new(move |val: &Valuation, indices: &Vec<usize>| {
                         let k = split_keys(val.clone(), indices).0;
-                        // scatter (inverse permutation), NOT gather: the RHS
-                        // side is stashed in raw RHS-native order, so the LHS
-                        // key must be scattered back into it. A gather here only
-                        // works for involutions and silently misses 3+-cycles.
                         scatter_attributes(k, &rhs_indices)
                     })
                 };
 
-                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
@@ -613,10 +592,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         _ => {}
                     }
 
-                    let settled = crate::types::settled_floor([
-                        lhs_frontier.frontier(),
-                        rhs_frontier.frontier(),
-                    ]);
                     notifier.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
                         if let Some((lo, _)) = time.time().bounds() {
                             rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
@@ -747,7 +722,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
 
-                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
@@ -871,10 +845,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         _ => {}
                     }
 
-                    let settled = crate::types::settled_floor([
-                        lhs_frontier.frontier(),
-                        rhs_frontier.frontier(),
-                    ]);
                     notificator.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
                         if let Some((lo, _)) = time.time().bounds() {
                             rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
