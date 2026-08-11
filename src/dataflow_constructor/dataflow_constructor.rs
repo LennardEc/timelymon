@@ -161,55 +161,34 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         self.broadcast_time_stream.clone().unwrap()
     }
 
-    fn create_true_stream(&mut self) -> InternalReturn<'scope, TDataTime> {
-        let output = unary_with_notify(
+    /// Range emitter shared by the two constant leaves. Both hold at EVERY
+    /// existing time-point and differ only in the valuation attached: the
+    /// empty nullary tuple for True (`FULL`), the singleton constant for the
+    /// fixed Value stream. The tp rides in the PAYLOAD range, not the stamp --
+    /// every downstream operator reads the tp from the payload (see
+    /// `insert_into_nested_stash`), so an empty-payload record would lose its
+    /// time-point (the pre-range True stream did exactly that, silently
+    /// dropping every verdict of e.g. `ONCE [0,3] TRUE`).
+    ///
+    /// Instead of one Single(tp) batch per tp it releases the newly existing
+    /// points as coalesced RANGES -- the offset since the last release,
+    /// gap-aware (the time stream is out-of-order and holed, so the offset is
+    /// the per-run coalesced diff, never a naive 0..tp). Each range is
+    /// covering-stamped by delaying the single held OPEN TAIL forward to
+    /// `covering(lo,hi)` (a leaf owes only one tail, never the multi-island
+    /// shape the CapabilitySet toolkit exists for). The tail is clipped to the
+    /// input frontier and dropped when it empties so the leaf drains instead of
+    /// pinning the output frontier open; `IfCapability` re-runs it on frontier
+    /// advance to drop the tail with no new data.
+    fn range_leaf(
+        &self,
+        name: &'static str,
+        payload: Vec<Constant>,
+    ) -> MonitorStream<'scope, TDataTime> {
+        unary_with_notify(
             self.time_stream.clone(),
             Pipeline,
-            "True Stream",
-            FrontierInterest::Never,
-            move |_cap, _info| {
-                move |(input, _frontier), output| {
-                    input.for_each_time(|time, _| {
-                        output.session(&time).give((Vec::new(), Vec::new()));
-                    })
-                }
-            },
-        );
-        self.stream_map
-            .insert(FULL, (vec![], vec![], output.clone()));
-        (vec![], vec![], output)
-    }
-
-    fn create_value_stream(&mut self, f: String, value: Arg) -> InternalReturn<'scope, TDataTime> {
-        let val_type = constant_to_type(value.clone());
-        let val = match value {
-            Cst(x) => x,
-            Var(x) => panic!("Value stream cannot be built from unbound variable `{x}`"),
-        };
-
-        // RANGE EMITTER. The value holds at EVERY existing time-point, so
-        // instead of one Single(tp) per tp it releases the newly-existing
-        // points as contiguous RANGES -- the offset since the last release,
-        // gap-aware (the time stream is out-of-order and holed, so the offset
-        // is the per-run coalesced diff via value_stream_merge/subtract, never
-        // a naive 0..tp).
-        //
-        // A coalesced range [lo,hi] needs a COVERING stamp: a capability at the
-        // interval hull `covering(lo,hi)`. A `TimePoint` capability can only
-        // delay forward to `Top`, never back to an interval, so the batch is
-        // stamped by delaying the held OPEN TAIL forward to the hull. This is a
-        // LEAF whose owed set is a single open tail -- never the multi-island
-        // shape the CapabilitySet/emit_cover_partitioned toolkit exists for --
-        // so one capability suffices. It is CLIPPED to the input frontier: each
-        // activation downgrades the tail to the frontier floor, and when the
-        // frontier empties (input exhausted) the capability is dropped so the
-        // leaf drains instead of pinning the output frontier open forever.
-        // `IfCapability` re-runs the operator on frontier advance so the tail
-        // is dropped even with no new data.
-        let output = unary_with_notify(
-            self.time_stream.clone(),
-            Pipeline,
-            "Fixed Value Stream",
+            name,
             FrontierInterest::IfCapability,
             move |cap, _info| {
                 // The single open tail; None once the input has drained.
@@ -242,7 +221,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 // the tail's floor (it was owed by that tail).
                                 output
                                     .session(&tail.delayed(&TDataTime::covering(lo, hi)))
-                                    .give((vec![val.clone()], vec![range]));
+                                    .give((payload.clone(), vec![range]));
                             }
                         }
                     }
@@ -260,7 +239,26 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     };
                 }
             },
-        );
+        )
+    }
+
+    fn create_true_stream(&mut self) -> InternalReturn<'scope, TDataTime> {
+        // True holds the empty nullary tuple at every existing time-point.
+        let output = self.range_leaf("True Stream", Vec::new());
+        self.stream_map
+            .insert(FULL, (vec![], vec![], output.clone()));
+        (vec![], vec![], output)
+    }
+
+    fn create_value_stream(&mut self, f: String, value: Arg) -> InternalReturn<'scope, TDataTime> {
+        let val_type = constant_to_type(value.clone());
+        let val = match value {
+            Cst(x) => x,
+            Var(x) => panic!("Value stream cannot be built from unbound variable `{x}`"),
+        };
+
+        // The fixed value holds the singleton (val) at every existing tp.
+        let output = self.range_leaf("Fixed Value Stream", vec![val]);
 
         let plan = generate_evaluation_plan(&parse_formula("VALUE"));
         let f_vars = vec![f.clone()];
