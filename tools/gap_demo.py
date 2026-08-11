@@ -59,8 +59,11 @@ def run():
     p.stdin.close()  # end of stream: the straggler prefix finally closes
     p.wait(timeout=120)
     th.join(timeout=10)
-    before = sum(1 for t, l in events if t < t_close and "Time point" in l)
-    after = sum(1 for t, l in events if t >= t_close and "Time point" in l)
+    # count VERDICT lines only; SETTLED progress lines also contain "Time point"
+    def is_verdict(l):
+        return "Time point" in l and not l.startswith("SETTLED")
+    before = sum(1 for t, l in events if t < t_close and is_verdict(l))
+    after = sum(1 for t, l in events if t >= t_close and is_verdict(l))
     print(f"verdict lines streamed before close={before:4d}  after={after:4d}")
     return events, t_close
 

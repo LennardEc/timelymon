@@ -3490,3 +3490,39 @@ pending) emits `(1,9)@1 (2,9)@3 (1,8)@5` and nothing at the gaps; VeriMon 4/4 on
 modes for CNT/SUM/MAX/MIN with group-by and empty group-by (the check the planner rewrite failed);
 suite 575/0, flake 12x, replays 39/0. Every capability- or notify-holding operator now propagates
 gapped progress.
+
+## The sink emits ADVANCEMENTS: `SETTLED: Time point(s) lo-hi`, default in the streaming modes
+
+The monitor now surfaces the progress the formalisation makes explicit. Every capability-holding
+operator already publishes its owed set on timely's progress plane; the terminal sink discarded its
+input frontier (`_data_frontier`) and the capture path dropped `Event::Progress`. So the advancement
+was computed end to end and never emitted -- the one gap between the monitor's output and the
+formalisation's `rtrace = (rГ, rsettled)`, which carries the settled set alongside the facts.
+
+`sink_costume_with_progress` (support_operators.rs) is a BINARY sink (verdicts + time via
+`binary_sink`), so it holds an `ObservationSequence` dating every time-point (requested; the
+time-point-only line format does not consume the ts yet, but the sink now has it). Each activation:
+absorb timestamps into obs_seq; print verdicts (unchanged); then compute `settled_set_of(output
+frontier)` -- the complement of the root formula's owed set, in time-points -- and print the newly
+settled RANGES as `SETTLED: Time point(s) lo-hi`, released like valuations. The diff is against a
+cumulative announced-union so nothing is announced twice (monotone), and the `Interval(_, MAX)` that
+`settled_set_of` returns for a tail-less frontier is capped at the highest real tp.
+
+DEFAULT in the streaming modes (1/2); mode 0 (capture/batch) is untouched, which is what the unit
+tests and the VeriMon differential use, so the output contract they parse is unchanged.
+`SETTLED:` has no leading `(`, so every verdict parser (`\((.*?)\): Time point`) ignores it, leaving
+verdict-set comparisons unaffected -- confirmed: suite 575/0, flake 12x, replays 39/0.
+
+Demonstrated (`A AND NOT B`, interactive):
+```
+A, tp=3, ts=3, x0=7, x1=8
+>ELAPSED 3 @ 3<     ->  (7,8): Time point(s) 3   and   SETTLED: Time point(s) 3
+A, tp=5 ; >ELAPSED 5 @ 5<  ->  (9,9): Time point(s) 5   and   SETTLED: Time point(s) 5
+>ELAPSED 4 @ 4<    ->  SETTLED: Time point(s) 4          (the gap fills)
+<EOF>              ->  SETTLED: Time point(s) 0-2        (the trailing prefix, as a RANGE)
+```
+
+Scope, stated honestly: this is the ROOT formula's advancement -- the observable one the output
+stream carries -- not the formalisation's per-subformula `S`, which would need a probe per operator
+and cannot ride a single output stream. Polarity matches: `settled_set_of` converts the internal
+owed (complement) set back to the settled set the formalisation publishes.
