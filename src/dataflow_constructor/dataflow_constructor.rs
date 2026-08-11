@@ -13,8 +13,8 @@ use crate::dataflow_constructor::evaluation_plan_generator::{
 };
 use crate::parse_formula;
 use crate::types::{
-    downgrade_owed_hulls, emit_cover_partitioned, extract_base_blue_prints,
-    DistributeOperatorType, OperatorOptions, TDataTime, TransmissionRange, TransmissionType,
+    extract_base_blue_prints, DistributeOperatorType, OperatorOptions, TDataTime,
+    TransmissionRange, TransmissionType,
 };
 use timely::dataflow::operators::vec::Broadcast;
 use timely::dataflow::operators::ConnectLoop;
@@ -187,28 +187,33 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             Var(x) => panic!("Value stream cannot be built from unbound variable `{x}`"),
         };
 
-        // RANGE EMITTER (prototype). The value holds at EVERY existing
-        // time-point, so instead of one Single(tp) per tp it releases the
-        // newly-existing time-points as contiguous RANGES -- the offset since
-        // the last release. It is gap-aware: the time stream is out-of-order
-        // and holed, so ranges are the per-run coalesced offset, never a naive
-        // 0..tp. A coalesced range [lo,hi] needs a COVERING stamp (a capability
-        // at the interval hull `covering(lo,hi)`); a `TimePoint` capability can
-        // only delay forward to `Top`, never back to an interval, so the batch
-        // is minted through a `CapabilitySet` holding the input frontier's open
-        // tail via `emit_cover_partitioned`. The owed tail is CLIPPED to the
-        // input frontier: when the time stream closes (frontier empty), the set
-        // downgrades to nothing so the leaf drains instead of pinning the
-        // output frontier open forever. `IfCapability` re-runs the operator on
-        // frontier advance so the tail is dropped even with no new data.
+        // RANGE EMITTER. The value holds at EVERY existing time-point, so
+        // instead of one Single(tp) per tp it releases the newly-existing
+        // points as contiguous RANGES -- the offset since the last release,
+        // gap-aware (the time stream is out-of-order and holed, so the offset
+        // is the per-run coalesced diff via value_stream_merge/subtract, never
+        // a naive 0..tp).
+        //
+        // A coalesced range [lo,hi] needs a COVERING stamp: a capability at the
+        // interval hull `covering(lo,hi)`. A `TimePoint` capability can only
+        // delay forward to `Top`, never back to an interval, so the batch is
+        // stamped by delaying the held OPEN TAIL forward to the hull. This is a
+        // LEAF whose owed set is a single open tail -- never the multi-island
+        // shape the CapabilitySet/emit_cover_partitioned toolkit exists for --
+        // so one capability suffices. It is CLIPPED to the input frontier: each
+        // activation downgrades the tail to the frontier floor, and when the
+        // frontier empties (input exhausted) the capability is dropped so the
+        // leaf drains instead of pinning the output frontier open forever.
+        // `IfCapability` re-runs the operator on frontier advance so the tail
+        // is dropped even with no new data.
         let output = unary_with_notify(
             self.time_stream.clone(),
             Pipeline,
             "Fixed Value Stream",
             FrontierInterest::IfCapability,
             move |cap, _info| {
-                let mut caps =
-                    timely::dataflow::operators::CapabilitySet::from_elem(cap);
+                // The single open tail; None once the input has drained.
+                let mut tail = Some(cap);
                 // Announced union of every time-point already released.
                 let mut emitted: Vec<(usize, usize)> = Vec::new();
                 move |(input, frontier), output| {
@@ -225,36 +230,34 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         );
                         let new = value_stream_subtract(&cur, &emitted);
                         emitted = cur;
-                        if !new.is_empty() {
-                            let ranges: Vec<TransmissionRange> = new
-                                .iter()
-                                .map(|(lo, hi)| {
-                                    if lo == hi {
-                                        Single(*lo)
-                                    } else {
-                                        TransmissionRange::Multiple(*lo, *hi)
-                                    }
-                                })
-                                .collect();
-                            let batch = vec![(vec![val.clone()], ranges)];
-                            for (emit_cap, mut part) in
-                                emit_cover_partitioned(&caps, batch)
-                            {
-                                output.session(&emit_cap).give_container(&mut part);
+                        if let Some(tail) = &tail {
+                            for (lo, hi) in new {
+                                let range = if lo == hi {
+                                    Single(lo)
+                                } else {
+                                    TransmissionRange::Multiple(lo, hi)
+                                };
+                                // Delay the tail forward to the range's covering
+                                // hull; legal because the range is at or above
+                                // the tail's floor (it was owed by that tail).
+                                output
+                                    .session(&tail.delayed(&TDataTime::covering(lo, hi)))
+                                    .give((vec![val.clone()], vec![range]));
                             }
                         }
                     }
-                    // Owed = the open tail at the input frontier's floor, which
-                    // covers every not-yet-arrived point (in-order or filling a
-                    // gap). When the frontier is empty the input is exhausted:
-                    // owe nothing so the capability set drains.
-                    let front: Vec<TDataTime> =
-                        frontier.frontier().iter().cloned().collect();
-                    let owed: Vec<TDataTime> = front
+                    // Downgrade the tail to the frontier floor (monotone, so the
+                    // forward delay is legal); drop it when the frontier empties
+                    // so the capability set drains.
+                    let floor = frontier
+                        .frontier()
                         .iter()
-                        .filter_map(|t| t.bounds().map(|(lo, _)| TDataTime::open(lo)))
-                        .collect();
-                    downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                        .filter_map(|t| t.bounds().map(|(lo, _)| lo))
+                        .min();
+                    tail = match (tail.take(), floor) {
+                        (Some(t), Some(f)) => Some(t.delayed(&TDataTime::open(f))),
+                        _ => None,
+                    };
                 }
             },
         );
