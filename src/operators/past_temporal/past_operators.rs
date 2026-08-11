@@ -722,7 +722,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .map(|r| r.end())
                             .max()
                             .unwrap();
-                        let mut send_result = results
+                        let send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         // Partitioned emission: with a multi-island owed set a
@@ -1053,7 +1053,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .map(|r| r.end())
                             .max()
                             .unwrap();
-                        let mut send_result = results
+                        let send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         // Partitioned emission: with a multi-island owed set a
@@ -1171,7 +1171,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
-        let top_chain = Antichain::from_elem(Top);
         // The offset depends on the INTERVAL only, matching `once_agg`. It used
         // to carry a `&& group_by.is_empty()` conjunct, which forced `By(1)` on
         // every grouped aggregation even at interval start 0, with no comment
@@ -2669,7 +2668,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .map(|r| r.end())
                             .max()
                             .unwrap();
-                        let mut send_result = results
+                        let send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
                         // Partitioned emission: with a multi-island owed set a
@@ -2960,7 +2959,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .map(|r| r.end())
                             .max()
                             .unwrap();
-                        let mut send_result = results
+                        let send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 
@@ -3029,7 +3028,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
-        let top_chain = Antichain::from_elem(Top);
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
@@ -3888,7 +3886,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             .map(|r| r.end())
                             .max()
                             .unwrap();
-                        let mut send_result = results
+                        let send_result = results
                             .drain()
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
 

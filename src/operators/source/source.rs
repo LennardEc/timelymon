@@ -6,7 +6,6 @@ use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
 use crate::parser::formula_syntax_tree::{Arg, Constant};
 use crate::parser::signature_parser::SigType;
 use crate::types::TDataTime;
-use crate::types::TDataTime::TimePoint;
 use crate::types::TransmissionRange::Single;
 use crate::Expr;
 use crate::Formula;

@@ -53,7 +53,7 @@ use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
 use crate::parser::signature_parser::{constant_to_sig_type, SigType};
 use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
-use crate::types::TDataTime::{TimePoint, Top};
+use crate::types::TDataTime::Top;
 use crate::types::TransmissionRange::Single;
 
 pub type MonitorStream<'scope, T> = Stream<'scope, T, Vec<TransmissionType>>;

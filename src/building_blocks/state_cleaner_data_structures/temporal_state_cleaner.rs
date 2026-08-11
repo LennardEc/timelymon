@@ -6,7 +6,6 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
 use crate::parser::formula_syntax_tree::Constant;
-use crate::types::TDataTime::TimePoint;
 use crate::types::{TDataTime, Valuation};
 
 pub struct TemporalStateCleanerSpecial {

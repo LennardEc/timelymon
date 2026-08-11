@@ -331,7 +331,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     lhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let Some((tp, _)) = time.time().bounds() {
+                        if let Some((_tp, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
                                     state_cleaner.register_data(tuple.clone());
@@ -373,7 +373,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     rhs_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let Some((tp, _)) = time.time().bounds() {
+                        if let Some((_tp, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -1520,7 +1520,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // every release pass of this activation. Passed as a cap
                         // so the published floor can never claim completion of a
                         // position this operator has not actually emitted.
-let mut owed: Vec<TDataTime>;
+let owed: Vec<TDataTime>;
                         let mut best_effort: Vec<TDataTime> = Vec::new();
                         // Rule floor, same as eventually_agg: gap-plus-tail
                         // complement of the accumulated entitlement over the
@@ -1600,7 +1600,6 @@ let mut owed: Vec<TDataTime>;
             options.get_clean_up_step(),
         );
 
-        let top_chain = Antichain::from_elem(Top);
 
         let output =
             self.binary_frontier(time_stream, Pipeline, Pipeline, "Next", |capability, _| {
@@ -1803,7 +1802,6 @@ let mut owed: Vec<TDataTime>;
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
-        let top_chain = Antichain::from_elem(Top);
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> =
@@ -1963,7 +1961,7 @@ let mut owed: Vec<TDataTime>;
 
                     data_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let Some((tp, _)) = time.time().bounds() {
+                        if let Some((_tp, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !betas.contains_key(&tuple) {
                                     betas.insert(
@@ -2705,7 +2703,7 @@ let mut owed: Vec<TDataTime>;
                     // drained the hulls are empty and the set empties itself,
                     // which is what replaces `cap = None`.
                     if gapped {
-                        let mut owed: Vec<TDataTime>;
+                        let owed: Vec<TDataTime>;
                         let mut best_effort: Vec<TDataTime> = Vec::new();
                         // DEFAULT since the gate-verified flip: the rule floor
                         // (gap-plus-tail complement of accumulated entitlement)
@@ -2719,11 +2717,6 @@ let mut owed: Vec<TDataTime>;
                             );
                             let rdrained = time_frontier.frontier().is_empty()
                                 && data_frontier.frontier().is_empty();
-                            let rhas_tail = [time_frontier.frontier(), data_frontier.frontier()]
-                                .iter()
-                                .flat_map(|f| f.iter())
-                                .filter_map(|el| el.bounds())
-                                .any(|(_, hi)| hi == usize::MAX);
                             if std::env::var_os("TIMELYMON_RELPROBE").is_some() {
                                 eprintln!("[CUT-RULE] regions={:?} drained={rdrained}", rc.settled_regions());
                             }
