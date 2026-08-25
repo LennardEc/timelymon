@@ -1346,6 +1346,21 @@ pub fn cover_target<I: IntoIterator<Item = (usize, usize)>>(
     let lo2 = lo.max(f);
     let hi2 = hi.max(lo2);
     if reaches(lo2, hi2) {
+        // THE CLAMP IS THE RELABELLING PATH, and it is reached exactly when the
+        // published floor has outrun an emission the operator still owed. The
+        // partitioned emitter has carried a probe for its own waiver bucket
+        // since that path was written; this is the same event on the
+        // single-cover route, which `emit_cover_from_set` takes, so the two
+        // together make "the owed set never outran an emission" checkable
+        // rather than assumed. Relabelling keeps the verdict but detaches the
+        // batch time from the positions inside it, which is what makes a
+        // downstream `By(1)` consumer derive a time below its own capability
+        // and abort the worker -- silent until it aborts, and on a LETPAST
+        // cycle the waiver's stated precondition (terminal consumers) does not
+        // hold at all.
+        if lo2 != lo && std::env::var_os("TIMELYMON_COVERPROBE").is_some() {
+            eprintln!("[CLAMP] payload [{lo},{hi}] relabelled to [{lo2},{hi2}] els={els:?}");
+        }
         Some(TDataTime::covering(lo2, hi2))
     } else {
         None
