@@ -175,6 +175,13 @@ pub struct ProgArgs {
     /// differentials for the merged-operator revival.
     #[structopt(long = "merged-connectives")]
     merged_connectives: bool,
+
+    /// Fail a run that emits the same (timepoint, valuation) more than once.
+    /// Off by default: a log with duplicate fact lines legitimately produces
+    /// duplicate verdict copies, so this is only meaningful on a de-duplicated
+    /// log. The count is always reported.
+    #[structopt(long = "strict-multiset")]
+    strict_multiset: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -243,6 +250,7 @@ struct Config {
     keep_going: bool,
     step_batch: Option<usize>,
     merged_connectives: bool,
+    strict_multiset: bool,
     oracle: Option<PathBuf>,
     gen_oracle: bool,
     verimon_log: Option<PathBuf>,
@@ -362,6 +370,7 @@ fn resolve_config(args: ProgArgs) -> Config {
         keep_going: args.keep_going,
         step_batch: args.step_batch,
         merged_connectives: args.merged_connectives,
+        strict_multiset: args.strict_multiset,
         oracle: args.oracle,
         gen_oracle: args.gen_oracle,
         verimon_log,
@@ -829,6 +838,8 @@ fn input_preprocessing(
 struct RunOutcome {
     elapsed_s: f64,
     tuples: usize,
+    /// Emissions that repeated a (tp, valuation) this run already emitted.
+    duplicates: usize,
     timepoints: usize,
     actual: HashMap<usize, Vec<Vec<Constant>>>,
 }
@@ -950,9 +961,29 @@ fn run_once(
         }
     }
 
+    // Self-consistency: how many emissions REPEATED a (tp, valuation) this run
+    // already emitted. `counts` deliberately dedupes when diffing against the
+    // oracle, because MFOTL relations are sets and a trace with duplicate fact
+    // lines legitimately yields duplicate verdicts, so a blanket multiset
+    // comparison would fail on the soak traces. That dedup also hides the
+    // failure mode of a settled-set release: an erosion or released-set error
+    // re-emits a position, and with an aggregation the repeat can carry a
+    // DIFFERENT z at the same key. Counting the excess makes it visible without
+    // changing what counts as a set difference.
+    let duplicates: usize = actual
+        .values()
+        .map(|vals| {
+            let mut seen: HashMap<Vec<Constant>, ()> = HashMap::default();
+            vals.iter()
+                .filter(|v| seen.insert(v.iter().map(norm_cst).collect(), ()).is_some())
+                .count()
+        })
+        .sum();
+
     RunOutcome {
         elapsed_s,
         tuples,
+        duplicates,
         timepoints: actual.len(),
         actual,
     }
@@ -983,6 +1014,7 @@ struct RunReport {
     pass: bool,
     elapsed_s: f64,
     tuples: usize,
+    duplicates: usize,
     timepoints: usize,
     expected_timepoints: usize,
     diffs: Vec<TpDiff>,
@@ -1101,8 +1133,18 @@ fn print_run(report: &RunReport, max_diff_tps: usize) {
         format!("{}/{}", report.timepoints, report.expected_timepoints)
     };
     println!(
-        "  [{status}] {}#{}{}  {:.3}s  tps {} tuples {}",
-        report.mode, report.run, seed, report.elapsed_s, tps, report.tuples,
+        "  [{status}] {}#{}{}  {:.3}s  tps {} tuples {}{}",
+        report.mode,
+        report.run,
+        seed,
+        report.elapsed_s,
+        tps,
+        report.tuples,
+        if report.duplicates > 0 {
+            format!("  DUPLICATES {}", report.duplicates)
+        } else {
+            String::new()
+        },
     );
     if !report.pass {
         let miss: usize = report.diffs.iter().map(|d| d.missing_total).sum();
@@ -1371,7 +1413,10 @@ fn main() {
             } else {
                 diff_results(&outcome.actual, &expected, cfg.max_diff_vals)
             };
-            let pass = diffs.is_empty();
+            // Duplicates are a SELF-consistency property, not a set difference,
+            // so they never enter the oracle diff; under --strict-multiset they
+            // fail the run on their own.
+            let pass = diffs.is_empty() && !(cfg.strict_multiset && outcome.duplicates > 0);
 
             let order_file = if !pass {
                 order.map(|o| {
@@ -1393,6 +1438,7 @@ fn main() {
                 pass,
                 elapsed_s: outcome.elapsed_s,
                 tuples: outcome.tuples,
+                duplicates: outcome.duplicates,
                 timepoints: outcome.timepoints,
                 expected_timepoints: expected.len(),
                 diffs,
