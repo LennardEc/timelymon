@@ -2077,6 +2077,40 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // still goes through the single covering `emit_cover_from_set`
                     // whose owed set keeps an open tail, so the extra releases are
                     // covered by the existing clamp waiver.
+                    // QUIESCENCE, the three-input mirror of once_agg_let_past.
+                    // EITHER operand can carry the feedback: the rhs is the
+                    // strict-past guard, but that guard may equally sit inside
+                    // the lhs subtree, which is what the old "tail over
+                    // time+lhs" comment missed.
+                    let ceiling = time_domain_ceiling(time_frontier.frontier(), &obs_seq);
+                    let lhs_cyc = options.get_lhs_on_cycle();
+                    let rhs_cyc = options.get_rhs_on_cycle();
+                    let mut safe_fs = vec![time_frontier.frontier()];
+                    let mut feedback_fs = Vec::new();
+                    if lhs_cyc {
+                        feedback_fs.push(lhs_frontier.frontier());
+                    } else {
+                        safe_fs.push(lhs_frontier.frontier());
+                    }
+                    if rhs_cyc {
+                        feedback_fs.push(rhs_frontier.frontier());
+                    } else {
+                        safe_fs.push(rhs_frontier.frontier());
+                    }
+                    let safe_floor = crate::types::settled_floor(safe_fs.iter().copied())
+                        .filter(|v| ceiling.map_or(true, |c| *v <= c));
+                    let round_in_flight = feedback_fs.iter().any(|f| {
+                        f.iter()
+                            .filter_map(|el| el.bounds())
+                            .any(|(_, hi)| hi != usize::MAX)
+                    });
+                    let quiescent = safe_floor.is_none() && !round_in_flight;
+                    let parked_before = aggreg
+                        .values()
+                        .filter_map(|a| a.lowest_pending_tp())
+                        .min();
+                    let loop_floor = crate::types::settled_floor(feedback_fs.iter().copied());
+
                     if !interval.is_infinite() {
                         let cut = crate::types::SettledCut::from_frontiers(
                             &[
@@ -2113,11 +2147,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().scalar(),
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]) {
+                    // One position per quiescent round; see once_agg_let_past.
+                    let gate: Vec<Option<TDataTime>> =
+                        match (quiescent, parked_before, loop_floor) {
+                            (true, Some(p), Some(f)) if f >= p => {
+                                vec![Some(TDataTime::TimePoint(p + 1))]
+                            }
+                            _ => vec![
+                                time_frontier.frontier().scalar(),
+                                lhs_frontier.frontier().scalar(),
+                                rhs_frontier.frontier().scalar(),
+                            ],
+                        };
+                    if let Some(tp) = notifier.highest_tp(gate) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
@@ -2190,18 +2232,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // deadlocks the loop). Freeze-not-empty once time+lhs
                     // drain; empty at the all-three EOS, which the traced
                     // teardown shows is reachable with the capability held.
+                    let parked_after = aggreg
+                        .values()
+                        .filter_map(|a| a.lowest_pending_tp())
+                        .min();
                     crate::types::downgrade_owed_letpast(
                         &mut caps,
-                        crate::types::settled_floor([
-                            time_frontier.frontier(),
-                            lhs_frontier.frontier(),
-                        ]),
+                        safe_floor.or(parked_after),
                         crate::types::settled_floor([
                             time_frontier.frontier(),
                             lhs_frontier.frontier(),
                             rhs_frontier.frontier(),
                         ])
-                        .is_none(),
+                        .is_none()
+                            || (quiescent && parked_after.is_none() && results.is_empty()),
                     );
                     // I1 tripwire (parity with since_agg :1266): the key_index
                     // must stay in lockstep with the alpha map when the agenda is
@@ -3630,6 +3674,39 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // still goes through the single covering `emit_cover_from_set`
                     // whose owed set keeps an open tail, so the extra releases are
                     // covered by the existing clamp waiver.
+                    // QUIESCENCE: which inputs are real evidence, and whether
+                    // the cycle has gone quiet. On a feedback edge a BOUNDED
+                    // element is a round in flight; an OPEN one is this
+                    // operator's own held capability reflected back, which is
+                    // why the old all-inputs-drained test could never fire.
+                    let ceiling = time_domain_ceiling(time_frontier.frontier(), &obs_seq);
+                    let on_cycle = options.get_rhs_on_cycle();
+                    let safe_floor = if on_cycle {
+                        crate::types::settled_floor([time_frontier.frontier()])
+                    } else {
+                        crate::types::settled_floor([
+                            time_frontier.frontier(),
+                            data_frontier.frontier(),
+                        ])
+                    };
+                    let safe_floor = safe_floor.filter(|v| ceiling.map_or(true, |c| *v <= c));
+                    let round_in_flight = on_cycle
+                        && data_frontier
+                            .frontier()
+                            .iter()
+                            .filter_map(|el| el.bounds())
+                            .any(|(_, hi)| hi != usize::MAX);
+                    let quiescent = safe_floor.is_none() && !round_in_flight;
+                    let parked_before = aggreg
+                        .values()
+                        .filter_map(|a| a.lowest_pending_tp())
+                        .min();
+                    let loop_floor = if on_cycle {
+                        crate::types::settled_floor([data_frontier.frontier()])
+                    } else {
+                        None
+                    };
+
                     if !interval.is_infinite() {
                         let cut = crate::types::SettledCut::from_frontiers(
                             &[
@@ -3665,10 +3742,26 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    if let Some(tp) = notifier.highest_tp(vec![
+                    // At quiescence the scalar gate is pinned by our own
+                    // reflected capability, so drive it from the parked state:
+                    // retire EXACTLY ONE position, the lowest still owed.
+                    // `release` drains a PREFIX, so `p + 1` releases p alone --
+                    // required, because a verdict emitted at p travels the
+                    // cycle and lands at >= p + 1, so p is final at quiescence
+                    // and p + 1 is not. `f >= p` acts only while we hold the
+                    // cycle's global minimum, so two deferred operators on one
+                    // cycle cannot retire past each other.
+                    let gate: Vec<Option<TDataTime>> =
+                        match (quiescent, parked_before, loop_floor) {
+                            (true, Some(p), Some(f)) if f >= p => {
+                                vec![Some(TDataTime::TimePoint(p + 1))]
+                            }
+                            _ => vec![
                         time_frontier.frontier().scalar(),
                         data_frontier.frontier().scalar(),
-                    ]) {
+                            ],
+                        };
+                    if let Some(tp) = notifier.highest_tp(gate) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
@@ -3723,14 +3816,24 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // Tail over the time input only (the data input can carry
                     // the LETPAST feedback). Freeze-not-empty once time drains;
                     // empty at the both-inputs EOS. See since_agg_let_past.
+                    // Sampled AFTER the release: sampling before leaves a
+                    // stale value on the very activation that drained the set.
+                    let parked_after = aggreg
+                        .values()
+                        .filter_map(|a| a.lowest_pending_tp())
+                        .min();
                     crate::types::downgrade_owed_letpast(
                         &mut caps,
-                        crate::types::settled_floor([time_frontier.frontier()]),
+                        // The honest lowest unreleased position replaces the
+                        // freeze: publishing it raises the cycle's floor, which
+                        // lets the next quiescent round retire the next one.
+                        safe_floor.or(parked_after),
                         crate::types::settled_floor([
                             time_frontier.frontier(),
                             data_frontier.frontier(),
                         ])
-                        .is_none(),
+                        .is_none()
+                            || (quiescent && parked_after.is_none() && results.is_empty()),
                     );
                 }
             },

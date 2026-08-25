@@ -524,6 +524,17 @@ pub struct OperatorOptions {
     /// LETPAST binding) against the prefix, both automatically. Recursive
     /// check; see `subtree_is_covering`.
     rhs_is_covering: bool,
+    /// Set per operator by the dataflow constructor: this operand's subtree
+    /// reads the LETPAST feedback stream, i.e. that input edge IS the cycle.
+    ///
+    /// `is_in_let_past` cannot answer this. It is one bool for the whole alpha
+    /// subtree and so is identical for both operands of every binary operator,
+    /// whereas the rule that matters is per INPUT: a feedback-capable input
+    /// contributes no open floor and must not be waited on, because its floor
+    /// is this operator's own held capability reflected back around
+    /// `connect_loop`.
+    lhs_on_cycle: bool,
+    rhs_on_cycle: bool,
     future_temporal_clean_up: f64,
     past_temporal_clean_up: f64,
     relational_clean_up: f64,
@@ -548,6 +559,8 @@ impl OperatorOptions {
             min_max_depth: (1, 5),
             merged_connectives: false,
             rhs_is_covering: false,
+            lhs_on_cycle: false,
+            rhs_on_cycle: false,
             future_temporal_clean_up: 0.1,
             past_temporal_clean_up: 0.001,
             relational_clean_up: 0.1,
@@ -571,6 +584,8 @@ impl OperatorOptions {
             min_max_depth: self.min_max_depth.clone(),
             merged_connectives: self.merged_connectives,
             rhs_is_covering: self.rhs_is_covering,
+            lhs_on_cycle: self.lhs_on_cycle,
+            rhs_on_cycle: self.rhs_on_cycle,
             future_temporal_clean_up: self.future_temporal_clean_up.clone(),
             past_temporal_clean_up: self.past_temporal_clean_up.clone(),
             relational_clean_up: self.relational_clean_up.clone(),
@@ -603,6 +618,22 @@ impl OperatorOptions {
     /// there is no separate flag (removed 2026-08-02, made standard).
     pub fn get_settled_set_release(&self) -> bool {
         self.rhs_is_covering
+    }
+
+    pub fn set_lhs_on_cycle(&mut self, v: bool) {
+        self.lhs_on_cycle = v;
+    }
+
+    pub fn get_lhs_on_cycle(&self) -> bool {
+        self.lhs_on_cycle
+    }
+
+    pub fn set_rhs_on_cycle(&mut self, v: bool) {
+        self.rhs_on_cycle = v;
+    }
+
+    pub fn get_rhs_on_cycle(&self) -> bool {
+        self.rhs_on_cycle
     }
     pub fn set_rhs_is_covering(&mut self, v: bool) {
         self.rhs_is_covering = v

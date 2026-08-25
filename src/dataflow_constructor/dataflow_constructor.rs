@@ -73,6 +73,25 @@ struct DataflowConstructor<'scope> {
     /// resolves ENCLOSING bindings through this (bindings inside the checked
     /// subtree are tracked by its own walk).
     covering_map: HashMap<(String, usize), bool>,
+    /// The LETPAST binding keys whose FEEDBACK stream is currently in scope,
+    /// i.e. live only while the alpha of a `LetPast` is being built. A subtree
+    /// reads the cycle exactly when it mentions one of these, which is the
+    /// per-input fact `is_in_let_past` cannot express. Same install / shadow /
+    /// restore discipline as `covering_map`.
+    letpast_keys: HashSet<(String, usize)>,
+}
+
+impl<'scope> DataflowConstructor<'scope> {
+    /// Does this operand's subtree read the LETPAST feedback stream?
+    fn operand_on_cycle(&self, e: &Expr) -> bool {
+        if self.letpast_keys.is_empty() {
+            return false;
+        }
+        extract_base_blue_prints(e.clone()).iter().any(|f| {
+            matches!(f, Expr::Fact(n, vs)
+                if self.letpast_keys.contains(&(n.clone(), vs.len())))
+        })
+    }
 }
 
 pub fn create_dataflow<'scope, T: Timestamp>(
@@ -116,6 +135,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
         expr_to_base: mapping,
         type_system,
         covering_map: HashMap::default(),
+        letpast_keys: HashSet::default(),
     };
     dataflow_constructor.create_stream(optimized_plan.clone(), options.clone());
 
@@ -337,11 +357,19 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // may be CLAMP-covered (the terminal-emission waiver). In scope
                 // for alpha AND beta, like the stream binding above.
                 let shadowed_covering = self.covering_map.insert(let_key.clone(), false);
+                // Live for ALPHA ONLY: beta reads `ordered_alpha`, not the
+                // feedback stream, so a beta operand is never on the cycle.
+                // `was_present` restores correctly for a nested binder reusing
+                // the same name and arity.
+                let key_was_present = self.letpast_keys.insert(let_key.clone());
                 let mut new_options = options.clone();
                 new_options.set_is_in_let_past(true);
 
                 let (alpha_sig, alpha_attrs, alpha_stream) =
                     self.create_stream_from_evaluation_plan(*alpha, new_options.clone(), let_map);
+                if key_was_present {
+                    self.letpast_keys.remove(&let_key);
+                }
                 let reorder_alpha_to_pred =
                     get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let reorder_alpha_sig =
@@ -894,6 +922,8 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
                 new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
                 if options.get_is_in_let_past() {
+                    let mut options = options.clone();
+                    options.set_rhs_on_cycle(self.operand_on_cycle(&lhs));
                     let (new_attrs, new_stream) = stream
                         .distribute_agg(RHS, &vec![], &attrs, &group_by)
                         .once_agg_let_past(
@@ -956,6 +986,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
 
                 if options.get_is_in_let_past() {
+                    let mut options = options.clone();
+                    options.set_lhs_on_cycle(self.operand_on_cycle(&lhs));
+                    options.set_rhs_on_cycle(self.operand_on_cycle(&rhs));
                     let (new_attrs, new_stream) = lhs_stream
                         .distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by)
                         .since_agg_let_past(
