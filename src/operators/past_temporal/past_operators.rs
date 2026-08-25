@@ -2111,7 +2111,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         .min();
                     let loop_floor = crate::types::settled_floor(feedback_fs.iter().copied());
 
-                    if !interval.is_infinite() {
+                    if !interval.is_infinite() && feedback_fs.is_empty() {
                         let cut = crate::types::SettledCut::from_frontiers(
                             &[
                                 time_frontier.frontier(),
@@ -2153,6 +2153,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             (true, Some(p), Some(f)) if f >= p => {
                                 vec![Some(TDataTime::TimePoint(p + 1))]
                             }
+                            // ON THE CYCLE, release ONLY at quiescence; see
+                            // once_agg_let_past. An aggregate is final once
+                            // emitted, but a recursive operand converges only
+                            // after every contributing feedback round lands.
+                            _ if !feedback_fs.is_empty() => Vec::new(),
                             _ => vec![
                                 time_frontier.frontier().scalar(),
                                 lhs_frontier.frontier().scalar(),
@@ -3707,7 +3712,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         None
                     };
 
-                    if !interval.is_infinite() {
+                    if !interval.is_infinite() && !on_cycle {
                         let cut = crate::types::SettledCut::from_frontiers(
                             &[
                                 time_frontier.frontier(),
@@ -3756,9 +3761,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             (true, Some(p), Some(f)) if f >= p => {
                                 vec![Some(TDataTime::TimePoint(p + 1))]
                             }
+                            // ON THE CYCLE, release ONLY at quiescence. An
+                            // aggregate is FINAL once emitted, but rec(q)
+                            // converges only after every feedback round that
+                            // contributes to q has landed, and no input
+                            // frontier reports that. The eager paths therefore
+                            // publish a partially-converged count.
+                            _ if on_cycle => Vec::new(),
                             _ => vec![
-                        time_frontier.frontier().scalar(),
-                        data_frontier.frontier().scalar(),
+                                time_frontier.frontier().scalar(),
+                                data_frontier.frontier().scalar(),
                             ],
                         };
                     if let Some(tp) = notifier.highest_tp(gate) {
