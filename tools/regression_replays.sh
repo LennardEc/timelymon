@@ -222,6 +222,28 @@ check "letpast-antijoin-both-on-cycle" 5 $V \
 # `insert_matches_set_union_exhaustively` and
 # `multi_range_insert_matches_set_union_exhaustively` cover the data structure
 # itself; these cover the path that surfaced it.
+# FUSED AGGREGATION on the cycle with a negation under it (2026-08-25). The
+# cycle twins published `safe_floor.or(parked_after)`, so the parked position was
+# consulted only once the time side had drained. Release on a cycle is deferred
+# to quiescence, so almost everything is unreleased for almost the whole run, and
+# the published floor walked straight past it. `cover_target` then found no
+# element covering the emission and fell back to its clamp -- a waiver whose
+# soundness condition is that "the stream's consumers are terminal", which on a
+# LETPAST cycle they are not. The relabelled batch (a tp-2 verdict stamped tp 23)
+# reached a `prev` declaring `By(1)`, which derived a time below its own
+# capability and aborted the worker inside timely. First shape hung, second
+# aborted; both at 1 and 4 workers.
+for w in 1 4; do
+  check "letpast-agg-over-antijoin-neg-rec-w$w" 4 $V \
+    --formula 'LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT rec(x,y))))) IN rec(z,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple --step-batch 1 --worker $w --run-timeout 40
+  check "letpast-agg-neg-prev-rec-w$w" 4 $V \
+    --formula 'LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT (PREVIOUS [1,5] rec(x,y)))))) IN rec(z,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple --step-batch 1 --worker $w --run-timeout 40
+done
+
 # NEGATED SINCE on the cycle (2026-08-25). neg_since folded ALL THREE inputs
 # into the owed open tail, with no `covering_summary` branch and no
 # mint-at-arrival, unlike the since pair it is otherwise a copy of. On a LETPAST

@@ -2243,7 +2243,27 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         .min();
                     crate::types::downgrade_owed_letpast(
                         &mut caps,
-                        safe_floor.or(parked_after),
+                        // MINIMUM, not `or`. `or` consulted the parked
+                        // position only when the time side had already drained,
+                        // so while `safe_floor` was Some the published floor
+                        // walked straight past positions this operator had not
+                        // released yet -- release on the cycle is deferred to
+                        // quiescence, so almost everything is unreleased for
+                        // almost the whole run. `cover_target` then found no
+                        // element covering the emission and fell back to its
+                        // clamp, relabelling a tp-2 verdict as tp 23. That
+                        // waiver is sound only "when the stream's consumers are
+                        // terminal", and on a LETPAST cycle they are not: the
+                        // relabelled batch reached a `prev` with a `By(1)`
+                        // summary, which derived a time below its own capability
+                        // and aborted the worker inside timely.
+                        //
+                        // Taking the minimum is the PARKED-STATE FLOOR the
+                        // non-cycle twins already apply (`once_finite`,
+                        // `since_finite`): never declare settled what is still
+                        // owed. It cannot stall teardown, because `eos` below
+                        // independently requires `parked_after.is_none()`.
+                        safe_floor.into_iter().chain(parked_after).min(),
                         crate::types::settled_floor([
                             time_frontier.frontier(),
                             lhs_frontier.frontier(),
@@ -3839,7 +3859,27 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // The honest lowest unreleased position replaces the
                         // freeze: publishing it raises the cycle's floor, which
                         // lets the next quiescent round retire the next one.
-                        safe_floor.or(parked_after),
+                        // MINIMUM, not `or`. `or` consulted the parked
+                        // position only when the time side had already drained,
+                        // so while `safe_floor` was Some the published floor
+                        // walked straight past positions this operator had not
+                        // released yet -- release on the cycle is deferred to
+                        // quiescence, so almost everything is unreleased for
+                        // almost the whole run. `cover_target` then found no
+                        // element covering the emission and fell back to its
+                        // clamp, relabelling a tp-2 verdict as tp 23. That
+                        // waiver is sound only "when the stream's consumers are
+                        // terminal", and on a LETPAST cycle they are not: the
+                        // relabelled batch reached a `prev` with a `By(1)`
+                        // summary, which derived a time below its own capability
+                        // and aborted the worker inside timely.
+                        //
+                        // Taking the minimum is the PARKED-STATE FLOOR the
+                        // non-cycle twins already apply (`once_finite`,
+                        // `since_finite`): never declare settled what is still
+                        // owed. It cannot stall teardown, because `eos` below
+                        // independently requires `parked_after.is_none()`.
+                        safe_floor.into_iter().chain(parked_after).min(),
                         crate::types::settled_floor([
                             time_frontier.frontier(),
                             data_frontier.frontier(),
