@@ -222,6 +222,29 @@ check "letpast-antijoin-both-on-cycle" 5 $V \
 # `insert_matches_set_union_exhaustively` and
 # `multi_range_insert_matches_set_union_exhaustively` cover the data structure
 # itself; these cover the path that surfaced it.
+# The SAME defect with no LETPAST anywhere: an ordinary union relaying two
+# producers under out-of-order arrival. `ONCE` emits spanning ranges that can
+# start below time-points the base predicate already left in the union's dedup
+# stash, which is exactly the straddle `merge_left` mishandled. Both directions
+# of the damage are pinned, because they look nothing alike downstream: the
+# union path LOSES verdicts (the swallowed time-points never leave the union),
+# while the anti-join path GAINS them (the hole reads as "the negated side does
+# not hold here"). At c2d930e1 these seeds produced 5, 5 and 5 failing runs out
+# of 10; a sweep of 8 shapes x 24 runs failed on 6 shapes at both 1 and 4
+# workers, so this was not a corner.
+check "union-ooo-relay-w4" 10 $V \
+  --formula '(ONCE[0,5] A(x0,x1)) OR B(x0,x1)' \
+  --sig $S --log $OB/t11_rand.csv \
+  --modes ooo-tuple,delay --runs 5 --seed 4208 --step-batch 1 --worker 4 --keep-going
+check "antijoin-over-ooo-union-w4" 10 $V \
+  --formula 'A(x0,x1) AND (NOT (B(x0,x1) OR (ONCE[0,5] A(x0,x1))))' \
+  --sig $S --log $OB/t11_rand.csv \
+  --modes ooo-tuple,delay --runs 5 --seed 4208 --step-batch 1 --worker 4 --keep-going
+check "join-over-ooo-union-w4" 10 $V \
+  --formula '((ONCE[0,5] A(x0,x1)) OR B(x0,x1)) AND A(x0,x1)' \
+  --sig $S --log $OB/t11_rand.csv \
+  --modes ooo-tuple,delay --runs 5 --seed 4208 --step-batch 1 --worker 4 --keep-going
+
 for w in 1 4; do
   check "union-feedback-beta-rec-first-w$w" 5 $V \
     --formula 'LETPAST rec(x,y) = (ONCE[1,5] (A(x,y) AND (NOT (rec(x,y) OR B(x,y))))) IN rec(x,y)' \
