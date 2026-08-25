@@ -238,6 +238,13 @@ for w in 1 4; do
     --formula 'LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT rec(x,y))))) IN rec(z,y)' \
     --sig $S --log data/Regression/letpast_cov.csv \
     --modes in-order,reverse,ooo-epoch,ooo-tuple --step-batch 1 --worker $w --run-timeout 40
+  # The wrong-VALUES half of the same defect: the fused OnceAgg emitted
+  # systematically incorrect aggregates rather than hanging. Needs the
+  # 300-timepoint log; the 24-timepoint one masks it at 1 worker.
+  check "letpast-agg-union-neg-values-w$w" 3 $V \
+    --formula 'LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] ((A(x,y) OR rec(x,y)) AND (NOT C(x,y))))) IN rec(z,y)' \
+    --sig $S --log $OB/t11_rand.csv \
+    --modes in-order --runs 3 --step-batch 1 --worker $w --run-timeout 60
   check "letpast-agg-neg-prev-rec-w$w" 4 $V \
     --formula 'LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT (PREVIOUS [1,5] rec(x,y)))))) IN rec(z,y)' \
     --sig $S --log data/Regression/letpast_cov.csv \
