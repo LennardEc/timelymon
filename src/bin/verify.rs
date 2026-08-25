@@ -23,8 +23,8 @@ use std::collections::{BTreeMap, HashSet};
 use ooomonitor::building_blocks::fast_hash::FastMap as HashMap;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ooomonitor::parser::csv_parser::Segment::Epoch;
 use ooomonitor::parser::csv_parser::{
@@ -97,6 +97,15 @@ pub struct ProgArgs {
     /// Force oracle regeneration even if a cached one exists.
     #[structopt(long)]
     gen_oracle: bool,
+
+    /// Wall-clock limit, in seconds, on the VeriMon run that generates an
+    /// oracle; 0 disables it. The oracle is a subprocess with no bound of its
+    /// own, so a formula it does not terminate on used to wedge the harness
+    /// with no output past the "running VeriMon" line -- from the outside
+    /// indistinguishable from TimelyMon itself spinning. Only ever reached on
+    /// a cache miss.
+    #[structopt(long, default_value = "600")]
+    oracle_timeout: u64,
 
     /// MonPoly-format twin of --log, used only to generate the oracle with
     /// VeriMon (VeriMon cannot read the TimelyMon CSV). Derived by naming
@@ -225,6 +234,60 @@ fn load_formula_arg(raw: &str) -> String {
     }
 }
 
+/// Run a child to completion under a wall-clock deadline, returning what
+/// `Command::output()` would have.
+///
+/// stdout and stderr are drained by THREADS rather than after the wait. The
+/// obvious shape -- poll `try_wait`, then read the pipes -- deadlocks as soon
+/// as the child outgrows the pipe buffer: it blocks writing while we block
+/// waiting, and the run then "times out" for a reason that is not a hang at
+/// all. VeriMon emits one line per time-point, so any real oracle passes that
+/// buffer immediately.
+///
+/// A deadline hit returns `ErrorKind::TimedOut` after killing the child, so
+/// the caller can tell a hang apart from a missing binary.
+fn run_with_deadline(mut cmd: Command, limit: Option<Duration>) -> std::io::Result<Output> {
+    use std::io::Read;
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let mut out_pipe = child.stdout.take().expect("piped stdout");
+    let mut err_pipe = child.stderr.take().expect("piped stderr");
+    let drain_out = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out_pipe.read_to_end(&mut b);
+        b
+    });
+    let drain_err = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = err_pipe.read_to_end(&mut b);
+        b
+    });
+
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if limit.is_some_and(|l| started.elapsed() >= l) {
+            let _ = child.kill();
+            let _ = child.wait();
+            // The drains end on their own once the killed child's pipes close.
+            let _ = drain_out.join();
+            let _ = drain_err.join();
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!("no exit within {}s", limit.unwrap().as_secs()),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+
+    Ok(Output {
+        status,
+        stdout: drain_out.join().unwrap_or_default(),
+        stderr: drain_err.join().unwrap_or_default(),
+    })
+}
+
 fn die(msg: &str) -> ! {
     eprintln!("error: {msg}");
     std::process::exit(2);
@@ -253,6 +316,7 @@ struct Config {
     strict_multiset: bool,
     oracle: Option<PathBuf>,
     gen_oracle: bool,
+    oracle_timeout: u64,
     verimon_log: Option<PathBuf>,
     delay_mean: f64,
     delay_std: f64,
@@ -373,6 +437,7 @@ fn resolve_config(args: ProgArgs) -> Config {
         strict_multiset: args.strict_multiset,
         oracle: args.oracle,
         gen_oracle: args.gen_oracle,
+        oracle_timeout: args.oracle_timeout,
         verimon_log,
         delay_mean: args.delay_mean,
         delay_std: args.delay_std,
@@ -584,22 +649,42 @@ fn ensure_oracle(cfg: &Config) -> PathBuf {
     fs::write(&formula_file, &cfg.monpoly_formula)
         .unwrap_or_else(|e| die(&format!("cannot write {}: {e}", formula_file.display())));
 
-    println!("oracle: running VeriMon ({PATH_TO_VERIMON})...");
-    let out = Command::new(PATH_TO_VERIMON)
-        .arg("-sig")
+    let limit = (cfg.oracle_timeout > 0).then(|| Duration::from_secs(cfg.oracle_timeout));
+    match limit {
+        Some(l) => println!(
+            "oracle: running VeriMon ({PATH_TO_VERIMON}), limit {}s...",
+            l.as_secs()
+        ),
+        None => println!("oracle: running VeriMon ({PATH_TO_VERIMON}), no limit..."),
+    }
+    let oracle_started = Instant::now();
+    let mut cmd = Command::new(PATH_TO_VERIMON);
+    cmd.arg("-sig")
         .arg(&cfg.sig)
         .arg("-formula")
         .arg(&formula_file)
         .arg("-verified")
         .arg("-log")
-        .arg(&vlog)
-        .output()
-        .unwrap_or_else(|e| {
+        .arg(&vlog);
+    let out = run_with_deadline(cmd, limit).unwrap_or_else(|e| {
+        if e.kind() == std::io::ErrorKind::TimedOut {
             die(&format!(
-                "cannot run VeriMon at {PATH_TO_VERIMON}: {e}\n\
-                 (adjust src/tools/paths.rs or pass a pre-computed --oracle file)"
+                "oracle timed out: VeriMon did not finish within {}s and was killed.\n\
+                 Nothing was cached, so this is safe to retry. Raise the limit with \
+                 --oracle-timeout <secs> (0 = no limit), or pass a pre-computed \
+                 --oracle file.\n\
+                 formula: {}\n\
+                 log:     {}",
+                cfg.oracle_timeout,
+                formula_file.display(),
+                vlog.display()
             ))
-        });
+        }
+        die(&format!(
+            "cannot run VeriMon at {PATH_TO_VERIMON}: {e}\n\
+             (adjust src/tools/paths.rs or pass a pre-computed --oracle file)"
+        ))
+    });
     let err = String::from_utf8_lossy(&out.stderr);
     if !err.trim().is_empty() {
         eprintln!("verimon stderr: {}", err.trim());
@@ -620,7 +705,11 @@ fn ensure_oracle(cfg: &Config) -> PathBuf {
     if !cache.exists() {
         die("VeriMon produced no oracle output");
     }
-    println!("oracle: generated {}", cache.display());
+    println!(
+        "oracle: generated {} in {:.1}s",
+        cache.display(),
+        oracle_started.elapsed().as_secs_f64()
+    );
     cache
 }
 
@@ -1521,5 +1610,70 @@ mod tests {
         assert_eq!(first_ts_regression(&per_tp), Some((3, 2, 5, 1)));
         per_tp.insert(5, (2, Vec::new()));
         assert_eq!(first_ts_regression(&per_tp), None);
+    }
+}
+
+#[cfg(test)]
+mod oracle_deadline {
+    use super::run_with_deadline;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    fn sh(script: &str) -> Command {
+        let mut c = Command::new("/bin/sh");
+        c.arg("-c").arg(script);
+        c
+    }
+
+    /// The ordinary path: a child that exits is reported exactly as
+    /// `Command::output()` would have reported it.
+    #[test]
+    fn returns_output_when_the_child_exits() {
+        let out = run_with_deadline(sh("printf hello; printf oops >&2"), Some(Duration::from_secs(30)))
+            .expect("child ran");
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "hello");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "oops");
+    }
+
+    /// The whole point: a child that never finishes is killed at the deadline
+    /// and reported as TimedOut, rather than blocking for ever the way
+    /// `Command::output()` does.
+    #[test]
+    fn kills_the_child_at_the_deadline() {
+        let started = Instant::now();
+        let err = run_with_deadline(sh("sleep 60"), Some(Duration::from_secs(1)))
+            .expect_err("should have timed out");
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "{err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "returned after {:?}, so it waited on the child rather than the deadline",
+            started.elapsed()
+        );
+    }
+
+    /// A child whose output outgrows the pipe buffer must still complete. Read
+    /// after the wait instead of by a drain thread, this deadlocks: the child
+    /// blocks writing while the parent blocks polling, and the run reports a
+    /// timeout for a child that was never hung. VeriMon emits a line per
+    /// time-point, so any real oracle is past 64K at once.
+    #[test]
+    fn survives_more_output_than_the_pipe_buffer() {
+        let out = run_with_deadline(
+            sh("head -c 4000000 /dev/zero"),
+            Some(Duration::from_secs(60)),
+        )
+        .expect("child ran");
+        assert!(out.status.success());
+        assert_eq!(out.stdout.len(), 4_000_000);
+    }
+
+    /// `--oracle-timeout 0` means no limit, and must not be read as an
+    /// already-expired deadline that kills the child instantly.
+    #[test]
+    fn no_limit_does_not_expire() {
+        let out = run_with_deadline(sh("sleep 1; printf done"), None).expect("child ran");
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "done");
     }
 }
