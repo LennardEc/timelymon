@@ -403,6 +403,71 @@ mod test {
     use crate::types::TransmissionRange::Multiple;
     use itertools::Itertools;
 
+    /// The state after `range_insert` must be the set union, in canonical
+    /// form (singletons as `Literal`, runs as `Interval`, no adjacency and no
+    /// overlap). This is the sibling of `merge_left` in
+    /// `satisfaction_sequence::shared_functions`, which was dropping
+    /// everything below the predecessor it merged with; this one takes the min
+    /// correctly but likewise looks at ONE predecessor, so the reach-past-two
+    /// case is worth pinning rather than reasoning about.
+    #[test]
+    fn range_insert_state_matches_set_union_exhaustively() {
+        use crate::types::Intervals;
+        use crate::types::TransmissionRange;
+        use std::collections::BTreeSet;
+        const N: usize = 8;
+        fn canon(set: &BTreeSet<usize>) -> Vec<Intervals> {
+            let mut out = Vec::new();
+            let mut it = set.iter().copied().peekable();
+            while let Some(a) = it.next() {
+                let mut b = a;
+                while it.peek() == Some(&(b + 1)) {
+                    b = it.next().unwrap();
+                }
+                out.push(if a == b { Literal(a) } else { Interval(a, b) });
+            }
+            out
+        }
+        let mut failures: Vec<String> = Vec::new();
+        let mut checked = 0usize;
+        for mask in 0u32..(1 << N) {
+            let old: BTreeSet<usize> = (0..N).filter(|i| mask >> i & 1 == 1).collect();
+            for a in 0..N {
+                for b in a..N {
+                    checked += 1;
+                    let mut p = PartialSequence::empty();
+                    p.satisfactions = canon(&old);
+                    let range = if a == b {
+                        TransmissionRange::Single(a)
+                    } else {
+                        TransmissionRange::Multiple(a, b)
+                    };
+                    let _ = p.range_insert(range.clone());
+                    let want: BTreeSet<usize> =
+                        old.union(&(a..=b).collect()).copied().collect();
+                    if p.satisfactions != canon(&want) {
+                        if failures.len() < 10 {
+                            failures.push(format!(
+                                "old={:?} insert={:?} got={:?} want={:?}",
+                                canon(&old), range, p.satisfactions, canon(&want)
+                            ));
+                        } else {
+                            failures.push(String::new());
+                        }
+                    }
+                }
+            }
+        }
+        if !failures.is_empty() {
+            let shown: Vec<&String> = failures.iter().filter(|f| !f.is_empty()).collect();
+            panic!(
+                "{}/{} range_inserts disagree with set union; first {}:\n  {}",
+                failures.len(), checked, shown.len(),
+                shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n  ")
+            );
+        }
+    }
+
     #[test]
     fn has_gap() {
         let mut p = PartialSequence::empty();
