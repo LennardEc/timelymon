@@ -222,6 +222,34 @@ check "letpast-antijoin-both-on-cycle" 5 $V \
 # `insert_matches_set_union_exhaustively` and
 # `multi_range_insert_matches_set_union_exhaustively` cover the data structure
 # itself; these cover the path that surfaced it.
+# NEGATED SINCE on the cycle (2026-08-25). neg_since folded ALL THREE inputs
+# into the owed open tail, with no `covering_summary` branch and no
+# mint-at-arrival, unlike the since pair it is otherwise a copy of. On a LETPAST
+# cycle the rhs IS the feedback edge, so the owed floor became
+# min(time, lhs, our-own-output-raised-by-By(1)) and could never advance: a
+# deadlock, not a ratchet. Every shape below aborted at exit 134 with no verdicts
+# at 1 and 4 workers against a healthy 198-tuple oracle. The last one is an
+# aggregation that INHERITED the deadlock, because the planner never fuses a
+# negated SINCE and the plain Aggregation arm just sits on top of neg_since.
+for w in 1 4; do
+  check "letpast-negsince-rec-in-beta-w$w" 4 $V \
+    --formula 'LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,5] rec(x,y))) IN rec(x,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple --step-batch 1 --worker $w --run-timeout 40
+  check "letpast-negsince-rec-via-union-w$w" 4 $V \
+    --formula 'LETPAST rec(x,y) = ((NOT A(x,y)) SINCE [1,5] ((B(x,y)) OR (rec(x,y)))) IN rec(x,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple --step-batch 1 --worker $w --run-timeout 40
+  check "letpast-negsince-unbounded-w$w" 4 $V \
+    --formula 'LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,*) rec(x,y))) IN rec(x,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple --step-batch 1 --worker $w --run-timeout 40
+  check "letpast-agg-over-negsince-w$w" 2 $V \
+    --formula 'LETPAST rec(z,y) = (z <- CNT x; y ((NOT B(x,y)) SINCE [1,5] (A(x,y) OR rec(x,y)))) IN rec(z,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse --step-batch 1 --worker $w --run-timeout 40
+done
+
 # LET-ALIASED feedback (2026-08-25). `operand_on_cycle` classifies an operand
 # by its base predicates, so binding the recursion to a plain LET name and using
 # the alias hides the cycle from the router: the off-cycle anti-join or cross

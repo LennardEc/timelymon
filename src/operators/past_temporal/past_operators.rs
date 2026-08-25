@@ -3903,6 +3903,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         } else {
             crate::types::TpOffset::Never
         };
+        // Same pair `since_finite` carries, and for the same reason. OUTSIDE a
+        // cycle every input joins the owed open tail, which covers each arrival
+        // and makes the `Never` summary safe. INSIDE one the rhs is the feedback
+        // edge, and a tail waiting on the loop's own output is a deadlock: the
+        // owed floor becomes min(time, lhs, our-own-output-raised-by-`By(1)`)
+        // and can never advance. `neg_since` had no such branch and folded all
+        // THREE inputs into the tail unconditionally, so every LETPAST that put
+        // the recursion on its right operand hung (measured: exit 134, no
+        // verdicts, at 1 and 4 workers, on a 24-timepoint trace).
+        let covering_summary = interval.get_start() != 0 && !in_cycle;
+        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
 
         let output_stream = self.past_ternary_frontier(
             rhs_stream,
@@ -3985,6 +3996,33 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             } else {
                                 Some(tp)
                             };
+                            // Mint-at-arrival, the other half of excluding this
+                            // input from the tail: the owed set no longer covers
+                            // what this message can cause, so the message's own
+                            // capability must. Park an exact-or-open island for
+                            // this activation; the end-of-activation downgrade
+                            // drops it again. Without the mint, dropping the rhs
+                            // from the tail would trade a deadlock for silent
+                            // verdict loss. Outside a cycle nothing is mintable
+                            // under `Never` and nothing needs to be.
+                            if !covering_summary {
+                                caps.insert(if off_set == 0 {
+                                    // A `By(0)` connection makes only the exact
+                                    // point mintable. Unreachable inside a cycle
+                                    // anyway: the gate requires the recursion to
+                                    // be strictly past-guarded, so a window
+                                    // starting at 0 cannot host one.
+                                    time.delayed(&TimePoint(tp), 0)
+                                } else {
+                                    // Through `By(1)` the message legally mints an
+                                    // OPEN island, which is also the honest reach:
+                                    // it may cause output at tp+1 and beyond. An
+                                    // exact island cannot carry a span, and a
+                                    // batch covered by the UNION of exact islands
+                                    // but by no single one is silently dropped.
+                                    time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
+                                });
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -4182,13 +4220,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // verdicts at the emission.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        owed_hulls(
-                            time_frontier.frontier(),
-                            &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                            &[],
-                            &mut obs_seq,
-                            &interval,
-                        ),
+                        if covering_summary {
+                            // No cycle: every input joins the OPEN TAIL, so the
+                            // owed set covers each arrival and no mint is needed.
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                                &[],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        } else {
+                            // On the cycle the rhs is feedback-capable, so it
+                            // contributes bounded ISLANDS and no open floor; the
+                            // arrival mints above carry what the tail no longer
+                            // covers.
+                            owed_hulls(
+                                time_frontier.frontier(),
+                                &[lhs_frontier.frontier()],
+                                &[rhs_frontier.frontier()],
+                                &mut obs_seq,
+                                &interval,
+                            )
+                        },
                     );
                 }
             },
