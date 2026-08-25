@@ -434,10 +434,42 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         &|n, a| cm.get(&(n.to_string(), a)).copied(),
                     )
                 };
+                // A LET name whose alpha reads the LETPAST feedback IS a cycle
+                // operand, even though its own blueprint is the bare alias.
+                // `operand_on_cycle` asks `extract_base_blue_prints` for an
+                // operand's base predicates and matches them against
+                // `letpast_keys`; at an anti-join or cross product sitting
+                // inside THIS body the operand is just `Fact(q, n)`, no LETPAST
+                // name is in sight, the flags come out false, and the off-cycle
+                // operator is installed on the feedback edge -- where it has
+                // neither the quiescent teardown nor the domain ceiling, and its
+                // owed tail chases its own reflected capability for ever
+                // (measured: exit 134 on a formula whose alias-free twin
+                // finishes in 3ms with an identical oracle).
+                //
+                // Judged in the OUTER scope and scoped to the body, exactly like
+                // `alpha_covering` above. Taint is transitive by construction:
+                // the next `LET` up asks the same question against a
+                // `letpast_keys` that already carries this alias.
+                let alpha_on_cycle = self.operand_on_cycle(&alpha);
+                let key_was_on_cycle = self.letpast_keys.contains(&let_key);
+                if alpha_on_cycle {
+                    self.letpast_keys.insert(let_key.clone());
+                } else {
+                    // A non-recursive alias SHADOWS an outer name of the same
+                    // name and arity: inside this body that name is no longer
+                    // the cycle, so the key must go even if it was there.
+                    self.letpast_keys.remove(&let_key);
+                }
                 let shadowed = let_map.insert(let_key.clone(), (reorder_alpha_sig, ordered_alpha));
                 let shadowed_covering = self.covering_map.insert(let_key.clone(), alpha_covering);
                 let result =
                     self.create_stream_from_evaluation_plan(*beta.clone(), options.clone(), let_map);
+                if key_was_on_cycle {
+                    self.letpast_keys.insert(let_key.clone());
+                } else {
+                    self.letpast_keys.remove(&let_key);
+                }
                 match shadowed {
                     Some(outer) => {
                         let_map.insert(let_key.clone(), outer);

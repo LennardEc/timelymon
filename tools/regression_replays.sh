@@ -222,6 +222,33 @@ check "letpast-antijoin-both-on-cycle" 5 $V \
 # `insert_matches_set_union_exhaustively` and
 # `multi_range_insert_matches_set_union_exhaustively` cover the data structure
 # itself; these cover the path that surfaced it.
+# LET-ALIASED feedback (2026-08-25). `operand_on_cycle` classifies an operand
+# by its base predicates, so binding the recursion to a plain LET name and using
+# the alias hides the cycle from the router: the off-cycle anti-join or cross
+# product is installed on the feedback edge, where it has neither the quiescent
+# teardown nor the domain ceiling, and its owed tail chases its own reflected
+# capability for ever. Before the fix each of these aborted at exit 134 with
+# "not making progress", at BOTH worker counts, while the alias-free twin
+# finished in 3ms against an identical oracle. The alias is semantically inert,
+# which is exactly what makes it a good regression: any routing change that
+# stops propagating cycle taint through LET brings the hang straight back.
+# `OR (BB(x,y))` only gives the LET alpha an inferable signature; BB has no
+# facts in this log.
+for w in 1 4; do
+  check "letpast-alias-loop-on-alpha-w$w" 4 $V \
+    --formula 'LETPAST rec(x,y) = (B(x,y)) OR (LET q(x,y) = ((PREVIOUS [1,5] rec(x,y)) OR (BB(x,y))) IN ((q(x,y)) AND (NOT A(x,y)))) IN rec(x,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple --step-batch 1 --worker $w --run-timeout 45
+  check "letpast-alias-loop-on-negated-w$w" 4 $V \
+    --formula 'LETPAST rec(x,y) = (B(x,y)) OR (LET q(x,y) = ((PREVIOUS [1,5] rec(x,y)) OR (BB(x,y))) IN ((A(x,y)) AND (NOT q(x,y)))) IN rec(x,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple --step-batch 1 --worker $w --run-timeout 45
+  check "letpast-alias-crossproduct-w$w" 4 $V \
+    --formula 'LETPAST rec(x,y) = (B(x,y)) OR (LET q(x,y) = ((PREVIOUS [1,5] rec(x,y)) OR (BB(x,y))) IN (EXISTS u. (EXISTS v. ((q(x,y)) AND (A(u,v)))))) IN rec(x,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple --step-batch 1 --worker $w --run-timeout 45
+done
+
 # The SAME defect with no LETPAST anywhere: an ordinary union relaying two
 # producers under out-of-order arrival. `ONCE` emits spanning ranges that can
 # start below time-points the base predicate already left in the union's dedup
