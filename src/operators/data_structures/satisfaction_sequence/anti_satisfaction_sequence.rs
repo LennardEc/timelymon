@@ -45,6 +45,11 @@ pub trait AntiSatisfactionSequenceAlpha {
         state: &mut RelationalStateCleaner,
     ) -> CleanUp;
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
+    /// Lowest tp still PARKED awaiting beta settledness, i.e. still owed a
+    /// verdict. On a LETPAST cycle the operator must not empty its capability
+    /// set while this is `Some`: the frontiers describe pending INPUT, never
+    /// what already-received state will yet emit.
+    fn lowest_stashed_tp(&self) -> Option<usize>;
 }
 
 impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
@@ -207,6 +212,10 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
             state.register_nothing();
             CleanUp::Keep
         }
+    }
+
+    fn lowest_stashed_tp(&self) -> Option<usize> {
+        self.stash.first().map(|i| i.clone().minimum_of())
     }
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) {

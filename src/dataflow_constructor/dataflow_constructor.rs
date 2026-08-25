@@ -597,12 +597,32 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     &e2,
                     &|n, a| cm.get(&(n.to_string(), a)).copied(),
                 ));
+                // Per INPUT, not per side: either operand can carry the LETPAST
+                // feedback. Routes to the `_let_past` twin so the off-cycle
+                // operators keep their hot path free of cycle bookkeeping.
+                aj_options.set_lhs_on_cycle(self.operand_on_cycle(&e1));
+                aj_options.set_rhs_on_cycle(self.operand_on_cycle(&e2));
+                let aj_in_cycle = aj_options.get_lhs_on_cycle() || aj_options.get_rhs_on_cycle();
 
                 let (sig, at, lhs) =
                     self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
                 let (_, at1, rhs) =
                     self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
                 let (at, stream) = if at == at1 {
+                    if aj_in_cycle {
+                        lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1)
+                            .anti_join_equal_attrs_let_past(
+                                rhs.distribute(
+                                    RHS,
+                                    Relational,
+                                    DistributeOperatorType::AntiJoin,
+                                    &at,
+                                    &at1,
+                                ),
+                                &at,
+                                aj_options.clone(),
+                            )
+                    } else {
                     lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1)
                         .anti_join_equal_attrs(
                             rhs.distribute(
@@ -613,6 +633,21 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 &at1,
                             ),
                             &at,
+                            aj_options.clone(),
+                        )
+                    }
+                } else if aj_in_cycle {
+                    lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1)
+                        .anti_join_let_past(
+                            rhs.distribute(
+                                RHS,
+                                Relational,
+                                DistributeOperatorType::AntiJoin,
+                                &at,
+                                &at1,
+                            ),
+                            &at,
+                            &at1,
                             aj_options.clone(),
                         )
                 } else {

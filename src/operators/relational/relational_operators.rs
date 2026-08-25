@@ -77,6 +77,21 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
+    fn anti_join_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
+
+    fn anti_join_equal_attrs_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
+
     fn cross_product(
         self,
         rhs_stream: MonitorStream<'scope, T>,
@@ -1075,6 +1090,604 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
         (new_attrs, output_stream)
     }
+    fn anti_join_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+        let (_, lhs_key_indices, rhs_key_indices) =
+            common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+
+        let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> =
+            HashMap::default();
+        let mut beta_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceBeta>> =
+            HashMap::default();
+
+        let top_chain = Antichain::from_elem(Top);
+        let mut beta_frontier = NoneElapsed;
+        let set_release = option.get_settled_set_release();
+        let mut prev_settled: Vec<Intervals> = Vec::new();
+
+        let output_stream = self.binary_frontier(
+            rhs_stream,
+            Pipeline,
+            Pipeline,
+            "Anti Join",
+            move |capability, _| {
+                let mut lhs_state_cleaner = RelationalStateCleaner::init(
+                    option.get_relational_clean_up(),
+                    option.get_clean_up_step(),
+                );
+                let mut rhs_state_cleaner = RelationalStateCleaner::init(
+                    option.get_relational_clean_up(),
+                    option.get_clean_up_step(),
+                );
+                let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
+
+                let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                let mut rel_max_tp: Option<usize> = None;
+                let lhs_idx = lhs_key_indices.clone();
+
+                let is_sorted = rhs_key_indices.is_sorted();
+                let rhs_indices = rhs_key_indices.clone();
+                let splitter: Box<dyn Fn(&Valuation, &Vec<usize>) -> Valuation> = if is_sorted {
+                    Box::new(|val: &Valuation, indices: &Vec<usize>| {
+                        split_keys(val.clone(), indices).0
+                    })
+                } else {
+                    Box::new(move |val: &Valuation, indices: &Vec<usize>| {
+                        let k = split_keys(val.clone(), indices).0;
+                        scatter_attributes(k, &rhs_indices)
+                    })
+                };
+
+                move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    // The settled set is the COMPLEMENT of the frontier, so it
+                    // carries the gaps that `scalar()` throws away.
+                    let settled_set: Vec<Intervals> = if set_release {
+                        settled_set_of(rhs_frontier.frontier())
+                    } else {
+                        Vec::new()
+                    };
+                    let tmp_beta_frontier = if set_release {
+                        BetaFrontierInfo::Elapsed(&settled_set)
+                    } else {
+                        beta_frontier_to_info(rhs_frontier.frontier().scalar())
+                    };
+                    lhs_input.for_each_time(|time, data| {
+                        for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                            // todo if beta for this alpha is disqualifying the alpha (does insert_into_alpha_stash stores alphas below frontier??)
+                            let tmp_res = insert_into_alpha_stash(
+                                tuple.clone(),
+                                sats,
+                                &mut alpha_stash,
+                                &mut lhs_state_cleaner,
+                                tmp_beta_frontier,
+                            );
+                            if tmp_res.is_empty() {
+                                continue;
+                            }
+
+                            let beta_key = splitter(&tuple, &lhs_idx);
+                            if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                                let join_res = anti_sats_beta.anti_join(tmp_res);
+                                if !join_res.is_empty() {
+                                    for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, vec![(tuple, join_res)])
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
+                                }
+                            } else {
+                                for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, vec![(tuple, tmp_res)])
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
+                            }
+                        }
+
+                        notifier.notify_at(time.delayed(&time, 0));
+                        lhs_state_cleaner.register_time(time.time().clone());
+                    });
+
+                    rhs_input.for_each_time(|time, data| {
+                        // todo filer alphas on new beta arrival
+                        for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                            let _ = insert_into_beta_stash(
+                                tuple,
+                                sats,
+                                &mut beta_stash,
+                                &mut rhs_state_cleaner,
+                            );
+                        }
+
+                        notifier.notify_at(time.delayed(&time, 0));
+                        rhs_state_cleaner.register_time(time.time().clone());
+                    });
+
+                    let beta_advanced = if set_release {
+                        let changed = settled_set != prev_settled;
+                        if changed {
+                            prev_settled = settled_set.clone();
+                        }
+                        changed
+                    } else {
+                        new_frontier(&mut beta_frontier, rhs_frontier.frontier().scalar())
+                    };
+                    if beta_advanced {
+                        for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
+                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
+                                BetaFrontierInfo::Elapsed(&settled_set)
+                            } else {
+                                beta_frontier
+                            });
+                            if tmp_res.is_empty() {
+                                continue;
+                            }
+                            let beta_key = splitter(&alpha_key, &lhs_idx);
+                            let join_res =
+                                if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                                    anti_sats_beta.anti_join(tmp_res)
+                                } else {
+                                    tmp_res
+                                };
+
+                            if join_res.is_empty() {
+                                continue;
+                            }
+                            for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
+                        }
+                    }
+
+                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
+                    ]);
+                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
+                    ]);
+                    match (lhs_opt, rhs_opt) {
+                        (Some(lhs_tp), Some(rhs_tp)) => {
+                            let tp = min(lhs_tp, rhs_tp);
+                            alpha_stash.retain(|_, inner| {
+                                CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner)
+                            });
+                            beta_stash.retain(|_, inner| {
+                                CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner)
+                            });
+                            lhs_state_cleaner.dynamic_adapting();
+                            rhs_state_cleaner.dynamic_adapting();
+                        }
+                        _ => {}
+                    }
+
+                    notifier.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
+                        if let Some((lo, _)) = time.time().bounds() {
+                            rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
+                        }
+                    });
+
+                    if [&lhs_frontier, &rhs_frontier]
+                        .iter()
+                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
+                    {
+                        for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
+                            let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
+                                BetaFrontierInfo::Elapsed(&settled_set)
+                            } else {
+                                beta_frontier
+                            });
+                            if tmp_res.is_empty() {
+                                continue;
+                            }
+
+                            let beta_key = splitter(&alpha_key, &lhs_idx);
+                            let join_res =
+                                if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
+                                    anti_sats_beta.anti_join(tmp_res)
+                                } else {
+                                    tmp_res
+                                };
+
+                            if join_res.is_empty() {
+                                continue;
+                            }
+                            for (emit_cap, mut part) in
+                                crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
+                            {
+                                output.session(&emit_cap).give_container(&mut part);
+                            }
+                        }
+                    }
+
+                    // Published as the LAST statement, so every emission above
+                    // minted from the pre-downgrade set. With both inputs
+                    // drained the regions cover everything, the complement is
+                    // empty, and the set empties itself -- which is what
+                    // replaces the `cap = None` latch.
+                    let rc = crate::types::SettledCut::from_frontiers(
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        rel_max_tp.map_or(0, |m| m + 1),
+                    );
+                    // LETPAST twin. The regions are UNCHANGED: a position is
+                    // settled for an anti-join only when settled on BOTH
+                    // inputs, so dropping the feedback input from the cut
+                    // enlarges the settled set and over-claims (measured: one
+                    // verdict lost against the oracle).
+                    //
+                    // What is added is an honest end-of-input signal. An
+                    // off-cycle operand is non-circular: once it drains no
+                    // further alpha can arrive and no further verdict is
+                    // possible, whatever the loop edge still claims. The loop
+                    // edge cannot serve, because its floor is this operator's
+                    // own published capability reflected back through
+                    // `connect_loop` and raised by the guard's `By(1)`:
+                    // publish `open(c)`, receive `open(c+1)`. That ratchet
+                    // needs no message -- 2.9M SETTLED lines on a 24-tp trace
+                    // while every verdict stayed complete and correct.
+                    let mut safe_fs = Vec::new();
+                    let mut feedback_fs = Vec::new();
+                    if option.get_lhs_on_cycle() {
+                        feedback_fs.push(lhs_frontier.frontier());
+                    } else {
+                        safe_fs.push(lhs_frontier.frontier());
+                    }
+                    if option.get_rhs_on_cycle() {
+                        feedback_fs.push(rhs_frontier.frontier());
+                    } else {
+                        safe_fs.push(rhs_frontier.frontier());
+                    }
+                    // A BOUNDED element on a feedback edge is a round still
+                    // travelling; an OPEN one is our own declaration coming
+                    // back. Parked alphas are what no frontier describes, so
+                    // they gate teardown too. With BOTH operands on the cycle
+                    // there is no non-circular input here (these operators
+                    // have no time stream), so `safe_fs` is empty, quiescence
+                    // never fires, and that shape still ratchets: known open.
+                    // Only the ALPHA side can be concluded from. Draining the
+                    // negated side says nothing about termination when the loop
+                    // feeds alpha: more alphas keep arriving and each may still
+                    // emit (measured: reverse delivery lost 30 verdicts that
+                    // way). So require the emitting side to be off-cycle and
+                    // drained. Loop-on-alpha and both-on-cycle therefore still
+                    // ratchet; both are known open and need the domain bound a
+                    // time input would give.
+                    let quiescent = !option.get_lhs_on_cycle()
+                        && !safe_fs.is_empty()
+                        && crate::types::settled_floor(safe_fs.iter().copied()).is_none()
+                        && !feedback_fs.iter().any(|f| {
+                            f.iter()
+                                .filter_map(|el| el.bounds())
+                                .any(|(_, hi)| hi != usize::MAX)
+                        })
+                        && alpha_stash
+                            .values()
+                            .filter_map(|a| a.lowest_stashed_tp())
+                            .min()
+                            .is_none();
+                    let drained = lhs_frontier.frontier().is_empty()
+                        && rhs_frontier.frontier().is_empty();
+                    let owed = if drained || quiescent {
+                        Vec::new()
+                    } else {
+                        let mut o: Vec<TDataTime> = Vec::new();
+                        let mut cursor = 0usize;
+                        for (lo, hi) in rc.settled_regions() {
+                            if lo > cursor {
+                                o.push(TDataTime::covering(cursor, lo - 1));
+                            }
+                            cursor = cursor.max(hi.saturating_add(1));
+                        }
+                        o.push(TDataTime::open(cursor));
+                        o
+                    };
+                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                }
+            },
+        );
+
+        (lhs_attrs.clone(), output_stream)
+    }
+
+
+    fn anti_join_equal_attrs_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        attrs: &Vec<String>,
+        option: OperatorOptions,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+        let mut stash: HashMap<
+            Valuation,
+            (
+                Box<dyn AntiSatisfactionSequenceAlpha>,
+                Box<dyn AntiSatisfactionSequenceBeta>,
+            ),
+        > = HashMap::default();
+        let top_chain = Antichain::from_elem(Top);
+        let mut beta_frontier = NoneElapsed;
+        // Pilot: release against the settled SET instead of the prefix. Sound only
+        // where the negated side's payload is covered by its stamp, which holds for
+        // a base predicate (the source emits `Single(tp)` under `TimePoint(tp)`, and
+        // `distribute` preserves both). `prev_settled` replaces `new_frontier`'s
+        // scalar monotonicity check: the set is not totally ordered, so "did it
+        // advance" becomes "did it change".
+        let set_release = option.get_settled_set_release();
+        let mut prev_settled: Vec<Intervals> = Vec::new();
+
+        let output_stream = self.binary_frontier(
+            rhs_stream,
+            Pipeline,
+            Pipeline,
+            "Anti Join",
+            move |capability, _| {
+                let mut notificator: FrontierNotificator<TDataTime> =
+                    FrontierNotificator::default();
+                let mut lhs_state_cleaner = RelationalStateCleaner::init(
+                    option.get_relational_clean_up(),
+                    option.get_clean_up_step(),
+                );
+                let mut rhs_state_cleaner = RelationalStateCleaner::init(
+                    option.get_relational_clean_up(),
+                    option.get_clean_up_step(),
+                );
+                // Gapped publication; see `anti_join` for the argument. This
+                // is the variant the battery formulas route to, since
+                // `A(x0,x1) AND NOT phi(x0,x1)` has matching attributes.
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                let mut rel_max_tp: Option<usize> = None;
+
+                move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                    // The settled set is the COMPLEMENT of the frontier, so it
+                    // carries the gaps that `scalar()` throws away.
+                    let settled_set: Vec<Intervals> = if set_release {
+                        settled_set_of(rhs_frontier.frontier())
+                    } else {
+                        Vec::new()
+                    };
+                    let tmp_beta_frontier = if set_release {
+                        BetaFrontierInfo::Elapsed(&settled_set)
+                    } else {
+                        beta_frontier_to_info(rhs_frontier.frontier().scalar())
+                    };
+                    lhs_input.for_each_time(|time, data| {
+                        for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                            let (alpha, beta) = stash.entry(tuple.clone()).or_insert_with(|| {
+                                (
+                                    init_anti_satisfaction_sequence_alpha(),
+                                    init_anti_satisfaction_sequence_beta(),
+                                )
+                            });
+                            let (old_min, old_max, old_n) = alpha.min_max_len();
+                            let tmp_res = alpha.insert_alpha(sats, tmp_beta_frontier);
+                            let (new_min, new_max, new_n) = alpha.min_max_len();
+                            lhs_state_cleaner
+                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                            if tmp_res.is_empty() {
+                                continue;
+                            }
+
+                            let join_res = beta.anti_join(tmp_res);
+                            if !join_res.is_empty() {
+                                for (emit_cap, mut part) in
+                                    crate::types::emit_cover_partitioned(&caps, vec![(tuple, join_res)])
+                                {
+                                    output.session(&emit_cap).give_container(&mut part);
+                                }
+                            }
+                        }
+
+                        lhs_state_cleaner.register_time(time.time().clone());
+                        notificator.notify_at(time.delayed(&time.time(), 0));
+                    });
+
+                    rhs_input.for_each_time(|time, data| {
+                        for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
+                            let (_, beta) = stash.entry(tuple.clone()).or_insert_with(|| {
+                                (
+                                    init_anti_satisfaction_sequence_alpha(),
+                                    init_anti_satisfaction_sequence_beta(),
+                                )
+                            });
+                            let (old_min, old_max, old_n) = beta.min_max_len();
+                            let _ = beta.insert_beta(sats);
+                            let (new_min, new_max, new_n) = beta.min_max_len();
+                            rhs_state_cleaner
+                                .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                        }
+
+                        rhs_state_cleaner.register_time(time.time().clone());
+                        notificator.notify_at(time.delayed(&time.time(), 0));
+                    });
+
+                    let beta_advanced = if set_release {
+                        let changed = settled_set != prev_settled;
+                        if changed {
+                            prev_settled = settled_set.clone();
+                        }
+                        changed
+                    } else {
+                        new_frontier(&mut beta_frontier, rhs_frontier.frontier().scalar())
+                    };
+                    if beta_advanced {
+                        for (alpha_key, (alpha, beta)) in stash.iter_mut() {
+                            let tmp_res = alpha.unpark_stashed_alphas(if set_release {
+                                BetaFrontierInfo::Elapsed(&settled_set)
+                            } else {
+                                beta_frontier
+                            });
+                            if tmp_res.is_empty() {
+                                continue;
+                            }
+
+                            let join_res = beta.anti_join(tmp_res);
+                            if !join_res.is_empty() {
+                                for (emit_cap, mut part) in
+                                    crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
+                                {
+                                    output.session(&emit_cap).give_container(&mut part);
+                                }
+                            }
+                        }
+                    }
+
+                    // GC. Cut-off = min(open frontiers) - 1 (highest_tp_to_clean_up):
+                    // alpha satisfactions at or below it are dedup-only state that can
+                    // never be queried again (no payload below the frontiers can arrive),
+                    // betas there can never overlap a future anti-join query (fresh and
+                    // unparked alphas are strictly above it), and parked alphas are
+                    // protected by the stash-aware clean_up_to. Runs after the unpark
+                    // block, so the stash holds only positions above the rhs frontier.
+                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
+                    ]);
+                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![
+                        lhs_frontier.frontier().scalar(),
+                        rhs_frontier.frontier().scalar(),
+                    ]);
+                    match (lhs_opt, rhs_opt) {
+                        (Some(lhs_tp), Some(rhs_tp)) => {
+                            let tp = min(lhs_tp, rhs_tp);
+                            stash.retain(|_, (alpha, beta)| {
+                                let alpha_keep = alpha.clean_up_to(tp, &mut lhs_state_cleaner);
+                                let beta_keep = beta.clean_up_to(tp, &mut rhs_state_cleaner);
+                                !(alpha_keep == CleanUp::CleanUp && beta_keep == CleanUp::CleanUp)
+                            });
+                            lhs_state_cleaner.dynamic_adapting();
+                            rhs_state_cleaner.dynamic_adapting();
+                        }
+                        _ => {}
+                    }
+
+                    notificator.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
+                        if let Some((lo, _)) = time.time().bounds() {
+                            rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
+                        }
+                    });
+
+                    if [&lhs_frontier, &rhs_frontier]
+                        .iter()
+                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
+                    {
+                        for (alpha_key, (alpha, beta)) in stash.iter_mut() {
+                            let tmp_res = alpha.unpark_stashed_alphas(if set_release {
+                                BetaFrontierInfo::Elapsed(&settled_set)
+                            } else {
+                                beta_frontier
+                            });
+                            if tmp_res.is_empty() {
+                                continue;
+                            }
+
+                            let join_res = beta.anti_join(tmp_res);
+                            if !join_res.is_empty() {
+                                for (emit_cap, mut part) in
+                                    crate::types::emit_cover_partitioned(&caps, vec![(alpha_key.clone(), join_res)])
+                                {
+                                    output.session(&emit_cap).give_container(&mut part);
+                                }
+                            }
+                        }
+
+                    }
+
+                    // Owed = complement of the settled INTERSECTION; last
+                    // statement, so every emission above minted from the
+                    // pre-downgrade set.
+                    let rc = crate::types::SettledCut::from_frontiers(
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        rel_max_tp.map_or(0, |m| m + 1),
+                    );
+                    // LETPAST twin. The regions are UNCHANGED: a position is
+                    // settled for an anti-join only when settled on BOTH
+                    // inputs, so dropping the feedback input from the cut
+                    // enlarges the settled set and over-claims (measured: one
+                    // verdict lost against the oracle).
+                    //
+                    // What is added is an honest end-of-input signal. An
+                    // off-cycle operand is non-circular: once it drains no
+                    // further alpha can arrive and no further verdict is
+                    // possible, whatever the loop edge still claims. The loop
+                    // edge cannot serve, because its floor is this operator's
+                    // own published capability reflected back through
+                    // `connect_loop` and raised by the guard's `By(1)`:
+                    // publish `open(c)`, receive `open(c+1)`. That ratchet
+                    // needs no message -- 2.9M SETTLED lines on a 24-tp trace
+                    // while every verdict stayed complete and correct.
+                    let mut safe_fs = Vec::new();
+                    let mut feedback_fs = Vec::new();
+                    if option.get_lhs_on_cycle() {
+                        feedback_fs.push(lhs_frontier.frontier());
+                    } else {
+                        safe_fs.push(lhs_frontier.frontier());
+                    }
+                    if option.get_rhs_on_cycle() {
+                        feedback_fs.push(rhs_frontier.frontier());
+                    } else {
+                        safe_fs.push(rhs_frontier.frontier());
+                    }
+                    // A BOUNDED element on a feedback edge is a round still
+                    // travelling; an OPEN one is our own declaration coming
+                    // back. Parked alphas are what no frontier describes, so
+                    // they gate teardown too. With BOTH operands on the cycle
+                    // there is no non-circular input here (these operators
+                    // have no time stream), so `safe_fs` is empty, quiescence
+                    // never fires, and that shape still ratchets: known open.
+                    // Only the ALPHA side can be concluded from. Draining the
+                    // negated side says nothing about termination when the loop
+                    // feeds alpha: more alphas keep arriving and each may still
+                    // emit (measured: reverse delivery lost 30 verdicts that
+                    // way). So require the emitting side to be off-cycle and
+                    // drained. Loop-on-alpha and both-on-cycle therefore still
+                    // ratchet; both are known open and need the domain bound a
+                    // time input would give.
+                    let quiescent = !option.get_lhs_on_cycle()
+                        && !safe_fs.is_empty()
+                        && crate::types::settled_floor(safe_fs.iter().copied()).is_none()
+                        && !feedback_fs.iter().any(|f| {
+                            f.iter()
+                                .filter_map(|el| el.bounds())
+                                .any(|(_, hi)| hi != usize::MAX)
+                        })
+                        && stash
+                            .values()
+                            .filter_map(|(a, _)| a.lowest_stashed_tp())
+                            .min()
+                            .is_none();
+                    let drained = lhs_frontier.frontier().is_empty()
+                        && rhs_frontier.frontier().is_empty();
+                    let owed = if drained || quiescent {
+                        Vec::new()
+                    } else {
+                        let mut o: Vec<TDataTime> = Vec::new();
+                        let mut cursor = 0usize;
+                        for (lo, hi) in rc.settled_regions() {
+                            if lo > cursor {
+                                o.push(TDataTime::covering(cursor, lo - 1));
+                            }
+                            cursor = cursor.max(hi.saturating_add(1));
+                        }
+                        o.push(TDataTime::open(cursor));
+                        o
+                    };
+                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                }
+            },
+        );
+
+        (attrs.clone(), output_stream)
+    }
+
+
 }
 
 pub fn join_matching_tuples<D: Eq + Clone>(
