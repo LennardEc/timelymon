@@ -24,6 +24,8 @@ use ooomonitor::building_blocks::fast_hash::FastMap as HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ooomonitor::parser::csv_parser::Segment::Epoch;
@@ -106,6 +108,14 @@ pub struct ProgArgs {
     /// a cache miss.
     #[structopt(long, default_value = "600")]
     oracle_timeout: u64,
+
+    /// Wall-clock limit, in seconds, on a SINGLE monitored run; 0 disables it.
+    /// TimelyMon runs in-process, so a wedged worker cannot be interrupted
+    /// cooperatively and the process is aborted with a diagnostic naming the
+    /// mode, run and seed. Any real run here takes milliseconds, so the
+    /// default is a hang detector, not a performance gate.
+    #[structopt(long, default_value = "600")]
+    run_timeout: u64,
 
     /// MonPoly-format twin of --log, used only to generate the oracle with
     /// VeriMon (VeriMon cannot read the TimelyMon CSV). Derived by naming
@@ -288,6 +298,59 @@ fn run_with_deadline(mut cmd: Command, limit: Option<Duration>) -> std::io::Resu
     })
 }
 
+/// Block until `done` is set or `limit` elapses. `true` means the deadline
+/// won, i.e. the watched work never finished.
+///
+/// Split out from the watchdog thread purely so the timing can be tested: the
+/// thread itself ends in `abort`, which no in-process test can survive.
+fn wait_for_deadline(done: &AtomicBool, limit: Duration) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < limit {
+        if done.load(Ordering::SeqCst) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    !done.load(Ordering::SeqCst)
+}
+
+/// Aborts the process if one monitored run does not finish in time.
+///
+/// TimelyMon runs IN-PROCESS here, so a wedged timely worker cannot be
+/// interrupted cooperatively -- there is no point in its loop that would check
+/// a flag. The honest options are to hang or to abort, and hanging with no
+/// output is the thing this exists to stop. `abort` rather than `exit` for the
+/// same reason the worker-panic hook in `main` uses it: `exit` runs atexit
+/// handlers and can itself block on a lock the wedged worker holds.
+///
+/// Disarmed by `Drop`, so bind it to a NAMED local. `let _ = RunWatchdog::arm(..)`
+/// drops it immediately and watches nothing.
+struct RunWatchdog {
+    done: Arc<AtomicBool>,
+}
+
+impl RunWatchdog {
+    fn arm(limit: Option<Duration>, detail: String) -> Self {
+        let done = Arc::new(AtomicBool::new(false));
+        if let Some(limit) = limit {
+            let flag = Arc::clone(&done);
+            std::thread::spawn(move || {
+                if wait_for_deadline(&flag, limit) {
+                    eprintln!("\nerror: {detail}");
+                    std::process::abort();
+                }
+            });
+        }
+        Self { done }
+    }
+}
+
+impl Drop for RunWatchdog {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::SeqCst);
+    }
+}
+
 fn die(msg: &str) -> ! {
     eprintln!("error: {msg}");
     std::process::exit(2);
@@ -317,6 +380,7 @@ struct Config {
     oracle: Option<PathBuf>,
     gen_oracle: bool,
     oracle_timeout: u64,
+    run_timeout: u64,
     verimon_log: Option<PathBuf>,
     delay_mean: f64,
     delay_std: f64,
@@ -438,6 +502,7 @@ fn resolve_config(args: ProgArgs) -> Config {
         oracle: args.oracle,
         gen_oracle: args.gen_oracle,
         oracle_timeout: args.oracle_timeout,
+        run_timeout: args.run_timeout,
         verimon_log,
         delay_mean: args.delay_mean,
         delay_std: args.delay_std,
@@ -1488,15 +1553,33 @@ fn main() {
                 (cfg.delay_mean, cfg.delay_std),
                 &sig_preds,
             );
-            let outcome = run_once(
-                &cfg.formula,
-                Some(cfg.sig.to_string_lossy().into_owned()),
-                inputs,
-                cfg.workers,
-                mode.clone(),
-                cfg.step_batch,
-                cfg.merged_connectives,
-            );
+            // NAMED binding: `let _ =` would disarm it before the run.
+            let outcome = {
+                let _watchdog = RunWatchdog::arm(
+                    (cfg.run_timeout > 0).then(|| Duration::from_secs(cfg.run_timeout)),
+                    format!(
+                        "run timed out: mode {mode_name} run {run} produced no result \
+                         within {}s on {} worker(s). The monitor is not making progress; \
+                         aborting so this reports as a crash rather than a silent hang.\n\
+                         reproduce: --modes {mode_name} --runs {} --seed {} --worker {}\n\
+                         raise or disable with --run-timeout <secs> (0 = no limit)",
+                        cfg.run_timeout,
+                        cfg.workers,
+                        run + 1,
+                        cfg.seed,
+                        cfg.workers
+                    ),
+                );
+                run_once(
+                    &cfg.formula,
+                    Some(cfg.sig.to_string_lossy().into_owned()),
+                    inputs,
+                    cfg.workers,
+                    mode.clone(),
+                    cfg.step_batch,
+                    cfg.merged_connectives,
+                )
+            };
             let diffs = if cfg.perf_only {
                 Vec::new()
             } else {
@@ -1675,5 +1758,65 @@ mod oracle_deadline {
         let out = run_with_deadline(sh("sleep 1; printf done"), None).expect("child ran");
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout), "done");
+    }
+}
+
+#[cfg(test)]
+mod run_deadline {
+    use super::{wait_for_deadline, RunWatchdog};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    /// Work that finishes releases the watchdog, and does so PROMPTLY -- it
+    /// must not sit out the rest of the limit before noticing.
+    #[test]
+    fn released_when_the_work_finishes() {
+        let done = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&done);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            flag.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        assert!(!wait_for_deadline(&done, Duration::from_secs(30)));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "waited {:?}, so it sat out the limit instead of noticing the release",
+            started.elapsed()
+        );
+    }
+
+    /// Work that never finishes hits the deadline, which is what makes the
+    /// thread abort.
+    #[test]
+    fn expires_when_the_work_never_finishes() {
+        let done = AtomicBool::new(false);
+        let started = Instant::now();
+        assert!(wait_for_deadline(&done, Duration::from_millis(300)));
+        assert!(started.elapsed() >= Duration::from_millis(300));
+    }
+
+    /// `Drop` must disarm. There is no assertion to write here: if it does not,
+    /// the armed thread calls `abort` half a second from now and takes this
+    /// whole test binary with it, which is a louder failure than any assert.
+    /// The `let _ = ...` spelling is exactly the mistake that would cause the
+    /// opposite bug -- a watchdog that disarms before the run it guards -- so
+    /// the named binding is deliberate.
+    #[test]
+    fn drop_disarms_before_the_deadline() {
+        {
+            let _watchdog =
+                RunWatchdog::arm(Some(Duration::from_millis(500)), "must not fire".into());
+        }
+        std::thread::sleep(Duration::from_millis(1200));
+    }
+
+    /// A limit of `None` (`--run-timeout 0`) arms nothing at all.
+    #[test]
+    fn no_limit_arms_nothing() {
+        let watchdog = RunWatchdog::arm(None, "must not fire".into());
+        std::thread::sleep(Duration::from_millis(300));
+        drop(watchdog);
     }
 }
