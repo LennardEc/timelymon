@@ -3,7 +3,8 @@ use timely::progress::frontier::AntichainRef;
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
-use crate::dataflow_constructor::dataflow_constructor::MonitorStream;
+use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
+use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{
     init_anti_satisfaction_sequence_alpha, init_anti_satisfaction_sequence_beta,
     AntiSatisfactionSequenceAlpha, AntiSatisfactionSequenceBeta,
@@ -77,17 +78,23 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
+    /// LETPAST twin. Takes the time stream, which the off-cycle version has no
+    /// use for: it is the only non-circular source of the domain bound that
+    /// ends the owed-tail ratchet. See `time_domain_ceiling`.
     fn anti_join_let_past(
         self,
         rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
 
+    /// LETPAST twin; see `anti_join_let_past`.
     fn anti_join_equal_attrs_let_past(
         self,
         rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
         attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
@@ -98,6 +105,53 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
+
+    /// LETPAST twin; see `anti_join_let_past`. A cross product parks nothing,
+    /// so the domain bound is the whole of what it needs.
+    fn cross_product_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, T>,
+        time_stream: TimeStream<'scope, T>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+    ) -> (Vec<String>, MonitorStream<'scope, T>);
+}
+
+/// The highest time-point the trace can still contain, or `None` while the
+/// domain is still open.
+///
+/// The bound has to come from the TIME input. A data-derived one terminates
+/// too, but it caps far too early: a frontier legitimately runs ahead of every
+/// message delivered, so the operator stops publishing while alphas are still
+/// parked (measured with `rel_max_tp` standing in as the bound: 2 verdicts
+/// survived where the ratcheting run produced 92). The time input cannot fire
+/// early by construction -- while any element of its frontier is OPEN the
+/// domain may still grow, the answer is `None`, and nothing is capped.
+///
+/// It is also the only NON-CIRCULAR authority available inside a LETPAST
+/// cycle. A feedback edge's floor is this operator's own published capability
+/// coming back through `connect_loop` raised by the guard's `By(1)`: publish
+/// `open(c)`, receive `open(c+1)`. Reading that as evidence makes the owed tail
+/// chase itself one time-point per activation without bound -- 2.9M `SETTLED`
+/// lines on a 24-time-point trace, with every verdict still correct.
+///
+/// A claim lying wholly above the ceiling is vacuous: the time input is the
+/// sole authority on which time-points exist, and a relational operator only
+/// emits at time-points carrying data. Dropping such a claim loses nothing and
+/// breaks the recurrence. `Top` carries no bounds and so contributes nothing,
+/// matching `SettledCut::from_frontier`'s treatment of it.
+fn time_domain_ceiling(
+    time_frontier: AntichainRef<'_, TDataTime>,
+    highest_time_tp: Option<usize>,
+) -> Option<usize> {
+    let mut pending_hi: Option<usize> = None;
+    for (_, hi) in time_frontier.iter().filter_map(|el| el.bounds()) {
+        if hi == usize::MAX {
+            return None; // domain still open
+        }
+        pending_hi = Some(pending_hi.map_or(hi, |p: usize| p.max(hi)));
+    }
+    highest_time_tp.into_iter().chain(pending_hi).max()
 }
 
 impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
@@ -1090,9 +1144,226 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
         (new_attrs, output_stream)
     }
+    /// LETPAST twin of `cross_product`; see `anti_join_let_past`. The only
+    /// difference is the time input and the domain bound it carries: a cross
+    /// product parks nothing, so the bound is the whole of what it needs to
+    /// stop the owed-tail ratchet.
+    fn cross_product_let_past(
+        self,
+        rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
+        lhs_attrs: &Vec<String>,
+        rhs_attrs: &Vec<String>,
+    ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+        let mut new_attrs = lhs_attrs.clone();
+        new_attrs.append(&mut rhs_attrs.clone());
+
+        let mut lhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
+        let mut rhs_stash: HashMap<usize, HashSet<Valuation>> = HashMap::default();
+
+        let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+
+        let output_stream = self.past_ternary_frontier(
+            rhs_stream,
+            time_stream,
+            Pipeline,
+            Pipeline,
+            Pipeline,
+            "Cartesian Product",
+            crate::types::TpOffset::By(0),
+            |capability, _| {
+                // The owed-islands capability set, tail-only form: the set IS the
+                // declaration of what this operator still owes. It starts as the
+                // root capability (open at `Timestamp::minimum()`) and is
+                // downgraded, as the LAST statement of every activation, to the
+                // open tail at the inputs' settled floor -- or emptied once no
+                // input has a floor left, which closes the output frontier. That
+                // replaces the single held capability, the message-capability
+                // retainer, AND the post-EOS fallback emission: "results
+                // derivable but no capability" is unrepresentable, not guarded.
+                let mut caps =
+                    timely::dataflow::operators::CapabilitySet::from_elem(capability);
+                let mut cleaned_up_to = 0usize;
+                let mut cp_max_tp: Option<usize> = None;
+                // Highest time-point DELIVERED on the time input.
+                let mut highest_time_tp: Option<usize> = None;
+                move |(time_input, time_frontier),
+                      (lhs_input, _lhs_frontier),
+                      (rhs_input, _rhs_frontier),
+                      output| {
+                    // The domain bound. Drained every activation so the time
+                    // frontier keeps advancing; the timestamps are irrelevant
+                    // here, only WHICH time-points exist.
+                    time_input.for_each_time(|time, data| {
+                        if let Some((tp, _)) = time.time().bounds() {
+                            highest_time_tp =
+                                Some(highest_time_tp.map_or(tp, |m: usize| m.max(tp)));
+                        }
+                        for _ in data.flat_map(|d| d.drain(..)) {}
+                    });
+                    lhs_input.for_each_time(|_time, data| {
+                        for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
+                            for tp in flatten_transmission_ranges(ranges) {
+                                if lhs_stash
+                                    .entry(tp)
+                                    .or_insert_with(|| HashSet::default())
+                                    .insert(lhs_key.clone())
+                                {
+                                    if let Some(rhs_vals) = rhs_stash.get(&tp) {
+                                        let mut res = Vec::with_capacity(rhs_vals.len());
+                                        for rhs in rhs_vals {
+                                            let mut x = lhs_key.clone();
+                                            x.append(&mut rhs.clone());
+                                            res.push(x)
+                                        }
+
+                                        relational_ranges_to_result_unsorted_unmerged(
+                                            res,
+                                            tp,
+                                            &mut results,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+
+                    });
+
+                    rhs_input.for_each_time(|_time, data| {
+                        for (rhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
+                            for tp in flatten_transmission_ranges(ranges) {
+                                if rhs_stash
+                                    .entry(tp)
+                                    .or_insert_with(|| HashSet::default())
+                                    .insert(rhs_key.clone())
+                                {
+                                    if let Some(lhs_vals) = lhs_stash.get(&tp) {
+                                        let mut res = Vec::with_capacity(lhs_vals.len());
+                                        for lhs in lhs_vals {
+                                            let mut x = lhs.clone();
+                                            x.append(&mut rhs_key.clone());
+                                            res.push(x)
+                                        }
+                                        relational_ranges_to_result_unsorted_unmerged(
+                                            res,
+                                            tp,
+                                            &mut results,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    });
+
+                    // drain results use cap
+                    if !results.is_empty() {
+                        rational_sorted_merged_ranges(&mut results);
+                        let lowest_tp =
+                            results.iter().map(|(_, vec)| vec[0].start()).min().unwrap();
+                        let highest_tp = results
+                            .iter()
+                            .flat_map(|(_, v)| v.iter())
+                            .map(|r| r.end())
+                            .max()
+                            .unwrap();
+                        let send_result = results
+                            .drain()
+                            .map(|(tup, data)| (tup, data))
+                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        cp_max_tp = Some(cp_max_tp.map_or(highest_tp, |m: usize| m.max(highest_tp)));
+                        // PARTITIONED, not a single cover. Once the owed set
+                        // below has gaps, a batch spanning [lowest, highest]
+                        // can straddle one, and `emit_cover_from_set` would
+                        // then clamp it under the tail -- relabelling the batch
+                        // and detaching its time from its contents, the defect
+                        // that broke `prev`. `lowest_tp`/`highest_tp` are kept
+                        // only for the emptiness assert.
+                        let _ = (lowest_tp, highest_tp);
+                        if caps.is_empty() {
+                            debug_assert!(false, "cross_product: emission from an empty owed set");
+                        }
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
+                        }
+                    }
+
+                    // GC: an entry at time-point tp is only read, or dedup-written,
+                    // by messages whose payload contains tp, and a message's timely
+                    // time is the minimum tp of its payload. Once both input
+                    // frontiers have passed `bound`, no message can carry any
+                    // tp < bound, so entries strictly below it are dead. Entries at
+                    // exactly the frontier stay: data at that time can still arrive.
+                    let frontier_bound = match (
+                        _lhs_frontier.frontier().scalar(),
+                        _rhs_frontier.frontier().scalar(),
+                    ) {
+                        (Some(TimePoint(lhs_tp)), Some(TimePoint(rhs_tp))) => {
+                            Some(min(lhs_tp, rhs_tp))
+                        }
+                        _ => None,
+                    };
+                    if let Some(bound) = frontier_bound {
+                        if bound > cleaned_up_to {
+                            lhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
+                            rhs_stash.retain(|stash_tp, _| *stash_tp >= bound);
+                            cleaned_up_to = bound;
+                        }
+                    }
+
+                    // Last statement on purpose: every emission above minted
+                    // from the pre-downgrade set.
+                    // Owed = complement of the settled INTERSECTION of both
+                    // inputs, the same rule as the anti-joins
+                    // (`compl_set (Join a b) = compl_set a INTER compl_set b`;
+                    // a cross product is a join on no shared variables).
+                    let rc = crate::types::SettledCut::from_frontiers(
+                        &[_lhs_frontier.frontier(), _rhs_frontier.frontier()],
+                        cp_max_tp.map_or(0, |m| m + 1),
+                    );
+                    let drained = _lhs_frontier.frontier().is_empty()
+                        && _rhs_frontier.frontier().is_empty();
+                    // Inside a LETPAST cycle a feedback input never drains --
+                    // its floor is this operator's own published capability
+                    // reflected back and raised by `By(1)` -- so `drained`
+                    // alone leaves the tail chasing itself for ever. The time
+                    // input is the non-circular authority that ends it.
+                    let ceiling =
+                        time_domain_ceiling(time_frontier.frontier(), highest_time_tp);
+                    let owed = if drained {
+                        Vec::new()
+                    } else {
+                        let mut o: Vec<TDataTime> = Vec::new();
+                        let mut cursor = 0usize;
+                        for (lo, hi) in rc.settled_regions() {
+                            if lo > cursor {
+                                // Only ever SHRINKS a claim, so it stays
+                                // parentable; same clamp as `owed_hulls`.
+                                let end = ceiling.map_or(lo - 1, |c| (lo - 1).min(c));
+                                if cursor <= end {
+                                    o.push(TDataTime::covering(cursor, end));
+                                }
+                            }
+                            cursor = cursor.max(hi.saturating_add(1));
+                        }
+                        // STRICTLY greater; see `anti_join_let_past`.
+                        if ceiling.map_or(true, |c| cursor <= c) {
+                            o.push(TDataTime::open(cursor));
+                        }
+                        o
+                    };
+                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                }
+            },
+        );
+
+        (new_attrs, output_stream)
+    }
     fn anti_join_let_past(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         option: OperatorOptions,
@@ -1110,11 +1381,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let set_release = option.get_settled_set_release();
         let mut prev_settled: Vec<Intervals> = Vec::new();
 
-        let output_stream = self.binary_frontier(
+        let output_stream = self.past_ternary_frontier(
             rhs_stream,
+            time_stream,
+            Pipeline,
             Pipeline,
             Pipeline,
             "Anti Join",
+            crate::types::TpOffset::By(0),
             move |capability, _| {
                 let mut lhs_state_cleaner = RelationalStateCleaner::init(
                     option.get_relational_clean_up(),
@@ -1128,6 +1402,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
+                // Highest time-point DELIVERED on the time input.
+                let mut highest_time_tp: Option<usize> = None;
                 let lhs_idx = lhs_key_indices.clone();
 
                 let is_sorted = rhs_key_indices.is_sorted();
@@ -1143,7 +1419,20 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     })
                 };
 
-                move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                move |(time_input, time_frontier),
+                      (lhs_input, lhs_frontier),
+                      (rhs_input, rhs_frontier),
+                      output| {
+                    // The domain bound. Drained every activation so the time
+                    // frontier keeps advancing; the timestamps are irrelevant
+                    // here, only WHICH time-points exist.
+                    time_input.for_each_time(|time, data| {
+                        if let Some((tp, _)) = time.time().bounds() {
+                            highest_time_tp =
+                                Some(highest_time_tp.map_or(tp, |m: usize| m.max(tp)));
+                        }
+                        for _ in data.flat_map(|d| d.drain(..)) {}
+                    });
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
                     let settled_set: Vec<Intervals> = if set_release {
@@ -1348,18 +1637,18 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // A BOUNDED element on a feedback edge is a round still
                     // travelling; an OPEN one is our own declaration coming
                     // back. Parked alphas are what no frontier describes, so
-                    // they gate teardown too. With BOTH operands on the cycle
-                    // there is no non-circular input here (these operators
-                    // have no time stream), so `safe_fs` is empty, quiescence
-                    // never fires, and that shape still ratchets: known open.
-                    // Only the ALPHA side can be concluded from. Draining the
-                    // negated side says nothing about termination when the loop
-                    // feeds alpha: more alphas keep arriving and each may still
-                    // emit (measured: reverse delivery lost 30 verdicts that
-                    // way). So require the emitting side to be off-cycle and
-                    // drained. Loop-on-alpha and both-on-cycle therefore still
-                    // ratchet; both are known open and need the domain bound a
-                    // time input would give.
+                    // they gate teardown too. Only the ALPHA side can be
+                    // concluded from: draining the negated side says nothing
+                    // about termination when the loop feeds alpha, because
+                    // more alphas keep arriving and each may still emit
+                    // (measured: reverse delivery lost 30 verdicts that way).
+                    // So require the emitting side to be off-cycle and drained.
+                    //
+                    // Quiescence is the FAST path, not the only one. It does
+                    // not fire when the loop feeds alpha, and with both
+                    // operands on the cycle `safe_fs` is empty so it cannot
+                    // fire at all. Those two shapes are closed instead by the
+                    // domain bound below, which needs no input to be drained.
                     let quiescent = !option.get_lhs_on_cycle()
                         && !safe_fs.is_empty()
                         && crate::types::settled_floor(safe_fs.iter().copied()).is_none()
@@ -1375,6 +1664,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .is_none();
                     let drained = lhs_frontier.frontier().is_empty()
                         && rhs_frontier.frontier().is_empty();
+                    // The domain bound closes the two shapes quiescence
+                    // cannot reach: the loop feeding the ALPHA side, and both
+                    // operands on the cycle (where `safe_fs` is empty and
+                    // quiescence can never fire at all).
+                    let ceiling =
+                        time_domain_ceiling(time_frontier.frontier(), highest_time_tp);
                     let owed = if drained || quiescent {
                         Vec::new()
                     } else {
@@ -1382,11 +1677,25 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         let mut cursor = 0usize;
                         for (lo, hi) in rc.settled_regions() {
                             if lo > cursor {
-                                o.push(TDataTime::covering(cursor, lo - 1));
+                                // The same clamp `owed_hulls` applies to a
+                                // bounded claim: it only ever SHRINKS one, so
+                                // a claim stays parentable.
+                                let end = ceiling.map_or(lo - 1, |c| (lo - 1).min(c));
+                                if cursor <= end {
+                                    o.push(TDataTime::covering(cursor, end));
+                                }
                             }
                             cursor = cursor.max(hi.saturating_add(1));
                         }
-                        o.push(TDataTime::open(cursor));
+                        // STRICTLY greater, and that is load-bearing. At
+                        // `cursor == ceiling` the tail is still published, so
+                        // the reflection returns `open(ceiling + 1)` and the
+                        // alphas at the last time-point keep a parent for one
+                        // more round. `>=` here drops every verdict at that
+                        // time-point, and drops it silently in release.
+                        if ceiling.map_or(true, |c| cursor <= c) {
+                            o.push(TDataTime::open(cursor));
+                        }
                         o
                     };
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
@@ -1401,6 +1710,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
     fn anti_join_equal_attrs_let_past(
         self,
         rhs_stream: MonitorStream<'scope, TDataTime>,
+        time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
@@ -1422,11 +1732,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let set_release = option.get_settled_set_release();
         let mut prev_settled: Vec<Intervals> = Vec::new();
 
-        let output_stream = self.binary_frontier(
+        let output_stream = self.past_ternary_frontier(
             rhs_stream,
+            time_stream,
+            Pipeline,
             Pipeline,
             Pipeline,
             "Anti Join",
+            crate::types::TpOffset::By(0),
             move |capability, _| {
                 let mut notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
@@ -1444,8 +1757,23 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
+                // Highest time-point DELIVERED on the time input.
+                let mut highest_time_tp: Option<usize> = None;
 
-                move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
+                move |(time_input, time_frontier),
+                      (lhs_input, lhs_frontier),
+                      (rhs_input, rhs_frontier),
+                      output| {
+                    // The domain bound. Drained every activation so the time
+                    // frontier keeps advancing; the timestamps are irrelevant
+                    // here, only WHICH time-points exist.
+                    time_input.for_each_time(|time, data| {
+                        if let Some((tp, _)) = time.time().bounds() {
+                            highest_time_tp =
+                                Some(highest_time_tp.map_or(tp, |m: usize| m.max(tp)));
+                        }
+                        for _ in data.flat_map(|d| d.drain(..)) {}
+                    });
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
                     let settled_set: Vec<Intervals> = if set_release {
@@ -1638,18 +1966,18 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // A BOUNDED element on a feedback edge is a round still
                     // travelling; an OPEN one is our own declaration coming
                     // back. Parked alphas are what no frontier describes, so
-                    // they gate teardown too. With BOTH operands on the cycle
-                    // there is no non-circular input here (these operators
-                    // have no time stream), so `safe_fs` is empty, quiescence
-                    // never fires, and that shape still ratchets: known open.
-                    // Only the ALPHA side can be concluded from. Draining the
-                    // negated side says nothing about termination when the loop
-                    // feeds alpha: more alphas keep arriving and each may still
-                    // emit (measured: reverse delivery lost 30 verdicts that
-                    // way). So require the emitting side to be off-cycle and
-                    // drained. Loop-on-alpha and both-on-cycle therefore still
-                    // ratchet; both are known open and need the domain bound a
-                    // time input would give.
+                    // they gate teardown too. Only the ALPHA side can be
+                    // concluded from: draining the negated side says nothing
+                    // about termination when the loop feeds alpha, because
+                    // more alphas keep arriving and each may still emit
+                    // (measured: reverse delivery lost 30 verdicts that way).
+                    // So require the emitting side to be off-cycle and drained.
+                    //
+                    // Quiescence is the FAST path, not the only one. It does
+                    // not fire when the loop feeds alpha, and with both
+                    // operands on the cycle `safe_fs` is empty so it cannot
+                    // fire at all. Those two shapes are closed instead by the
+                    // domain bound below, which needs no input to be drained.
                     let quiescent = !option.get_lhs_on_cycle()
                         && !safe_fs.is_empty()
                         && crate::types::settled_floor(safe_fs.iter().copied()).is_none()
@@ -1665,6 +1993,12 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .is_none();
                     let drained = lhs_frontier.frontier().is_empty()
                         && rhs_frontier.frontier().is_empty();
+                    // The domain bound closes the two shapes quiescence
+                    // cannot reach: the loop feeding the ALPHA side, and both
+                    // operands on the cycle (where `safe_fs` is empty and
+                    // quiescence can never fire at all).
+                    let ceiling =
+                        time_domain_ceiling(time_frontier.frontier(), highest_time_tp);
                     let owed = if drained || quiescent {
                         Vec::new()
                     } else {
@@ -1672,11 +2006,25 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         let mut cursor = 0usize;
                         for (lo, hi) in rc.settled_regions() {
                             if lo > cursor {
-                                o.push(TDataTime::covering(cursor, lo - 1));
+                                // The same clamp `owed_hulls` applies to a
+                                // bounded claim: it only ever SHRINKS one, so
+                                // a claim stays parentable.
+                                let end = ceiling.map_or(lo - 1, |c| (lo - 1).min(c));
+                                if cursor <= end {
+                                    o.push(TDataTime::covering(cursor, end));
+                                }
                             }
                             cursor = cursor.max(hi.saturating_add(1));
                         }
-                        o.push(TDataTime::open(cursor));
+                        // STRICTLY greater, and that is load-bearing. At
+                        // `cursor == ceiling` the tail is still published, so
+                        // the reflection returns `open(ceiling + 1)` and the
+                        // alphas at the last time-point keep a parent for one
+                        // more round. `>=` here drops every verdict at that
+                        // time-point, and drops it silently in release.
+                        if ceiling.map_or(true, |c| cursor <= c) {
+                            o.push(TDataTime::open(cursor));
+                        }
                         o
                     };
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));

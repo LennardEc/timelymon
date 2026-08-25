@@ -183,6 +183,46 @@ check "letpast-cnt-once-w4" 3 $V \
   --sig $S --log data/Regression/letpast_cov.csv \
   --modes in-order,reverse,ooo-tuple --step-batch 1 --worker 4
 
+# LETPAST cycles through the RELATIONAL operators (2026-08-25). Each of these
+# ratcheted to a timeout before the operators took a time input: an operator on
+# the cycle reads its own published capability, reflected back through
+# `connect_loop` and raised by the guard's `By(1)`, so its owed tail chased
+# itself one time-point per activation for ever (millions of SETTLED lines on a
+# 24-time-point trace). The time stream is the only non-circular authority on
+# which time-points exist, and a claim above the last of them is vacuous.
+check "letpast-antijoin-loop-on-alpha" 5 $V \
+  --formula 'LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT B(x,y)))) IN rec(x,y)' \
+  --sig $S --log data/Regression/letpast_cov.csv \
+  --modes in-order,reverse,ooo-epoch,ooo-tuple,delay --step-batch 1 --worker 1
+check "letpast-antijoin-loop-on-negated" 5 $V \
+  --formula 'LETPAST rec(x,y) = (ONCE[1,5] (A(x,y) AND (NOT rec(x,y)))) IN rec(x,y)' \
+  --sig $S --log data/Regression/letpast_cov.csv \
+  --modes in-order,reverse,ooo-epoch,ooo-tuple,delay --step-batch 1 --worker 1
+check "letpast-crossproduct-on-cycle" 5 $V \
+  --formula 'LETPAST rec(x,y) = (ONCE[1,5] (EXISTS u. (EXISTS v. ((rec(x,y) OR A(x,y)) AND B(u,v))))) IN rec(x,y)' \
+  --sig $S --log data/Regression/letpast_cov.csv \
+  --modes in-order,reverse,ooo-epoch,ooo-tuple,delay --step-batch 1 --worker 1
+
+# TERMINATION only. With BOTH anti-join operands on the cycle there is no
+# off-cycle input to conclude from, so the quiescent teardown can never fire and
+# the time-domain bound is the sole thing that ends the ratchet. The VERDICTS
+# are deliberately not asserted: this shape puts the recursive call inside a
+# UNION on the negated side, and that is wrong independently of termination
+# (105 tuples against the oracle's 107 -- identical at d3b798cd, i.e. before the
+# bound existed, and reproducible off the cycle entirely as
+# `A(x,y) AND NOT (rec(x,y) OR B(x,y))`). Tracked separately; asserting PASS
+# here would just encode a known-wrong answer.
+out=$(timeout 60 $V \
+  --formula 'LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT (rec(x,y) OR B(x,y))))) IN rec(x,y)' \
+  --sig $S --log data/Regression/letpast_cov.csv --modes in-order --worker 1 2>&1)
+st=$?
+if (( st == 124 )) || print -r -- "$out" | grep -q 'panicked'; then
+  print "FAIL  letpast-antijoin-both-on-cycle-terminates :: exit=$st (124 = hang) or panic"
+  rc=1
+else
+  print "ok    letpast-antijoin-both-on-cycle-terminates"
+fi
+
 # MULTI-WORKER VeriMon rows (2026-08-01). Every w4-only failure class this
 # campaign hit -- the until_agg duplicate, the tail-suffix loss, the prev
 # fallback's verdict loss -- was invisible to single-worker differentials. The

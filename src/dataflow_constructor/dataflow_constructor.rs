@@ -482,6 +482,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 }
             }
             Join(e1, e2) => {
+                // Per INPUT, not per side: either operand can carry the LETPAST
+                // feedback. A cross product inside the cycle needs the domain
+                // bound for the same reason the anti-joins do -- its owed tail
+                // is otherwise pinned by its own reflected capability.
+                let cp_in_cycle = self.operand_on_cycle(&e1) || self.operand_on_cycle(&e2);
                 let (sig, at, lhs) =
                     self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
                 let (sig1, at1, rhs) =
@@ -492,11 +497,20 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
 
                 if set1.is_disjoint(&set2) {
                     let segment_size = 25usize;
-                    let (attrs, stream) = lhs.partition_hashing(segment_size).cross_product(
-                        rhs.partition_hashing(segment_size),
-                        &at,
-                        &at1,
-                    );
+                    let (attrs, stream) = if cp_in_cycle {
+                        lhs.partition_hashing(segment_size).cross_product_let_past(
+                            rhs.partition_hashing(segment_size),
+                            self.broadcast_time_stream(),
+                            &at,
+                            &at1,
+                        )
+                    } else {
+                        lhs.partition_hashing(segment_size).cross_product(
+                            rhs.partition_hashing(segment_size),
+                            &at,
+                            &at1,
+                        )
+                    };
                     let mut new_sig = sig;
                     new_sig.append(&mut sig1.clone());
                     (new_sig, attrs, stream)
@@ -608,6 +622,14 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
                 let (_, at1, rhs) =
                     self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                // Only the twins take it, and only they need it: off the cycle
+                // there is no ratchet to end, and materialising the broadcast
+                // would add an operator for nothing.
+                let aj_time = if aj_in_cycle {
+                    Some(self.broadcast_time_stream())
+                } else {
+                    None
+                };
                 let (at, stream) = if at == at1 {
                     if aj_in_cycle {
                         lhs.distribute(LHS, Relational, DistributeOperatorType::AntiJoin, &at, &at1)
@@ -619,6 +641,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                     &at,
                                     &at1,
                                 ),
+                                aj_time.clone().unwrap(),
                                 &at,
                                 aj_options.clone(),
                             )
@@ -646,6 +669,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 &at,
                                 &at1,
                             ),
+                            aj_time.clone().unwrap(),
                             &at,
                             &at1,
                             aj_options.clone(),
