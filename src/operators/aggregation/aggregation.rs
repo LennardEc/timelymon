@@ -6,11 +6,9 @@ use timely::progress::Timestamp;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
-use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{split_keys};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::types::FrontierScalar;
 use crate::types::{TDataTime, TransmissionRange, Valuation};
 
 pub trait AggregationOperators<'scope, T: Timestamp> {
@@ -149,50 +147,39 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
                     notificator.notify_at(time.delayed(&time.time(), 0));
                 });
 
-                // The settled PREFIX, which is not what the notifications say.
+                // Release EACH settled time-point at its OWN capability, the same
+                // rule the grouped twin uses.
                 //
                 // A notification at `tp` fires when nothing in the frontier is
                 // `<= TimePoint(tp)`, and under the interval order that is a claim
                 // about `tp` ALONE: distinct time-points are incomparable, so a
                 // frontier of `{TimePoint(3), TimePoint(7)}` delivers a
-                // notification at 5 while 3 is still live. Releasing up to the
-                // highest delivered notification would aggregate over time-points
-                // whose data has not arrived. Everything strictly below the
-                // frontier floor is settled, so clamp to that.
-                let settled_below = [
-                    notificator.frontier(0).floor_tp(),
-                    notificator.frontier(1).floor_tp(),
-                ]
-                .into_iter()
-                .flatten()
-                .min();
-
-                let mut min_cap = None;
-                let mut highest_tp = None;
+                // notification at 5 while 3 is still live. Every delivered `tp` is
+                // therefore settled, ISLANDS INCLUDED.
+                //
+                // The previous code took the highest delivered notification and
+                // clamped it to the scalar frontier floor, then prefix-released.
+                // Three faults compounded: `highest_tp` was per-activation, the
+                // `next()` loop CONSUMED every delivered notification, and the
+                // clamp collapsed to `None` whenever the floor sat at 0
+                // (`0usize.checked_sub(1)` is `None`), so the consumed
+                // notifications were destroyed and nothing was released -- with no
+                // EOS branch behind it, permanently. Measured on the streamed
+                // straggler fixture: 1 verdict line against 73 in dense mode.
+                //
+                // `release_range(tp, tp)` touches only the one settled point, never
+                // a range, so a live intermediate tp is never swept -- which is the
+                // hazard the clamp existed to prevent.
                 while let Some((cap, _)) = notificator.next() {
                     if let TDataTime::TimePoint(tp) = cap.time().clone() {
-                        highest_tp = max_tp(highest_tp, tp);
-                    }
-                    if min_cap.is_none() {
-                        min_cap = Some(cap);
-                    }
-                }
-                if let Some(floor) = settled_below {
-                    // the floor itself is still live, so the last settled tp is floor-1
-                    highest_tp = match (highest_tp, floor.checked_sub(1)) {
-                        (Some(h), Some(f)) => Some(h.min(f)),
-                        _ => None,
-                    };
-                }
-
-                if let Some(cap) = min_cap {
-                    if let Some(tp) = highest_tp {
                         let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
-                        aggreg.release(tp, &mut res);
-                        let mut send_result = res
-                            .drain()
-                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        output.session(&cap).give_container(&mut send_result);
+                        aggreg.release_range(tp, tp, &mut res);
+                        if !res.is_empty() {
+                            let mut send_result = res
+                                .drain()
+                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                            output.session(&cap).give_container(&mut send_result);
+                        }
                     }
                 }
             },

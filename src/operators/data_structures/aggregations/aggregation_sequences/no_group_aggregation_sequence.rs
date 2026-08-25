@@ -65,6 +65,16 @@ impl AggrInterval {
 pub struct NoGroupAggregationSeqs {
     sats: Vec<AggrInterval>,
     aggregation_func: AggFunc,
+    /// Time-points already emitted, as sorted disjoint closed ranges.
+    ///
+    /// This sequence is a TOTAL COVER of `[0, inf)`: every tp has a value, the
+    /// default one where nothing arrived, and `binary_search_interval`,
+    /// `compare` and `merge_intervals` all rely on that. So an island release
+    /// must NOT punch a hole in `sats`. It emits the island's value and records
+    /// the position here instead; `compact` reclaims the elements once this set
+    /// closes into a prefix, which is the same drain `release` performs and the
+    /// only place memory is given back.
+    released: Vec<(usize, usize)>,
 }
 
 impl NoGroupAggregationSeqs {
@@ -72,7 +82,156 @@ impl NoGroupAggregationSeqs {
         NoGroupAggregationSeqs {
             sats: Vec::from([DefaultInfInterval(0usize, default)]),
             aggregation_func: agg_fn,
+            released: Vec::new(),
         }
+    }
+
+    /// Closed bounds of an element (`usize::MAX` for the infinite tail).
+    fn elem_bounds(aggr: &AggrInterval) -> (usize, usize) {
+        match aggr {
+            Point(a, _) | DefaultPoint(a, _) => (*a, *a),
+            Interval(a, b, _) | DefaultInterval(a, b, _) => (*a, *b),
+            DefaultInfInterval(a, _) => (*a, usize::MAX),
+        }
+    }
+
+    fn elem_value(aggr: &AggrInterval) -> Constant {
+        match aggr {
+            Point(_, agg) | Interval(_, _, agg) => agg.clone().extract(),
+            DefaultPoint(_, cst) | DefaultInterval(_, _, cst) | DefaultInfInterval(_, cst) => {
+                cst.clone()
+            }
+        }
+    }
+
+    /// `[from, up_to]` minus the released set, as sorted disjoint ranges.
+    fn not_yet_released(&self, from: usize, up_to: usize) -> Vec<(usize, usize)> {
+        let mut out = Vec::with_capacity(1);
+        let mut cursor = from;
+        for &(a, b) in self.released.iter() {
+            if b < cursor {
+                continue;
+            }
+            if a > up_to {
+                break;
+            }
+            if a > cursor {
+                out.push((cursor, a - 1));
+            }
+            cursor = cursor.max(b.saturating_add(1));
+            if cursor > up_to {
+                return out;
+            }
+        }
+        if cursor <= up_to {
+            out.push((cursor, up_to));
+        }
+        out
+    }
+
+    fn mark_released(&mut self, from: usize, up_to: usize) {
+        if from > up_to {
+            return;
+        }
+        self.released.push((from, up_to));
+        self.released.sort_unstable_by_key(|&(a, _)| a);
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(self.released.len());
+        for &(a, b) in self.released.iter() {
+            match merged.last_mut() {
+                Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        self.released = merged;
+    }
+
+    /// Drop the elements the released PREFIX has fully covered, so the cover
+    /// starts at the first unreleased tp. Never emits: everything dropped here
+    /// was emitted when it was released.
+    fn compact(&mut self) {
+        let Some(&(0, prefix_end)) = self.released.first() else {
+            return;
+        };
+        let mut keep_from = 0usize;
+        for (i, aggr) in self.sats.iter_mut().enumerate() {
+            let (lo, hi) = Self::elem_bounds(aggr);
+            if hi <= prefix_end {
+                keep_from = i + 1;
+                continue;
+            }
+            if lo <= prefix_end {
+                let replacement = match &*aggr {
+                    Interval(_, b, agg) => {
+                        if prefix_end + 1 == *b {
+                            Point(*b, agg.clone())
+                        } else {
+                            Interval(prefix_end + 1, *b, agg.clone())
+                        }
+                    }
+                    DefaultInterval(_, b, cst) => {
+                        if prefix_end + 1 == *b {
+                            DefaultPoint(*b, cst.clone())
+                        } else {
+                            DefaultInterval(prefix_end + 1, *b, cst.clone())
+                        }
+                    }
+                    DefaultInfInterval(_, cst) => DefaultInfInterval(prefix_end + 1, cst.clone()),
+                    other => other.clone(),
+                };
+                *aggr = replacement;
+                keep_from = i;
+            }
+            break;
+        }
+        if keep_from > 0 {
+            self.sats.drain(..keep_from);
+        }
+        self.released.remove(0);
+    }
+
+    /// Lowest tp still owed a verdict. The operator must not downgrade its
+    /// capability past this.
+    pub fn lowest_pending_tp(&self) -> Option<usize> {
+        let start = self.sats.first().map(|a| Self::elem_bounds(a).0)?;
+        match self.released.first() {
+            Some(&(0, end)) => Some(end.saturating_add(1).max(start)),
+            _ => Some(start),
+        }
+    }
+
+    /// Emit the aggregate over `[from, up_to]`, skipping positions already
+    /// emitted. Structure-preserving: `sats` keeps its total cover.
+    pub fn release_range(
+        self: &mut Self,
+        from: usize,
+        up_to: usize,
+        res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+    ) {
+        if from > up_to {
+            return;
+        }
+        let pending = self.not_yet_released(from, up_to);
+        if pending.is_empty() {
+            return;
+        }
+        for aggr in self.sats.iter() {
+            let (lo, hi) = Self::elem_bounds(aggr);
+            if hi < from || lo > up_to {
+                continue;
+            }
+            let value = Self::elem_value(aggr);
+            for &(a, b) in pending.iter() {
+                let s = a.max(lo);
+                let e = b.min(hi);
+                if s > e {
+                    continue;
+                }
+                let range = if s == e { Single(s) } else { Multiple(s, e) };
+                transmission_ranges_to_result(vec![value.clone()], vec![range], res);
+            }
+        }
+        self.mark_released(from, up_to);
+        self.compact();
     }
 
     pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
@@ -672,6 +831,93 @@ mod test {
 
         x.join(", ")
     }*/
+
+    /// Every `(tp, value)` pair a result map stands for, sorted. Ranges are
+    /// expanded so a shape change cannot hide a verdict difference.
+    #[allow(unused)]
+    fn emitted_pairs(res: &HashMap<Valuation, Vec<TransmissionRange>>) -> Vec<(usize, i64)> {
+        let mut out = Vec::new();
+        for (val, ranges) in res.iter() {
+            let v = match val.first() {
+                Some(Int(n)) => *n,
+                _ => panic!("unexpected valuation {val:?}"),
+            };
+            for r in ranges {
+                for tp in r.start()..=r.end() {
+                    out.push((tp, v));
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// An island above a live gap must be emitted when released, and the gap
+    /// must still be emitted later, each exactly once. The old prefix release
+    /// could not express this at all.
+    #[test]
+    fn release_range_emits_an_island_above_a_gap() {
+        let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
+        aggreg.insert(Int(5), ranges_to_transmission_range(vec![0..6usize]));
+
+        let mut island: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        aggreg.release_range(3, 5, &mut island);
+        assert_eq!(vec![(3usize, 5i64), (4, 5), (5, 5)], emitted_pairs(&island));
+
+        // the cover is untouched: a hole would break binary_search_interval
+        assert_eq!(0, aggreg.lowest_pending_tp().unwrap());
+
+        let mut gap: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        aggreg.release_range(0, 5, &mut gap);
+        assert_eq!(
+            vec![(0usize, 5i64), (1, 5), (2, 5)],
+            emitted_pairs(&gap),
+            "only previously unreleased positions may be emitted"
+        );
+    }
+
+    #[test]
+    fn release_range_is_exactly_once() {
+        let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Cnt);
+        aggreg.insert(Int(1), ranges_to_transmission_range(vec![0..4usize]));
+
+        let mut first: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        aggreg.release_range(0, 3, &mut first);
+        assert_eq!(4, emitted_pairs(&first).len());
+
+        let mut again: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        aggreg.release_range(0, 3, &mut again);
+        assert!(emitted_pairs(&again).is_empty(), "no position twice");
+    }
+
+    /// The ungrouped aggregate is total, so an untouched tp still has a value.
+    #[test]
+    fn release_range_emits_the_default_for_untouched_tps() {
+        let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
+        aggreg.insert(Int(7), ranges_to_transmission_range(vec![5..6usize]));
+
+        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        aggreg.release_range(0, 6, &mut res);
+        assert_eq!(
+            vec![(0usize, 0i64), (1, 0), (2, 0), (3, 0), (4, 0), (5, 7), (6, 0)],
+            emitted_pairs(&res)
+        );
+    }
+
+    /// Memory comes back only once the released set closes into a PREFIX.
+    #[test]
+    fn compaction_waits_for_the_released_prefix() {
+        let mut aggreg = NoGroupAggregationSeqs::init(Int(0), AggFunc::Sum);
+        aggreg.insert(Int(2), ranges_to_transmission_range(vec![0..10usize]));
+
+        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        aggreg.release_range(4, 9, &mut res);
+        assert_eq!(0, aggreg.lowest_pending_tp().unwrap(), "island must not advance the floor");
+
+        let mut res2: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+        aggreg.release_range(0, 3, &mut res2);
+        assert_eq!(10, aggreg.lowest_pending_tp().unwrap(), "closing the prefix advances it");
+    }
 
     #[allow(unused)]
     fn debug_result(v: &mut Vec<AggrInterval>) -> Vec<TransmissionType> {
