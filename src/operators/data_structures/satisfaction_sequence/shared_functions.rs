@@ -144,7 +144,7 @@ pub fn insert_inner(
                         merge_full(new, satisfactions, adj_index)
                     }
                     IntervalRelationsship::LeftExtension => {
-                        vec![merge_left(new, satisfactions, adj_index).1]
+                        merge_left(new, satisfactions, adj_index).1
                     }
                     IntervalRelationsship::RightExtension => {
                         merge_right(new, satisfactions, adj_index)
@@ -260,33 +260,63 @@ pub fn range_to_transmission_range(x: &Range<usize>) -> Option<TransmissionRange
     }
 }
 
-fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> (usize, Range<usize>) {
-    if index > 0 {
-        let pred = olds[index - 1];
-        if pred.maximum_of() + 1 == new.minimum_of() || pred.maximum_of() >= new.minimum_of() {
-            let succ = olds.remove(index);
-            // Emit only the genuinely-new timepoints as the delta. When `new`
-            // OVERLAPS `pred` (pred.max >= new.min) the prefix [new.min, pred.max]
-            // is already covered by `pred` and must not be re-emitted, or the
-            // same (tp, tuple) verdict is produced twice. Clamp the lower bound
-            // up past pred. (In the pure-adjacency case pred.max+1 == new.min
-            // this is a no-op; if pred and succ are already adjacent the range
-            // collapses to empty and range_to_transmission_range drops it.)
-            let range = new.minimum_of().max(pred.maximum_of() + 1)..succ.minimum_of();
-            olds[index - 1] = succ.set_low(pred.minimum_of());
-            (index - 1, range)
-        } else {
-            let old = olds.get(index).unwrap();
-            let range = new.minimum_of()..old.minimum_of();
-            olds[index] = old.set_low(new.minimum_of());
-            (index, range)
-        }
-    } else {
-        let old = olds.get(index).unwrap();
-        let range = new.minimum_of()..old.minimum_of();
-        olds[index] = old.set_low(new.minimum_of());
-        (index, range)
+/// Absorb the part of `new` lying at or below `olds[index]`, returning the new
+/// index of the merged element and the genuinely-new time-point ranges.
+///
+/// `new` can reach down past SEVERAL predecessors, and it can start below the
+/// nearest one, so this is a loop over predecessors mirroring `merge_right`'s
+/// `remove_loop`. The previous version looked at the immediate predecessor
+/// only, and in the overlap branch it merged with `succ.set_low(pred.min)` and
+/// clamped the delta to `pred.max + 1`. Both discard `[new.min, pred.min - 1]`
+/// whenever `new` starts below `pred` -- gone from the STATE as well as the
+/// delta, so it was not recoverable downstream. Measured against the set union
+/// over a 9-point universe: 738 of 22995 single-range inserts disagreed.
+///
+/// A lost delta is a lost verdict wherever the sequence dedups a stream (the
+/// unions), and a lost STATE entry is worse: the anti-join reads it as
+/// "the negated side does not hold here" and lets an alpha through.
+fn merge_left(
+    new: Intervals,
+    olds: &mut Vec<Intervals>,
+    index: usize,
+) -> (usize, Vec<Range<usize>>) {
+    let new_low = new.minimum_of();
+    let succ = olds[index];
+    if new_low >= succ.minimum_of() {
+        // Nothing extends to the left; never raise an existing low bound.
+        return (index, Vec::new());
     }
+
+    // Every predecessor `new` reaches down to, i.e. touching or overlapping it.
+    // `olds` is sorted and gap-separated, so these form a suffix of [0, index).
+    let mut first = index;
+    while first > 0 && olds[first - 1].maximum_of() + 1 >= new_low {
+        first -= 1;
+    }
+
+    // Newly covered points in [new_low, succ.min): the gaps between the
+    // predecessors this absorbs.
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    let mut cursor = new_low;
+    for j in first..index {
+        let e = olds[j];
+        if e.minimum_of() > cursor {
+            ranges.push(cursor..e.minimum_of());
+        }
+        cursor = cursor.max(e.maximum_of() + 1);
+    }
+    if succ.minimum_of() > cursor {
+        ranges.push(cursor..succ.minimum_of());
+    }
+
+    let low = if first < index {
+        olds[first].minimum_of().min(new_low)
+    } else {
+        new_low
+    };
+    olds.drain(first..=index);
+    olds.insert(first, succ.set_low(low));
+    (first, ranges)
 }
 
 pub fn remove_loop(new_highest: usize, olds: &mut Vec<Intervals>, index: usize) -> Vec<Intervals> {
@@ -350,8 +380,8 @@ fn merge_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<R
 
 fn merge_full(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Vec<Range<usize>> {
     let mut result_ranges = Vec::new();
-    let (index, res) = merge_left(new, olds, index);
-    result_ranges.push(res);
+    let (index, mut res) = merge_left(new, olds, index);
+    result_ranges.append(&mut res);
 
     let mut res = merge_right(new, olds, index);
     result_ranges.append(&mut res);

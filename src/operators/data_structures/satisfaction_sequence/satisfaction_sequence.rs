@@ -819,6 +819,211 @@ mod test {
         assert_eq!(x.satisfactions, vec![Interval(0, 8), Interval(20, 22)]);
     }
 
+    use crate::types::Intervals;
+
+    /// Canonical form of a time-point set: singletons as `Literal`, runs as
+    /// `Interval`. This is the invariant `insert` is supposed to preserve.
+    fn canon(set: &std::collections::BTreeSet<usize>) -> Vec<Intervals> {
+        let mut out: Vec<Intervals> = Vec::new();
+        let mut it = set.iter().copied().peekable();
+        while let Some(a) = it.next() {
+            let mut b = a;
+            while it.peek() == Some(&(b + 1)) {
+                b = it.next().unwrap();
+            }
+            out.push(if a == b { Literal(a) } else { Interval(a, b) });
+        }
+        out
+    }
+
+    fn canon_tr(set: &std::collections::BTreeSet<usize>) -> Vec<TransmissionRange> {
+        canon(set)
+            .into_iter()
+            .map(|i| match i {
+                Literal(a) => TransmissionRange::Single(a),
+                Interval(a, b) => TransmissionRange::Multiple(a, b),
+            })
+            .collect()
+    }
+
+    /// EXHAUSTIVE reference check of a single-range `insert` over a small
+    /// universe. `insert` must (a) leave the state equal to the set union in
+    /// canonical form and (b) return exactly the newly-covered time-points.
+    /// Both halves matter: the state feeds every later query, and the delta IS
+    /// the downstream message.
+    #[test]
+    fn insert_matches_set_union_exhaustively() {
+        use std::collections::BTreeSet;
+        const N: usize = 9;
+        let mut failures: Vec<String> = Vec::new();
+        let mut checked = 0usize;
+        for mask in 0u32..(1 << N) {
+            let old: BTreeSet<usize> = (0..N).filter(|i| mask >> i & 1 == 1).collect();
+            if old.is_empty() {
+                continue; // the empty-state path is a separate branch
+            }
+            let state = canon(&old);
+            let min = old.iter().copied().min().unwrap();
+            let max = old.iter().copied().max().unwrap();
+            for a in 0..N {
+                for b in a..N {
+                    checked += 1;
+                    let mut x = SatisfactionSequenceData {
+                        satisfactions: state.clone(),
+                        min,
+                        max,
+                    };
+                    let inserted: BTreeSet<usize> = (a..=b).collect();
+                    let range = if a == b {
+                        TransmissionRange::Single(a)
+                    } else {
+                        TransmissionRange::Multiple(a, b)
+                    };
+                    let delta = x.insert(vec![range.clone()]);
+
+                    let want_state: BTreeSet<usize> = old.union(&inserted).copied().collect();
+                    let want_delta: BTreeSet<usize> =
+                        inserted.difference(&old).copied().collect();
+                    let got_state = x.satisfactions.clone();
+                    if got_state != canon(&want_state) || delta != canon_tr(&want_delta) {
+                        if failures.len() < 12 {
+                            failures.push(format!(
+                                "old={:?} insert={:?}\n     state got={:?} want={:?}\n     delta got={:?} want={:?}",
+                                state, range, got_state, canon(&want_state),
+                                delta, canon_tr(&want_delta)
+                            ));
+                        } else {
+                            failures.push(String::new());
+                        }
+                    }
+                }
+            }
+        }
+        if !failures.is_empty() {
+            let shown: Vec<&String> = failures.iter().filter(|f| !f.is_empty()).collect();
+            panic!(
+                "{}/{} single-range inserts disagree with set union; first {}:\n  {}",
+                failures.len(),
+                checked,
+                shown.len(),
+                shown
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n  ")
+            );
+        }
+    }
+
+    /// The same reference check for a MULTI-range insert, and including the
+    /// empty initial state (a separate branch in `insert_inner`, which pushes
+    /// `ranges[0]` without consulting the rest). Both the old set and the
+    /// inserted set range over every subset of a 7-point universe, handed in
+    /// as the canonical sorted, gap-separated range list a producer emits.
+    #[test]
+    fn multi_range_insert_matches_set_union_exhaustively() {
+        use std::collections::BTreeSet;
+        const N: usize = 7;
+        let mut failures: Vec<String> = Vec::new();
+        let mut checked = 0usize;
+        for old_mask in 0u32..(1 << N) {
+            let old: BTreeSet<usize> = (0..N).filter(|i| old_mask >> i & 1 == 1).collect();
+            let state = canon(&old);
+            let min = old.iter().copied().min().unwrap_or(usize::MAX);
+            let max = old.iter().copied().max().unwrap_or(usize::MIN);
+            for ins_mask in 1u32..(1 << N) {
+                let ins: BTreeSet<usize> = (0..N).filter(|i| ins_mask >> i & 1 == 1).collect();
+                checked += 1;
+                let mut x = SatisfactionSequenceData {
+                    satisfactions: state.clone(),
+                    min,
+                    max,
+                };
+                let delta = x.insert(canon_tr(&ins));
+                let want_state: BTreeSet<usize> = old.union(&ins).copied().collect();
+                let want_delta: BTreeSet<usize> = ins.difference(&old).copied().collect();
+                // The delta is a set of newly covered points; producers merge
+                // before sending, so compare as sets rather than by grouping.
+                let got_delta: BTreeSet<usize> = delta
+                    .iter()
+                    .flat_map(|r| r.start()..=r.end())
+                    .collect();
+                if x.satisfactions != canon(&want_state) || got_delta != want_delta {
+                    if failures.len() < 10 {
+                        failures.push(format!(
+                            "old={:?} insert={:?}\n     state got={:?} want={:?}\n     delta got={:?} want={:?}",
+                            state, canon_tr(&ins), x.satisfactions, canon(&want_state),
+                            got_delta, want_delta
+                        ));
+                    } else {
+                        failures.push(String::new());
+                    }
+                }
+            }
+        }
+        if !failures.is_empty() {
+            let shown: Vec<&String> = failures.iter().filter(|f| !f.is_empty()).collect();
+            panic!(
+                "{}/{} multi-range inserts disagree with set union; first {}:\n  {}",
+                failures.len(), checked, shown.len(),
+                shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n  ")
+            );
+        }
+    }
+
+    /// `join` is the same interval family as `insert` (the `*_left/_full/_right`
+    /// pair), and it feeds the positive relational join, so a lost piece there
+    /// is a lost verdict just the same. Exhaustive against set intersection.
+    #[test]
+    fn join_matches_set_intersection_exhaustively() {
+        use std::collections::BTreeSet;
+        const N: usize = 7;
+        let mut failures: Vec<String> = Vec::new();
+        let mut checked = 0usize;
+        for old_mask in 1u32..(1 << N) {
+            let old: BTreeSet<usize> = (0..N).filter(|i| old_mask >> i & 1 == 1).collect();
+            let state = canon(&old);
+            let min = old.iter().copied().min().unwrap();
+            let max = old.iter().copied().max().unwrap();
+            for q_mask in 1u32..(1 << N) {
+                let q: BTreeSet<usize> = (0..N).filter(|i| q_mask >> i & 1 == 1).collect();
+                checked += 1;
+                let mut x = SatisfactionSequenceData {
+                    satisfactions: state.clone(),
+                    min,
+                    max,
+                };
+                let got = x.join(&canon_tr(&q));
+                let got_set: BTreeSet<usize> =
+                    got.iter().flat_map(|r| r.start()..=r.end()).collect();
+                let want: BTreeSet<usize> = old.intersection(&q).copied().collect();
+                if got_set != want || x.satisfactions != state {
+                    if failures.len() < 10 {
+                        failures.push(format!(
+                            "state={:?} query={:?}\n     got={:?} want={:?}{}",
+                            state, canon_tr(&q), got_set, want,
+                            if x.satisfactions != state {
+                                format!("\n     STATE MUTATED to {:?}", x.satisfactions)
+                            } else {
+                                String::new()
+                            }
+                        ));
+                    } else {
+                        failures.push(String::new());
+                    }
+                }
+            }
+        }
+        if !failures.is_empty() {
+            let shown: Vec<&String> = failures.iter().filter(|f| !f.is_empty()).collect();
+            panic!(
+                "{}/{} joins disagree with set intersection; first {}:\n  {}",
+                failures.len(), checked, shown.len(),
+                shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n  ")
+            );
+        }
+    }
+
     fn resolve_reference_join(
         input1: &[Range<usize>],
         input2: &[Range<usize>],

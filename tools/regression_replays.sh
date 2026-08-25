@@ -203,25 +203,35 @@ check "letpast-crossproduct-on-cycle" 5 $V \
   --sig $S --log data/Regression/letpast_cov.csv \
   --modes in-order,reverse,ooo-epoch,ooo-tuple,delay --step-batch 1 --worker 1
 
-# TERMINATION only. With BOTH anti-join operands on the cycle there is no
-# off-cycle input to conclude from, so the quiescent teardown can never fire and
-# the time-domain bound is the sole thing that ends the ratchet. The VERDICTS
-# are deliberately not asserted: this shape puts the recursive call inside a
-# UNION on the negated side, and that is wrong independently of termination
-# (105 tuples against the oracle's 107 -- identical at d3b798cd, i.e. before the
-# bound existed, and reproducible off the cycle entirely as
-# `A(x,y) AND NOT (rec(x,y) OR B(x,y))`). Tracked separately; asserting PASS
-# here would just encode a known-wrong answer.
-out=$(timeout 60 $V \
+# With BOTH anti-join operands on the cycle there is no off-cycle input to
+# conclude from, so the quiescent teardown can never fire and the time-domain
+# bound is the sole thing that ends the ratchet.
+check "letpast-antijoin-both-on-cycle" 5 $V \
   --formula 'LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT (rec(x,y) OR B(x,y))))) IN rec(x,y)' \
-  --sig $S --log data/Regression/letpast_cov.csv --modes in-order --worker 1 2>&1)
-st=$?
-if (( st == 124 )) || print -r -- "$out" | grep -q 'panicked'; then
-  print "FAIL  letpast-antijoin-both-on-cycle-terminates :: exit=$st (124 = hang) or panic"
-  rc=1
-else
-  print "ok    letpast-antijoin-both-on-cycle-terminates"
-fi
+  --sig $S --log data/Regression/letpast_cov.csv \
+  --modes in-order,reverse,ooo-epoch,ooo-tuple,delay --step-batch 1 --worker 1
+
+# merge_left dropping everything below the predecessor (2026-08-25). A `new`
+# range starting BELOW the interval it merges with lost [new.min, pred.min-1]
+# from the sequence STATE as well as from the returned delta, so a union
+# dedup-relaying two producers silently swallowed time-points and the anti-join
+# downstream read the gap as "the negated side does not hold here". The trigger
+# is arrival ORDER, not the formula: `NOT (rec OR B)` passed at one worker and
+# failed at six, while the operand swap `NOT (B OR rec)` failed at one. Pin
+# both orders at both worker counts. The exhaustive reference tests
+# `insert_matches_set_union_exhaustively` and
+# `multi_range_insert_matches_set_union_exhaustively` cover the data structure
+# itself; these cover the path that surfaced it.
+for w in 1 4; do
+  check "union-feedback-beta-rec-first-w$w" 5 $V \
+    --formula 'LETPAST rec(x,y) = (ONCE[1,5] (A(x,y) AND (NOT (rec(x,y) OR B(x,y))))) IN rec(x,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple,delay --step-batch 1 --worker $w
+  check "union-feedback-beta-rec-second-w$w" 5 $V \
+    --formula 'LETPAST rec(x,y) = (ONCE[1,5] (A(x,y) AND (NOT (B(x,y) OR rec(x,y))))) IN rec(x,y)' \
+    --sig $S --log data/Regression/letpast_cov.csv \
+    --modes in-order,reverse,ooo-epoch,ooo-tuple,delay --step-batch 1 --worker $w
+done
 
 # MULTI-WORKER VeriMon rows (2026-08-01). Every w4-only failure class this
 # campaign hit -- the until_agg duplicate, the tail-suffix loss, the prev
