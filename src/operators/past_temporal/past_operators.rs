@@ -87,6 +87,30 @@ pub(crate) fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Optio
 /// claimed; they mirror in-flight feedback messages and retire with them, and
 /// a strict-past loop (`By(k >= 1)`) never routes an island's own emissions
 /// below itself, so nothing pins teardown.
+/// The highest time-point that can ever exist, when that is decidable.
+///
+/// `None` while the TIME frontier still carries an open element: new dates may
+/// still arrive above everything seen. Once it does not, no stamp above the
+/// surviving bounded time islands can be delivered, so the domain is closed
+/// there. The time stream is broadcast, so this is worker-invariant.
+fn time_domain_ceiling(
+    time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+    obs_seq: &ObservationSequence,
+) -> Option<usize> {
+    let mut pending_hi: Option<usize> = None;
+    for (_, hi) in time_frontier.iter().filter_map(|el| el.bounds()) {
+        if hi == usize::MAX {
+            return None; // domain still open
+        }
+        pending_hi = Some(pending_hi.map_or(hi, |p: usize| p.max(hi)));
+    }
+    obs_seq
+        .highest_resolved_tp()
+        .into_iter()
+        .chain(pending_hi)
+        .max()
+}
+
 fn owed_hulls(
     time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
     tail_frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
@@ -137,6 +161,17 @@ fn owed_hulls(
             _ => date_pending.push((a, b)),
         }
     }
+
+    // The TIME DOMAIN CEILING. The tail below folds the deadlock-safe data
+    // inputs' open elements, and around a LETPAST cycle one of those is this
+    // operator's own output shifted up by the guard's `By(1)`: publish
+    // `open(f)`, it returns as `open(f+1)`, and the tail chases itself one tp
+    // per activation without bound (measured: 1.9M `SETTLED` lines on a 24-tp
+    // trace). A claim lying wholly above the ceiling is vacuous, because the
+    // time input is the sole authority on which tps exist and a past operator
+    // only emits at existing tps, so dropping it loses nothing and breaks the
+    // recurrence.
+    let ceiling: Option<usize> = time_domain_ceiling(time_frontier, obs_seq);
 
     // First tp at or after `from` with a delivered date: skips pending islands,
     // fails at the tail (dates there may never come).
@@ -189,7 +224,11 @@ fn owed_hulls(
     islands.sort_unstable();
     islands.dedup();
 
-    let mut open_floor: Option<usize> = tail;
+    // A tail above the time domain is the ratchet, not an obligation.
+    let mut open_floor: Option<usize> = match (tail, ceiling) {
+        (Some(f), Some(c)) if f > c => None,
+        (t, _) => t,
+    };
     let mut claims: Vec<(usize, usize, bool)> = Vec::new();
     for (a, b, guaranteed) in islands {
         // The output floor clamps the CLAIM, not the island. An island wholly
@@ -225,11 +264,20 @@ fn owed_hulls(
             // An empty claim means the island's whole reach is below the
             // operator's output floor, so it genuinely owes nothing for it.
             (Some(end), g) => {
+                // Only ever SHRINKS a claim, so forward-only still holds.
+                let end = ceiling.map_or(end, |c| end.min(c));
                 if a <= end {
                     claims.push((a, end, g));
                 }
             }
-            (None, true) => open_floor = Some(open_floor.map_or(a, |fl| fl.min(a))),
+            // Not optional: under `interval.is_infinite()` the reach closure
+            // returns `None` on its first line, so in `since_infinite` EVERY
+            // island takes this arm and would bypass the cap.
+            (None, true) => {
+                if ceiling.map_or(true, |c| a <= c) {
+                    open_floor = Some(open_floor.map_or(a, |fl| fl.min(a)));
+                }
+            }
             (None, false) => {} // feedback island: mints cover, never fold
         }
     }
