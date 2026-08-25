@@ -60,7 +60,7 @@ pub struct GroupAggregationSeqs {
     /// (re-)insertions at or below this bound are discarded — a recreated
     /// group entry would be drained by the next `release` call and emit a
     /// second z-value for an already-released (tp, group).
-    released_up_to: Option<usize>,
+    released: Vec<(usize, usize)>,
 }
 
 #[derive(Debug)]
@@ -76,25 +76,74 @@ impl GroupAggregationSeqs {
         GroupAggregationSeqs {
             sats: Vec::with_capacity(2),
             aggregation_func: agg_fn,
-            released_up_to: None,
+            released: Vec::new(),
         }
+    }
+
+    /// `[from, up_to]` minus the released set, as sorted disjoint ranges. A
+    /// released ISLAND can split one incoming range into several, which is why
+    /// this returns a vector.
+    fn unreleased_parts(&self, from: usize, up_to: usize) -> Vec<(usize, usize)> {
+        let mut out = Vec::with_capacity(1);
+        let mut cursor = from;
+        for &(a, b) in self.released.iter() {
+            if b < cursor {
+                continue;
+            }
+            if a > up_to {
+                break;
+            }
+            if a > cursor {
+                out.push((cursor, a - 1));
+            }
+            cursor = cursor.max(b.saturating_add(1));
+            if cursor > up_to {
+                return out;
+            }
+        }
+        if cursor <= up_to {
+            out.push((cursor, up_to));
+        }
+        out
+    }
+
+    /// Record `[from, up_to]` as emitted, coalescing with what is there.
+    fn mark_released(&mut self, from: usize, up_to: usize) {
+        if from > up_to {
+            return;
+        }
+        self.released.push((from, up_to));
+        self.released.sort_unstable_by_key(|&(a, _)| a);
+        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(self.released.len());
+        for &(a, b) in self.released.iter() {
+            match merged.last_mut() {
+                Some(last) if a <= last.1.saturating_add(1) => last.1 = last.1.max(b),
+                _ => merged.push((a, b)),
+            }
+        }
+        self.released = merged;
     }
 
     pub fn range_insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
         for range in ranges {
-            // Released tps are final: clamp away the part of the range that
-            // `release` has already emitted (no-op unless an upstream layer
-            // violates its exactly-once/pre-frontier emission contract).
-            let range = match self.released_up_to {
-                None => range,
-                Some(rel) => match range {
-                    Single(a) if a <= rel => continue,
-                    Multiple(_, b) if b <= rel => continue,
-                    Multiple(a, b) if a <= rel && rel + 1 == b => Single(b),
-                    Multiple(a, b) if a <= rel => Multiple(rel + 1, b),
-                    other => other,
-                },
-            };
+            // Released tps are final: CLIP away the parts already emitted and
+            // keep the rest. Never drop the whole range on an overlap: a
+            // released island in the middle splits it in two, and discarding
+            // the surviving ends would lose live contributions.
+            //
+            // Deliberately NOT an assert. Clipping here is the defence working,
+            // and `released_up_to_clamps_late_inserts` exercises the same path
+            // on purpose; the detector for the symptom is `verify`'s per-run
+            // duplicate count (`--strict-multiset` to fail on it).
+            for (lo, hi) in self.unreleased_parts(range.start(), range.end()) {
+                let range = if lo == hi { Single(lo) } else { Multiple(lo, hi) };
+                self.range_insert_one(cst.clone(), range);
+            }
+        }
+    }
+
+    fn range_insert_one(self: &mut Self, cst: Constant, range: TransmissionRange) {
+        {
             //println!("==========\n  Before extend {:?}", self.sats);
             match find_relevant_interval(&self.sats, range.clone()) {
                 Position::Inside(start_ind, upper_ind) => {
@@ -278,11 +327,11 @@ impl GroupAggregationSeqs {
             }
         }
 
-        // `released_up_to` is a scalar PREFIX bound: `range_insert` DISCARDS
-        // late inserts at or below it. A gapped release emits a SET of
-        // positions, which no scalar can represent, so this only advances on a
-        // genuine prefix release (`from == 0`), where it coincides with
-        // `release`'s unconditional advance.
+        // The released marker is a SET, so it records exactly the window that
+        // was emitted, for any `from`. The earlier scalar could only express a
+        // prefix and so advanced solely on `from == 0`, which left it INERT for
+        // every erosion caller (all six pass `from > 0` by construction) and
+        // left `range_insert`'s clamp inert with it.
         //
         // Testing what is PARKED instead (`sats.first().lower() > up_to`) is
         // WRONG and was the first version here: a group with nothing parked
@@ -297,11 +346,8 @@ impl GroupAggregationSeqs {
         // duplicate defence outside the prefix case; making it exact needs a
         // released SET rather than a scalar, which is the next piece of work
         // here and is why no caller exists yet.
-        if from == 0 {
-            self.released_up_to = Some(match self.released_up_to {
-                Some(old) => old.max(up_to),
-                None => up_to,
-            });
+        {
+            self.mark_released(from, up_to);
         }
 
         if self.sats.is_empty() {
@@ -388,10 +434,7 @@ impl GroupAggregationSeqs {
         }
         // Record the point of no return: everything <= up_to has now been
         // emitted exactly once for this group.
-        self.released_up_to = Some(match self.released_up_to {
-            Some(old) => old.max(up_to),
-            None => up_to,
-        });
+        self.mark_released(0, up_to);
         if self.sats.is_empty() {
             CleanUp::CleanUp
         } else {
@@ -1404,7 +1447,7 @@ mod test {
             let va = a.release(up_to, vec![Int(7)], &mut ra);
             let vb = b.release_range(0, up_to, vec![Int(7)], &mut rb);
             assert_eq!(va, vb, "verdict at up_to={up_to}");
-            assert_eq!(a.released_up_to, b.released_up_to, "released_up_to at {up_to}");
+            assert_eq!(a.released, b.released, "released set at {up_to}");
             assert_eq!(
                 debug_result(&mut a.sats),
                 debug_result(&mut b.sats),
@@ -1543,7 +1586,7 @@ mod test {
         let mut a = seeded();
         let mut res = HashMap::default();
         let _ = a.release_range(4, 8, vec![], &mut res);
-        assert_eq!(a.released_up_to, None, "prefix [0,2] is still parked");
+        assert_eq!(a.released, vec![(4, 8)], "only the released WINDOW is claimed");
 
         // and a late insert into that prefix must still be accepted
         a.insert(Int(5), vec![1..2usize]);
@@ -1552,7 +1595,7 @@ mod test {
         // once the prefix goes, the claim is earned
         let mut res2 = HashMap::default();
         let _ = a.release_range(0, 8, vec![], &mut res2);
-        assert_eq!(a.released_up_to, Some(8));
+        assert_eq!(a.released, vec![(0, 8)], "the whole prefix is now released");
     }
 
     /// The over-claim this method must never make: a group with nothing parked
@@ -1567,7 +1610,7 @@ mod test {
         let mut res = HashMap::default();
         let _ = a.release_range(5, 10, vec![], &mut res);
         assert!(res.is_empty(), "nothing was in [5,10]");
-        assert_eq!(a.released_up_to, None, "tps 0..=10 were never emitted");
+        assert_eq!(a.released, vec![(5, 10)], "the settled WINDOW is claimed, the prefix is not");
 
         // the late arrival must survive
         a.insert(Int(7), vec![3..4usize]);
@@ -1584,7 +1627,7 @@ mod test {
         let mut res = HashMap::default();
         assert_eq!(CleanUp::Keep, a.release_range(6, 5, vec![], &mut res));
         assert!(res.is_empty());
-        assert_eq!(a.released_up_to, None);
+        assert!(a.released.is_empty(), "an empty window records nothing");
         assert_eq!(before, debug_result(&mut a.sats));
     }
 
