@@ -454,6 +454,24 @@ fn execute_with_latency_markers(
                                     let t = if wm < 0 { 0 } else { wm as usize };
                                     if guard.admit_watermark(t) {
                                         islands.watermark(t);
+                                        // Propagate to RELEASE on this line, not
+                                        // the next: one step is one hop, and a
+                                        // momentarily idle scheduler can still
+                                        // have a progress update in flight, so
+                                        // tolerate brief idles instead of
+                                        // breaking on the first. Bounded: a
+                                        // cyclic dataflow cannot spin here.
+                                        let mut idle = 0;
+                                        for _ in 0..64 {
+                                            if worker.step() {
+                                                idle = 0;
+                                            } else {
+                                                idle += 1;
+                                                if idle >= 2 {
+                                                    break;
+                                                }
+                                            }
+                                        }
                                     }
                                     event_count += 1;
                                 }
@@ -469,6 +487,20 @@ fn execute_with_latency_markers(
                                         }
                                     }
                                     islands.elapse(tp, tp);
+                                    // Same release drain as the watermark arm:
+                                    // an elapse settles this point now, and its
+                                    // verdicts must not wait for later input.
+                                    let mut idle = 0;
+                                    for _ in 0..64 {
+                                        if worker.step() {
+                                            idle = 0;
+                                        } else {
+                                            idle += 1;
+                                            if idle >= 2 {
+                                                break;
+                                            }
+                                        }
+                                    }
                                     event_count += 1;
                                 }
                                 ParserReturn::Error(_s) => {
@@ -616,9 +648,18 @@ fn execute_from_stdin(
                                     islands.watermark(t);
                                 }
                                 // Same as the elapse below: propagate to release.
+                                let mut idle = 0;
                                 for _ in 0..64 {
-                                    if !worker.step() {
-                                        break;
+                                    if worker.step() {
+                                        idle = 0;
+                                    } else {
+                                        // a momentarily idle scheduler can
+                                        // still have a progress update in
+                                        // flight: tolerate one quiet step
+                                        idle += 1;
+                                        if idle >= 2 {
+                                            break;
+                                        }
                                     }
                                 }
                             }
@@ -640,9 +681,18 @@ fn execute_from_stdin(
                                 // EOF advances the frontier. Bounded so a cyclic
                                 // (LETPAST) or self-activating dataflow can never
                                 // spin; breaks early once the wave is quiescent.
+                                let mut idle = 0;
                                 for _ in 0..64 {
-                                    if !worker.step() {
-                                        break;
+                                    if worker.step() {
+                                        idle = 0;
+                                    } else {
+                                        // a momentarily idle scheduler can
+                                        // still have a progress update in
+                                        // flight: tolerate one quiet step
+                                        idle += 1;
+                                        if idle >= 2 {
+                                            break;
+                                        }
                                     }
                                 }
                             }
