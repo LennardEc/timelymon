@@ -9,7 +9,7 @@ use nom::{IResult, Parser};
 
 use crate::Formula::VALUE;
 use nom::multi::{separated_list0, separated_list1};
-use nom::sequence::delimited;
+use nom::sequence::{delimited, preceded};
 
 use crate::parser::formula_parser::Constant::{Int, Str};
 use crate::parser::formula_syntax_tree::*;
@@ -240,7 +240,7 @@ fn formula_l2(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
         historically,
         aggregation,
     ))
-    .parse(remaining)
+        .parse(remaining)
 }
 
 fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
@@ -257,7 +257,7 @@ fn aggregation(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
         tag_no_case("min"),
         tag_no_case("med"),
     ))
-    .parse(remaining)?;
+        .parse(remaining)?;
     let agg_f = match agg_f.to_lowercase().as_str() {
         "sum" => AggFunc::Sum,
         "avg" => AggFunc::Avg,
@@ -299,7 +299,7 @@ fn let_simple(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
         empty_args,
         delimited(tag("("), separated_list1(tag(","), arg), tag(")")),
     ))
-    .parse(remaining)?;
+        .parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -323,7 +323,7 @@ fn let_past(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
         empty_args,
         delimited(tag("("), separated_list1(tag(","), arg), tag(")")),
     ))
-    .parse(remaining)?;
+        .parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = tag("=")(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
@@ -375,155 +375,29 @@ fn equals(s: &str) -> IResult<&str, Formula, nom::error::Error<&str>> {
             build_equals(&v, lhs_val, mirrored_op)
         }
         (true, true) => {
-            // data to data can be resolved to true and false directly
-            match lhs_val {
-                Arg::Cst(lhs_x) => match rhs_val {
-                    Arg::Cst(rhs_x) => match lhs_x {
-                        Int(x) => {
-                            if let Int(y) = rhs_x {
-                                match bin_op {
-                                    "=" => {
-                                        if x == y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    "<" => {
-                                        if x < y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    ">" => {
-                                        if x > y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    "<=" => {
-                                        if x <= y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    ">=" => {
-                                        if x >= y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    _ => unreachable!(),
-                                }
-                            } else {
-                                unreachable!()
-                            }
-                        }
-                        Str(x) => {
-                            if let Str(y) = rhs_x {
-                                match bin_op {
-                                    "=" => {
-                                        if x == y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    "<" => {
-                                        if x < y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    ">" => {
-                                        if x > y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    "<=" => {
-                                        if x <= y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    ">=" => {
-                                        if x >= y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    _ => unreachable!(),
-                                }
-                            } else {
-                                unreachable!()
-                            }
-                        }
-                        Constant::Flt(DecimalOrInf::Decimal(x_)) => {
-                            if let Constant::Flt(DecimalOrInf::Decimal(y_)) = rhs_x {
-                                let x = x_.to_number();
-                                let y = y_.to_number();
-                                match bin_op {
-                                    "=" => {
-                                        if x == y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    "<" => {
-                                        if x < y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    ">" => {
-                                        if x > y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    "<=" => {
-                                        if x <= y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    ">=" => {
-                                        if x >= y {
-                                            build_true()
-                                        } else {
-                                            build_false()
-                                        }
-                                    }
-                                    _ => unreachable!(),
-                                }
-                            } else {
-                                unreachable!()
-                            }
-                        }
-                        _ => {
-                            unreachable!()
-                        }
-                    },
-                    _ => {
-                        unreachable!()
+            // Data-to-data comparisons fold to TRUE/FALSE directly, using the
+            // same `Constant` Eq/Ord the runtime Filter operator applies
+            // (operators/filter/filters.rs), so folding a constant comparison
+            // agrees with monitoring it. That order compares Int with Flt
+            // numerically, with Int ranked before Flt on exact numeric ties:
+            // `1 = 1.0` folds to false, exactly as the runtime `=` would.
+            match (lhs_val, rhs_val) {
+                (Arg::Cst(x), Arg::Cst(y)) => {
+                    let holds = match bin_op {
+                        "=" => x == y,
+                        "<" => x < y,
+                        ">" => x > y,
+                        "<=" => x <= y,
+                        ">=" => x >= y,
+                        _ => unreachable!(),
+                    };
+                    if holds {
+                        build_true()
+                    } else {
+                        build_false()
                     }
-                },
-                _ => {
-                    unreachable!()
                 }
+                _ => unreachable!(),
             }
         }
         (false, false) => {
@@ -783,13 +657,38 @@ fn double_quote_string(input: &str) -> IResult<&str, Arg, nom::error::Error<&str
 }
 
 /// Numeric arguments are of the form:
-///  - 5
+///  - 5, -3, 0.25, -0.5   (i.e. `-?digits(.digits)?`)
+/// The fractional part requires digits after the '.', so a bare `5.` leaves
+/// the dot alone (it may belong to e.g. a quantifier), and the sign must touch
+/// the digits, so the aggregation arrow `<-` never loses its `-` to a literal.
 fn number(s: &str) -> IResult<&str, Arg, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, n) = digit1(remaining)?;
+    let (remaining, sign) = opt(tag("-")).parse(remaining)?;
+    let (remaining, int_part) = digit1(remaining)?;
+    let (remaining, frac) = opt(preceded(char('.'), digit1)).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
 
-    Ok((remaining, Arg::Cst(Int(n.parse::<i64>().unwrap()))))
+    let sign = sign.unwrap_or("");
+    let arg = match frac {
+        // `digits.digits` always parses as f64 (extreme magnitudes saturate).
+        Some(frac) => {
+            let v: f64 = format!("{sign}{int_part}.{frac}").parse().unwrap();
+            Arg::Cst(Constant::Flt(DecimalOrInf::Decimal(Decimal::new(v))))
+        }
+        // `digit1` only guarantees ASCII digits; `parse` can still fail on i64
+        // overflow. Fail UNRECOVERABLY: a recoverable error would fall through
+        // to `variable`, silently monitoring the digits as a variable name.
+        None => match format!("{sign}{int_part}").parse::<i64>() {
+            Ok(v) => Arg::Cst(Int(v)),
+            Err(_) => {
+                return Err(nom::Err::Failure(nom::error::Error::new(
+                    s,
+                    nom::error::ErrorKind::Digit,
+                )))
+            }
+        },
+    };
+    Ok((remaining, arg))
 }
 
 /// Variable arguments are of the form:
@@ -910,7 +809,7 @@ mod tests {
     use crate::parser::formula_syntax_tree::Arg::{Cst, Var};
 
     use crate::parser::formula_parser::{fin_interval, inf_interval, interval};
-    use crate::parser::formula_syntax_tree::Constant::{Int, Str};
+    use crate::parser::formula_syntax_tree::Constant::{Flt, Int, Str};
     use crate::parser::formula_syntax_tree::*;
 
     use crate::timeunits::{TimeInterval, TS};
@@ -1449,6 +1348,69 @@ mod tests {
         );
         let actual = parse_formula(input);
         assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn fact_float_and_negative_arguments() {
+        let output = parse_formula("p(0.5, -3, -0.25, x)");
+        let expected_output = build_fact_args(
+            "p",
+            vec![
+                Cst(Flt(DecimalOrInf::Decimal(Decimal::new(0.5)))),
+                Cst(Int(-3)),
+                Cst(Flt(DecimalOrInf::Decimal(Decimal::new(-0.25)))),
+                Var("x".into()),
+            ],
+        );
+        assert_eq!(expected_output, output);
+    }
+
+    #[test]
+    fn float_threshold_comparison() {
+        let input = "risk(s) AND s < 0.1";
+        let expected = build_conj(
+            build_fact("risk", vec!["s"]),
+            build_equals("s", Cst(Flt(DecimalOrInf::Decimal(Decimal::new(0.1)))), "<"),
+        );
+        assert_eq!(expected, parse_formula(input));
+    }
+
+    #[test]
+    fn negative_float_threshold() {
+        let expected = build_conj(
+            build_fact("p", vec!["x"]),
+            build_equals(
+                "x",
+                Cst(Flt(DecimalOrInf::Decimal(Decimal::new(-0.5)))),
+                "<",
+            ),
+        );
+        assert_eq!(expected, parse_formula("p(x) AND x < -0.5"));
+    }
+
+    #[test]
+    fn negative_int_threshold_mirrors_constant_lhs() {
+        // Constant-on-the-left comparisons mirror the operator. The sign must
+        // touch the digits, so the aggregation arrow `<-` stays unambiguous
+        // (see sum_aggregation).
+        let expected = build_conj(
+            build_fact("p", vec!["x"]),
+            build_equals("x", Cst(Int(-3)), ">="),
+        );
+        assert_eq!(expected, parse_formula("p(x) AND x >= -3"));
+        assert_eq!(expected, parse_formula("p(x) AND -3 <= x"));
+    }
+
+    #[test]
+    fn constant_comparison_folds_with_runtime_order() {
+        // Mixed Int/Flt constants fold with the same `Constant` order the
+        // runtime Filter operator uses: numerically, with Int ranked before
+        // Flt on exact numeric ties (so `1 = 1.0` is false, as at runtime).
+        assert_eq!(build_true(), parse_formula("1 < 1.5"));
+        assert_eq!(build_false(), parse_formula("1.5 <= 1"));
+        assert_eq!(build_true(), parse_formula("-0.5 < 0.25"));
+        assert_eq!(build_false(), parse_formula("1 = 1.0"));
+        assert_eq!(build_true(), parse_formula("-3 < -2"));
     }
 
     #[test]
