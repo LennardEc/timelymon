@@ -1,15 +1,22 @@
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 
 use timely::dataflow::{operators::Operator};
-use timely::dataflow::channels::pact::{Exchange, Pipeline};
+use timely::dataflow::channels::pact::Pipeline;
 use timely::progress::Timestamp;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{split_keys};
+use crate::operators::support::support_operators::{
+    owned_ranges, time_segment_length, SupportOperators,
+};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::types::{TDataTime, TransmissionRange, Valuation};
+
+/// Bucket size of the time-segment partitioning of the ungrouped aggregation,
+/// see `aggregation_special`.
+const TIME_SEGMENT_BUCKET: usize = 25;
 
 pub trait AggregationOperators<'scope, T: Timestamp> {
     fn aggregation(
@@ -126,13 +133,30 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg = NoGroupAggregationSeqs::init(default, agg_f.clone());
 
-        let exchange = Exchange::new(|_| 0u64);
-        let exchange1 = Exchange::new(|_| 0u64);
+        // An ungrouped aggregate at time-point i depends only on the
+        // satisfactions at i, so the operator partitions on TIME rather than
+        // pinning everything to one worker: `partition_hashing` deals global
+        // time-point segments out round-robin, and the owner of a segment
+        // receives every contribution to it and computes its aggregates whole.
+        // No partial results and no combine step, for every function, MED
+        // included. The time stream must be the broadcast one: every worker
+        // needs a notification at every time-point, or a segment without
+        // contributions would never release its default values.
+        let peers = self.scope().peers();
+        let index = self.scope().index();
+        let segment_length = time_segment_length(TIME_SEGMENT_BUCKET);
+        // A single worker owns every segment: skip the routing stage and the
+        // ownership filter, which would only cost a per-tuple allocation.
+        let input = if peers > 1 {
+            self.partition_hashing(TIME_SEGMENT_BUCKET)
+        } else {
+            self
+        };
 
-        let output = self.binary_notify(
+        let output = input.binary_notify(
             time_stream,
-            exchange,
-            exchange1,
+            Pipeline,
+            Pipeline,
             "Aggregation Special",
             None,
             move |input, time_input, output, notificator| {
@@ -174,10 +198,22 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
                     if let TDataTime::TimePoint(tp) = cap.time().clone() {
                         let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
                         aggreg.release_range(tp, tp, &mut res);
-                        if !res.is_empty() {
-                            let mut send_result = res
-                                .drain()
-                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        // Every worker is notified at every time-point, since the
+                        // time stream is broadcast, and releases it to evict its
+                        // state; but contributions only ever reach a time-point's
+                        // owner. Emit only the owned part, or every other worker
+                        // would report its default beside the owner's value.
+                        let mut send_result = res
+                            .drain()
+                            .filter_map(|(val, ranges)| {
+                                if peers == 1 {
+                                    return Some((val, ranges));
+                                }
+                                let owned = owned_ranges(ranges, segment_length, peers, index);
+                                (!owned.is_empty()).then_some((val, owned))
+                            })
+                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        if !send_result.is_empty() {
                             output.session(&cap).give_container(&mut send_result);
                         }
                     }

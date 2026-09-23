@@ -980,7 +980,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let result_type = aggregation_result_type(sig[term_index].clone(), &agg_f);
                 if group_by.is_empty() {
                     let (new_attrs, new_stream) = stream.aggregation_special(
-                        self.time_stream.clone(),
+                        self.broadcast_time_stream(),
                         attrs.clone(),
                         result_var,
                         agg_f,

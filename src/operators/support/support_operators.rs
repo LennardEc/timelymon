@@ -167,7 +167,7 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 
     fn partition_hashing(self, bucket_size: usize) -> MonitorStream<'scope, TDataTime> {
         let peers = self.scope().peers() as u64;
-        let adj_bucket_size = bucket_size + 1;
+        let adj_bucket_size = time_segment_length(bucket_size);
 
         let output = self
             .flat_map(move |(tuple, ranges)| {
@@ -405,7 +405,7 @@ fn split_ranges_into_global_segments(
             let global_segment_end = global_segment_start + segment_length;
 
             let current_end = (global_segment_end - 1).min(end);
-            let bucket_index = (global_segment_start / segment_length) % peers;
+            let bucket_index = time_segment_owner(global_segment_start, segment_length, peers);
             let new_range = if current_start == current_end {
                 Single(current_start)
             } else {
@@ -422,4 +422,74 @@ fn split_ranges_into_global_segments(
         .enumerate()
         .filter(|(_, val)| !val.is_empty())
         .collect()
+}
+
+/// Width of one global time-point segment of `partition_hashing` for the given
+/// bucket size. Routing and every consumer that must agree with the routing
+/// (see `owned_ranges`) take the width from here, never from the bucket size.
+pub(crate) fn time_segment_length(bucket_size: usize) -> usize {
+    bucket_size + 1
+}
+
+/// The worker `partition_hashing` routes time-point `tp` to: segments of
+/// `segment_length` time-points are dealt out round-robin over the workers.
+pub(crate) fn time_segment_owner(tp: usize, segment_length: usize, peers: usize) -> usize {
+    (tp / segment_length) % peers
+}
+
+/// The parts of `ranges` that `partition_hashing` routes to worker `index`,
+/// split at the same segment boundaries.
+pub(crate) fn owned_ranges(
+    ranges: Vec<TransmissionRange>,
+    segment_length: usize,
+    peers: usize,
+    index: usize,
+) -> Vec<TransmissionRange> {
+    split_ranges_into_global_segments(ranges, segment_length, peers)
+        .into_iter()
+        .find(|(owner, _)| *owner == index)
+        .map(|(_, owned)| owned)
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{owned_ranges, time_segment_length, time_segment_owner};
+    use crate::types::flatten_transmission_ranges;
+    use crate::types::TransmissionRange::{Multiple, Single};
+
+    #[test]
+    fn owned_ranges_partition_every_time_point() {
+        let segment_length = time_segment_length(25);
+        let ranges = vec![Single(3), Multiple(20, 60), Single(77), Multiple(100, 190)];
+        let mut expected = flatten_transmission_ranges(ranges.clone());
+        expected.sort();
+        for peers in [1usize, 2, 3, 4, 6] {
+            let mut union: Vec<usize> = Vec::new();
+            for index in 0..peers {
+                let owned = flatten_transmission_ranges(owned_ranges(
+                    ranges.clone(),
+                    segment_length,
+                    peers,
+                    index,
+                ));
+                for tp in &owned {
+                    assert_eq!(time_segment_owner(*tp, segment_length, peers), index);
+                }
+                union.extend(owned);
+            }
+            union.sort();
+            assert_eq!(union, expected, "peers = {}", peers);
+        }
+    }
+
+    #[test]
+    fn a_single_worker_owns_everything() {
+        let ranges = vec![Multiple(0, 200), Single(500)];
+        let owned = owned_ranges(ranges.clone(), time_segment_length(25), 1, 0);
+        assert_eq!(
+            flatten_transmission_ranges(owned),
+            flatten_transmission_ranges(ranges)
+        );
+    }
 }

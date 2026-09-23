@@ -1370,6 +1370,220 @@ mod tests {
         );
     }
 
+    // --- Ungrouped aggregation, partitioned on time ---------------------------
+    //
+    // The ungrouped aggregation deals time-point segments out over the workers.
+    // Its release sweeps every time-point up to the frontier, defaults included,
+    // so a worker that emitted beyond its own segments would report a default
+    // beside the owner's value -- visible only at more than one worker, and
+    // invisible to `set_equality`, which collapses duplicates. These tests
+    // therefore compare exact multisets and check one value per time-point,
+    // with in-order and reversed delivery.
+
+    /// 80 time-points (three full segments and a partial one) with gaps, which
+    /// report the default, and several facts per time-point.
+    fn ungrouped_agg_trace() -> (Vec<Vec<&'static str>>, Vec<(usize, usize)>) {
+        let datas = (0..80usize)
+            .map(|tp| match tp % 7 {
+                0 => vec!["A(1,1)", "A(4,2)", "A(9,3)"],
+                2 => vec!["A(2,1)"],
+                3 => vec!["A(5,1)", "A(5,2)"],
+                5 => vec![],
+                _ => vec!["A(7,1)", "A(3,2)"],
+            })
+            .collect();
+        let times = (0..80usize).map(|tp| (tp, tp)).collect();
+        (datas, times)
+    }
+
+    fn in_order(n: usize) -> Vec<usize> {
+        (0..n).collect()
+    }
+
+    fn reversed(n: usize) -> Vec<usize> {
+        (0..n).rev().collect()
+    }
+
+    fn assert_one_value_per_time_point(res: &Vec<(usize, Valuation)>, policy: &str) {
+        let mut seen: HashMap<usize, usize> = HashMap::default();
+        for (tp, _) in res {
+            *seen.entry(*tp).or_insert(0) += 1;
+        }
+        for (tp, n) in seen {
+            assert_eq!(n, 1, "{}: {} values at time-point {}", policy, n, tp);
+        }
+    }
+
+    #[test]
+    fn ungrouped_sum_exact_across_worker_counts() {
+        let policy = "s <- SUM x (A(x,y))".to_string();
+        let (datas, times) = ungrouped_agg_trace();
+        let expected: Vec<(usize, Valuation)> = (0..80usize)
+            .map(|tp| {
+                let sum = match tp % 7 {
+                    0 => 14,
+                    2 => 2,
+                    3 => 10,
+                    5 => 0,
+                    _ => 10,
+                };
+                (tp, vec![Int(sum)])
+            })
+            .collect();
+        for workers in [1usize, 2, 4] {
+            for order in [in_order(80), reversed(80)] {
+                let res = run_dataflow_multiset(
+                    policy.clone(),
+                    datas.clone(),
+                    times.clone(),
+                    workers,
+                    order,
+                );
+                assert_eq!(res, expected, "workers = {}", workers);
+            }
+        }
+    }
+
+    #[test]
+    fn ungrouped_aggregations_agree_across_worker_counts() {
+        let (datas, times) = ungrouped_agg_trace();
+        for f in ["SUM", "CNT", "MIN", "MAX", "AVG", "MED"] {
+            let policy = format!("r <- {} x (A(x,y))", f);
+            let single =
+                run_dataflow_multiset(policy.clone(), datas.clone(), times.clone(), 1, in_order(80));
+            assert_eq!(single.len(), 80, "{}: one value per time-point", policy);
+            assert_one_value_per_time_point(&single, &policy);
+            for workers in [2usize, 3, 4] {
+                let res = run_dataflow_multiset(
+                    policy.clone(),
+                    datas.clone(),
+                    times.clone(),
+                    workers,
+                    in_order(80),
+                );
+                assert_eq!(res, single, "{} at {} workers", policy, workers);
+            }
+            let res =
+                run_dataflow_multiset(policy.clone(), datas.clone(), times.clone(), 4, reversed(80));
+            assert_eq!(res, single, "{} at 4 workers, reversed delivery", policy);
+        }
+    }
+
+    #[test]
+    fn ungrouped_aggregation_over_ranges_crossing_segments() {
+        // Sparse facts under wide temporal operators: the aggregation receives
+        // ranges that span segment boundaries, which `partition_hashing` splits.
+        let datas: Vec<Vec<&str>> = (0..80usize)
+            .map(|tp| match tp {
+                3 => vec!["A(2,1)"],
+                30 => vec!["A(5,1)"],
+                57 => vec!["A(1,1)"],
+                _ => vec![],
+            })
+            .collect();
+        let times: Vec<(usize, usize)> = (0..80usize).map(|tp| (tp, tp)).collect();
+        for policy in [
+            "r <- SUM x (ONCE [0,40] A(x,y))",
+            "r <- CNT x (EVENTUALLY [0,40] A(x,y))",
+            "r <- MED x (ONCE [0,40] A(x,y))",
+        ] {
+            let single = run_dataflow_multiset(
+                policy.to_string(),
+                datas.clone(),
+                times.clone(),
+                1,
+                in_order(80),
+            );
+            assert_one_value_per_time_point(&single, policy);
+            assert!(
+                single.iter().any(|(_, v)| *v != single[0].1),
+                "{}: expected non-default values",
+                policy
+            );
+            for (workers, order) in [(2usize, in_order(80)), (4, in_order(80)), (4, reversed(80))] {
+                let res = run_dataflow_multiset(
+                    policy.to_string(),
+                    datas.clone(),
+                    times.clone(),
+                    workers,
+                    order,
+                );
+                assert_eq!(res, single, "{} at {} workers", policy, workers);
+            }
+        }
+    }
+
+    /// Runs `policy` on `workers` workers, delivering the rounds of the trace
+    /// in `order` through unordered inputs, and returns every emitted
+    /// (time-point, valuation) pair, duplicates kept, sorted.
+    fn run_dataflow_multiset(
+        policy: String,
+        datas: Vec<Vec<&str>>,
+        times: Vec<(usize, usize)>,
+        workers: usize,
+        order: Vec<usize>,
+    ) -> Vec<(usize, Valuation)> {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+
+        let input_data: Vec<Vec<Formula>> = datas
+            .into_iter()
+            .map(|data| data.into_iter().map(|d| parse_formula_fact(d)).collect())
+            .collect();
+
+        timely::execute(timely::Config::process(workers), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let (mut input, cap, mut time_input, time_cap, _probe) = worker
+                .dataflow::<TDataTime, _, _>(|scope| {
+                    let ((time_input, time_cap), time_stream) =
+                        scope.new_unordered_input::<usize>();
+                    let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+                    let (_attrs, output) = create_dataflow::<TDataTime>(
+                        parse_formula(&policy),
+                        stream,
+                        time_stream,
+                        default_options(),
+                    );
+
+                    let (probe, output) = output.probe();
+                    output.capture_into(send);
+
+                    (input, input_cap, time_input, time_cap, probe)
+                });
+
+            for &round in &order {
+                let epoch = times[round].0;
+                if worker.index() == 0 {
+                    time_input
+                        .activate()
+                        .session(&time_cap.delayed(&TimePoint(epoch)))
+                        .give(times[round].1);
+                    let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+                    input
+                        .activate()
+                        .session(&cap.delayed(&TimePoint(epoch)))
+                        .give_iterator(data.into_iter());
+                }
+                worker.step();
+            }
+            worker.step();
+        })
+        .unwrap();
+
+        let mut res = Vec::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        res.push((tp, val.clone()));
+                    }
+                }
+            }
+        }
+        res.sort();
+        res
+    }
+
     fn test_dataflow(
         policy: String,
         datas: Vec<Vec<&str>>,
