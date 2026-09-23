@@ -22,7 +22,9 @@ use timely::dataflow::Stream;
 use timely::progress::operate::FrontierInterest;
 use timely::progress::Timestamp;
 
-use crate::operators::operator_templates::general_operators_template::unary_with_notify;
+use crate::operators::operator_templates::general_operators_template::{
+    binary_with_notify, unary_with_notify,
+};
 
 use crate::dataflow_constructor::evaluation_plan_generator::Expr::*;
 use crate::dataflow_constructor::evaluation_plan_generator::*;
@@ -181,76 +183,54 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         self.broadcast_time_stream.clone().unwrap()
     }
 
-    /// Range emitter shared by the two constant leaves. Both hold at EVERY
-    /// existing time-point and differ only in the valuation attached: the
-    /// empty nullary tuple for True (`FULL`), the singleton constant for the
-    /// fixed Value stream. The tp rides in the PAYLOAD range, not the stamp --
-    /// every downstream operator reads the tp from the payload (see
-    /// `insert_into_nested_stash`), so an empty-payload record would lose its
-    /// time-point (the pre-range True stream did exactly that, silently
-    /// dropping every verdict of e.g. `ONCE [0,3] TRUE`).
-    ///
-    /// Instead of one Single(tp) batch per tp it releases the newly existing
-    /// points as coalesced RANGES -- the offset since the last release,
-    /// gap-aware (the time stream is out-of-order and holed, so the offset is
-    /// the per-run coalesced diff, never a naive 0..tp). Each range is
-    /// covering-stamped by delaying the single held OPEN TAIL forward to
-    /// `covering(lo,hi)` (a leaf owes only one tail, never the multi-island
-    /// shape the CapabilitySet toolkit exists for). The tail is clipped to the
-    /// input frontier and dropped when it empties so the leaf drains instead of
-    /// pinning the output frontier open; `IfCapability` re-runs it on frontier
-    /// advance to drop the tail with no new data.
-    fn range_leaf(
-        &self,
-        name: &'static str,
-        payload: Vec<Constant>,
-    ) -> MonitorStream<'scope, TDataTime> {
-        unary_with_notify(
+    fn range_leaf(&self, name: &'static str, payload: Vec<Constant>) -> MonitorStream<'scope, TDataTime> {
+        binary_with_notify(
             self.time_stream.clone(),
-            Pipeline,
-            name,
-            FrontierInterest::IfCapability,
+            self.data_stream.clone(),
+            Pipeline, Pipeline, name, FrontierInterest::IfCapability,
             move |cap, _info| {
-                // The single open tail; None once the input has drained.
+                // The single OPEN tail; None once both inputs have drained.
                 let mut tail = Some(cap);
-                // Announced union of every time-point already released.
-                let mut emitted: Vec<(usize, usize)> = Vec::new();
-                move |(input, frontier), output| {
-                    let mut fresh: Vec<(usize, usize)> = Vec::new();
-                    input.for_each_time(|time, _| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            fresh.push((tp, tp));
+                // Lowest time-point not yet released; every one below it has been.
+                let mut next: usize = 0;
+                move |(times, times_frontier), (facts, facts_frontier), output| {
+                    // Highest time-point heard of in this activation, on either input.
+                    let mut high: Option<usize> = None;
+                    let mut hear = |time: &TDataTime| {
+                        if let Some((tp, _)) = time.bounds() {
+                            high = Some(high.map_or(tp, |h| h.max(tp)));
                         }
-                    });
-                    if !fresh.is_empty() {
-                        // Union the fresh points in; the DIFF is the offset.
-                        let cur = value_stream_merge(
-                            emitted.iter().chain(fresh.iter()).copied().collect(),
-                        );
-                        let new = value_stream_subtract(&cur, &emitted);
-                        emitted = cur;
-                        if let Some(tail) = &tail {
-                            for (lo, hi) in new {
-                                let range = if lo == hi {
-                                    Single(lo)
-                                } else {
-                                    TransmissionRange::Multiple(lo, hi)
-                                };
-                                // Delay the tail forward to the range's covering
-                                // hull; legal because the range is at or above
-                                // the tail's floor (it was owed by that tail).
-                                output
-                                    .session(&tail.delayed(&TDataTime::covering(lo, hi)))
-                                    .give((payload.clone(), vec![range]));
-                            }
+                    };
+                    times.for_each_time(|time, _| hear(time.time()));
+                    facts.for_each_time(|time, _| hear(time.time()));
+                    if let (Some(h), Some(t)) = (high, &tail) {
+                        // Never below the tail's floor: such a time-point is past
+                        // both input frontiers and was never heard of, and the
+                        // output has already declared it complete. Islands settled
+                        // above the floor are still open in the output.
+                        let held = t.time().bounds().map_or(h + 1, |(lo, _)| lo);
+                        let lo = next.max(held);
+                        if lo <= h {
+                            let range = if lo == h {
+                                Single(h)
+                            } else {
+                                TransmissionRange::Multiple(lo, h)
+                            };
+                            // Covering stamp for [lo, h]; legal because the open
+                            // tail covers everything from its floor on.
+                            output
+                                .session(&t.delayed(&TDataTime::covering(lo, h)))
+                                .give((payload.clone(), vec![range]));
                         }
+                        next = next.max(h + 1);
                     }
-                    // Downgrade the tail to the frontier floor (monotone, so the
-                    // forward delay is legal); drop it when the frontier empties
-                    // so the capability set drains.
-                    let floor = frontier
+                    // Clip the open tail to the floor of both input frontiers
+                    // (monotone, so the forward delay is legal); drop it when
+                    // both empty so the capability set drains.
+                    let floor = times_frontier
                         .frontier()
                         .iter()
+                        .chain(facts_frontier.frontier().iter())
                         .filter_map(|t| t.bounds().map(|(lo, _)| lo))
                         .min();
                     tail = match (tail.take(), floor) {
@@ -1358,40 +1338,4 @@ pub fn decide_default_type(default: SigType, agg_fn: AggFunc) -> Constant {
             AggFunc::Min => Flt(PlusInf),
         },
     }
-}
-
-/// Merge sorted-or-not (lo,hi) pairs into disjoint, coalesced ranges.
-fn value_stream_merge(mut v: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
-    v.sort_unstable();
-    let mut out: Vec<(usize, usize)> = Vec::with_capacity(v.len());
-    for (a, b) in v {
-        match out.last_mut() {
-            Some((_, mb)) if a <= mb.saturating_add(1) => *mb = (*mb).max(b),
-            _ => out.push((a, b)),
-        }
-    }
-    out
-}
-
-/// `cur \ prev`, both sorted disjoint.
-fn value_stream_subtract(cur: &[(usize, usize)], prev: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    for &(mut lo, hi) in cur {
-        for &(plo, phi) in prev {
-            if phi < lo || plo > hi {
-                continue;
-            }
-            if plo > lo {
-                out.push((lo, plo - 1));
-            }
-            lo = phi.saturating_add(1);
-            if lo > hi {
-                break;
-            }
-        }
-        if lo <= hi {
-            out.push((lo, hi));
-        }
-    }
-    out
 }

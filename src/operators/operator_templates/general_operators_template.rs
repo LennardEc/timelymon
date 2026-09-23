@@ -99,6 +99,57 @@ where
     output_stream
 }
 
+/// Two-input, single-output counterpart of `unary_with_notify`: one held capability, both
+/// inputs with the same `FrontierInterest`, and the logic sees each input with its frontier.
+pub fn binary_with_notify<'scope, T, D1, D2, CB, B, L, P1, P2>(
+    stream1: Stream<'scope, T, D1>,
+    stream2: Stream<'scope, T, D2>,
+    pact1: P1,
+    pact2: P2,
+    name: &str,
+    notify: FrontierInterest,
+    constructor: B,
+) -> Stream<'scope, T, CB::Container>
+where
+    T: Timestamp,
+    D1: Container,
+    D2: Container,
+    CB: ContainerBuilder,
+    B: FnOnce(Capability<T>, OperatorInfo) -> L,
+    L: FnMut(
+            (&mut InputHandleCore<T, D1, P1::Puller>, &MutableAntichain<T>),
+            (&mut InputHandleCore<T, D2, P2::Puller>, &MutableAntichain<T>),
+            &mut OutputBuilderSession<'_, T, CB>,
+        ) + 'static,
+    P1: ParallelizationContract<T, D1>,
+    P2: ParallelizationContract<T, D2>,
+{
+    let mut builder = OperatorBuilder::new(name.to_owned(), stream1.scope());
+    let operator_info = builder.operator_info();
+
+    let mut input1 = builder.new_input(stream1, pact1);
+    let mut input2 = builder.new_input(stream2, pact2);
+    let (output, output_stream) = builder.new_output();
+    let mut output = OutputBuilder::from(output);
+    builder.set_notify_for(0, notify);
+    builder.set_notify_for(1, notify);
+
+    builder.build(move |mut capability| {
+        let capability = capability.pop().unwrap();
+        let mut logic = constructor(capability, operator_info);
+        move |frontiers| {
+            let mut output_handle = output.activate();
+            logic(
+                (&mut input1, &frontiers[0]),
+                (&mut input2, &frontiers[1]),
+                &mut output_handle,
+            );
+        }
+    });
+
+    output_stream
+}
+
 pub fn unary_sink<'scope, T, D, Constructor, Logic, DataPuller>(
     data_stream: Stream<'scope, T, D>,
     data_pact: DataPuller,

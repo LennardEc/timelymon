@@ -2344,4 +2344,136 @@ mod tests {
         assert_eq!(graph, exp);
         println!("{}", graph)
     }
+
+    // ---- Eager constant leaves (TRUE / Value), as the formalisation's equality_op ----
+
+    /// One input of a constant-leaf test: a time-stamp record, a fact without a
+    /// time-stamp, or a watermark on both inputs.
+    #[derive(Clone, Copy)]
+    enum LeafRound {
+        Time(usize, usize),
+        Fact(usize),
+        Watermark(usize),
+    }
+
+    /// Runs `policy` on one worker, feeding `rounds` one at a time, and returns
+    /// after each round every (time-point, valuation) emitted so far, sorted.
+    fn run_leaf_rounds(policy: &str, rounds: Vec<LeafRound>) -> Vec<Vec<(usize, Valuation)>> {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use timely::dataflow::operators::Inspect;
+        use LeafRound::*;
+        let policy = policy.to_string();
+        timely::execute_directly(move |worker| {
+            let seen: Rc<RefCell<Vec<(usize, Valuation)>>> = Rc::new(RefCell::new(Vec::new()));
+            let sink = seen.clone();
+            let (mut input, mut cap, mut time_input, mut time_cap) = worker
+                .dataflow::<TDataTime, _, _>(|scope| {
+                    let ((time_input, time_cap), time_stream) =
+                        scope.new_unordered_input::<usize>();
+                    let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+                    let (_attrs, output) = create_dataflow::<TDataTime>(
+                        parse_formula(&policy),
+                        stream,
+                        time_stream,
+                        default_options(),
+                    );
+                    output.inspect(move |(val, tps)| {
+                        for tp in flatten_transmission_ranges(tps.clone()) {
+                            sink.borrow_mut().push((tp, val.clone()));
+                        }
+                    });
+                    (input, input_cap, time_input, time_cap)
+                });
+            let mut snapshots = Vec::new();
+            for round in rounds {
+                match round {
+                    Time(tp, ts) => time_input
+                        .activate()
+                        .session(&time_cap.delayed(&TimePoint(tp)))
+                        .give(ts),
+                    Fact(tp) => input
+                        .activate()
+                        .session(&cap.delayed(&TimePoint(tp)))
+                        .give(parse_formula_fact("q(1)")),
+                    Watermark(w) => {
+                        // Under the interval order a watermark keeps the OPEN
+                        // island [w, inf) live, as the driver does.
+                        cap.downgrade(&TDataTime::open(w));
+                        time_cap.downgrade(&TDataTime::open(w));
+                    }
+                }
+                for _ in 0..32 {
+                    worker.step();
+                }
+                let mut now = seen.borrow().clone();
+                now.sort();
+                snapshots.push(now);
+            }
+            snapshots
+        })
+    }
+
+    fn leaf_tps(snapshot: &[(usize, Valuation)]) -> Vec<usize> {
+        let mut v: Vec<usize> = snapshot.iter().map(|(tp, _)| *tp).collect();
+        v.dedup();
+        v
+    }
+
+    /// An out-of-order time-stamp releases every time-point up to it at once;
+    /// the later time-stamps of 2, 3 and 4 release nothing further.
+    #[test]
+    fn true_leaf_releases_up_to_highest_heard_time_stamp() {
+        use LeafRound::*;
+        let snaps = run_leaf_rounds(
+            "TRUE",
+            vec![Time(0, 0), Time(1, 1), Time(5, 6), Time(2, 2), Time(3, 3), Time(4, 4)],
+        );
+        assert_eq!(leaf_tps(&snaps[1]), vec![0, 1]);
+        assert_eq!(leaf_tps(&snaps[2]), vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(snaps[5], snaps[2], "later time-stamps must release nothing further");
+        assert_eq!(snaps[5].len(), 6, "every time-point exactly once");
+    }
+
+    /// As in the formalisation, a fact of any predicate is heard of: it releases
+    /// every time-point up to its own before any time-stamp for it arrives.
+    #[test]
+    fn true_leaf_is_informed_by_the_data_stream() {
+        use LeafRound::*;
+        let snaps = run_leaf_rounds("TRUE", vec![Time(0, 0), Fact(7)]);
+        assert_eq!(leaf_tps(&snaps[0]), vec![0]);
+        assert_eq!(leaf_tps(&snaps[1]), (0..=7).collect::<Vec<_>>());
+    }
+
+    /// A watermark alone releases nothing, and a time-point it passes before
+    /// the leaf heard of it (a hole) is never released: the output has already
+    /// declared it complete.
+    #[test]
+    fn true_leaf_watermark_releases_nothing_and_skips_holes() {
+        use LeafRound::*;
+        let snaps = run_leaf_rounds("TRUE", vec![Time(0, 0), Watermark(3), Time(5, 6)]);
+        assert_eq!(leaf_tps(&snaps[1]), vec![0]);
+        assert_eq!(leaf_tps(&snaps[2]), vec![0, 3, 4, 5]);
+    }
+
+    /// The leaf runs where the inputs are fed, so no worker count or delivery
+    /// order duplicates or loses a verdict.
+    #[test]
+    fn true_leaf_emits_each_time_point_once_at_any_worker_count() {
+        let times: Vec<(usize, usize)> = vec![(0, 0), (1, 1), (5, 6), (2, 2), (3, 3), (4, 4)];
+        let datas: Vec<Vec<&str>> = vec![vec![]; 6];
+        let expected: Vec<(usize, Valuation)> = (0..=5).map(|tp| (tp, vec![])).collect();
+        for workers in [1, 2, 4] {
+            for order in [vec![0, 1, 2, 3, 4, 5], vec![5, 4, 3, 2, 1, 0]] {
+                let res = run_dataflow_multiset(
+                    "TRUE".to_string(),
+                    datas.clone(),
+                    times.clone(),
+                    workers,
+                    order.clone(),
+                );
+                assert_eq!(res, expected, "{} workers, order {:?}", workers, order);
+            }
+        }
+    }
 }
