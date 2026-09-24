@@ -1072,6 +1072,14 @@ fn search_highest_g(
                         last_literal = i;
                         break;
                     }
+                    // Below the window: timestamps are monotone in tp, so no
+                    // Literal further down can be inside it. Without this stop,
+                    // a window beyond the last known timestamp (every fresh
+                    // SINCE [a,b] beta with a > 0 asks for one) walked the whole
+                    // sequence on every query.
+                    if return_ts < lower_ts {
+                        break;
+                    }
                 }
             } else {
                 break;
