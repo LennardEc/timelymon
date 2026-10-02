@@ -352,20 +352,28 @@ fn to_intervals(a: usize, b: usize) -> Intervals {
     }
 }
 
+/// Absorb `new` into `olds[index]` and into every predecessor it touches or
+/// overlaps, returning the index and value of the merged run.
+///
+/// `find_insert_index` lands on SOME run `new` touches, not the lowest, so
+/// `new` can reach down past several predecessors; this walks them the way
+/// `remove_loop` walks successors. The previous version absorbed the nearest
+/// predecessor only and left the lower ones in place: `[0, 9]` over the runs
+/// 1, 3, 5, 7, 9 gave `[1, [0, 9]]`, overlapping, and `[1, 4]` over 0, 2, 4, 6,
+/// 8 gave `[0, [1, 4], ...]` and returned `[1, 4]` instead of the run `[0, 4]`.
 fn merge_left(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> (usize, Intervals) {
-    if index > 0 {
-        let pred = olds[index - 1];
-        if pred.maximum_of() + 1 >= new.minimum_of() {
-            let succ = olds.remove(index);
-            let min_val = std::cmp::min(pred.minimum_of(), new.minimum_of());
-            olds[index - 1] = succ.set_low(min_val);
-            return (index - 1, olds[index - 1]);
-        }
+    let new_low = new.minimum_of();
+    // `olds` is sorted and gap-separated, so the runs `new` reaches form a
+    // suffix of [0, index).
+    let mut first = index;
+    while first > 0 && olds[first - 1].maximum_of() + 1 >= new_low {
+        first -= 1;
     }
 
-    let min_val = std::cmp::min(olds[index].minimum_of(), new.minimum_of());
-    olds[index] = olds[index].set_low(min_val);
-    (index, olds[index])
+    let merged = olds[index].set_low(olds[first].minimum_of().min(new_low));
+    olds.drain(first..index);
+    olds[first] = merged;
+    (first, merged)
 }
 
 fn merge_right(new: Intervals, olds: &mut Vec<Intervals>, index: usize) -> Intervals {
@@ -401,71 +409,152 @@ mod test {
     use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
     use crate::types::Intervals::{Interval, Literal};
     use crate::types::TransmissionRange::Multiple;
+    use crate::types::{Intervals, TransmissionRange};
     use itertools::Itertools;
 
-    /// The state after `range_insert` must be the set union, in canonical
-    /// form (singletons as `Literal`, runs as `Interval`, no adjacency and no
-    /// overlap). This is the sibling of `merge_left` in
-    /// `satisfaction_sequence::shared_functions`, which was dropping
-    /// everything below the predecessor it merged with; this one takes the min
-    /// correctly but likewise looks at ONE predecessor, so the reach-past-two
-    /// case is worth pinning rather than reasoning about.
+    /// `[0, 9]` over the runs 1, 3, 5, 7, 9: the binary search in
+    /// `find_insert_index` lands on 5, two runs above the lowest run `new`
+    /// reaches, so `merge_left` has to absorb both predecessors.
     #[test]
-    fn range_insert_state_matches_set_union_exhaustively() {
-        use crate::types::Intervals;
-        use crate::types::TransmissionRange;
-        use std::collections::BTreeSet;
-        const N: usize = 8;
-        fn canon(set: &BTreeSet<usize>) -> Vec<Intervals> {
+    fn range_insert_absorbs_every_reached_predecessor() {
+        let mut p = PartialSequence::empty();
+        for tp in [1, 3, 5, 7, 9] {
+            p.insert(tp);
+        }
+        assert_eq!(Some(Interval(0, 9)), p.range_insert(Multiple(0, 9)));
+        assert_eq!(vec![Interval(0, 9)], p.satisfactions);
+
+        // Touching instead of overlapping the lowest run.
+        let mut p = PartialSequence::empty();
+        for tp in [0, 2, 4, 6, 8] {
+            p.insert(tp);
+        }
+        assert_eq!(Some(Interval(0, 4)), p.range_insert(Multiple(1, 4)));
+        assert_eq!(
+            vec![Interval(0, 4), Literal(6), Literal(8)],
+            p.satisfactions
+        );
+
+        let mut p = PartialSequence::empty();
+        for tp in [3, 5, 7] {
+            p.insert(tp);
+        }
+        assert_eq!(Some(Interval(0, 5)), p.range_insert(Multiple(0, 5)));
+        assert_eq!(vec![Interval(0, 5), Literal(7)], p.satisfactions);
+    }
+
+    /// Compares `insert` and `range_insert` with the set union over every
+    /// subset of `0..n` crossed with every range [a, b] in `0..n`. Returns the
+    /// number of cases checked and one line per disagreement.
+    ///
+    /// Each subset is built by single `insert`s, ascending and from both ends
+    /// inwards, and must come out canonical: sorted, gap-separated runs,
+    /// singletons as `Literal`. After `range_insert` the state must be the
+    /// union in canonical form, and the return value what the Since/Until
+    /// `insert_alpha_variant`s consume: `None` when [a, b] adds nothing, else
+    /// the whole run of the new state containing [a, b]. They extend a beta's
+    /// `seq` to that run's upper bound, so a run, not the delta.
+    fn set_union_disagreements(n: usize) -> (usize, Vec<String>) {
+        assert!(n < 32);
+        let canon = |set: u32| -> Vec<Intervals> {
             let mut out = Vec::new();
-            let mut it = set.iter().copied().peekable();
-            while let Some(a) = it.next() {
+            let mut a = 0;
+            while a < n {
+                if set >> a & 1 == 0 {
+                    a += 1;
+                    continue;
+                }
                 let mut b = a;
-                while it.peek() == Some(&(b + 1)) {
-                    b = it.next().unwrap();
+                while b + 1 < n && set >> (b + 1) & 1 == 1 {
+                    b += 1;
                 }
                 out.push(if a == b { Literal(a) } else { Interval(a, b) });
+                a = b + 1;
             }
             out
-        }
-        let mut failures: Vec<String> = Vec::new();
+        };
+        let ends_inwards: Vec<usize> = (0..n)
+            .map(|i| if i % 2 == 0 { i / 2 } else { n - 1 - i / 2 })
+            .collect();
+
+        let mut failures = Vec::new();
         let mut checked = 0usize;
-        for mask in 0u32..(1 << N) {
-            let old: BTreeSet<usize> = (0..N).filter(|i| mask >> i & 1 == 1).collect();
-            for a in 0..N {
-                for b in a..N {
+        for old in 0u32..(1 << n) {
+            let want_old = canon(old);
+            let mut built = Vec::with_capacity(2);
+            for order in [(0..n).collect::<Vec<_>>(), ends_inwards.clone()] {
+                let mut p = PartialSequence::empty();
+                for tp in order.iter().copied().filter(|tp| old >> tp & 1 == 1) {
+                    p.insert(tp);
+                }
+                if p.satisfactions != want_old {
+                    failures.push(format!(
+                        "inserting {:?} in order {:?} gave {:?}",
+                        want_old, order, p.satisfactions
+                    ));
+                }
+                built.push(p);
+            }
+
+            for a in 0..n {
+                for b in a..n {
                     checked += 1;
-                    let mut p = PartialSequence::empty();
-                    p.satisfactions = canon(&old);
                     let range = if a == b {
                         TransmissionRange::Single(a)
                     } else {
                         TransmissionRange::Multiple(a, b)
                     };
-                    let _ = p.range_insert(range.clone());
-                    let want: BTreeSet<usize> =
-                        old.union(&(a..=b).collect()).copied().collect();
-                    if p.satisfactions != canon(&want) {
-                        if failures.len() < 10 {
-                            failures.push(format!(
-                                "old={:?} insert={:?} got={:?} want={:?}",
-                                canon(&old), range, p.satisfactions, canon(&want)
-                            ));
-                        } else {
-                            failures.push(String::new());
+                    let added = ((1u32 << (b + 1)) - 1) & !((1u32 << a) - 1);
+                    let want = old | added;
+                    let want_ret = (added & !old != 0).then(|| {
+                        let (mut lo, mut hi) = (a, b);
+                        while lo > 0 && want >> (lo - 1) & 1 == 1 {
+                            lo -= 1;
                         }
+                        while hi + 1 < n && want >> (hi + 1) & 1 == 1 {
+                            hi += 1;
+                        }
+                        if lo == hi {
+                            Literal(lo)
+                        } else {
+                            Interval(lo, hi)
+                        }
+                    });
+
+                    let mut p = built[0].clone();
+                    let got_ret = p.range_insert(range.clone());
+                    if p.satisfactions != canon(want) || got_ret != want_ret {
+                        failures.push(format!(
+                            "old={:?} insert={:?} got={:?} returned {:?}, want={:?} returned {:?}",
+                            want_old,
+                            range,
+                            p.satisfactions,
+                            got_ret,
+                            canon(want),
+                            want_ret
+                        ));
                     }
                 }
             }
         }
-        if !failures.is_empty() {
-            let shown: Vec<&String> = failures.iter().filter(|f| !f.is_empty()).collect();
-            panic!(
-                "{}/{} range_inserts disagree with set union; first {}:\n  {}",
-                failures.len(), checked, shown.len(),
-                shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n  ")
-            );
-        }
+        (checked, failures)
+    }
+
+    /// n = 13 admits seven runs, so the binary search in `find_insert_index`
+    /// can land three runs above the lowest run `new` reaches. An 8-point
+    /// universe (at most four runs) never lands more than one above it, and
+    /// passes with a `merge_left` that absorbs the nearest predecessor only.
+    #[test]
+    fn range_insert_matches_set_union_exhaustively() {
+        let (checked, failures) = set_union_disagreements(13);
+        assert!(
+            failures.is_empty(),
+            "{}/{} cases disagree with the set union; first {}:\n  {}",
+            failures.len(),
+            checked,
+            failures.len().min(10),
+            failures.iter().take(10).join("\n  ")
+        );
     }
 
     #[test]
