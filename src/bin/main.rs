@@ -457,9 +457,7 @@ fn execute_with_latency_markers(
                                                 if let Some(dc) = islands.mint_data(tp) {
                                                     input.activate().session(&dc).give(val);
                                                 } else {
-                                                    guard.warn_malformed(&format!(
-                                                        "fact at already-elapsed tp {tp}"
-                                                    ));
+                                                    guard.reject_elapsed(tp);
                                                 }
                                             }
                                             Err(reason) => guard.warn_malformed(&reason),
@@ -713,9 +711,7 @@ fn execute_from_stdin(
                                             if let Some(dc) = islands.mint_data(tp) {
                                                 input.activate().session(&dc).give(val);
                                             } else {
-                                                guard.warn_malformed(&format!(
-                                                    "fact at already-elapsed tp {tp}"
-                                                ));
+                                                guard.reject_elapsed(tp);
                                             }
                                         }
                                         Err(reason) => guard.warn_malformed(&reason),
@@ -965,9 +961,7 @@ fn execute_from_file(
                                 if let Some(dc) = islands.mint_data(tp) {
                                     input.activate().session(&dc).give_iterator(val.into_iter());
                                 } else {
-                                    guard.warn_malformed(&format!(
-                                        "fact at already-elapsed tp {tp}"
-                                    ));
+                                    guard.reject_elapsed(tp);
                                 }
                             }
                         }
@@ -1317,6 +1311,19 @@ impl SourceGuard {
         }
     }
 
+    /// A fact at a tp an elapse already settled (its claim's grace was too
+    /// short): late, like a fact below the watermark, so it is counted with
+    /// those. The caller drops it.
+    fn reject_elapsed(&mut self, tp: usize) {
+        self.dropped_facts += 1;
+        if self.dropped_facts <= SOURCE_GUARD_WARN_CAP {
+            eprintln!("warning: fact at already-elapsed tp {tp} — dropped");
+            if self.dropped_facts == SOURCE_GUARD_WARN_CAP {
+                eprintln!("warning: further late facts will be counted silently");
+            }
+        }
+    }
+
     /// Fact at `tp`: true = safe to feed; false = below the watermark, drop.
     fn admit_fact(&mut self, tp: usize) -> bool {
         if tp < self.watermark {
@@ -1380,6 +1387,15 @@ mod source_guard_tests {
         assert!(g.admit_fact(4), "equal to the watermark is legal");
         assert!(g.admit_fact(9));
         assert_eq!(g.dropped_facts, 1);
+    }
+
+    #[test]
+    fn facts_at_elapsed_tps_count_as_late_not_malformed() {
+        let mut g = SourceGuard::new();
+        assert!(g.admit_watermark(2));
+        assert!(!g.admit_fact(1));
+        g.reject_elapsed(7);
+        assert_eq!((g.dropped_facts, g.malformed_facts), (2, 0));
     }
 
     #[test]
