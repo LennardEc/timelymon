@@ -96,8 +96,8 @@ fn arrival_claims_follow_receipt_order() {
     let (sink, r) = run(&s, Universe::seconds(100, 110, &[]).unwrap(), &cfg);
     let claims: Vec<&Claim> = sink.out.iter().filter_map(|o| if let Out::Claim(c) = o { Some(c) } else { None }).collect();
     assert_eq!(claims.len(), 2);
-    assert_eq!((claims[0].text.as_str(), claims[0].pos, claims[0].utter_ms), ("elapsed 102 @ 102", 2, 2000));
-    assert_eq!((claims[1].text.as_str(), claims[1].pos, claims[1].utter_ms), ("elapsed 100 @ 100", 2, 2500));
+    assert_eq!((claims[0].text.as_str(), claims[0].pos, claims[0].utter_ms), (">ELAPSED 102 @ 102<", 2, 2000));
+    assert_eq!((claims[1].text.as_str(), claims[1].pos, claims[1].utter_ms), (">ELAPSED 100 @ 100<", 2, 2500));
     // empty seconds are never claimed by this rule; 104's timer outlives the trace
     assert_eq!(r.open_at_eof, 8);
     assert_eq!(r.total_violations(), 0);
@@ -131,14 +131,14 @@ fn frontier_settles_empty_seconds_and_watermark_names_first_open_tp() {
     let (sink, r) = run(&s, Universe::seconds(100, 110, &[]).unwrap(), &cfg);
     assert_eq!(
         sink.claim_texts(),
-        vec!["elapsed 100 @ 100", "elapsed 101 @ 101", "elapsed 102 @ 102", "watermark 103", "elapsed 103 @ 103", "watermark 104"]
+        vec![">ELAPSED 100 @ 100<", ">ELAPSED 101 @ 101<", ">ELAPSED 102 @ 102<", ">WATERMARK 103<", ">ELAPSED 103 @ 103<", ">WATERMARK 104<"]
     );
     assert_eq!(r.total_violations(), 0);
     // the claims for 100..102 follow line 3 (frontier 105), 103 follows line 5
     let trace = sink.trace();
-    assert_eq!(trace[3], "elapsed 100 @ 100");
+    assert_eq!(trace[3], ">ELAPSED 100 @ 100<");
     assert_eq!(trace[7], fact(103, 103));
-    assert_eq!(trace[9], "elapsed 103 @ 103");
+    assert_eq!(trace[9], ">ELAPSED 103 @ 103<");
 }
 
 #[test]
@@ -152,9 +152,9 @@ fn excluded_range_is_never_claimed_and_stops_the_watermark() {
     let cfg = GenConfig { frontier_grace_s: Some(0), flush: true, emit_elapsed: true, emit_watermark: true, ..Default::default() };
     let (sink, r) = run(&s, Universe::seconds(100, 110, &[(102, 104)]).unwrap(), &cfg);
     let texts = sink.claim_texts();
-    assert!(!texts.iter().any(|t| t.starts_with("elapsed 102") || t.starts_with("elapsed 103")));
+    assert!(!texts.iter().any(|t| t.starts_with(">ELAPSED 102 ") || t.starts_with(">ELAPSED 103 ")));
     assert_eq!(r.last_watermark, Some(102));
-    assert!(texts.contains(&"elapsed 109 @ 109".to_string())); // per-tp claims pass over the hole
+    assert!(texts.contains(&">ELAPSED 109 @ 109<".to_string())); // per-tp claims pass over the hole
     assert_eq!(r.open_at_eof, 0);
     assert_eq!((r.in_excluded, r.total_violations()), (1, 0));
     assert_eq!(r.excluded, 2);
@@ -166,7 +166,7 @@ fn publication_rule_settles_after_the_lateness_bound() {
     let cfg = GenConfig { publication_grace_s: Some(1), ..elapsed_only() };
     let (sink, r) = run(&s, Universe::seconds(100, 106, &[]).unwrap(), &cfg);
     let first = sink.out.iter().find_map(|o| if let Out::Claim(c) = o { Some(c.clone()) } else { None }).unwrap();
-    assert_eq!((first.text.as_str(), first.pos, first.utter_ms), ("elapsed 100 @ 100", 1, 102_000));
+    assert_eq!((first.text.as_str(), first.pos, first.utter_ms), (">ELAPSED 100 @ 100<", 1, 102_000));
     assert_eq!(r.violations[Rule::Publication.slot()], 1);
     let m = run_measure(ok_input(&s), Universe::seconds(100, 106, &[]).unwrap(), None).unwrap();
     assert_eq!((m.predicted_publication(1), m.predicted_publication(2)), (1, 0));
@@ -200,7 +200,7 @@ fn trace_universe_with_dense_time_points() {
     let cfg = GenConfig { frontier_grace_s: Some(0), emit_elapsed: true, emit_watermark: true, ..Default::default() };
     let (sink, r) = run(&s, u(), &cfg);
     // frontier 103 settles tp 0 (ts 100) before its fact arrives
-    assert_eq!(&sink.claim_texts()[..2], &["elapsed 0 @ 100", "watermark 1"]);
+    assert_eq!(&sink.claim_texts()[..2], &[">ELAPSED 0 @ 100<", ">WATERMARK 1<"]);
     assert_eq!(r.violations[Rule::Frontier.slot()], 1);
     let m = run_measure(ok_input(&s), u(), None).unwrap();
     assert_eq!(m.predicted_frontier(0), 1);
@@ -329,7 +329,7 @@ fn generated_violations_equal_measured_predictions() {
                 let mut seen = std::collections::HashSet::new();
                 for t in sink.claim_texts() {
                     assert!(seen.insert(t.clone()), "claimed twice: {t}");
-                    let ts: usize = t.rsplit(' ').next().unwrap().parse().unwrap();
+                    let ts: usize = t.rsplit(' ').next().unwrap().trim_end_matches('<').parse().unwrap();
                     assert!(!exclude.iter().any(|&(a, b)| a <= ts && ts < b), "claimed excluded {t}");
                 }
             }
@@ -348,7 +348,7 @@ fn generated_violations_equal_measured_predictions() {
         let wms: Vec<usize> = sink
             .claim_texts()
             .iter()
-            .filter_map(|t| t.strip_prefix("watermark ").map(|v| v.parse().unwrap()))
+            .filter_map(|t| t.strip_prefix(">WATERMARK ").map(|v| v.trim_end_matches('<').parse().unwrap()))
             .collect();
         assert!(wms.windows(2).all(|w| w[0] < w[1]), "case {case}: watermarks {wms:?}");
         let audit = run_audit(sink.trace().into_iter().map(Ok)).unwrap();

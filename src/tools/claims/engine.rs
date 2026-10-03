@@ -23,9 +23,9 @@ pub struct GenConfig {
     pub publication_grace_s: Option<u64>,
     /// Settle every remaining claimable time point at the end of the trace.
     pub flush: bool,
-    /// Emit `elapsed tp @ ts` per claimed time point.
+    /// Emit `>ELAPSED tp @ ts<` per claimed time point.
     pub emit_elapsed: bool,
-    /// Emit `watermark w` whenever the contiguous settled prefix grows.
+    /// Emit `>WATERMARK w<` whenever the contiguous settled prefix grows.
     pub emit_watermark: bool,
 }
 
@@ -329,7 +329,7 @@ impl Engine {
                 self.out.push(Claim {
                     pos,
                     utter_ms: utter,
-                    text: format!("elapsed {} @ {}", self.u.tp(idx), self.u.ts(idx)),
+                    text: format!(">ELAPSED {} @ {}<", self.u.tp(idx), self.u.ts(idx)),
                 });
             }
         }
@@ -346,7 +346,7 @@ impl Engine {
                 } else {
                     self.u.tp(self.u.len() - 1) + 1
                 };
-                self.out.push(Claim { pos, utter_ms: utter, text: format!("watermark {value}") });
+                self.out.push(Claim { pos, utter_ms: utter, text: format!(">WATERMARK {value}<") });
                 self.report.watermarks += 1;
                 self.report.last_watermark = Some(value);
             }

@@ -23,11 +23,12 @@
 //!   second exceeds its timestamp by more than L (suite D's lateness rule).
 //!   Claims come in tp order; falsified by events published more than L late.
 //!
-//! Claims are emitted as `elapsed <tp> @ <ts>` (consumed by the per-time-point
-//! branches) and/or rebuilt into the contiguous settled prefix as
-//! `watermark <tp>`, where a watermark w settles every tp < w (the capability
-//! downgrade of the development branch). Excluded ranges are never claimed, so
-//! the watermark rebuild stops at the first one by design.
+//! Claims are emitted as `>ELAPSED <tp> @ <ts><` (consumed by the per-time-point
+//! branches and ooomon) and/or rebuilt into the contiguous settled prefix as
+//! `>WATERMARK <tp><`, where a watermark w settles every tp < w (the capability
+//! downgrade of the development branch). The decorated spelling is
+//! MonitoringFace's; every monitor also reads it. Excluded ranges are never
+//! claimed, so the watermark rebuild stops at the first one by design.
 //!
 //! The generator sees every fact after every claim it made, so it also counts
 //! claim violations: facts received at a time point that was already claimed.
@@ -236,9 +237,9 @@ impl Universe {
 /// A completeness claim as it appears in a trace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClaimLine {
-    /// `watermark w`: every tp < w is settled.
+    /// `watermark w` / `>WATERMARK w<`: every tp < w is settled.
     Watermark(i64),
-    /// `elapsed tp @ ts`: exactly this time point is settled.
+    /// `elapsed tp @ ts` / `>ELAPSED tp @ ts<`: exactly this time point is settled.
     Elapsed { tp: usize, ts: usize },
 }
 
