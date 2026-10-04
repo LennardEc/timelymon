@@ -154,6 +154,41 @@ pub(crate) fn safe_cut_off_succ(
     }
 }
 
+/// The release boundary of a settled region `[lo, hi]`: `safe_cut_off_succ`
+/// probed at `hi + 1` when that time-point is DATED, and at `hi` otherwise.
+///
+/// Probing at `hi` waits for the region's own top: a position `p` is released
+/// once `ts(p) + b < ts(hi)`. But `hi + 1` is the first time-point above the
+/// region and timestamps never decrease, so once its timestamp is known (its
+/// first fact or its claim carried it), every time-point outside the region
+/// has a timestamp of at least `ts(hi + 1)`. A position whose window ends
+/// strictly below `ts(hi + 1)` then has its whole window inside `[p, hi]`,
+/// which is settled, so it is final although `hi + 1` itself is still live.
+/// This is the rule of the limit: closing a window needs the next
+/// time-point's timestamp, not its completion. It removes the lag of one
+/// claim on negated future windows.
+///
+/// The bound stays clamped at `hi + 1`, so nothing at or above the live
+/// time-point is released, and it is never below the bound of the `hi` probe.
+/// Release side only, like `safe_cut_off_succ`; GC bounds keep `safe_cut_off`.
+pub(crate) fn release_cut_off(
+    hi: usize,
+    upper_bound: usize,
+    obs_seq: &mut ObservationSequence,
+) -> Option<usize> {
+    let own = safe_cut_off_succ(hi, upper_bound, obs_seq);
+    let Some(next) = hi.checked_add(1) else {
+        return own;
+    };
+    if !matches!(obs_seq.associated_interval_tp(next), Literal(_)) {
+        return own;
+    }
+    match (own, safe_cut_off_succ(next, upper_bound, obs_seq)) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 pub(crate) fn safe_cut_off(
     tp: usize,
     upper_bound: usize,
@@ -266,5 +301,38 @@ mod safe_cut_off_tests {
         let pairs: Vec<(usize, usize)> = (0..=15).map(|i| (i, i / 2)).collect();
         let mut o = obs(&pairs);
         assert_eq!(safe_cut_off(14, 7, &mut o), Some(0));
+    }
+
+    // release_cut_off: a dated time-point right above the region releases
+    // every position whose window ends strictly below its timestamp.
+    #[test]
+    fn dated_next_time_point_releases_the_region() {
+        let mut o = obs(&[(0, 0), (1, 10), (2, 20), (3, 30), (4, 50)]);
+        // The top alone (ts 30) releases below the first ts >= 15: tps 0, 1.
+        assert_eq!(safe_cut_off_succ(3, 15, &mut o), Some(2));
+        // ts(4) = 50: every window of tps 0..3 ends at 45 or earlier.
+        assert_eq!(release_cut_off(3, 15, &mut o), Some(4));
+    }
+
+    #[test]
+    fn undated_next_time_point_keeps_the_own_bound() {
+        let mut o = obs(&[(0, 0), (1, 10), (2, 20), (3, 30)]);
+        assert_eq!(release_cut_off(3, 15, &mut o), safe_cut_off_succ(3, 15, &mut o));
+        assert_eq!(release_cut_off(3, 15, &mut o), Some(2));
+    }
+
+    // A window that ends exactly at the next timestamp can still receive a
+    // fact at that time-point: it stays unreleased.
+    #[test]
+    fn window_ending_at_the_next_timestamp_stays_open() {
+        let mut o = obs(&[(0, 0), (1, 10), (2, 25)]);
+        assert_eq!(safe_cut_off_succ(1, 15, &mut o), None);
+        assert_eq!(release_cut_off(1, 15, &mut o), Some(1));
+    }
+
+    #[test]
+    fn release_never_reaches_the_live_time_point() {
+        let mut o = obs(&[(0, 0), (1, 1000)]);
+        assert_eq!(release_cut_off(0, 10, &mut o), Some(1));
     }
 }

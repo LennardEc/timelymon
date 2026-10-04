@@ -414,6 +414,11 @@ fn execute_with_latency_markers(
                 let mut islands = IslandInputs::new(cap, time_cap);
                 for line_res in io::stdin().lines() {
                     if let Ok(lines) = line_res {
+                        // A fact that dates a new time-point can close future
+                        // windows on its own (the next time-point's timestamp
+                        // is all a window needs), so such a line is drained
+                        // like a claim.
+                        let mut dated = false;
                         // split lines separated by # here and then call a step after
                         for line in lines.split(&batch_delimiter) {
                             match parser_extended_wrapper(line) {
@@ -432,6 +437,7 @@ fn execute_with_latency_markers(
                                                         .session(&tc)
                                                         .give(ts.unwrap());
                                                     tp_to_ts.entry(tp).or_insert(ts.unwrap());
+                                                    dated = true;
                                                 }
                                             }
                                         }
@@ -513,6 +519,20 @@ fn execute_with_latency_markers(
                             }
                         }
 
+                        if dated {
+                            // Same bounded drain as the claim arms.
+                            let mut idle = 0;
+                            for _ in 0..64 {
+                                if worker.step() {
+                                    idle = 0;
+                                } else {
+                                    idle += 1;
+                                    if idle >= 2 {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
                         worker.step();
                         println!("Event count {event_count}");
                     }
