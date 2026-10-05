@@ -1145,6 +1145,27 @@ impl SettledCut {
         self.tail.unwrap_or(self.eos)
     }
 
+    /// Evidence read DOWNWARDS from `x`, exclusive: the lowest `low <= x` such
+    /// that every time-point in `[low, x)` is settled. `x` itself may be live.
+    /// Equals `x` when `x - 1` is live (nothing below can be read) and `0`
+    /// when nothing below `x` is live.
+    ///
+    /// The downward twin of `bound_from`, for readers whose verdicts need the
+    /// time-points BELOW a record and not the record's own position, such as a
+    /// witness of `NOT a UNTIL b`, which needs `a` absent only strictly before
+    /// it.
+    pub fn settled_down_from(&self, x: usize) -> usize {
+        if self.tail.is_some_and(|t| t < x) {
+            return x;
+        }
+        self.islands
+            .iter()
+            .filter(|(lo, _)| *lo < x)
+            .map(|(_, hi)| (*hi).min(x - 1) + 1)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// The lowest live time-point. Everything below it is settled and can never
     /// change again, which is the only thing a PERMANENT skip cursor may rely
     /// on: a record capped at an island can still progress once that island
@@ -1982,6 +2003,30 @@ mod settled_cut {
         // an island abutting a LIVE tail still leaves no region above it
         let g = Antichain::from(vec![TDataTime::TimePoint(0), TDataTime::open(1)]);
         assert!(SettledCut::from_frontiers(&[g.borrow()], 9).settled_regions().is_empty());
+    }
+
+    /// Downward evidence: `[settled_down_from(x), x)` is settled, `x` itself
+    /// may be live, and an island below `x` stops the read just above it.
+    #[test]
+    fn settled_down_from_reads_below_the_record() {
+        use timely::progress::Antichain;
+        // islands {2} and {7}, tail from 40
+        let a = Antichain::from(vec![TDataTime::TimePoint(2), TDataTime::TimePoint(7), TDataTime::open(40)]);
+        let c = SettledCut::from_frontiers(&[a.borrow()], 999);
+        assert_eq!(c.settled_down_from(2), 0, "[0, 2) settled although 2 is live");
+        assert_eq!(c.settled_down_from(3), 3, "2 live: nothing below 3 can be read");
+        assert_eq!(c.settled_down_from(7), 3, "[3, 7) settled, 7 itself live");
+        assert_eq!(c.settled_down_from(20), 8);
+        assert_eq!(c.settled_down_from(40), 8, "the tail's first time-point is the record");
+        assert_eq!(c.settled_down_from(41), 41, "40 live: nothing below 41");
+        // prefix only: everything below the tail is settled
+        let p = Antichain::from(vec![TDataTime::open(10)]);
+        let q = SettledCut::from_frontiers(&[p.borrow()], 999);
+        assert_eq!(q.settled_down_from(10), 0);
+        assert_eq!(q.settled_down_from(11), 11);
+        // drained
+        let empty: Antichain<TDataTime> = Antichain::new();
+        assert_eq!(SettledCut::from_frontiers(&[empty.borrow()], 42).settled_down_from(42), 0);
     }
 
     /// A permanent skip cursor may only use `floor`: an island above it clears

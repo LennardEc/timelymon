@@ -15,6 +15,18 @@ impl AntiIntervals {
             _ => unreachable!(),
         }
     }
+
+    /// The run read down from its top, cut off below `low`: positions under
+    /// `low` are not settled yet, so an absent alpha there is not evidence.
+    /// The top (the reading record) is always kept.
+    pub fn clamp_lower(self, low: usize) -> AntiIntervals {
+        match self {
+            Interval(_, b) if low >= b => Literal(b),
+            Interval(a, b) => Interval(a.max(low), b),
+            InfInterval(a) => InfInterval(a.max(low)),
+            literal => literal,
+        }
+    }
 }
 
 pub fn compare(interval: &AntiIntervals, time_point: usize) -> i8 {

@@ -39,13 +39,16 @@ pub fn compute_beta(
         );
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
+            // Evidence below the record only (see compute_beta_neg_0).
+            let low = cut.settled_down_from(b.tp);
+            if low >= b.tp {
+                continue;
+            }
             if let Some(intervals) = betas.satisfactions.future_from_to(b.tp) {
-                if cut.bound_from(b.tp) > b.tp {
-                    if let Some((new_low, new_up)) =
-                        compute_sats(obs_seq, betas.interval, b.tp, intervals)
-                    {
-                        remove.push((index, new_low, new_up))
-                    }
+                if let Some((new_low, new_up)) =
+                    compute_sats(obs_seq, betas.interval, b.tp, intervals.clamp_lower(low))
+                {
+                    remove.push((index, new_low, new_up))
                 }
             }
         }
@@ -88,16 +91,23 @@ pub fn compute_beta(
             } else {
                 b.lowest_out
             };
-            if cut.bound_from(lower) > lower {
+            if lower > cut.ceiling() {
+                break;
+            }
+            let low = cut.settled_down_from(lower);
+            if low < lower {
                 if let Some(intervals) = betas.satisfactions.future_from_to(lower) {
-                    if let Some((new_low, new_high)) =
-                        time_update_neg(b.prev_tp, b.current_tp, intervals, betas.interval, obs_seq, compute_sats)
-                    {
+                    if let Some((new_low, new_high)) = time_update_neg(
+                        b.prev_tp,
+                        b.current_tp,
+                        intervals.clamp_lower(low),
+                        betas.interval,
+                        obs_seq,
+                        compute_sats,
+                    ) {
                         updates.push((index, new_low, new_high));
                     }
                 }
-            } else {
-                break;
             }
         }
 

@@ -966,18 +966,24 @@ where
         // cleanup drains). enumerate().skip keeps absolute indices.
         let start = beta.satisfactions.partition_point(|b| b.tp < skip_below);
         for (index, b) in beta.satisfactions.iter().enumerate().skip(start) {
-            // PER-RECORD gate. The entry is admitted when its own POSITION is
-            // settled, i.e. the first live tp at or above it is strictly above
-            // it. The old scalar `b.tp < alpha_frontier` is this test with the
-            // settled set assumed to be one prefix; with islands, settledness is
-            // not monotone over the entries, so the `else break` becomes a
-            // `continue` and only the TAIL terminates the scan.
-            if b.tp >= cut.ceiling() {
+            // PER-RECORD gate on the evidence BELOW the record. A beta at b.tp
+            // satisfies an anchor i < b.tp when alpha is absent on [i, b.tp):
+            // its own position is irrelevant (future_from_to already skips an
+            // alpha there), but every position the run reaches down to must be
+            // settled, or an alpha arriving there later would have cut it.
+            // Reading only below `settled_down_from(b.tp)` gives both: the
+            // record is admitted while its own position is still live (its
+            // claim need not have arrived, the limit does not wait for it), and
+            // a live island below it bounds the run instead of being read as
+            // alpha-free. The tail's first time-point can still be a record,
+            // so the scan stops only above it.
+            if b.tp > cut.ceiling() {
                 break;
             }
-            if cut.bound_from(b.tp) > b.tp {
+            let low = cut.settled_down_from(b.tp);
+            if low < b.tp {
                 if let Some(intervals) = alpha_sats.future_from_to(b.tp) {
-                    if let Some(update) = make_update(b.tp, intervals) {
+                    if let Some(update) = make_update(b.tp, intervals.clamp_lower(low)) {
                         updates.push((index, update));
                     }
                 }
