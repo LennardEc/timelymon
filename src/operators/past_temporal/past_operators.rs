@@ -65,9 +65,11 @@ pub(crate) fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Optio
 ///
 /// Reach bound: an emission caused by a pending record on island `[a, b]`
 /// (a date arriving there, or a beta arriving there and matching resolved
-/// dates) lands at tps `t >= a` with `ts(t) <= ts(record) + window_end`. The
-/// record's own ts is unknown, but ts monotonicity pins it below the first
-/// RESOLVED date `u` above the island, so every reachable `t` has
+/// dates) lands at tps `t >= a` with `ts(t) <= ts(record) + window_end`. By
+/// ts monotonicity the record's ts is at most `ts(b)`. When `b`'s date has
+/// already been delivered (a fact dates its tp on arrival, long before the
+/// tp's claim retires the island), `u = b`; otherwise `u` is the first
+/// RESOLVED date above the island. Either way every reachable `t` has
 /// `ts(t) <= ts(u) + window_end`; the claim ends just before the first
 /// resolved date beyond that bound. For a SINCE the same bound holds for all
 /// three triggers through the witness chain: a satisfaction at `t` has a beta
@@ -244,10 +246,23 @@ fn owed_hulls(
             if interval.is_infinite() {
                 return None; // an unbounded window reaches forever
             }
-            let u = next_resolved(b + 1)?;
-            // Beyond every delivered date `resolved_ts` fails and the reach
-            // stays unbounded; conservative, matches the pre-hull tail.
-            let ts_u = resolved_ts(obs_seq, u)?;
+            // An island whose last tp is already dated is bounded by that
+            // date itself. `next_resolved` cannot see it: it reads pendency
+            // off the time frontier, whose island for `b` retires only with
+            // `b`'s claim, while the date arrived with `b`'s first fact. Using
+            // the next resolved tp instead held, e.g., a `NOT ONCE[1,60]`
+            // verdict until the claim of the tp just BEFORE its window, a tp
+            // dated outside the window but still waiting for a straggler.
+            let ts_u = match resolved_ts(obs_seq, b) {
+                Some(ts_b) => ts_b,
+                None => {
+                    let u = next_resolved(b + 1)?;
+                    // Beyond every delivered date `resolved_ts` fails and the
+                    // reach stays unbounded; conservative, matches the
+                    // pre-hull tail.
+                    resolved_ts(obs_seq, u)?
+                }
+            };
             let bound = ts_u.saturating_add(interval.get_raw_end());
             let e = match obs_seq.associated_upper_bound_ts(bound) {
                 InfinityIntervalsReturn::Literal(e) => e,
