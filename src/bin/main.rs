@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
-use std::io::{BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::println;
 
 use ooomonitor::dataflow_constructor::evaluation_plan_generator::{
@@ -105,6 +105,14 @@ pub struct ProgArgs {
     /// inject latency markers (online experiments only)
     #[structopt(short = "l", long)]
     latency_marker: bool,
+
+    /// stdin input: step as soon as no further input is waiting, instead of
+    /// after -S facts or a claim. While the monitor keeps up, each line is
+    /// processed when it arrives; what arrives while it is busy goes into the
+    /// next step, at most -S facts. Not with -l, which steps after every line
+    /// itself; a file always has input waiting, so file input is unchanged
+    #[structopt(long = "eager-steps")]
+    eager_steps: bool,
 
     #[structopt(short = "B", long)]
     batch_delimiter: Option<String>,
@@ -302,12 +310,15 @@ fn main() {
         let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
         (r, tpts)
     } else {
-        let fun = if args.latency_marker {
-            execute_with_latency_markers
+        if args.latency_marker && args.eager_steps {
+            eprintln!("error: --eager-steps steps on stdin input; -l steps after every line itself");
+            std::process::exit(2);
+        }
+        let (r, tpts) = if args.latency_marker {
+            execute_with_latency_markers(new_policy.clone(), options.clone())
         } else {
-            execute_from_stdin
+            execute_from_stdin(new_policy.clone(), options.clone(), args.eager_steps)
         };
-        let (r, tpts) = fun(new_policy.clone(), options.clone());
         (r, tpts)
     };
 
@@ -576,9 +587,29 @@ fn execute_with_latency_markers(
     (vec![], HashMap::new())
 }
 
+/// Stdin is read in chunks of this many bytes, larger than `Stdin`'s own
+/// buffer, so those reads bypass it and nothing read hides there:
+/// `reader.buffer()` and `stdin_has_input` together tell whether a further line
+/// has arrived (--eager-steps).
+const STDIN_READ_BUFFER: usize = 64 * 1024;
+
+/// --eager-steps: whether stdin has input waiting (or has reached its end),
+/// without blocking. On an error the input counts as waiting: no eager step,
+/// as without the flag.
+fn stdin_has_input() -> bool {
+    let mut fd = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd and a zero timeout, so poll returns at once.
+    unsafe { libc::poll(&mut fd, 1, 0) != 0 }
+}
+
 fn execute_from_stdin(
     policy: String,
     options: OperatorOptions,
+    eager: bool,
 ) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -622,9 +653,43 @@ fn execute_from_stdin(
             if worker.index() == 0 {
                 let mut guard = SourceGuard::new();
                 let mut islands = IslandInputs::new(cap, time_cap);
-                for line_res in io::stdin().lines() {
-                    if let Ok(line) = line_res {
-                        match parser_extended_wrapper(&line) {
+                let mut reader = BufReader::with_capacity(STDIN_READ_BUFFER, io::stdin());
+                let mut raw = Vec::new();
+                // --eager-steps: facts were given since the last release drain.
+                let mut unstepped = false;
+                // One bounded release drain, as on a claim: step until the
+                // dataflow is quiet (two idle steps in a row), at most 64 steps.
+                macro_rules! drain {
+                    () => {
+                        let mut idle = 0;
+                        for _ in 0..64 {
+                            if worker.step() {
+                                idle = 0;
+                            } else {
+                                idle += 1;
+                                if idle >= 2 {
+                                    break;
+                                }
+                            }
+                        }
+                    };
+                }
+                loop {
+                    raw.clear();
+                    match reader.read_until(b'\n', &mut raw) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                    // As `lines()` did: without the line break, and a line that
+                    // is not UTF-8 is skipped.
+                    if raw.last() == Some(&b'\n') {
+                        raw.pop();
+                        if raw.last() == Some(&b'\r') {
+                            raw.pop();
+                        }
+                    }
+                    if let Ok(line) = std::str::from_utf8(&raw) {
+                        match parser_extended_wrapper(line) {
                             ParserReturn::Data(tp, ts, mut val) => {
                                 if guard.admit_fact(tp) {
                                     if ts.is_some() {
@@ -660,6 +725,7 @@ fn execute_from_stdin(
                                     worker.step();
                                 } else {
                                     threshold += 1;
+                                    unstepped = true;
                                 }
                             }
                             ParserReturn::Watermark(wm) => {
@@ -681,6 +747,10 @@ fn execute_from_stdin(
                                             break;
                                         }
                                     }
+                                }
+                                if eager {
+                                    unstepped = false;
+                                    threshold = 0;
                                 }
                             }
                             ParserReturn::Elapsed(tp, ts) => {
@@ -715,6 +785,10 @@ fn execute_from_stdin(
                                         }
                                     }
                                 }
+                                if eager {
+                                    unstepped = false;
+                                    threshold = 0;
+                                }
                             }
                             ParserReturn::Error(s) => {
                                 // stderr, not stdout: the stdout stream is the
@@ -726,6 +800,14 @@ fn execute_from_stdin(
 
                     if threshold >= options.get_step() {
                         worker.step();
+                        threshold = 0;
+                    }
+                    // --eager-steps: everything that has arrived is given and no
+                    // further line waits, so release it now instead of waiting
+                    // for -S facts or the next claim.
+                    if eager && unstepped && !reader.buffer().contains(&b'\n') && !stdin_has_input() {
+                        drain!();
+                        unstepped = false;
                         threshold = 0;
                     }
                 }

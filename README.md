@@ -58,6 +58,10 @@ The monitor supports two modes: offline and online monitoring.
 - **Tuples to Ingest Before Work Step (optional, default: 1000):**  
   ```-S 100```
 
+- **Eager Steps (optional, stdin input, not with `-l`):**  
+  ```--eager-steps```
+  TimelyMon steps as soon as no further input is waiting, instead of waiting for `-S` facts or the next claim. While it keeps up, each line is processed the moment it arrives; the input that arrives while it is busy goes into the next step, at most `-S` facts. Nothing is waiting when everything that has arrived on stdin has been read; file input runs as without the flag.
+
 - **Timestamp Pre-Sampling in File Mode (optional, default: 1000):**  
   ```-t 500```
 
