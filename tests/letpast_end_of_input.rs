@@ -1,0 +1,126 @@
+//! A LETPAST monitor exits when its input ends. Regression for `owed_hulls`,
+//! which bounded a FEEDBACK island's reach by the island's own date: the
+//! loop's strict-past operator then read its own bounded capability, reflected
+//! back unchanged through the `By(0)` feedback edge, as a pending island,
+//! claimed it again and held it for ever. The monitor printed every verdict
+//! and never exited when the input ended without a final watermark (with one,
+//! the source retires its exact capabilities first and nothing is pinned).
+//!
+//! Each case runs the binary on the whole input and expects it to exit within
+//! `DEADLINE`.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// The runs take milliseconds; a run still alive by then is pinned.
+const DEADLINE: Duration = Duration::from_secs(20);
+
+const SIG: &str = "a(x:int)\nb(x:int)\nc(x:int)\n";
+const ONCE_LOOP: &str = "LETPAST rec(x) = (a(x) OR ONCE [1,10) rec(x)) IN rec(x) AND b(x)";
+/// Three time points, the last one dated by a fact outside the formula, and
+/// no watermark.
+const ONCE_LOG: &str = "a, tp=0, ts=0, x=4\n\
+                        a, tp=1, ts=1, x=3\n\
+                        b, tp=1, ts=1, x=4\n\
+                        c, tp=2, ts=2, x=0\n";
+
+static RUNS: AtomicUsize = AtomicUsize::new(0);
+
+fn scratch_dir() -> PathBuf {
+    let n = RUNS.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("tm_letpast_eoi_{}_{}", std::process::id(), n));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The verdict lines of a run on `log`, given as the log file argument or on
+/// stdin; panics if the binary is still running `DEADLINE` after the input
+/// ended, or exits with an error.
+fn run(formula: &str, sig: &Path, log: &Path, workers: usize, stdin: bool) -> Vec<String> {
+    let workers = workers.to_string();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_timelymon"));
+    cmd.arg(formula);
+    if !stdin {
+        cmd.arg(log);
+    }
+    let mut child = cmd
+        .args(["--sig-file", sig.to_str().unwrap(), "-w", &workers, "-m", "1"])
+        .stdin(if stdin { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("timelymon binary");
+    if stdin {
+        // Dropping the handle closes stdin: the end of the input.
+        let input = std::fs::read(log).unwrap();
+        child.stdin.take().unwrap().write_all(&input).unwrap();
+    }
+    let (tx, rx) = mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + DEADLINE;
+    let mut lines = Vec::new();
+    loop {
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => lines.push(line),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                child.kill().ok();
+                panic!(
+                    "{formula} at {workers} worker(s), {}: still running {DEADLINE:?} \
+                     after the end of the input; output {lines:?}",
+                    if stdin { "stdin" } else { "file" }
+                );
+            }
+        }
+    }
+    let status = child.wait().unwrap();
+    assert!(status.success(), "{formula}: {status}");
+    lines.into_iter().filter(|l| l.contains("): Time point(s)")).collect()
+}
+
+/// rec(4) holds at tp 0 (a) and through `ONCE[1,10)` at tps 1 and 2; b(4) at
+/// tp 1 gives the one verdict. Pinned at one and two workers, on both inputs.
+#[test]
+fn once_loop_exits_when_the_input_ends() {
+    let dir = scratch_dir();
+    let (sig, log) = (dir.join("sig.sig"), dir.join("log.csv"));
+    std::fs::write(&sig, SIG).unwrap();
+    std::fs::write(&log, ONCE_LOG).unwrap();
+    for workers in [1, 2] {
+        for stdin in [false, true] {
+            assert_eq!(
+                run(ONCE_LOOP, &sig, &log, workers, stdin),
+                vec!["(4): Time point(s) 1"],
+                "{workers} worker(s), stdin: {stdin}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The same through `neg_since`, whose feedback input contributes islands as
+/// well (the letpast-negsince replays of tools/regression_replays.sh, whose
+/// differential against VeriMon covers the verdicts). Pinned at one worker.
+#[test]
+fn neg_since_loops_exit_when_the_input_ends() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    let (sig, log) = (data.join("Linear/sig.sig"), data.join("Regression/letpast_cov.csv"));
+    for formula in [
+        "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,5] rec(x,y))) IN rec(x,y)",
+        "LETPAST rec(x,y) = ((NOT A(x,y)) SINCE [1,5] ((B(x,y)) OR (rec(x,y)))) IN rec(x,y)",
+    ] {
+        run(formula, &sig, &log, 1, false);
+    }
+}

@@ -26,6 +26,9 @@ mod tests {
     use crate::timeunits::TimeInterval;
 
     const NUM_WORKERS: usize = 2;
+    /// A dataflow that has not completed by then never will: some operator
+    /// holds a capability for ever. The runs here take milliseconds.
+    const DATAFLOW_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
     #[test]
     fn let_simple_same_vars() {
@@ -251,6 +254,22 @@ mod tests {
         let policy = "LETPAST rec(x) = (a(x) OR ONCE [1,10) rec(x)) IN rec(x) AND b(x)".to_string();
         let expected = vec![(1, vec![vec![Int(4)]])];
         test_dataflow_unordered(policy, data, times, expected);
+    }
+
+    /// The same at ONE worker, where the schedule is fixed. When the time input
+    /// closed, the source still held exact capabilities that reach the loop's
+    /// `ONCE[1,10)` as feedback islands; it narrowed its capability to their
+    /// reach `[1,2]`, then claimed `[1,2]` again from that capability's own
+    /// reflection on its feedback input and never completed. At two workers
+    /// the same happened whenever progress timing left the reflection unmasked.
+    #[test]
+    fn let_past_prev_almost_same_1_one_worker() {
+        let data = vec![vec!["a(4)"], vec!["a(3)", "b(4)"]];
+
+        let times = vec![(0, 0), (1, 1), (2, 2)];
+        let policy = "LETPAST rec(x) = (a(x) OR ONCE [1,10) rec(x)) IN rec(x) AND b(x)".to_string();
+        let expected = vec![(1, vec![vec![Int(4)]])];
+        test_dataflow_unordered_on(1, policy, data, times, expected);
     }
     #[test]
     fn let_past_prev_almost_same_2() {
@@ -1734,6 +1753,19 @@ mod tests {
         policy: String,
         datas: Vec<Vec<&str>>,
         times: Vec<(usize, usize)>,
+        expected: Vec<(usize, Vec<Valuation>)>,
+    ) {
+        test_dataflow_unordered_on(NUM_WORKERS, policy, datas, times, expected)
+    }
+
+    /// `test_dataflow_unordered` on `workers` workers. The dataflow runs on its
+    /// own thread under `DATAFLOW_DEADLINE`, so one that never completes fails
+    /// the test instead of hanging the suite.
+    fn test_dataflow_unordered_on(
+        workers: usize,
+        policy: String,
+        datas: Vec<Vec<&str>>,
+        times: Vec<(usize, usize)>,
         mut expected: Vec<(usize, Vec<Valuation>)>,
     ) {
         let (send, recv) = std::sync::mpsc::channel();
@@ -1745,49 +1777,64 @@ mod tests {
             .map(|data| data.into_iter().map(|d| parse_formula_fact(d)).collect())
             .collect();
 
-        timely::execute(timely::Config::process(NUM_WORKERS), move |worker| {
-            let send = send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, time_cap, _probe) = worker
-                .dataflow::<TDataTime, _, _>(|scope| {
-                    let ((time_input, time_cap), time_stream) =
-                        scope.new_unordered_input::<usize>();
-                    let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
-                    let (_attrs, output) = create_dataflow::<TDataTime>(
-                        parse_formula(&policy),
-                        stream,
-                        time_stream,
-                        default_options(),
-                    );
+        let (done, finished) = std::sync::mpsc::channel();
+        let run = std::thread::spawn(move || {
+            timely::execute(timely::Config::process(workers), move |worker| {
+                let send = send.lock().unwrap().clone();
+                let (mut input, cap, mut time_input, time_cap, _probe) = worker
+                    .dataflow::<TDataTime, _, _>(|scope| {
+                        let ((time_input, time_cap), time_stream) =
+                            scope.new_unordered_input::<usize>();
+                        let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+                        let (_attrs, output) = create_dataflow::<TDataTime>(
+                            parse_formula(&policy),
+                            stream,
+                            time_stream,
+                            default_options(),
+                        );
 
-                    let (probe, output) = output.probe();
-                    output.capture_into(send);
+                        let (probe, output) = output.probe();
+                        output.capture_into(send);
 
-                    (input, input_cap, time_input, time_cap, probe)
-                });
+                        (input, input_cap, time_input, time_cap, probe)
+                    });
 
-            for round in 0usize..times.len() {
-                let next_epoch = times[round].0;
+                for round in 0usize..times.len() {
+                    let next_epoch = times[round].0;
 
-                if worker.index() == 0 {
-                    // The time input must use ITS OWN capability: timely's
-                    // session validity check is a debug_assert, so feeding it
-                    // the data input's cap passed silently in release for
-                    // years and panics only in debug builds.
-                    time_input
-                        .activate()
-                        .session(&time_cap.delayed(&TimePoint(next_epoch)))
-                        .give(times[round].1);
-                    let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
-                    input
-                        .activate()
-                        .session(&cap.delayed(&TimePoint(next_epoch)))
-                        .give_iterator(data.into_iter());
+                    if worker.index() == 0 {
+                        // The time input must use ITS OWN capability: timely's
+                        // session validity check is a debug_assert, so feeding it
+                        // the data input's cap passed silently in release for
+                        // years and panics only in debug builds.
+                        time_input
+                            .activate()
+                            .session(&time_cap.delayed(&TimePoint(next_epoch)))
+                            .give(times[round].1);
+                        let data = input_data.get(round).unwrap_or(&Vec::new()).clone();
+                        input
+                            .activate()
+                            .session(&cap.delayed(&TimePoint(next_epoch)))
+                            .give_iterator(data.into_iter());
+                    }
+                    worker.step();
                 }
                 worker.step();
+            })
+            .unwrap();
+            done.send(()).ok();
+        });
+        match finished.recv_timeout(DATAFLOW_DEADLINE) {
+            Ok(()) => run.join().unwrap(),
+            // The run panicked: raise its panic here.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                std::panic::resume_unwind(run.join().unwrap_err())
             }
-            worker.step();
-        })
-        .unwrap();
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!(
+                "the dataflow did not complete within {DATAFLOW_DEADLINE:?}: \
+                 an operator still holds a capability"
+            ),
+        }
 
         // Vector holding a tuple (timepoint, vector with data for each timestamp)
         let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::default();

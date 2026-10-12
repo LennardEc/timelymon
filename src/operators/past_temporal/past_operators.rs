@@ -68,13 +68,14 @@ pub(crate) fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Optio
 /// dates) lands at tps `t >= a` with `ts(t) <= ts(record) + window_end`. By
 /// ts monotonicity the record's ts is at most `ts(b)`. When `b`'s date has
 /// already been delivered (a fact dates its tp on arrival, long before the
-/// tp's claim retires the island), `u = b`; otherwise `u` is the first
-/// RESOLVED date above the island. Either way every reachable `t` has
-/// `ts(t) <= ts(u) + window_end`; the claim ends just before the first
-/// resolved date beyond that bound. For a SINCE the same bound holds for all
-/// three triggers through the witness chain: a satisfaction at `t` has a beta
-/// witness `j <= t` with `ts(t) <= ts(j) + window_end` and alphas on all of
-/// `(j, t]`, so a trigger at island tp `k` implies `j <= k` and
+/// tp's claim retires the island) and the island is GUARANTEED, `u = b`;
+/// otherwise `u` is the first RESOLVED date above the island. Either way
+/// every reachable `t` has `ts(t) <= ts(u) + window_end`; the claim ends just
+/// before the first resolved date beyond that bound. For a SINCE the same
+/// bound holds for all three triggers through the witness chain: a
+/// satisfaction at `t` has a beta witness `j <= t` with
+/// `ts(t) <= ts(j) + window_end` and alphas on all of `(j, t]`, so a trigger
+/// at island tp `k` implies `j <= k` and
 /// `ts(t) <= ts(j) + window_end <= ts(k) + window_end <= ts(u) + window_end`. Both bounds are computed over the resolved
 /// set, which only grows, so claims SHRINK activation over activation and stay
 /// parentable in the capability set.
@@ -86,9 +87,13 @@ pub(crate) fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Optio
 ///
 /// The open part of the DATA frontier is deliberately ignored: waiting on the
 /// data input's open tail is the LETPAST deadlock. Bounded data islands ARE
-/// claimed; they mirror in-flight feedback messages and retire with them, and
-/// a strict-past loop (`By(k >= 1)`) never routes an island's own emissions
-/// below itself, so nothing pins teardown.
+/// claimed. On a feedback input they mirror in-flight feedback messages and
+/// exact capabilities upstream on the loop, which retire with them, but also
+/// this operator's own bounded capabilities, reflected back unchanged through
+/// the `By(0)` feedback edge. Their reach is therefore always taken from the
+/// first resolved date ABOVE the island: a claim then ends strictly above its
+/// island, no capability parents the claim of its own reflection, and nothing
+/// pins teardown.
 /// The highest time-point that can ever exist, when that is decidable.
 ///
 /// `None` while the TIME frontier still carries an open element: new dates may
@@ -253,7 +258,17 @@ fn owed_hulls(
             // the next resolved tp instead held, e.g., a `NOT ONCE[1,60]`
             // verdict until the claim of the tp just BEFORE its window, a tp
             // dated outside the window but still waiting for a straggler.
-            let ts_u = match resolved_ts(obs_seq, b) {
+            //
+            // GUARANTEED islands only. A feedback island can be this
+            // operator's own capability reflected through the `By(0)` feedback
+            // edge, and bounded by its own date its claim can be the island
+            // itself, which that capability then parents: the capability holds
+            // itself for ever (observed: a LETPAST whose `ONCE[1,10)` kept
+            // `[1,2]` once the input ended without a final watermark, and the
+            // monitor never exited). Through the next resolved tp a feedback
+            // claim always ends strictly above its island.
+            let own_date = if guaranteed { resolved_ts(obs_seq, b) } else { None };
+            let ts_u = match own_date {
                 Some(ts_b) => ts_b,
                 None => {
                     let u = next_resolved(b + 1)?;
@@ -270,7 +285,8 @@ fn owed_hulls(
             };
             // Resolved dates <= bound form a prefix (ts monotone), so the
             // first resolved date beyond the bound is the next one after `e`;
-            // the claim ends just before it. `f - 1 >= e >= u > b` always.
+            // the claim ends just before it. `f - 1 >= e >= u >= b`, and
+            // `u > b` for every feedback island.
             let f = next_resolved(e.saturating_add(1))?;
             Some(f - 1)
         })();
