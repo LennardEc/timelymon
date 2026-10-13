@@ -5,6 +5,7 @@ use crate::operators::quantifiers::dedup_sequence::DedupSequence;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{FrontierScalar, TDataTime, TransmissionType, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::building_blocks::progress_data_structures::tp_notifier::TpNotifier;
 use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::operators::Operator;
 use timely::progress::Timestamp;
@@ -33,13 +34,20 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             calculate_hash(&get_wanted_values(&event.0, &value))
         });
 
-        let mut stash: HashMap<Valuation, DedupSequence> = HashMap::default();
-        let mut notifications_since_sweep: usize = 0;
-        let stream = self.unary_notify(
-            exchange,
-            "Projection",
-            None,
-            move |input, output, notificator| {
+        let stream = self.unary_frontier(exchange, "Projection", move |_capability, _info| {
+            let mut stash: HashMap<Valuation, DedupSequence> = HashMap::default();
+            let mut notifications_since_sweep: usize = 0;
+            // Time points that trigger the amortized sweep once the input
+            // frontier no longer holds them. No capability per request (see
+            // TpNotifier): the projection emits within the activation, under the
+            // incoming message's time. With timely's notificator every input
+            // batch held a capability until its time point settled; without
+            // claims the frontier never moves, so those piled up, one per time
+            // point, and once the open tail went at the end of input the held
+            // time points, pairwise incomparable, became every downstream
+            // frontier and the drain never finished.
+            let mut notifier = TpNotifier::default();
+            move |(input, input_frontier), output| {
                 input.for_each(|time, data| {
                     for transmission_type in data.iter() {
                         let new_valuation = get_wanted_values(&transmission_type.0, &indices);
@@ -62,7 +70,9 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
                     }
 
-                    notificator.notify_at(time.delayed(&time, output.output_index()));
+                    if let Some((tp, _)) = time.time().bounds() {
+                        notifier.notify_at(tp);
+                    }
                 });
 
                 // The sweep cut is the settled PREFIX, not the notified time. A
@@ -73,24 +83,27 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // let its duplicates through, and duplicate verdicts are wrong
                 // (MFOTL verdicts are a set per time-point, with no downstream
                 // dedup). Everything strictly below the frontier floor is settled.
-                let sweep_cut = notificator.frontier(0).floor_tp().and_then(|f| f.checked_sub(1));
-                notificator.for_each(|time, _, _| {
+                let sweep_cut = input_frontier.frontier().floor_tp().and_then(|f| f.checked_sub(1));
+                // Every settled time point, as the notificator delivered them:
+                // above a live island too, not only the prefix. The cut stays the
+                // settled prefix either way.
+                notifier.for_each_settled(&[input_frontier], |tp| {
                     // Sweeping every notified time is O(#keys) per tp (quadratic on
                     // high-cardinality keys); amortize so total sweep cost stays
                     // linear in notifications.
                     notifications_since_sweep += 1;
                     if notifications_since_sweep * 4 >= stash.len().max(256) {
                         let cut = match sweep_cut {
-                            Some(c) => c.min(time.time().unwrap()),
+                            Some(c) => c.min(tp),
                             // drained input: everything observed is settled
-                            None => time.time().unwrap(),
+                            None => tp,
                         };
                         stash.retain(|_, seq| { seq.clean_up(cut) == CleanUp::Keep });
                         notifications_since_sweep = 0;
                     }
                 });
-            },
-        );
+            }
+        });
         (new_attrs, stream)
     }
 }
