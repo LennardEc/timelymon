@@ -62,6 +62,10 @@ The monitor supports two modes: offline and online monitoring.
   ```--eager-steps```
   TimelyMon steps as soon as no further input is waiting, instead of waiting for `-S` facts or the next claim. While it keeps up, each line is processed the moment it arrives; the input that arrives while it is busy goes into the next step, at most `-S` facts. Nothing is waiting when everything that has arrived on stdin has been read; file input runs as without the flag.
 
+- **Progress Lines (optional, stdin input, not with `-l`):**  
+  ```--progress```
+  After every step that took input, TimelyMon finishes processing it and prints `#progress N` on stdout, N = input lines read so far (claims, skipped and malformed lines included). An online replay that writes the input at its arrival times without waiting for answers can read from these lines when each input line has been processed. Exact with one worker.
+
 - **Timestamp Pre-Sampling in File Mode (optional, default: 1000):**  
   ```-t 500```
 

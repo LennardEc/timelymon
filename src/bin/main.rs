@@ -12,6 +12,7 @@ use std::fs::File;
 use std::io;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::println;
+use std::time::Duration;
 
 use ooomonitor::dataflow_constructor::evaluation_plan_generator::{
     optimize_evaluation_plan, route_merged, variable_ordering,
@@ -30,6 +31,7 @@ use timely::dataflow::operators::capture::Capture;
 use timely::dataflow::operators::capture::Event;
 use timely::dataflow::operators::vec::UnorderedInput;
 use timely::dataflow::operators::Probe;
+use timely::worker::Worker;
 
 use ooomonitor::parser::csv_parser::{
     apply_signature_to_fact, apply_signature_to_segments, parse_file_to_segments,
@@ -113,6 +115,16 @@ pub struct ProgArgs {
     /// itself; a file always has input waiting, so file input is unchanged
     #[structopt(long = "eager-steps")]
     eager_steps: bool,
+
+    /// Stdin input, not with -l: after every step that took input, finish
+    /// processing it (step until no operator is pending, at most 64 steps)
+    /// and print `#progress N` on stdout, N = input lines read so far (claims,
+    /// skipped and malformed lines included). For online replays that pace
+    /// the input without waiting for an answer per line: the line tells when
+    /// the input up to line N has been processed. Exact with one worker; with
+    /// more it covers worker 0's share
+    #[structopt(long)]
+    progress: bool,
 
     #[structopt(short = "B", long)]
     batch_delimiter: Option<String>,
@@ -307,6 +319,10 @@ fn main() {
     // (monitorability checked above)
 
     let (res, tp_to_ts) = if let Some(path_data) = some_path_data {
+        if args.progress {
+            eprintln!("error: --progress reports stdin input; file input runs without it");
+            std::process::exit(2);
+        }
         let (r, tpts) = execute_from_file(new_policy.clone(), path_data.clone(), options.clone());
         (r, tpts)
     } else {
@@ -314,10 +330,14 @@ fn main() {
             eprintln!("error: --eager-steps steps on stdin input; -l steps after every line itself");
             std::process::exit(2);
         }
+        if args.latency_marker && args.progress {
+            eprintln!("error: --progress reports stdin input; -l answers every line itself");
+            std::process::exit(2);
+        }
         let (r, tpts) = if args.latency_marker {
             execute_with_latency_markers(new_policy.clone(), options.clone())
         } else {
-            execute_from_stdin(new_policy.clone(), options.clone(), args.eager_steps)
+            execute_from_stdin(new_policy.clone(), options.clone(), args.eager_steps, args.progress)
         };
         (r, tpts)
     };
@@ -604,10 +624,30 @@ fn stdin_has_input() -> bool {
     unsafe { libc::poll(&mut fd, 1, 0) != 0 }
 }
 
+/// Step the worker until its local activation queue is empty, bounded. A
+/// message crosses one operator per scheduling pass, so the verdicts a
+/// claim releases need a few passes to reach the sink; without this they
+/// would wait for the next input line. `empty_for()` reports `Some(0)` while an
+/// activation is pending. Entries scheduled by a pass stay listed until the next
+/// pass drains them, so the loop ends one idle pass after the wave settles
+/// (the fixed 64-step loop never ends early: `step()` only reports whether
+/// dataflows remain).
+fn settle(worker: &mut Worker, max_steps: usize) {
+    for _ in 0..max_steps {
+        worker.step();
+        let pending =
+            worker.activations().borrow().empty_for() == Some(Duration::from_secs(0));
+        if !pending {
+            break;
+        }
+    }
+}
+
 fn execute_from_stdin(
     policy: String,
     options: OperatorOptions,
     eager: bool,
+    progress: bool,
 ) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -655,18 +695,48 @@ fn execute_from_stdin(
                 let mut raw = Vec::new();
                 // --eager-steps: facts were given since the last release drain.
                 let mut unstepped = false;
+                // --progress: the input lines read (a line is given to the
+                // dataflow as it is read) and the last count printed.
+                let mut lines_read = 0usize;
+                let mut printed_upto = 0usize;
+                // --progress: finish what was given (settle), then report how
+                // far the given input reaches.
+                macro_rules! report {
+                    () => {
+                        settle(worker, 64);
+                        if lines_read > printed_upto {
+                            println!("#progress {lines_read}");
+                            printed_upto = lines_read;
+                        }
+                    };
+                }
+                // A work step after -S facts; a reported one under --progress.
+                macro_rules! step {
+                    () => {
+                        if progress {
+                            report!();
+                        } else {
+                            worker.step();
+                        }
+                    };
+                }
                 // One bounded release drain, as on a claim: step until the
                 // dataflow is quiet (two idle steps in a row), at most 64 steps.
+                // Under --progress a reported step instead.
                 macro_rules! drain {
                     () => {
-                        let mut idle = 0;
-                        for _ in 0..64 {
-                            if worker.step() {
-                                idle = 0;
-                            } else {
-                                idle += 1;
-                                if idle >= 2 {
-                                    break;
+                        if progress {
+                            report!();
+                        } else {
+                            let mut idle = 0;
+                            for _ in 0..64 {
+                                if worker.step() {
+                                    idle = 0;
+                                } else {
+                                    idle += 1;
+                                    if idle >= 2 {
+                                        break;
+                                    }
                                 }
                             }
                         }
@@ -676,7 +746,7 @@ fn execute_from_stdin(
                     raw.clear();
                     match reader.read_until(b'\n', &mut raw) {
                         Ok(0) | Err(_) => break,
-                        Ok(_) => {}
+                        Ok(_) => lines_read += 1,
                     }
                     // As `lines()` did: without the line break, and a line that
                     // is not UTF-8 is skipped.
@@ -718,7 +788,7 @@ fn execute_from_stdin(
                                     }
                                 }
                                 if options.get_step() == 1 {
-                                    worker.step();
+                                    step!();
                                 } else {
                                     threshold += 1;
                                     unstepped = true;
@@ -730,20 +800,7 @@ fn execute_from_stdin(
                                     islands.watermark(t);
                                 }
                                 // Same as the elapse below: propagate to release.
-                                let mut idle = 0;
-                                for _ in 0..64 {
-                                    if worker.step() {
-                                        idle = 0;
-                                    } else {
-                                        // a momentarily idle scheduler can
-                                        // still have a progress update in
-                                        // flight: tolerate one quiet step
-                                        idle += 1;
-                                        if idle >= 2 {
-                                            break;
-                                        }
-                                    }
-                                }
+                                drain!();
                                 if eager {
                                     unstepped = false;
                                     threshold = 0;
@@ -767,20 +824,7 @@ fn execute_from_stdin(
                                 // EOF advances the frontier. Bounded so a cyclic
                                 // (LETPAST) or self-activating dataflow can never
                                 // spin; breaks early once the wave is quiescent.
-                                let mut idle = 0;
-                                for _ in 0..64 {
-                                    if worker.step() {
-                                        idle = 0;
-                                    } else {
-                                        // a momentarily idle scheduler can
-                                        // still have a progress update in
-                                        // flight: tolerate one quiet step
-                                        idle += 1;
-                                        if idle >= 2 {
-                                            break;
-                                        }
-                                    }
-                                }
+                                drain!();
                                 if eager {
                                     unstepped = false;
                                     threshold = 0;
@@ -795,19 +839,33 @@ fn execute_from_stdin(
                     }
 
                     if threshold >= options.get_step() {
-                        worker.step();
+                        step!();
                         threshold = 0;
                     }
                     // --eager-steps: everything that has arrived is given and no
                     // further line waits, so release it now instead of waiting
-                    // for -S facts or the next claim.
-                    if eager && unstepped && !reader.buffer().contains(&b'\n') && !stdin_has_input() {
+                    // for -S facts or the next claim. Under --progress lines that
+                    // gave nothing (malformed, skipped) are reported this way too.
+                    let unreported = progress && lines_read > printed_upto;
+                    if eager
+                        && (unstepped || unreported)
+                        && !reader.buffer().contains(&b'\n')
+                        && !stdin_has_input()
+                    {
                         drain!();
                         unstepped = false;
                         threshold = 0;
                     }
                 }
-                worker.step();
+                if progress {
+                    settle(worker, 64);
+                    // The whole input is read, trailing skipped lines included.
+                    if lines_read > printed_upto {
+                        println!("#progress {lines_read}");
+                    }
+                } else {
+                    worker.step();
+                }
                 guard.report();
 
                 if output_mode == 0 {
