@@ -73,6 +73,10 @@ The monitor supports two modes: offline and online monitoring.
   ```--tp-eq-ts```
   The input promises that a time point's number is its timestamp and that every timestamp unit is a time point (for example a feed numbered by the second with every second populated). A bounded ONCE or EVENTUALLY over facts then answers window queries by arithmetic where the formula meets its verdicts with facts: joined with them (`p AND ONCE [0,60] q`) or negated under them (`p AND NOT EVENTUALLY [0,60] q`). Arithmetic also dates the time points the input does not date, before the first, after the last and in a gap, and only such a meeting discards the verdicts there, so a window alone, over another window, or next to a side like `TRUE` or another window stays dated, as does every other operator. The verdicts are those without the flag: the time domain still ends at the last time point the input dated. Facts whose timestamp differs from their time point are dropped with a warning; an ELAPSED claim whose timestamp differs from its time point still elapses it, but its timestamp is not used.
 
+- **Plain Negated SINCE Under a Join (optional):**  
+  ```--eager-neg-since```
+  By default `B AND ((NOT A) SINCE I C)`, with B free of temporal operators and binding every variable of C, is a lazy join: each fact of B asks the negated SINCE once, at its own time point, when A, B and C are complete there, instead of the SINCE emitting every time point it holds at for every valuation of C. Complete means below the lowest time point an input can still deliver, so under `>ELAPSED<` claims a fact of B above a time point still open waits for it, and its verdict can come later than with the flag. The flag evaluates the SINCE on its own and joins its verdicts with B, for comparison; the verdicts are the same.
+
 ### Examples
 
 **Online Monitoring:**

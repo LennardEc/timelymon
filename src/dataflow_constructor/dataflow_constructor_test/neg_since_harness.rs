@@ -1,0 +1,256 @@
+//! The test harness of the negated-SINCE evaluations (lazy_neg_since_join_test):
+//! random traces with few A's, more C's and B at most time points, run through
+//! the dataflow under several feed orders with the inputs' frontiers following
+//! what is still to come, as claims would.
+#![cfg(test)]
+
+use crate::parser::formula_parser::parse_formula_fact;
+use crate::types::TDataTime::TimePoint;
+use crate::types::{default_options, flatten_transmission_ranges, TDataTime};
+use crate::{create_dataflow, parse_formula, Formula};
+use std::collections::BTreeSet;
+use timely::dataflow::operators::capture::Event;
+use timely::dataflow::operators::vec::UnorderedInput;
+use timely::dataflow::operators::{ActivateCapability, Capture, Probe};
+use timely::order::PartialOrder;
+
+/// (tp, ts, facts at that time point)
+pub(super) type Round = (usize, usize, Vec<String>);
+/// (rendered valuation, time point)
+pub(super) type Verdicts = BTreeSet<(String, usize)>;
+
+pub(super) const LEN: usize = 40;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Feed {
+    /// Each time point's timestamp and facts together, in order.
+    Together,
+    /// All facts first, every timestamp after.
+    DataThenTime,
+    /// Facts two time points ahead of their timestamps.
+    DataLeads,
+    /// Time points (timestamp and facts together) in a random order, each
+    /// input's frontier at its lowest time point not yet delivered (a
+    /// watermark).
+    Shuffled(u64),
+    /// Time points in a random order, each input settling exactly the time
+    /// points it has received (an `>ELAPSED<` claim per time point): its
+    /// frontier is the live set, gaps and all.
+    Elapsed(u64),
+    /// In order, but about one time point in five gets no timestamp: it only
+    /// lies between its dated neighbours. The last one is dated: an undated
+    /// time point after the last dated one exists only for the workers that
+    /// receive something there, or see a frontier beyond it before the inputs
+    /// close, which depends on the schedule (in the plain plan as well).
+    Undated(u64),
+}
+
+pub(super) struct XorShift(pub(super) u64);
+
+impl XorShift {
+    pub(super) fn below(&mut self, n: usize) -> usize {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        (x % n as u64) as usize
+    }
+}
+
+/// Few A's, more C's, B at most time points; with `ts_is_tp` every
+/// timestamp is its time point, otherwise timestamps repeat and jump.
+pub(super) fn trace(seed: u64, ts_is_tp: bool) -> Vec<Round> {
+    let mut rng = XorShift(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut clock = 0;
+    (0..LEN)
+        .map(|tp| {
+            let ts = if ts_is_tp { tp } else { clock };
+            clock += [0, 1, 1, 2, 3][rng.below(5)];
+            let mut facts = Vec::new();
+            for _ in 0..rng.below(5) {
+                let (x0, x1) = (1 + rng.below(3), 1 + rng.below(2));
+                facts.push(match rng.below(12) {
+                    0 => format!("A({x0})"),
+                    1 => format!("A2({x0},{x1})"),
+                    2 | 3 => format!("C({x0})"),
+                    4 => format!("C2({x0},{x1})"),
+                    5 | 6 => format!("C3({x0},{},{x1})", 1 + rng.below(2)),
+                    7 => format!("E({x0},{x1})"),
+                    // halves: their sums are exact in any order
+                    8 => format!("F({x0},{}.5)", rng.below(3)),
+                    9 => format!("S({x0},'{}')", ["a", "b", "c"][rng.below(3)]),
+                    _ => format!("B({x0},{x1})"),
+                });
+            }
+            (tp, ts, facts)
+        })
+        .collect()
+}
+
+/// The live antichain of an input that has received the time points marked
+/// `given`: with `gapped`, every run not yet received is a bounded island and
+/// the tail is open above the last received one; otherwise the open tail from
+/// the lowest one not yet received.
+fn live(given: &[bool], gapped: bool) -> Vec<TDataTime> {
+    let lowest = given.iter().position(|g| !g).unwrap_or(given.len());
+    if !gapped {
+        return vec![TDataTime::open(lowest)];
+    }
+    let mut islands = Vec::new();
+    let mut tp = lowest;
+    while tp < given.len() {
+        let Some(end) = given[tp..].iter().position(|g| *g).map(|n| tp + n) else {
+            break;
+        };
+        islands.push(TDataTime::covering(tp, end - 1));
+        tp = end + given[end..].iter().position(|g| !g).unwrap_or(given.len() - end);
+    }
+    islands.push(TDataTime::open(tp));
+    islands
+}
+
+/// The capability of the held island that contains `tp`.
+fn mint(held: &[ActivateCapability<TDataTime>], tp: usize) -> ActivateCapability<TDataTime> {
+    held.iter()
+        .find(|c| c.time().less_equal(&TimePoint(tp)))
+        .map(|c| c.delayed(&TimePoint(tp)))
+        .unwrap_or_else(|| panic!("time point {tp} is not live"))
+}
+
+/// Retires the held capabilities to the live antichain `to`, each new island
+/// inside one held before.
+fn retire(held: &mut Vec<ActivateCapability<TDataTime>>, to: Vec<TDataTime>) {
+    let old = std::mem::take(held);
+    for island in to {
+        let parent = old.iter().find(|c| c.time().less_equal(&island)).expect("island without a parent");
+        held.push(parent.delayed(&island));
+    }
+}
+
+/// The verdicts at the time points of the trace; `lazy` is the default plan
+/// (`--eager-neg-since` off).
+pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, lazy: bool) -> Verdicts {
+    let (send, recv) = std::sync::mpsc::channel();
+    let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+    let policy_owned = policy.to_string();
+    let mut order: Vec<usize> = (0..rounds.len()).collect();
+    if let Feed::Shuffled(seed) | Feed::Elapsed(seed) = feed {
+        let mut rng = XorShift(seed | 1);
+        for i in (1..order.len()).rev() {
+            order.swap(i, rng.below(i + 1));
+        }
+    }
+    let rounds_owned = rounds.to_vec();
+
+    timely::execute(timely::Config::process(workers), move |worker| {
+        let send = send.lock().unwrap().clone();
+        let rounds = &rounds_owned;
+        let parsed: Vec<Vec<Formula>> = rounds
+            .iter()
+            .map(|(_, _, facts)| facts.iter().map(|f| parse_formula_fact(f)).collect())
+            .collect();
+
+        let (mut input, cap, mut time_input, time_cap, _probe) = worker
+            .dataflow::<TDataTime, _, _>(|scope| {
+                let ((time_input, time_cap), time_stream) = scope.new_unordered_input::<usize>();
+                let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+                let mut options = default_options();
+                options.set_lazy_neg_since(lazy);
+                let (_attrs, output) =
+                    create_dataflow::<TDataTime>(parse_formula(&policy_owned), stream, time_stream, options);
+                let (probe, output) = output.probe();
+                output.capture_into(send);
+                (input, input_cap, time_input, time_cap, probe)
+            });
+
+        if worker.index() == 0 {
+            // Each input's frontier follows what it has not received yet, as
+            // claims would, so verdicts are released while the feed runs.
+            let gapped = matches!(feed, Feed::Elapsed(_));
+            let mut data_caps = vec![cap];
+            let mut time_caps = vec![time_cap];
+            let mut data_given = vec![false; rounds.len()];
+            let mut time_given = vec![false; rounds.len()];
+            let mut steps: Vec<(Option<usize>, Option<usize>)> = Vec::new();
+            let undated = undated_rounds(feed, rounds.len());
+            match feed {
+                Feed::Together | Feed::Shuffled(_) | Feed::Elapsed(_) | Feed::Undated(_) => {
+                    steps.extend(order.iter().map(|&round| (Some(round), Some(round))));
+                }
+                Feed::DataThenTime => {
+                    steps.extend((0..rounds.len()).map(|round| (Some(round), None)));
+                    steps.extend((0..rounds.len()).map(|round| (None, Some(round))));
+                }
+                Feed::DataLeads => {
+                    steps.extend((0..rounds.len() + 2).map(|step| {
+                        ((step < rounds.len()).then_some(step), step.checked_sub(2))
+                    }));
+                }
+            }
+            for (data, time) in steps {
+                if let Some(round) = time {
+                    let (tp, ts, _) = &rounds[round];
+                    if !undated[round] {
+                        time_input.activate().session(&mint(&time_caps, *tp)).give(*ts);
+                    }
+                    time_given[round] = true;
+                }
+                if let Some(round) = data {
+                    let tp = rounds[round].0;
+                    input
+                        .activate()
+                        .session(&mint(&data_caps, tp))
+                        .give_iterator(parsed[round].clone().into_iter());
+                    data_given[round] = true;
+                }
+                retire(&mut data_caps, live(&data_given, gapped));
+                retire(&mut time_caps, live(&time_given, gapped));
+                worker.step();
+                worker.step();
+            }
+        }
+        worker.step();
+    })
+    .unwrap();
+
+    let mut out: Verdicts = BTreeSet::new();
+    for event in recv {
+        if let Event::Messages(_time, data) = event {
+            for (val, tps) in data {
+                let rendered = val.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+                for tp in flatten_transmission_ranges(tps) {
+                    if tp < LEN {
+                        out.insert((rendered.clone(), tp));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Which rounds the feed leaves without a timestamp.
+pub(super) fn undated_rounds(feed: Feed, rounds: usize) -> Vec<bool> {
+    let mut undated = vec![false; rounds];
+    if let Feed::Undated(seed) = feed {
+        let mut rng = XorShift(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
+        undated.iter_mut().for_each(|u| *u = rng.below(5) == 0);
+        if let Some(last) = undated.last_mut() {
+            *last = false;
+        }
+    }
+    undated
+}
+
+#[test]
+fn live_follows_what_is_still_to_come() {
+    let given = [true, false, false, true, false, true, true];
+    assert_eq!(live(&given, false), vec![TDataTime::open(1)]);
+    assert_eq!(
+        live(&given, true),
+        vec![TDataTime::covering(1, 2), TDataTime::covering(4, 4), TDataTime::open(7)]
+    );
+    assert_eq!(live(&[true, true], true), vec![TDataTime::open(2)]);
+    assert_eq!(live(&[false, true, false], true), vec![TDataTime::covering(0, 0), TDataTime::open(2)]);
+}

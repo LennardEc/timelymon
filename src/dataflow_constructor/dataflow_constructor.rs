@@ -45,6 +45,7 @@ use crate::operators::merged_operators::merged_relational_operators::merged_anti
 use crate::operators::merged_operators::merged_relational_operators::merged_join::MergedJoinOperator;
 use crate::operators::merged_operators::merged_relational_operators::merged_union::MergedUnionOperator;
 use crate::operators::non_temporal_shared_functions::{get_wanted_indices, split_keys};
+use crate::operators::past_temporal::lazy_neg_since_join::lazy_neg_since_join;
 use crate::operators::past_temporal::past_operators::PastOperators;
 use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
 use crate::operators::relational::relational_operators::RelationalOperators;
@@ -53,6 +54,7 @@ use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
 use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
 use crate::parser::signature_parser::{constant_to_sig_type, SigType};
+use crate::timeunits::TimeInterval;
 use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TDataTime::Top;
@@ -507,6 +509,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 }
             }
             Join(e1, e2) => {
+                if let Some(out) = self.lazy_neg_since_join(&e1, &e2, &options, let_map) {
+                    return self.memoized(plan, out, cut, let_map);
+                }
                 // Per INPUT, not per side: either operand can carry the LETPAST
                 // feedback. A cross product inside the cycle needs the domain
                 // bound for the same reason the anti-joins do -- its owed tail
@@ -1281,12 +1286,74 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             _ => panic!("Evaluation operator not recognised: {:?}", plan),
         };
 
+        self.memoized(plan, out, cut, let_map)
+    }
+
+    fn memoized(
+        &mut self,
+        plan: Expr,
+        out: InternalReturn<'scope, TDataTime>,
+        cut: bool,
+        let_map: &HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
+    ) -> InternalReturn<'scope, TDataTime> {
         // A subformula built under a cut may hold outside the time domain, so it
         // is not shared with an occurrence whose verdicts there are kept.
         if !mentions_let_bound_fact(&plan, let_map) && !cut {
             self.stream_map.insert(plan, out.clone());
         }
         out
+    }
+
+    /// `B AND ((NOT A) SINCE_I C)`, in either order, as the lazy negated SINCE
+    /// join (operators::past_temporal::lazy_neg_since_join): B free of
+    /// temporal operators and LET-bound predicates, C's variables among B's
+    /// and A's among C's, outside LETPAST definitions (so never on a cycle).
+    /// Signature and attribute order are the join's. None when the shape does
+    /// not apply; the streams built for the check are memoized, so the plain
+    /// join reuses them.
+    fn lazy_neg_since_join(
+        &mut self,
+        e1: &Expr,
+        e2: &Expr,
+        options: &OperatorOptions,
+        let_map: &mut HashMap<(String, usize), (Vec<SigType>, MonitorStream<'scope, TDataTime>)>,
+    ) -> Option<InternalReturn<'scope, TDataTime>> {
+        if !options.lazy_neg_since() || options.get_is_in_let_past() {
+            return None;
+        }
+        let (b_plan, alpha_plan, beta_plan, interval, b_first) = lazy_neg_since_shape(e1, e2)?;
+        if mentions_let_bound_fact(b_plan, let_map) {
+            return None;
+        }
+        let (b_sig, b_attrs, b_stream) =
+            self.create_stream_from_evaluation_plan(b_plan.clone(), options.clone(), let_map);
+        let (_, alpha_attrs, alpha_stream) =
+            self.create_stream_from_evaluation_plan(alpha_plan.clone(), options.clone(), let_map);
+        let (beta_sig, beta_attrs, beta_stream) =
+            self.create_stream_from_evaluation_plan(beta_plan.clone(), options.clone(), let_map);
+        let among = |inner: &Vec<String>, outer: &Vec<String>| inner.iter().all(|v| outer.contains(v));
+        if !among(&beta_attrs, &b_attrs) || !among(&alpha_attrs, &beta_attrs) {
+            return None;
+        }
+        let ((at, sig), (at1, sig1)) = if b_first {
+            ((b_attrs.clone(), b_sig), (beta_attrs.clone(), beta_sig))
+        } else {
+            ((beta_attrs.clone(), beta_sig), (b_attrs.clone(), b_sig))
+        };
+        let out_sig = merge_signature(at.clone(), sig, at1.clone(), sig1);
+        let out_attrs = merge_variables_string(at, at1);
+        let stream = lazy_neg_since_join(
+            b_stream,
+            alpha_stream,
+            beta_stream,
+            self.broadcast_time_stream(),
+            &b_attrs,
+            &alpha_attrs,
+            &beta_attrs,
+            &out_attrs,
+            interval,
+        );
+        Some((out_sig, out_attrs, stream))
     }
 
     fn stream_exists(&self, plan: Expr) -> bool {
@@ -1488,6 +1555,41 @@ fn reaches_window(e: &Expr) -> bool {
         | Filter(_, _, a, _)
         | NegFilter(_, _, a) => reaches_window(a),
         Join(a, b) | UnionJoin(a, b) | Antijoin(a, b) => reaches_window(a) || reaches_window(b),
+        _ => false,
+    }
+}
+
+/// The join of B with `(NOT A) SINCE_I C`, in either order, B free of temporal
+/// operators: (B, A, C, I, whether B is the left operand). The variables are
+/// checked when the streams are built (see DataflowConstructor::lazy_neg_since_join).
+pub(crate) fn lazy_neg_since_shape<'p>(
+    e1: &'p Expr,
+    e2: &'p Expr,
+) -> Option<(&'p Expr, &'p Expr, &'p Expr, TimeInterval, bool)> {
+    match (e1, e2) {
+        (b, NegSince(alpha, beta, interval)) if is_non_temporal(b) => {
+            Some((b, alpha, beta, *interval, true))
+        }
+        (NegSince(alpha, beta, interval), b) if is_non_temporal(b) => {
+            Some((b, alpha, beta, *interval, false))
+        }
+        _ => None,
+    }
+}
+
+/// Whether every verdict of `plan` is at the time point of the facts it rests
+/// on: no temporal operator and no LET.
+fn is_non_temporal(plan: &Expr) -> bool {
+    match plan {
+        FULL | EMPTY | Fact(_, _) | Equals(_, _, _) | VarEquals(_, _, _) => true,
+        Not(e)
+        | Project(_, e)
+        | ExtendVar(_, _, e)
+        | ExtendVal(_, _, e)
+        | Filter(_, _, e, _)
+        | NegFilter(_, _, e)
+        | Aggregation(_, _, _, _, e) => is_non_temporal(e),
+        Join(l, r) | UnionJoin(l, r) | Antijoin(l, r) => is_non_temporal(l) && is_non_temporal(r),
         _ => false,
     }
 }

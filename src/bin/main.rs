@@ -159,6 +159,12 @@ pub struct ProgArgs {
     /// used, with a warning
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
+    /// Evaluate `B AND ((NOT A) SINCE C)` as a negated SINCE joined with B
+    /// (every verdict of the SINCE is computed) instead of the default lazy
+    /// join, where each fact of B asks the SINCE at its own time point. For
+    /// comparing the two; verdicts are the same
+    #[structopt(long = "eager-neg-since")]
+    eager_neg_since: bool,
 
 }
 
@@ -269,6 +275,7 @@ fn main() {
     options.set_clean_up_step(args.clean_up_step);
     options.set_merged_connectives(args.merged_connectives);
     options.set_tp_eq_ts(args.tp_eq_ts);
+    options.set_lazy_neg_since(!args.eager_neg_since);
 
     let out_put_mode = match args.mode_out_put {
         // 3 (disregard output) is documented in the README and legal.

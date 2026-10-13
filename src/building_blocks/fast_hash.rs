@@ -100,6 +100,28 @@ pub fn fast_hash<T: std::hash::Hash>(t: &T) -> u64 {
     h.finish()
 }
 
+/// Hash of the columns `idx` of `tuple`, equal to `fast_hash(&split_keys_ref(tuple, idx))`
+/// without building that vector, for element types that use the default per-element
+/// `Hash::hash_slice` (such as `Constant`, whose `Hash` is derived; primitive integers
+/// override `hash_slice` with a single byte write and would hash differently). `Vec<T>::hash`
+/// writes the length prefix through `write_usize` (the `write_length_prefix` default) and
+/// then hashes each element, and `split_keys_ref` skips indices that are out of range; both
+/// are reproduced here, so the exchange partitioning computed from this value is identical
+/// to the one computed from the materialised key. Used by the lazy negated SINCE join's
+/// exchanges.
+#[inline]
+pub fn fast_hash_columns<T: std::hash::Hash>(tuple: &[T], idx: &[usize]) -> u64 {
+    let mut h = FastHasher::default();
+    let present = idx.iter().filter(|&&i| i < tuple.len()).count();
+    h.write_usize(present);
+    for &i in idx {
+        if let Some(c) = tuple.get(i) {
+            c.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +155,36 @@ mod tests {
         for count in seen {
             assert!(count > 150, "skewed low bits: {:?}", seen);
         }
+    }
+
+    #[test]
+    fn fast_hash_columns_matches_split_keys_ref() {
+        use crate::operators::non_temporal_shared_functions::split_keys_ref;
+        let tuple = vec![
+            Constant::Int(7),
+            Constant::Str("x".into()),
+            Constant::Int(-3),
+            Constant::Str("".into()),
+        ];
+        let cases: Vec<Vec<usize>> = vec![
+            vec![],
+            vec![0],
+            vec![1, 0],
+            vec![3, 3],
+            vec![0, 1, 2, 3],
+            vec![2, 9],
+            vec![9],
+        ];
+        for idx in cases {
+            assert_eq!(
+                fast_hash_columns(&tuple, &idx),
+                fast_hash(&split_keys_ref(&tuple, &idx)),
+                "idx {:?}",
+                idx
+            );
+        }
+        let empty: Vec<Constant> = vec![];
+        assert_eq!(fast_hash_columns(&empty, &[]), fast_hash(&split_keys_ref(&empty, &vec![])));
     }
 
     #[test]

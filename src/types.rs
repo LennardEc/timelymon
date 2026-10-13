@@ -556,6 +556,11 @@ pub struct OperatorOptions {
     /// by the identity, which also dates those time points. Read and cleared on
     /// entry to every plan node.
     domain_cut: bool,
+    /// `B AND ((NOT A) SINCE C)` with B free of temporal operators: each fact
+    /// of B asks the negated SINCE at its own time point instead of joining
+    /// with every verdict of it (operators::past_temporal::lazy_neg_since_join).
+    /// On by default; `--eager-neg-since` turns it off.
+    lazy_neg_since: bool,
 }
 
 impl OperatorOptions {
@@ -584,6 +589,7 @@ impl OperatorOptions {
             samples: None,
             tp_eq_ts: false,
             domain_cut: false,
+            lazy_neg_since: true,
         }
     }
 
@@ -611,6 +617,7 @@ impl OperatorOptions {
             samples: self.samples.clone(),
             tp_eq_ts: self.tp_eq_ts,
             domain_cut: self.domain_cut,
+            lazy_neg_since: self.lazy_neg_since,
         }
     }
 
@@ -745,6 +752,12 @@ impl OperatorOptions {
         let mut options = self.clone();
         options.domain_cut = domain_cut;
         options
+    }
+    pub fn lazy_neg_since(&self) -> bool {
+        self.lazy_neg_since
+    }
+    pub fn set_lazy_neg_since(&mut self, lazy_neg_since: bool) {
+        self.lazy_neg_since = lazy_neg_since;
     }
     pub fn set_batch_delimiter(&mut self, batch_delimiter: String) {
         self.batch_delimiter = batch_delimiter

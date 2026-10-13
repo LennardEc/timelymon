@@ -20,7 +20,7 @@ use crate::types::DistributeSide::{LHS, RHS};
 use crate::types::TransmissionRange::{Multiple, Single};
 use crate::types::{
     DistributeOperator, DistributeOperatorType, DistributeSide, OperatorOptions, TDataTime,
-    TransmissionRange,
+    TransmissionRange, TransmissionType,
 };
 
 pub trait SupportOperators<'scope, T: Timestamp> {
@@ -370,6 +370,19 @@ fn subtract_ranges(cur: &[(usize, usize)], prev: &[(usize, usize)]) -> Vec<(usiz
         }
     }
     out
+}
+
+/// Sends every record to every worker, once each (the last copy is moved, not cloned).
+pub(crate) fn route_broadcast_all<'scope>(
+    stream: MonitorStream<'scope, TDataTime>,
+    peers: usize,
+) -> MonitorStream<'scope, TDataTime> {
+    stream
+        .flat_map(move |record: TransmissionType| {
+            (0..peers as u64).zip(std::iter::repeat_n(record, peers))
+        })
+        .exchange(|routed| routed.0)
+        .map(|routed| routed.1)
 }
 
 pub fn format_record(rec: Vec<Constant>) -> String {
