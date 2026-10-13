@@ -12,7 +12,7 @@ use crate::Formula;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use std::iter;
 use timely::dataflow::channels::pact::Exchange;
-use timely::dataflow::operators::FrontierNotificator;
+use crate::building_blocks::progress_data_structures::tp_notifier::TpNotifier;
 use timely::dataflow::Stream;
 use timely::progress::Timestamp;
 
@@ -131,14 +131,26 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
             "Source Base Stream",
             i,
             move |_cap, _info| {
-                let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
+                // Time points whose duplicate stash is cleared once the input
+                // frontier no longer holds them. No capability per request (see
+                // TpNotifier): the source emits within the activation, under
+                // the incoming message's time. With timely's FrontierNotificator
+                // every time point held a capability until the frontier passed
+                // it, and each activation re-sorted all of them; without claims
+                // the frontier never moves, so that work grew with every time
+                // point of the input, and once the open tail went at the end of
+                // input the held time points, pairwise incomparable, became
+                // every downstream frontier.
+                let mut notifier = TpNotifier::default();
                 let mut dedup: Vec<HashMap<usize, HashSet<Formula>>> =
                     Vec::from_iter(iter::repeat_with(HashMap::default).take(i));
 
                 move |(input, input_frontier), mut outputs| {
                     input.for_each_time(|time, data| {
-                        notifier.notify_at(time.delayed(&time, 0));
                         let tp_opt = time.time().bounds().map(|(lo, _)| lo);
+                        if let Some(tp) = tp_opt {
+                            notifier.notify_at(tp);
+                        }
 
                         for d in data.flat_map(|d| d.drain(..)) {
                             if let Formula::Fact(name, vec) = &d {
@@ -231,11 +243,11 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                         }
                     });
 
-                    notifier.for_each(&[&input_frontier], |time, _| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            for inners in dedup.iter_mut() {
-                                inners.remove(&tp);
-                            }
+                    // Every settled time point, as FrontierNotificator delivered
+                    // them: above a live island too, not only the prefix.
+                    notifier.for_each_settled(&[&input_frontier], |tp| {
+                        for inners in dedup.iter_mut() {
+                            inners.remove(&tp);
                         }
                     });
                 }
