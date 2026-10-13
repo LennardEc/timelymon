@@ -1314,12 +1314,13 @@ impl TimeSeq for ObservationSequence {
                         Empty
                     }
                 } else if ts == up_ts {
+                    // The gap ends at a run of tps dated `ts`: the bound is the
+                    // LAST of them, as in the Literal arm, not the first.
                     let mut bound_tp: Option<usize> = None;
                     for i in ind + 1..view.len() {
                         if compare_ts(view.get(i), ts) == 0 {
                             if let Literal(a, _) = *view.get(i) {
                                 bound_tp = Some(a);
-                                break;
                             }
                         } else {
                             break;
@@ -1787,12 +1788,12 @@ pub(crate) mod flat_oracle {
                             Empty
                         }
                     } else if ts == up_ts {
+                        // The last tp of the run dated `ts` (mirrors chunked impl).
                         let mut bound_tp: Option<usize> = None;
                         for i in ind + 1..self.observations.len() {
                             if compare_ts(&self.observations[i], ts) == 0 {
                                 if let Literal(a, _) = self.observations[i] {
                                     bound_tp = Some(a);
-                                    break;
                                 }
                             } else {
                                 break;
@@ -2020,6 +2021,31 @@ mod chunked_differential_tests {
                 );
             }
         }
+    }
+
+    /// A gap followed by a run of tps with equal timestamps (tps 9 and 10 both
+    /// dated 6, tps 0..=8 undated, as on data/OpenBugs/soak_flake_168.csv): the
+    /// upper-bound tp of ts 6 is the last tp of the run, 10, whether or not the
+    /// gap below is dated. It returned 9 while tp 0 was undated, so a past
+    /// window's claim grew from [0, 9] to [0, 10] once tp 0 was dated and was
+    /// clipped; at 4 workers that gave a spurious NOT SINCE verdict and, behind
+    /// a projection, duplicate verdicts.
+    #[test]
+    fn upper_bound_after_a_gap_is_the_last_tp_of_an_equal_ts_run() {
+        let mut chunked = ObservationSequence::init();
+        let mut flat = FlatObs::init();
+        // the fixture's dates in arrival order, up to tp 10's
+        let dates = [(23, 25), (25, 27), (9, 6), (35, 45), (31, 42), (11, 11), (15, 15), (41, 58), (34, 44), (10, 6)];
+        for (tp, ts) in dates {
+            chunked.insert(tp, ts);
+            flat.insert(tp, ts);
+        }
+        assert_eq!(chunked.associated_upper_bound_ts(6), InfinityIntervalsReturn::Literal(10));
+        assert_eq!(flat.associated_upper_bound_ts(6), InfinityIntervalsReturn::Literal(10));
+        chunked.insert(0, 0);
+        flat.insert(0, 0);
+        assert_eq!(chunked.associated_upper_bound_ts(6), InfinityIntervalsReturn::Literal(10));
+        assert_eq!(flat.associated_upper_bound_ts(6), InfinityIntervalsReturn::Literal(10));
     }
 
     #[test]
