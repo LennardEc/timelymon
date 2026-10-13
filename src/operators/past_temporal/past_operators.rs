@@ -3272,6 +3272,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // set_max_tp(highest_tp) contract changes. Sibling agg operators without
         // that call DO benefit and keep their agendas (since_agg 6.9x,
         // eventually_agg 1.17x measured).
+        // Groups that a time walk inserted into without merging (see insert_unmerged).
+        let mut unmerged_groups: Vec<Valuation> = Vec::new();
 
         let relevant_range_fn = if interval.is_infinite() {
             once_relevant_range_0_a_inf_special
@@ -3332,12 +3334,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         old_min, old_max, new_min, new_max, old_n, new_n,
                                     );
                                     if !vals.is_empty() {
-                                        aggreg
-                                            .entry(reorder_agg_attributes(tuple, &group_by_indices))
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(tuple[term_index].clone(), vals);
+                                        let group = reorder_agg_attributes(tuple, &group_by_indices);
+                                        let seqs = aggreg
+                                            .entry(group.clone())
+                                            .or_insert(GroupAggregationSeqs::init(agg_f));
+                                        if seqs.insert_unmerged(tuple[term_index].clone(), vals) {
+                                            unmerged_groups.push(group);
+                                        }
                                     }
                                 });
+                                // Every key of a group adds its term in this walk: merge each
+                                // touched group once, not after every key.
+                                for group in unmerged_groups.drain(..) {
+                                    aggreg.get_mut(&group).unwrap().merge_pending();
+                                }
                             }
                         }
                     });

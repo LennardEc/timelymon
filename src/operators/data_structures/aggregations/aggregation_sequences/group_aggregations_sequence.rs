@@ -61,6 +61,9 @@ pub struct GroupAggregationSeqs {
     /// group entry would be drained by the next `release` call and emit a
     /// second z-value for an already-released (tp, group).
     released: Vec<(usize, usize)>,
+    /// Lowest index of `sats` an insert has changed since the sequence was last merged
+    /// (adjacent intervals with equal aggregates joined). `None`: fully merged.
+    unmerged_from: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -77,6 +80,26 @@ impl GroupAggregationSeqs {
             sats: Vec::with_capacity(2),
             aggregation_func: agg_fn,
             released: Vec::new(),
+            unmerged_from: None,
+        }
+    }
+
+    /// Inserts like `range_insert` but leaves the joining of equal adjacent aggregates to
+    /// `merge_pending`, so an operator that inserts many terms into a group in one step merges
+    /// the group once instead of after every insert. Returns true when the sequence was fully
+    /// merged before this insert (the caller then knows the group still needs a merge).
+    pub fn insert_unmerged(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) -> bool {
+        let was_merged = self.unmerged_from.is_none();
+        self.range_insert_unmerged(cst, ranges_to_transmission_range(ranges));
+        was_merged && self.unmerged_from.is_some()
+    }
+
+    /// Joins equal adjacent aggregates from the lowest index changed since the last merge. The
+    /// sequence is fully merged below that index, so merging from the element before it
+    /// restores a fully merged sequence: only the changed part is visited.
+    pub fn merge_pending(self: &mut Self) {
+        if let Some(from) = self.unmerged_from.take() {
+            combine_adjacent_from(&mut self.sats, from.saturating_sub(1));
         }
     }
 
@@ -125,6 +148,11 @@ impl GroupAggregationSeqs {
     }
 
     pub fn range_insert(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
+        self.range_insert_unmerged(cst, ranges);
+        self.merge_pending();
+    }
+
+    fn range_insert_unmerged(self: &mut Self, cst: Constant, ranges: Vec<TransmissionRange>) {
         for range in ranges {
             // Released tps are final: CLIP away the parts already emitted and
             // keep the rest. Never drop the whole range on an overlap: a
@@ -148,6 +176,7 @@ impl GroupAggregationSeqs {
             match find_relevant_interval(&self.sats, range.clone()) {
                 Position::Inside(start_ind, upper_ind) => {
                     //println!("start index {:?}   upper index {:?}", start_ind, upper_ind);
+                    self.note_changed(start_ind);
                     let tail = self.sats.split_off(upper_ind + 1);
                     let mut merged = Vec::with_capacity((start_ind..upper_ind + 1).len() + 1);
                     merged.append(&mut merge_intervals(
@@ -171,6 +200,7 @@ impl GroupAggregationSeqs {
                             init_aggregation_logic_term(self.aggregation_func, cst.clone()),
                         ),
                     };
+                    self.note_changed(index);
                     self.sats.insert(index, val)
                 }
                 Position::Start => {
@@ -185,6 +215,7 @@ impl GroupAggregationSeqs {
                             init_aggregation_logic_term(self.aggregation_func, cst.clone()),
                         ),
                     };
+                    self.note_changed(0);
                     if self.sats.is_empty() {
                         self.sats.push(val);
                     } else {
@@ -197,12 +228,18 @@ impl GroupAggregationSeqs {
                         Single(a) => Point(a, new),
                         Multiple(a, b) => Interval(a, b, new),
                     };
+                    self.note_changed(self.sats.len());
                     self.sats.push(new_elem)
                 }
             }
             //println!("  After extend {:?}\n==========", self.sats);
         }
-        combine_adjacent_aggr_intervals(&mut self.sats);
+    }
+
+    /// An insert changes `sats` at `index` and above only, so the lowest such index bounds
+    /// what a merge has to look at.
+    fn note_changed(self: &mut Self, index: usize) {
+        self.unmerged_from = Some(self.unmerged_from.map_or(index, |from| from.min(index)));
     }
 
     pub fn insert(self: &mut Self, cst: Constant, ranges: Vec<Range<usize>>) {
@@ -222,6 +259,7 @@ impl GroupAggregationSeqs {
         group: Vec<Constant>,
         res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
     ) {
+        self.merge_pending();
         let mut tmp_group = Vec::with_capacity(group.len() + 1);
         tmp_group.push(Int(0));
         tmp_group.extend(group);
@@ -261,6 +299,7 @@ impl GroupAggregationSeqs {
         group: Vec<Constant>,
         res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
     ) -> CleanUp {
+        self.merge_pending();
         if from > up_to {
             // Empty window: nothing to do, and in particular NOTHING may be
             // recorded as released.
@@ -363,6 +402,7 @@ impl GroupAggregationSeqs {
         group: Vec<Constant>,
         res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
     ) -> CleanUp {
+        self.merge_pending();
         let mut index: Option<usize> = None;
         let mut special_case: bool = false;
 
@@ -443,39 +483,36 @@ impl GroupAggregationSeqs {
     }
 }
 
-fn combine_adjacent_aggr_intervals(intervals: &mut Vec<AggrInterval>) {
-    if intervals.is_empty() || intervals.len() == 1 {
+/// Joins adjacent intervals with equal aggregates in `intervals[from..]`, keeping the first
+/// aggregate of each run. Elements are moved, never cloned: the former full pass rebuilt the
+/// whole sequence after every insert and cloned every boxed aggregate it kept, so a group's
+/// insert cost grew with the group's whole sequence (the S7 mass-deletion hours, 2026-10-11).
+fn combine_adjacent_from(intervals: &mut Vec<AggrInterval>, from: usize) {
+    if from + 1 >= intervals.len() {
         return;
     }
-    let mut result = Vec::new();
-    let mut current = intervals.remove(0);
-    for next in intervals.drain(..) {
-        match (&current, &next) {
-            (Point(x, logic1), Point(y, logic2)) if *y == x + 1 && logic1 == logic2 => {
-                current = Interval(*x, *y, logic1.clone());
-            }
-            (Interval(start, end, logic1), Point(y, logic2))
-                if *y == end + 1 && logic1 == logic2 =>
-            {
-                current = Interval(*start, *y, logic1.clone());
-            }
-            (Point(x, logic1), Interval(y, end, logic2)) if *y == x + 1 && logic1 == logic2 => {
-                current = Interval(*x, *end, logic1.clone());
-            }
-            (Interval(start, end, logic1), Interval(y, x, logic2))
-                if *y == end + 1 && logic1 == logic2 =>
-            {
-                current = Interval(*start, *x, logic1.clone());
-            }
-            _ => {
-                result.push(current);
-                current = next.clone();
-            }
+    let mut rest = intervals.drain(from..);
+    let mut current = rest.next().unwrap();
+    let mut out = Vec::with_capacity(rest.len() + 1);
+    for next in rest {
+        let joins = next.lower() == current.upper() + 1 && aggregate(&current) == aggregate(&next);
+        if joins {
+            let end = next.upper();
+            current = match current {
+                Point(x, logic) | Interval(x, _, logic) => Interval(x, end, logic),
+            };
+        } else {
+            out.push(std::mem::replace(&mut current, next));
         }
     }
+    out.push(current);
+    intervals.extend(out);
+}
 
-    result.push(current);
-    intervals.extend(result)
+fn aggregate(interval: &AggrInterval) -> &Box<dyn AggregationLogic> {
+    match interval {
+        Point(_, logic) | Interval(_, _, logic) => logic,
+    }
 }
 
 fn merge_intervals(
@@ -748,7 +785,7 @@ fn merge_one(
                 Point(a, mut agg) => {
                     // Timepoints in [start, end] other than `a` had no data before this
                     // insert, so they get a fresh aggregate from `cst`; adjacent equal
-                    // aggregates are merged by combine_adjacent_aggr_intervals afterwards.
+                    // aggregates are merged by combine_adjacent_from afterwards.
                     agg.add_cst(cst.clone());
                     if start < a {
                         let new = init_aggregation_logic_term(agg_f, cst.clone());
@@ -1724,5 +1761,311 @@ mod test {
              became order-invariant, reorder_safe may be widened -- but only \
              after re-deriving PO-3"
         );
+    }
+
+    // ---- insert_unmerged / merge_pending: one merge per group per step ----
+    //
+    // once_agg's time walk inserts every key's term with `insert_unmerged` and merges each
+    // touched group once afterwards, and every release merges pending changes first. These
+    // pin that the deferred merge leaves exactly what the per-insert merge leaves.
+
+    fn fmt_results(m: crate::building_blocks::fast_hash::FastMap<Valuation, Vec<TransmissionRange>>) -> Vec<String> {
+        let mut v: Vec<String> = m.into_iter().map(|e| format!("{e:?}")).collect();
+        v.sort();
+        v
+    }
+
+    /// The fixtures of `insert_test`, `insert_test1` and `insert_test2` in every order,
+    /// inserted without merging and merged once: the same sequence as the per-insert merge.
+    #[test]
+    fn insert_unmerged_then_merge_pending_matches_insert() {
+        let cases = vec![
+            (
+                AggFunc::Sum,
+                vec![
+                    (Int(10), vec![3..10usize, 20..25]),
+                    (Int(5), vec![3..10, 20..25]),
+                    (Int(20), vec![5..6]),
+                    (Int(30), vec![15..23]),
+                ],
+            ),
+            (
+                AggFunc::Sum,
+                vec![
+                    (Int(10), vec![3..10usize, 20..25]),
+                    (Int(5), vec![3..10, 20..25]),
+                    (Int(20), vec![5..6]),
+                    (Int(100), vec![13..14]),
+                    (Int(30), vec![15..23]),
+                ],
+            ),
+            (
+                AggFunc::Min,
+                vec![
+                    (Int(0), vec![3..10usize, 20..25]),
+                    (Int(0), vec![3..10, 20..25]),
+                    (Int(0), vec![5..6]),
+                    (Int(0), vec![10..23]),
+                ],
+            ),
+        ];
+        for (agg_f, vals) in cases {
+            for settings in vals.iter().permutations(vals.len()) {
+                let mut merged = GroupAggregationSeqs::init(agg_f);
+                let mut deferred = GroupAggregationSeqs::init(agg_f);
+                for (val, ranges) in settings {
+                    merged.insert(val.clone(), ranges.clone());
+                    deferred.insert_unmerged(val.clone(), ranges.clone());
+                }
+                deferred.merge_pending();
+                assert!(deferred.unmerged_from.is_none());
+                assert_eq!(debug_result(&mut merged.sats), debug_result(&mut deferred.sats));
+            }
+        }
+    }
+
+    /// `insert_unmerged` reports only the step from merged to unmerged, so a caller lists a
+    /// group once per walk. An insert that the released set clips away entirely changes
+    /// nothing and reports nothing; one a released island splits still inserts its ends.
+    #[test]
+    fn insert_unmerged_reports_a_group_once() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        let mut a = GroupAggregationSeqs::init(AggFunc::Cnt);
+        assert!(a.insert_unmerged(Int(1), vec![0..4usize]));
+        assert!(!a.insert_unmerged(Int(1), vec![2..6usize]), "already unmerged");
+        a.merge_pending();
+        let mut res = HashMap::default();
+        let _ = a.release_range(10, 12, vec![], &mut res);
+        assert!(!a.insert_unmerged(Int(1), vec![10..13usize]), "fully released");
+        assert!(a.unmerged_from.is_none());
+        assert!(a.insert_unmerged(Int(1), vec![9..14usize]), "the unreleased ends 9 and 13");
+        a.merge_pending();
+        assert_eq!(
+            vec![
+                (vec![Int(1)], vec![Multiple(0, 1)]),
+                (vec![Int(2)], vec![Multiple(2, 3)]),
+                (vec![Int(1)], vec![Multiple(4, 5)]),
+                (vec![Int(1)], vec![Single(9)]),
+                (vec![Int(1)], vec![Single(13)]),
+            ],
+            debug_result(&mut a.sats)
+        );
+    }
+
+    /// The release side: `release_range` on a group with unmerged inserts emits, keeps and
+    /// records exactly what it does after the per-insert merge, for every window. The
+    /// fixture leaves equal adjacent spans unmerged (counts 1 on [0,2] and [3,3]), which a
+    /// window cutting through them would otherwise keep as two remainders.
+    #[test]
+    fn insert_unmerged_then_release_range_matches_merged_path() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        let inserts = vec![
+            (Int(1), vec![0..3usize]),
+            (Int(1), vec![3..6usize]),
+            (Int(2), vec![4..9usize]),
+            (Int(2), vec![9..12usize]),
+            (Int(5), vec![7..8usize]),
+        ];
+        for agg_f in [
+            AggFunc::Cnt,
+            AggFunc::Sum,
+            AggFunc::Min,
+            AggFunc::Max,
+            AggFunc::Med,
+            AggFunc::Avg,
+        ] {
+            for from in 0..13usize {
+                for up_to in from.saturating_sub(1)..13 {
+                    let mut merged = GroupAggregationSeqs::init(agg_f);
+                    let mut deferred = GroupAggregationSeqs::init(agg_f);
+                    for (val, ranges) in inserts.iter() {
+                        merged.insert(val.clone(), ranges.clone());
+                        deferred.insert_unmerged(val.clone(), ranges.clone());
+                    }
+                    let (mut rm, mut rd) = (HashMap::default(), HashMap::default());
+                    let vm = merged.release_range(from, up_to, vec![Int(7)], &mut rm);
+                    let vd = deferred.release_range(from, up_to, vec![Int(7)], &mut rd);
+                    let at = format!("{agg_f:?} [{from}, {up_to}]");
+                    assert_eq!(vm, vd, "verdict at {at}");
+                    assert_eq!(fmt_results(rm), fmt_results(rd), "emissions at {at}");
+                    assert_eq!(merged.released, deferred.released, "released set at {at}");
+                    assert!(deferred.unmerged_from.is_none(), "merged at {at}");
+                    assert_eq!(
+                        debug_result(&mut merged.sats),
+                        debug_result(&mut deferred.sats),
+                        "survivors at {at}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Random insert and release sequences over the six aggregation functions. One group
+    /// merges after every insert, the other inserts with `insert_unmerged` and merges only at
+    /// random points and through the releases. After every operation both emit the same
+    /// verdicts, and these equal a per-time-point model (each tp's multiset of terms, minus
+    /// the released set). After every merge the sequence is canonical: sorted, no inverted
+    /// span, and no two adjacent spans with equal aggregates, so a merge from index 0 would
+    /// change nothing.
+    #[test]
+    fn insert_unmerged_random_differential() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::operators::data_structures::aggregations::aggregation_types::init_aggregation_logic_term;
+        use super::aggregate;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        // xorshift64*: deterministic, no seed from the environment.
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut rand = move |n: usize| -> usize {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            ((state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11) % n as u64) as usize
+        };
+
+        fn model_value(agg_f: AggFunc, terms: &[i64]) -> String {
+            let mut agg = init_aggregation_logic_term(agg_f, Int(terms[0]));
+            for t in &terms[1..] {
+                agg.add_cst(Int(*t));
+            }
+            format!("{:?}", agg.extract())
+        }
+        fn pairs(res: HashMap<Valuation, Vec<TransmissionRange>>) -> Vec<(usize, String)> {
+            let mut out = Vec::new();
+            for (val, ranges) in res {
+                for r in ranges {
+                    for tp in r.start()..=r.end() {
+                        out.push((tp, format!("{:?}", val[0])));
+                    }
+                }
+            }
+            out.sort();
+            out
+        }
+        fn model_release(
+            agg_f: AggFunc,
+            model: &mut BTreeMap<usize, Vec<i64>>,
+            released: &mut BTreeSet<usize>,
+            from: usize,
+            up_to: usize,
+            mark: bool,
+        ) -> Vec<(usize, String)> {
+            let tps: Vec<usize> = model.range(from..=up_to).map(|(tp, _)| *tp).collect();
+            let out = tps
+                .into_iter()
+                .map(|tp| (tp, model_value(agg_f, &model.remove(&tp).unwrap())))
+                .collect();
+            if mark {
+                released.extend(from..=up_to);
+            }
+            out
+        }
+        fn check_canonical(a: &GroupAggregationSeqs, model: &BTreeMap<usize, Vec<i64>>, agg_f: AggFunc, at: &str) {
+            assert!(a.unmerged_from.is_none(), "{at}: merged");
+            for w in a.sats.windows(2) {
+                assert!(w[0].upper() < w[1].lower(), "{at}: unsorted {:?}", a.sats);
+                assert!(
+                    !(w[0].upper() + 1 == w[1].lower() && aggregate(&w[0]) == aggregate(&w[1])),
+                    "{at}: equal adjacent spans left unmerged {:?}",
+                    a.sats
+                );
+            }
+            let mut got = Vec::new();
+            for e in a.sats.iter() {
+                assert!(e.lower() <= e.upper(), "{at}: inverted span {e:?}");
+                let value = format!("{:?}", aggregate(e).clone().extract());
+                for tp in e.lower()..=e.upper() {
+                    got.push((tp, value.clone()));
+                }
+            }
+            let want: Vec<(usize, String)> =
+                model.iter().map(|(tp, terms)| (*tp, model_value(agg_f, terms))).collect();
+            assert_eq!(want, got, "{at}: parked aggregates");
+        }
+
+        for agg_f in [
+            AggFunc::Cnt,
+            AggFunc::Sum,
+            AggFunc::Min,
+            AggFunc::Max,
+            AggFunc::Med,
+            AggFunc::Avg,
+        ] {
+            for run in 0..300 {
+                let mut merged = GroupAggregationSeqs::init(agg_f);
+                let mut deferred = GroupAggregationSeqs::init(agg_f);
+                let mut model: BTreeMap<usize, Vec<i64>> = BTreeMap::new();
+                let mut released: BTreeSet<usize> = BTreeSet::new();
+                for step in 0..40 {
+                    let at = format!("{agg_f:?} run {run} step {step}");
+                    let (mut rm, mut rd) = (HashMap::default(), HashMap::default());
+                    let want = match rand(20) {
+                        0..=11 => {
+                            // one or two sorted, disjoint ranges; few distinct terms, so
+                            // equal adjacent aggregates are common
+                            let term = rand(3) as i64;
+                            let lo = rand(24);
+                            let hi = lo + rand(5);
+                            let mut ranges = vec![lo..hi + 1];
+                            if rand(2) == 0 {
+                                let lo2 = hi + 1 + rand(3);
+                                ranges.push(lo2..lo2 + 1 + rand(5));
+                            }
+                            for r in ranges.iter() {
+                                for tp in r.clone() {
+                                    if !released.contains(&tp) {
+                                        model.entry(tp).or_default().push(term);
+                                    }
+                                }
+                            }
+                            merged.insert(Int(term), ranges.clone());
+                            deferred.insert_unmerged(Int(term), ranges);
+                            check_canonical(&merged, &model, agg_f, &at);
+                            continue;
+                        }
+                        12..=13 => {
+                            deferred.merge_pending();
+                            check_canonical(&deferred, &model, agg_f, &at);
+                            continue;
+                        }
+                        14..=16 => {
+                            let from = rand(26);
+                            let up_to = (from + rand(9)).saturating_sub(1);
+                            let vm = merged.release_range(from, up_to, vec![], &mut rm);
+                            let vd = deferred.release_range(from, up_to, vec![], &mut rd);
+                            assert_eq!(vm, vd, "{at}: verdict");
+                            if from > up_to {
+                                Vec::new()
+                            } else {
+                                model_release(agg_f, &mut model, &mut released, from, up_to, true)
+                            }
+                        }
+                        17..=18 => {
+                            let up_to = rand(26);
+                            let vm = merged.release(up_to, vec![], &mut rm);
+                            let vd = deferred.release(up_to, vec![], &mut rd);
+                            assert_eq!(vm, vd, "{at}: verdict");
+                            model_release(agg_f, &mut model, &mut released, 0, up_to, true)
+                        }
+                        _ => {
+                            merged.release_all(vec![], &mut rm);
+                            deferred.release_all(vec![], &mut rd);
+                            model_release(agg_f, &mut model, &mut released, 0, usize::MAX, false)
+                        }
+                    };
+                    let got = pairs(rm);
+                    assert_eq!(want, got, "{at}: emissions against the model");
+                    assert_eq!(got, pairs(rd), "{at}: emissions of the deferred merge");
+                    assert_eq!(merged.released, deferred.released, "{at}: released set");
+                    check_canonical(&merged, &model, agg_f, &at);
+                    check_canonical(&deferred, &model, agg_f, &at);
+                    assert_eq!(
+                        debug_result(&mut merged.sats),
+                        debug_result(&mut deferred.sats),
+                        "{at}: survivors"
+                    );
+                }
+            }
+        }
     }
 }
