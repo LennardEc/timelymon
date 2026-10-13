@@ -58,6 +58,20 @@ pub(crate) fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Optio
     None
 }
 
+/// The date the aggregations' islands-aware release erodes a settled region
+/// `[region_lo, _]` from: the date of the live tp `region_lo - 1` once it is
+/// delivered, otherwise the region's own first date. This is the reach bound
+/// `owed_hulls` gives the island ending at `region_lo - 1` (its own date, else
+/// the first resolved tp above it, which is `region_lo`), so every position the
+/// erosion leaves parked lies inside that island's claim. A region starting at
+/// 0 has no live tp below it; the scalar pass releases it.
+fn erosion_anchor_ts(obs_seq: &mut ObservationSequence, region_lo: usize) -> Option<usize> {
+    region_lo
+        .checked_sub(1)
+        .and_then(|below| resolved_ts(obs_seq, below))
+        .or_else(|| resolved_ts(obs_seq, region_lo))
+}
+
 /// The past temporal operators' owed antichain on a gapped input: one bounded
 /// claim per pending input island, dilated to a SOUND bound on its emission
 /// reach, plus the time-driven open tail (joined by the open floor of the
@@ -1561,10 +1575,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // `once_agg`: an aggregate at position p is final when its
                     // whole WINDOW is settled, not when p is, so over a settled
                     // region [s, e] the releasable positions are [p0, e] with p0
-                    // the first p having ts(p) > ts(s) + window_end. The settled
-                    // set here is the intersection of all THREE inputs. Purely
-                    // additive to the scalar pass below; skipped for an infinite
-                    // window, which reaches back forever.
+                    // the first p having ts(p) > ts(s - 1) + window_end, anchored
+                    // where `owed_hulls` dilates from (`erosion_anchor_ts`; see
+                    // `once_agg` for the verdicts lost when the two disagree).
+                    // The settled set here is the intersection of all THREE
+                    // inputs. Purely additive to the scalar pass below; skipped
+                    // for an infinite window, which reaches back forever.
                     if !interval.is_infinite() {
                         let cut = crate::types::SettledCut::from_frontiers(
                             &[
@@ -1575,7 +1591,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             usize::MAX,
                         );
                         for (region_lo, region_hi) in cut.settled_regions() {
-                            let Some(ts_lo) = resolved_ts(&mut obs_seq, region_lo) else {
+                            let Some(ts_lo) = erosion_anchor_ts(&mut obs_seq, region_lo) else {
                                 continue;
                             };
                             let bound = ts_lo
@@ -2100,7 +2116,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // final when its whole WINDOW is settled, not when p is, so
                     // over a settled region [s, e] the releasable positions are
                     // [p0, e] with p0 the first p having ts(p) > ts(s) +
-                    // window_end. Purely additive to the scalar pass below, and
+                    // window_end. The anchor stays at ts(s), one step more
+                    // conservative than `erosion_anchor_ts`: the floor published
+                    // here is open from the lowest parked position, so a position
+                    // left parked keeps its capability without a matching hull
+                    // claim. Purely additive to the scalar pass below, and
                     // deliberately the ONLY half of the conversion done here:
                     // step 3 would replace the capability handling, and this
                     // operator's `downgrade_owed_letpast` carries freeze-not-empty
@@ -3367,12 +3387,23 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // WINDOW is settled, not when p is: the EROSION dual of the
                     // dilation the hulls use. Over a settled region [s, e] the
                     // releasable positions are [p0, e], where p0 is the first
-                    // position whose window starts above s, i.e. the first p
-                    // with ts(p) > ts(s) + window_end. The strict `+ 1` is not
-                    // an off-by-one: equal timestamps mean `associated_lower_
-                    // bound_ts(ts(s))` can land BELOW s, which would pull a live
-                    // time-point into the window. One ts unit of conservatism
-                    // buys the guarantee.
+                    // position whose window lies above the live tp s - 1, i.e.
+                    // the first p with ts(p) > ts(s - 1) + window_end.
+                    //
+                    // The anchor must be the one `owed_hulls` dilates from, or
+                    // a position is neither released here nor claimed there.
+                    // The hull bounds the island ending at s - 1 by that tp's
+                    // OWN date once it is delivered (b6ae9908), so the erosion
+                    // anchors there too. Anchored at ts(s), as before, the
+                    // positions with ts(s - 1) + window_end < ts(p) <= ts(s) +
+                    // window_end stayed parked outside every claim, and the
+                    // parked-state floor below only checks the LOWEST parked
+                    // position: the capability set dropped them and their
+                    // final release was discarded (observed: CNT ONCE[0,4]
+                    // behind a straggler at tp 0 lost every verdict at tp 5).
+                    // While s - 1 is undated the hull falls back to the first
+                    // resolved tp above the island, which is s, and so does
+                    // this anchor.
                     //
                     // Purely ADDITIVE: it releases only what the scalar pass
                     // cannot reach, and leaves `released_up_to` to that pass
@@ -3387,7 +3418,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             usize::MAX,
                         );
                         for (region_lo, region_hi) in cut.settled_regions() {
-                            let Some(ts_lo) = resolved_ts(&mut obs_seq, region_lo) else {
+                            let Some(ts_lo) = erosion_anchor_ts(&mut obs_seq, region_lo) else {
                                 continue;
                             };
                             let bound = ts_lo
@@ -3722,7 +3753,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // final when its whole WINDOW is settled, not when p is, so
                     // over a settled region [s, e] the releasable positions are
                     // [p0, e] with p0 the first p having ts(p) > ts(s) +
-                    // window_end. Purely additive to the scalar pass below, and
+                    // window_end. The anchor stays at ts(s), one step more
+                    // conservative than `erosion_anchor_ts`: the floor published
+                    // here is open from the lowest parked position, so a position
+                    // left parked keeps its capability without a matching hull
+                    // claim. Purely additive to the scalar pass below, and
                     // deliberately the ONLY half of the conversion done here:
                     // step 3 would replace the capability handling, and this
                     // operator's `downgrade_owed_letpast` carries freeze-not-empty

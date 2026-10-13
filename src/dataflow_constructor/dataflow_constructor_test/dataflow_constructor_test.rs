@@ -1532,6 +1532,146 @@ mod tests {
         }
     }
 
+    // --- Past aggregation behind a data island that outlives the time input ---
+    //
+    // `once_agg` and `since_agg` release a parked aggregate once its whole
+    // window is settled (the erosion) and keep a capability for what each
+    // pending input island can still reach (`owed_hulls`). Both must start from
+    // the same date: a position the erosion leaves parked outside every claim
+    // loses its capability, and its final release is dropped. Observed when an
+    // upstream per-batch capability kept a data island at tp 0 open after the
+    // input ended: every verdict at ts(0) + window_end + 1 was lost.
+
+    /// Runs `policy` over the in-order rounds of the trace, then closes the
+    /// time input while each worker's data input still holds an exact
+    /// capability at `island_tp`, steps the dataflow (idle long before the
+    /// 100th step), and only then retires the island. Returns every emitted
+    /// (time-point, valuation) pair, duplicates kept, sorted.
+    fn run_with_late_data_island(
+        policy: &str,
+        datas: Vec<Vec<String>>,
+        times: Vec<(usize, usize)>,
+        island_tp: usize,
+        workers: usize,
+    ) -> Vec<(usize, Valuation)> {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        let policy = policy.to_string();
+        let input_data: Vec<Vec<Formula>> = datas
+            .iter()
+            .map(|data| data.iter().map(|d| parse_formula_fact(d)).collect())
+            .collect();
+
+        timely::execute(timely::Config::process(workers), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let (mut input, cap, mut time_input, time_cap) = worker
+                .dataflow::<TDataTime, _, _>(|scope| {
+                    let ((time_input, time_cap), time_stream) =
+                        scope.new_unordered_input::<usize>();
+                    let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
+                    let (_attrs, output) = create_dataflow::<TDataTime>(
+                        parse_formula(&policy),
+                        stream,
+                        time_stream,
+                        default_options(),
+                    );
+                    output.capture_into(send);
+                    (input, input_cap, time_input, time_cap)
+                });
+
+            for (round, &(tp, ts)) in times.iter().enumerate() {
+                if worker.index() == 0 {
+                    time_input
+                        .activate()
+                        .session(&time_cap.delayed(&TimePoint(tp)))
+                        .give(ts);
+                    input
+                        .activate()
+                        .session(&cap.delayed(&TimePoint(tp)))
+                        .give_iterator(input_data[round].clone().into_iter());
+                }
+                worker.step();
+            }
+            let island = cap.delayed(&TimePoint(island_tp));
+            drop(cap);
+            drop(time_cap);
+            for _ in 0..100 {
+                worker.step();
+            }
+            drop(island);
+        })
+        .unwrap();
+
+        let mut res = Vec::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        res.push((tp, val.clone()));
+                    }
+                }
+            }
+        }
+        res.sort();
+        res
+    }
+
+    /// tps 0..=10 dated ts = tp, `A(u, 0)` at every tp u, and `B(x, 0)` for
+    /// every x except `u - 3`: the lhs of `B SINCE A` breaks three tps after
+    /// each `A`.
+    fn late_island_trace() -> (Vec<Vec<String>>, Vec<(usize, usize)>) {
+        let datas = (0..=10usize)
+            .map(|u| {
+                let mut facts = vec![format!("A({},0)", u)];
+                facts.extend(
+                    (0..=10usize)
+                        .filter(|x| u < 3 || *x != u - 3)
+                        .map(|x| format!("B({},0)", x)),
+                );
+                facts
+            })
+            .collect();
+        let times = (0..=10usize).map(|u| (u, u)).collect();
+        (datas, times)
+    }
+
+    /// One aggregate per tp for the single group y = 0, `z(t)` where defined.
+    fn per_tp(z: impl Fn(usize) -> Option<i64>) -> Vec<(usize, Valuation)> {
+        (0..=10usize)
+            .filter_map(|t| z(t).map(|v| (t, vec![Int(v), Int(0)])))
+            .collect()
+    }
+
+    #[test]
+    fn past_aggregations_keep_positions_reached_past_a_late_data_island() {
+        let (datas, times) = late_island_trace();
+        let sum = |lo: usize, hi: usize| (lo..=hi).sum::<usize>() as i64;
+        let cases: Vec<(&str, Vec<(usize, Valuation)>)> = vec![
+            // lost tp 5 = ts(0) + 4 + 1
+            (
+                "z <- CNT x; y (ONCE [0,4] A(x,y))",
+                per_tp(|t| Some(t.min(4) as i64 + 1)),
+            ),
+            // lost tp 7 = ts(0) + 6 + 1, above the output floor 1
+            (
+                "z <- SUM x; y (ONCE [2,6] A(x,y))",
+                per_tp(|t| (t >= 2).then(|| sum(t.saturating_sub(6), t - 2))),
+            ),
+            // lost tp 7; A(s) survives in the lhs only up to s + 2
+            (
+                "z <- SUM x; y (B(x,y) SINCE [0,6] A(x,y))",
+                per_tp(|t| Some(sum(t.saturating_sub(2), t))),
+            ),
+        ];
+        for (policy, expected) in cases {
+            for workers in [1usize, 2] {
+                let res =
+                    run_with_late_data_island(policy, datas.clone(), times.clone(), 0, workers);
+                assert_eq!(res, expected, "{} at {} workers", policy, workers);
+            }
+        }
+    }
+
     /// Runs `policy` on `workers` workers, delivering the rounds of the trace
     /// in `order` through unordered inputs, and returns every emitted
     /// (time-point, valuation) pair, duplicates kept, sorted.
