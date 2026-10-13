@@ -1,5 +1,7 @@
 #![allow(dead_code)]
+use crate::building_blocks::fast_hash::FastMap;
 use crate::constants::RESERVED_EXTRA_SPACE;
+use std::borrow::Cow;
 use crate::operators::data_structures::observation_sequence::InfinityIntervals::{
     InfInterval, Interval, Literal,
 };
@@ -543,6 +545,33 @@ pub struct ObservationSequence {
     // drop whole leading segments; segments never merge)
     cleaned_below: usize,
     max_chunk: usize,
+    // ---- query caches (perf audit F5) ----------------------------------------
+    // Everything below is DERIVED from `chunks`/`cleaned_up` and is thrown away by
+    // `touch()`, which every mutating path calls. Between two mutations the store
+    // is immutable, and the operators' time-event sweeps ask the same few queries
+    // once per satisfaction entry per key (keys x entries times), so a hit replaces
+    // an offsets rebuild plus two binary searches and their scans with one lookup.
+    //
+    // Cached `GlobalView` offsets: valid iff `view_valid`.
+    view_starts: Vec<usize>,
+    view_total: usize,
+    view_valid: bool,
+    // Memo of the timestamp-directed queries, keyed by their exact arguments.
+    ts_memo: FastMap<TsQuery, InfinityIntervalsReturn>,
+    // Memo of `locate_bin` (the tp-directed lookups), keyed by tp.
+    tp_memo: FastMap<usize, Pos>,
+}
+
+/// Key of a memoised timestamp-directed query (`ObservationSequence::ts_memo`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum TsQuery {
+    /// `associated_interval_ts_exact(lower_ts, upper_ts, direction)`; the bool is
+    /// `direction == Past`.
+    Exact(usize, usize, bool),
+    /// `associated_lower_bound_ts(ts)`
+    Lower(usize),
+    /// `associated_upper_bound_ts(ts)`
+    Upper(usize),
 }
 
 impl ObservationSequence {
@@ -554,7 +583,67 @@ impl ObservationSequence {
             cleaned_up: false,
             cleaned_below: 0,
             max_chunk,
+            view_starts: Vec::new(),
+            view_total: 0,
+            view_valid: false,
+            ts_memo: FastMap::default(),
+            tp_memo: FastMap::default(),
         }
+    }
+
+    /// Invalidate every derived cache. MUST be called by every path that mutates
+    /// `chunks`, `cleaned_up` or `cleaned_below`, and no memoised lookup may run
+    /// between a mutation and its `touch()` (the mutating methods therefore call
+    /// it BEFORE they mutate; their own lookups before that point are unmemoised
+    /// or are cleared here anyway).
+    #[inline]
+    fn touch(&mut self) {
+        self.view_valid = false;
+        if !self.ts_memo.is_empty() {
+            self.ts_memo.clear();
+        }
+        if !self.tp_memo.is_empty() {
+            self.tp_memo.clear();
+        }
+    }
+
+    /// Rebuild the cached chunk offsets if a mutation invalidated them. O(#chunks),
+    /// once per mutation instead of once per query.
+    #[inline]
+    fn ensure_view(&mut self) {
+        if !self.view_valid {
+            self.view_starts.clear();
+            let mut acc = 0usize;
+            for c in &self.chunks {
+                self.view_starts.push(acc);
+                acc += c.len();
+            }
+            self.view_total = acc;
+            self.view_valid = true;
+        }
+    }
+
+    /// The global-index view over the current chunks, borrowing the cached
+    /// offsets. Call `ensure_view()` first (asserted in debug builds).
+    #[inline]
+    fn view(&self) -> GlobalView<'_> {
+        debug_assert!(self.view_valid, "view() before ensure_view()");
+        GlobalView {
+            chunks: &self.chunks,
+            starts: Cow::Borrowed(&self.view_starts),
+            total: self.view_total,
+        }
+    }
+
+    /// Memoised `locate_bin`: positions stay valid until the next mutation.
+    #[inline]
+    fn locate_bin_memo(&mut self, time_point: usize) -> Pos {
+        if let Some(pos) = self.tp_memo.get(&time_point) {
+            return *pos;
+        }
+        let pos = self.locate_bin(time_point);
+        self.tp_memo.insert(time_point, pos);
+        pos
     }
 
     /// Test-only constructor with an explicit chunk bound (the differential fuzz
@@ -576,6 +665,7 @@ impl ObservationSequence {
             .chunks(s.max_chunk)
             .map(|c| c.to_vec())
             .collect();
+        s.touch();
         s
     }
 
@@ -751,7 +841,10 @@ impl ObservationSequence {
 /// flat index arithmetic preserves today's results bit-for-bit.
 struct GlobalView<'a> {
     chunks: &'a [Vec<InfinityIntervals>],
-    starts: Vec<usize>,
+    /// Chunk start offsets. Borrowed from `ObservationSequence::view_starts` on
+    /// the query paths (see `view()`); owned only when built from raw chunks
+    /// (tests).
+    starts: Cow<'a, [usize]>,
     total: usize,
 }
 
@@ -765,7 +858,7 @@ impl<'a> GlobalView<'a> {
         }
         GlobalView {
             chunks,
-            starts,
+            starts: Cow::Owned(starts),
             total: acc,
         }
     }
@@ -1025,6 +1118,10 @@ impl TimeSeq for ObservationSequence {
         if time_point < self.cleaned_below {
             return;
         }
+        // Every path below may edit `chunks`; drop the derived caches up front.
+        // (Nothing below uses a memoised lookup: the searches are `locate_find`,
+        // `inside_tp` and `next_pos`.)
+        self.touch();
 
         // max case: a received tp always lies strictly below the sentinel's start,
         // so no duplicate check is needed on this path (checking it first instead
@@ -1124,7 +1221,8 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_interval_tp(&mut self, time_point: usize) -> InfinityIntervalsReturn {
-        match self.seg(self.locate_bin(time_point)) {
+        let pos = self.locate_bin_memo(time_point);
+        match self.seg(pos) {
             Literal(_, b) => InfinityIntervalsReturn::Literal(b),
             Interval(_, _, a, b) => InfinityIntervalsReturn::Interval(a, b),
             InfInterval(_, _) => Empty,
@@ -1132,7 +1230,8 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn new_associated_interval_tp(&mut self, time_point: usize) -> Option<(usize, usize)> {
-        match self.seg(self.locate_bin(time_point)) {
+        let pos = self.locate_bin_memo(time_point);
+        match self.seg(pos) {
             Literal(_, b) => Some((b, b)),
             Interval(_, _, a, b) => Some((a, b)),
             InfInterval(_, _) => None,
@@ -1145,53 +1244,70 @@ impl TimeSeq for ObservationSequence {
         upper_ts: usize,
         direction: TimeMode,
     ) -> InfinityIntervalsReturn {
-        let view = GlobalView::new(&self.chunks);
-        let new_ind_lower = match find_index_ts_g(&view, lower_ts) {
-            None => None,
-            Some(x) => {
-                if let TimeMode::Past = direction {
-                    search_lowest_past_g(&view, x, lower_ts, upper_ts)
-                } else {
-                    search_lowest_future_g(&view, x, lower_ts, upper_ts, self.cleaned_up)
-                }
-            }
-        };
-
-        let new_ind_upper = match find_index_ts_g(&view, upper_ts) {
-            None => None,
-            Some(x) => search_highest_g(&view, x, lower_ts, upper_ts),
-        };
-
-        match (new_ind_lower, new_ind_upper) {
-            (Some(low_ind), Some(up_ind)) => {
-                let lower_bound_tp = if let Literal(a, _) = *view.get(low_ind) {
-                    a
-                } else {
-                    0
-                };
-                let upper_bound_tp = if let Literal(a, _) = *view.get(up_ind) {
-                    a
-                } else {
-                    0
-                };
-
-                if lower_bound_tp != upper_bound_tp {
-                    InfinityIntervalsReturn::Interval(lower_bound_tp, upper_bound_tp)
-                } else {
-                    InfinityIntervalsReturn::Literal(lower_bound_tp)
-                }
-            }
-            (Some(ind), None) | (None, Some(ind)) => match *view.get(ind) {
-                Literal(a, _) => InfinityIntervalsReturn::Literal(a),
-                Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
-                InfInterval(_, _) => Empty,
-            },
-            (None, None) => Empty,
+        let is_past = matches!(direction, TimeMode::Past);
+        let key = TsQuery::Exact(lower_ts, upper_ts, is_past);
+        if let Some(hit) = self.ts_memo.get(&key) {
+            return *hit;
         }
+        self.ensure_view();
+        let res = {
+            let view = self.view();
+            let new_ind_lower = match find_index_ts_g(&view, lower_ts) {
+                None => None,
+                Some(x) => {
+                    if is_past {
+                        search_lowest_past_g(&view, x, lower_ts, upper_ts)
+                    } else {
+                        search_lowest_future_g(&view, x, lower_ts, upper_ts, self.cleaned_up)
+                    }
+                }
+            };
+
+            let new_ind_upper = match find_index_ts_g(&view, upper_ts) {
+                None => None,
+                Some(x) => search_highest_g(&view, x, lower_ts, upper_ts),
+            };
+
+            match (new_ind_lower, new_ind_upper) {
+                (Some(low_ind), Some(up_ind)) => {
+                    let lower_bound_tp = if let Literal(a, _) = *view.get(low_ind) {
+                        a
+                    } else {
+                        0
+                    };
+                    let upper_bound_tp = if let Literal(a, _) = *view.get(up_ind) {
+                        a
+                    } else {
+                        0
+                    };
+
+                    if lower_bound_tp != upper_bound_tp {
+                        InfinityIntervalsReturn::Interval(lower_bound_tp, upper_bound_tp)
+                    } else {
+                        InfinityIntervalsReturn::Literal(lower_bound_tp)
+                    }
+                }
+                (Some(ind), None) | (None, Some(ind)) => match *view.get(ind) {
+                    Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+                    Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
+                    InfInterval(_, _) => Empty,
+                },
+                (None, None) => Empty,
+            }
+        };
+        self.ts_memo.insert(key, res);
+        res
     }
 
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
-        let view = GlobalView::new(&self.chunks);
+        if let Some(hit) = self.ts_memo.get(&TsQuery::Lower(ts)) {
+            return *hit;
+        }
+        self.ensure_view();
+        // Immediately-invoked closure so the body's early `return`s stay as they
+        // were while the result is still captured for the memo.
+        let res = (|| -> InfinityIntervalsReturn {
+        let view = self.view();
         let ind = find_index_ts_g(&view, ts).unwrap_or(0);
         // Retreat for the exact-hit arms: the lower bound is the smallest
         // RESOLVED tp with ts(tp) >= `ts`. Under OOO resolution the equal-ts
@@ -1252,12 +1368,20 @@ impl TimeSeq for ObservationSequence {
         } else {
             Empty
         }
+        })();
+        self.ts_memo.insert(TsQuery::Lower(ts), res);
+        res
     }
 
     fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
-        let view = GlobalView::new(&self.chunks);
+        if let Some(hit) = self.ts_memo.get(&TsQuery::Upper(ts)) {
+            return *hit;
+        }
+        self.ensure_view();
+        let res = {
+        let view = self.view();
         let ind = find_index_ts_g(&view, ts).unwrap_or(0);
-        return match *view.get(ind) {
+        match *view.get(ind) {
             Literal(a, b) => {
                 if ts >= b {
                     // Exact hit: the binary search may land on any Literal of a
@@ -1363,7 +1487,10 @@ impl TimeSeq for ObservationSequence {
                     }
                 }
             }
+        }
         };
+        self.ts_memo.insert(TsQuery::Upper(ts), res);
+        res
     }
 
     /// Materializes a flat Vec exactly as the old implementation did; external
@@ -1386,6 +1513,9 @@ impl TimeSeq for ObservationSequence {
     /* Frontier tp is always a Literal */
     fn clean_up_tp(&mut self, frontier_tp: usize) {
         let (ci, si) = self.locate_bin(frontier_tp);
+        // Drops segments and moves the bounds below: invalidate the derived caches
+        // before touching the store.
+        self.touch();
         if let Literal(_, _) = self.chunks[ci][si] {
             // whole chunks below the frontier segment are dropped in O(1) each,
             // then the frontier's own chunk is trimmed once
@@ -1413,8 +1543,9 @@ impl TimeSeq for ObservationSequence {
         // the tp of the matched Literal is captured during the scan (the flat
         // code re-read observations[up], which is that same Literal)
         let mut index: Option<(usize, usize)> = None;
+        self.ensure_view();
         {
-            let view = GlobalView::new(&self.chunks);
+            let view = self.view();
             let mut running_index = 0usize;
             loop {
                 if let Literal(tp, ts) = *view.get(running_index) {
@@ -1441,6 +1572,8 @@ impl TimeSeq for ObservationSequence {
         }
 
         if let Some((up, last_tp)) = index {
+            // About to drop segments and move the bounds: invalidate the caches.
+            self.touch();
             // the segment at `up` is the highest drained Literal; the drained prefix is a run
             // of Literals with consecutive tps, so every tp below its successor is cleaned
             if last_tp + 1 > self.cleaned_below {
