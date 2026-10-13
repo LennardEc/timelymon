@@ -709,6 +709,12 @@ pub fn free_variables(f: Formula) -> BTreeSet<Arg> {
             l.append(&mut b);
             l
         }
+        // fv of an aggregation: the result variable plus the group-by variables.
+        Aggregation(result_var, _, _, group_by, _) => {
+            let mut l: BTreeSet<Arg> = group_by.into_iter().map(Arg::Var).collect();
+            l.insert(Arg::Var(result_var));
+            l
+        }
         _ => BTreeSet::new(),
     }
 }

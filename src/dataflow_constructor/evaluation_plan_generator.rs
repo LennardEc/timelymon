@@ -2440,6 +2440,39 @@ mod tests {
         test_bool_formula(f, expected)
     }
 
+    /// A comparison on an aggregation's result variable filters the
+    /// aggregation's output: the result variable is bound by the aggregation.
+    /// Before, the planner saw no free variables in an aggregation, rejected
+    /// `c > 20` as unbound and planned `c = 20` as an assignment of a second
+    /// `c` column.
+    #[test]
+    fn conj_plan_filters_on_aggregation_result() {
+        let agg = parse_formula("c <- CNT x; y P(x,y)");
+        for op in [">", "<", "="] {
+            let f = parse_formula(&format!("(c <- CNT x; y P(x,y)) AND c {op} 20"));
+            let expected = build_filter(
+                "c".to_string(),
+                Cst(Int(20)),
+                build_assignment(agg.clone()),
+                op.to_string(),
+            );
+            test_bool_formula(f.clone(), expected);
+            assert_eq!(check_monitorable(&f), Ok(()), "`c {op} 20` must be monitorable");
+        }
+        // group-by variables are bound as well
+        let f = parse_formula("(c <- CNT x; y P(x,y)) AND y > 3");
+        assert_eq!(
+            generate_evaluation_plan(&f),
+            build_filter("y".to_string(), Cst(Int(3)), build_assignment(agg.clone()), ">".to_string())
+        );
+        // the aggregated variable is not free in the aggregation's output
+        let f = parse_formula("(c <- CNT x; y P(x,y)) AND x > 3");
+        assert!(check_monitorable(&f).is_err());
+        // AND NOT on the result variable filters as well
+        let f = parse_formula("(c <- CNT x; y P(x,y)) AND NOT c = 20");
+        assert_eq!(check_monitorable(&f), Ok(()));
+    }
+
     #[test]
     fn conj_plan_var_equals_var() {
         let variable1 = "x";
