@@ -2126,6 +2126,15 @@ pub fn insert_into_nested_stash(
     insert_into_shallow_stash(non_key, input_ranges, inner_map, stats)
 }
 
+/// Did an insert move the earliest stored range's end forward in time?
+pub(crate) fn ends_sooner(before: Option<usize>, after: Option<usize>) -> bool {
+    match (before, after) {
+        (Some(b), Some(a)) => a < b,
+        (None, Some(_)) => true,
+        _ => false,
+    }
+}
+
 fn insert_into_shallow_stash(
     key: Vec<Constant>,
     input_ranges: Vec<TransmissionRange>,

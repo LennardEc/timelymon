@@ -15,6 +15,17 @@ impl DedupSequence {
         DedupSequence { sats: vec![] }
     }
 
+    /// Number of recorded intervals.
+    pub(crate) fn len(&self) -> usize {
+        self.sats.len()
+    }
+
+    /// Last time point of the earliest recorded interval: once the cut reaches
+    /// it, no later input can overlap that interval.
+    pub(crate) fn first_end(&self) -> Option<usize> {
+        self.sats.first().map(|x| x.maximum_of())
+    }
+
     pub(crate) fn dedup(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         if ranges.is_empty() {
             return vec![];
@@ -391,5 +402,21 @@ mod tests {
         let res = seq.clean_up(frontier);
         assert_eq!(res, CleanUp::Keep);
         assert_eq!(seq.sats.len(), 4);
+    }
+
+    #[test]
+    fn test_first_end_follows_the_earliest_interval() {
+        let mut seq = DedupSequence::new();
+        assert_eq!(seq.first_end(), None);
+        let _ = seq.dedup(vec![TransmissionRange::Multiple(10, 12)]);
+        assert_eq!(seq.first_end(), Some(12));
+        // an interval arriving out of order ahead of it ends sooner
+        let _ = seq.dedup(vec![TransmissionRange::Single(4)]);
+        assert_eq!(seq.first_end(), Some(4));
+        // a due visit at the cut 4 drops it (the projection cleans at cut + 1)
+        assert_eq!(seq.clean_up(4 + 1), CleanUp::Keep);
+        assert_eq!(seq.first_end(), Some(12));
+        assert_eq!(seq.clean_up(12 + 1), CleanUp::CleanUp);
+        assert_eq!(seq.first_end(), None);
     }
 }
