@@ -62,6 +62,14 @@ pub trait OverlapFreeSequencesFuture {
     fn first_run_beta(&self) -> Option<usize> {
         None
     }
+    /// Bounded windows: the lowest position the run the rule cuts first has
+    /// emitted. A run cut back to its last beta keeps the positions its
+    /// earlier betas emitted, so it can lie below that beta's reach; a beta
+    /// arriving late that covers one of them must find the run (see
+    /// `eventually_due`). `None` when no run is stored.
+    fn first_run_lowest(&self) -> Option<usize> {
+        None
+    }
     /// The earliest parked beta: one whose window cannot be placed yet. The
     /// rule never removes it; an update that places it starts a run.
     fn first_parked(&self) -> Option<usize> {
@@ -287,6 +295,10 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         self.satisfactions.first().map(|beta| beta.tp)
     }
 
+    fn first_run_lowest(&self) -> Option<usize> {
+        self.satisfactions.first().map(|beta| beta.lowest)
+    }
+
     fn window_end(&self) -> Option<usize> {
         Some(self.interval.get_raw_end())
     }
@@ -391,6 +403,12 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
 
     fn first_run_beta(&self) -> Option<usize> {
         self.satisfactions.first().map(|run| run.lowest_tp)
+    }
+
+    /// The rule cuts a run back to its last beta once its earliest is dead
+    /// and keeps the positions the run emitted: they reach below that beta.
+    fn first_run_lowest(&self) -> Option<usize> {
+        self.satisfactions.first().map(|run| run.lowest)
     }
 
     fn first_parked(&self) -> Option<usize> {

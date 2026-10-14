@@ -5,7 +5,15 @@
 //! - Below, one hop: a time point that can still carry a timestamp at least
 //!   ts(i) - b, i the run's earliest beta, extends the run down once dated,
 //!   and a late beta there merges into it. The window starts after the last
-//!   time point dated before that (`start_by_ts`), or at 0.
+//!   time point dated before that (`start_by_ts`), or at 0. It also reaches
+//!   every time point that can carry a beta re-deriving a position the run
+//!   emitted: that beta's timestamp is at least the position's, so the window
+//!   starts no later than the first time point that can carry the timestamp
+//!   of the run's lowest position. A run as it grows by inserts and updates
+//!   has every position within its earliest beta's reach, so this adds
+//!   nothing; a run the [a,b] rule cut back to its last beta keeps the
+//!   positions its earlier betas emitted, below that beta's reach, and a late
+//!   beta covering one of them would emit it again were the run gone.
 //! - Above, two hops: a beta that can carry a timestamp at most ts(d) + b, d
 //!   the run's death (`next_death_tp`), re-derives positions of the run up to
 //!   its highest one, and a removed run would emit them again. For [0,b] d is
@@ -65,6 +73,18 @@ fn run_start(first: usize, b: usize, obs_seq: &mut ObservationSequence) -> usize
     start_by_ts(obs_seq, ts_floor(obs_seq, first).saturating_sub(b))
 }
 
+/// Lower `start`, the window start of `seq`'s first run by its earliest
+/// beta, to the first time point that can carry the timestamp of the run's
+/// lowest position: a beta that re-derives a position the run emitted has a
+/// timestamp at least that position's, so it lies at or above it. Only a run
+/// cut back to its last beta has positions below that beta's reach.
+fn reach_positions(seq: &dyn OverlapFreeSequencesFuture, start: usize, obs_seq: &mut ObservationSequence) -> usize {
+    match seq.first_run_lowest() {
+        Some(lowest) => start.min(start_by_ts(obs_seq, ts_floor(obs_seq, lowest))),
+        None => start,
+    }
+}
+
 /// The window of a run whose earliest beta is `first` and whose death is
 /// `death`. An undated death counts with the greatest timestamp it can carry,
 /// the next date above it; with none above it the end is not known before a
@@ -96,7 +116,11 @@ pub(crate) fn key_window(
         return Some(DueWindow::unfinished(0, UNDATED));
     };
     match (seq.first_run_beta(), seq.next_death_tp()) {
-        (Some(first), Some(death)) => Some(run_window(first, death, b, obs_seq)),
+        (Some(first), Some(death)) => {
+            let mut window = run_window(first, death, b, obs_seq);
+            window.start = reach_positions(seq, window.start, obs_seq);
+            Some(window)
+        }
         _ => seq.first_parked().map(|_| DueWindow::unfinished(usize::MAX, UNDATED)),
     }
 }
@@ -105,7 +129,9 @@ pub(crate) fn key_window(
 /// moves only when a beta arrives or is placed ahead of it. A later beta
 /// joining the first run moves the death up, which the filed window, ending
 /// earlier, already covers (its visit files the key again); a parked beta
-/// changes nothing a visit removes.
+/// changes nothing a visit removes. The run's lowest position moves below
+/// its earliest beta's reach only when a visit cuts the run back, and the
+/// visit files the key again.
 pub(crate) fn window_marks(seq: &dyn OverlapFreeSequencesFuture) -> Option<usize> {
     seq.first_run_beta()
 }
@@ -143,7 +169,8 @@ impl DueSeq for dyn OverlapFreeSequencesFuture {
     /// start of the first run found now, not from `from`, and the rule cuts
     /// after that stretch. Every run the rule drops lies inside it, and so
     /// does the earliest beta the [a,b] rule cuts back (it reads only time
-    /// points from its own window start up to itself).
+    /// points from its own window start up to itself). A run cut back before
+    /// is measured from below its lowest position (`reach_positions`).
     fn clean_up_at(
         &mut self,
         _from: usize,
@@ -154,7 +181,7 @@ impl DueSeq for dyn OverlapFreeSequencesFuture {
         let (Some(b), Some(first)) = (self.window_end(), self.first_run_beta()) else {
             return CleanUp::Keep;
         };
-        let start = run_start(first, b, obs_seq);
+        let start = reach_positions(self, run_start(first, b, obs_seq), obs_seq);
         let Some(high) = cut.bound_from(start).checked_sub(1).filter(|high| *high >= start) else {
             return CleanUp::Keep;
         };
@@ -222,7 +249,8 @@ mod eventually_due_tests {
     use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
         init_overlap_free_future_eventually, OverlapFreeSequencesFuture,
     };
-    use crate::operators::due_clean::DueClean;
+    use crate::operators::data_structures::types::CleanUp;
+    use crate::operators::due_clean::{DueClean, DueSeq};
     use crate::operators::future_temporal::future_shared_functionalities::eventually_relevant_range_a_b;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
     use crate::timeunits::{TimeInterval, TS};
@@ -336,6 +364,58 @@ mod eventually_due_tests {
         // a late beta at 25 emits only what the kept run did not
         let seq = store.get_mut(&vec![Int(1)]).unwrap();
         assert_eq!(positions(seq.insert_beta(25, &mut obs)), (15..20).collect::<Vec<_>>());
+    }
+
+    /// A run cut back to its last beta keeps every position it emitted, and a
+    /// late beta that covers one of them is read against it. EVENTUALLY
+    /// [2,6], tp = ts: betas at 20, 24, .., 40 emit 14..=38 as one run. With
+    /// 30 live the visit cuts the run back to its beta at 40, whose own reach
+    /// starts at 34; then 30 settles and 33 is live: a beta there covers
+    /// 27..=31. The run must stay until 33 is settled (its window starts at
+    /// 14, the first time point that can carry the timestamp of position 14),
+    /// or the late beta emits 27..=31 a second time. A visit measures from
+    /// there too, whatever window the key was filed under.
+    #[test]
+    fn a_cut_back_run_is_read_from_its_lowest_position() {
+        let interval = TimeInterval::new(2, TS::new(6));
+        let mut due = DueClean::new(interval);
+        let mut store: Store = HashMap::default();
+        let mut obs = ObservationSequence::init();
+        for tp in 0..=120 {
+            obs.insert(tp, tp);
+        }
+        let k = vec![Int(1)];
+        let mut emitted: Vec<usize> = Vec::new();
+        let mut beta = |tp: usize, due: &mut DueClean, store: &mut Store, obs: &mut ObservationSequence| {
+            let is_new = !store.contains_key(&k);
+            let seq = store.entry(k.clone()).or_insert_with(|| init_overlap_free_future_eventually(interval));
+            let marks = super::window_marks(seq.as_ref());
+            emitted.extend(positions(seq.insert_beta(tp, obs)));
+            if is_new || super::window_marks(seq.as_ref()) != marks {
+                super::file_or_lower(due, &k, is_new, seq.as_ref(), obs);
+            }
+        };
+        for tp in (20..=40).step_by(4) {
+            beta(tp, &mut due, &mut store, &mut obs);
+        }
+        let f = frontier(&[(30, 30), open(121)]);
+        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        assert_eq!(store[&k].first_run_beta(), Some(40), "the run is cut back to its last beta");
+        assert_eq!(key_window(store[&k].as_ref(), &mut obs).map(|w| w.start), Some(14));
+        let settled = SettledCut::from_frontiers(&[frontier(&[(33, 33), open(121)]).borrow()], 0);
+        let seq = store.get_mut(&k).unwrap();
+        assert_eq!(DueSeq::clean_up_at(seq.as_mut(), 34, 120, &settled, &mut obs), CleanUp::Keep);
+        assert_eq!(seq.first_run_beta(), Some(40));
+        let f = frontier(&[(33, 33), open(121)]);
+        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        assert!(store.contains_key(&k), "33 can still carry a beta that re-derives positions of the run");
+        beta(33, &mut due, &mut store, &mut obs);
+        let f = frontier(&[open(121)]);
+        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        assert!(store.is_empty());
+        drop(beta);
+        emitted.sort();
+        assert_eq!(emitted, (14..=38).collect::<Vec<_>>(), "every position once");
     }
 
     /// The rule's cut after a settled stretch: the first time point that can
