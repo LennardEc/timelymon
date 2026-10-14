@@ -545,6 +545,18 @@ pub struct ObservationSequence {
     // drop whole leading segments; segments never merge)
     cleaned_below: usize,
     max_chunk: usize,
+    // tp = ts mode: every time point is dated with its own number as timestamp
+    // before it arrives, so the store stays empty and every query is answered in
+    // closed form, exactly as a store holding Literal(t, t) for every t >=
+    // cleaned_below would answer it. Only `cleaned_up` and `cleaned_below` are
+    // kept, because pruning stays observable (the future searches), plus
+    // `identity_clock`.
+    identity: bool,
+    // tp = ts mode: the highest tp `insert` was called with (the time stream's
+    // clock). `highest_resolved_tp` answers it instead of an unbounded tp: its
+    // callers bound a range end by it and add one, and `time_domain_ceiling`
+    // closes the time domain there (the last delivered tp, as in dated mode).
+    identity_clock: Option<usize>,
     // ---- query caches (perf audit F5) ----------------------------------------
     // Everything below is DERIVED from `chunks`/`cleaned_up` and is thrown away by
     // `touch()`, which every mutating path calls. Between two mutations the store
@@ -575,6 +587,66 @@ enum TsQuery {
 }
 
 impl ObservationSequence {
+    /// The tp = ts sequence (see `identity`): nothing is stored, `insert` is a
+    /// no-op, and every time point counts as dated with ts = tp.
+    pub fn init_identity() -> Self {
+        let mut seq = Self::init();
+        seq.identity = true;
+        seq
+    }
+
+    /// `init_identity` when the input promises tp = ts, the dated store otherwise.
+    pub fn init_for(tp_eq_ts: bool) -> Self {
+        if tp_eq_ts {
+            Self::init_identity()
+        } else {
+            Self::init()
+        }
+    }
+
+    /// Closed forms of the queries on the store {Literal(t, t) | t >= cleaned_below}.
+    fn identity_tp(&self, tp: usize) -> InfinityIntervalsReturn {
+        if tp < self.cleaned_below {
+            Empty
+        } else {
+            InfinityIntervalsReturn::Literal(tp)
+        }
+    }
+
+    fn identity_segment(&self, tp: usize) -> InfinityIntervals {
+        let t = tp.max(self.cleaned_below);
+        Literal(t, t)
+    }
+
+    /// `associated_interval_ts_exact` on that store, reduced from the searches
+    /// it runs (`find_index_ts_g`, `search_lowest_past_g` /
+    /// `search_lowest_future_g`, `search_highest_g`), degenerate queries included.
+    fn identity_ts_exact(
+        &self,
+        lower_ts: usize,
+        upper_ts: usize,
+        direction: TimeMode,
+    ) -> InfinityIntervalsReturn {
+        let c = self.cleaned_below;
+        let lower = if lower_ts > c {
+            (lower_ts <= upper_ts).then_some(lower_ts)
+        } else if matches!(direction, TimeMode::Future) && self.cleaned_up {
+            // past a clean-up a future window's start must match exactly; the
+            // first survivor of the pruned prefix is not one
+            (lower_ts == c).then_some(c)
+        } else {
+            Some(c)
+        };
+        let upper = (upper_ts >= c && upper_ts >= lower_ts).then_some(upper_ts);
+        match (lower, upper) {
+            (Some(l), Some(u)) if l != u => InfinityIntervalsReturn::Interval(l, u),
+            (Some(t), _) | (None, Some(t)) => InfinityIntervalsReturn::Literal(t),
+            (None, None) => Empty,
+        }
+    }
+}
+
+impl ObservationSequence {
     fn new_with_max_chunk(max_chunk: usize) -> Self {
         let mut first = Vec::with_capacity(64.min(max_chunk + 2));
         first.push(InfInterval(0, 0));
@@ -583,6 +655,8 @@ impl ObservationSequence {
             cleaned_up: false,
             cleaned_below: 0,
             max_chunk,
+            identity: false,
+            identity_clock: None,
             view_starts: Vec::new(),
             view_total: 0,
             view_valid: false,
@@ -695,6 +769,9 @@ impl ObservationSequence {
     /// Highest timepoint whose timestamp is already resolved. The sequence keeps a
     /// trailing unresolved sentinel, so the last `Literal` sits at (or next to) the end.
     pub(crate) fn highest_resolved_tp(&self) -> Option<usize> {
+        if self.identity {
+            return self.identity_clock;
+        }
         self.chunks
             .iter()
             .rev()
@@ -805,6 +882,9 @@ impl ObservationSequence {
     /// below the covered range (with the trailing sentinel every in-range tp is
     /// contained, so this is total in valid states).
     pub(crate) fn interval_at(&self, time_point: usize) -> InfinityIntervals {
+        if self.identity {
+            return self.identity_segment(time_point);
+        }
         self.seg(self.locate_find(time_point))
     }
 
@@ -821,6 +901,15 @@ impl ObservationSequence {
         time_point: usize,
         frontier_tp: usize,
     ) -> InfinityIntervals {
+        if self.identity {
+            let target = time_point.max(self.cleaned_below);
+            let frontier = frontier_tp.max(self.cleaned_below);
+            return if target <= frontier {
+                Literal(target, target)
+            } else {
+                Literal(frontier + 1, frontier + 1)
+            };
+        }
         let target = self.locate_find(time_point);
         let frontier = self.locate_find(frontier_tp);
         if target <= frontier {
@@ -1119,6 +1208,11 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn insert(self: &mut Self, time_point: usize, time_stamp: usize) {
+        if self.identity {
+            debug_assert_eq!(time_point, time_stamp, "tp = ts sequence fed a tp != ts");
+            self.identity_clock = self.identity_clock.max(Some(time_point));
+            return;
+        }
         // tps below cleaned_below were drained by clean_up_tp/clean_up_ts; reject
         // them like before. Duplicate (already-resolved) tps are rejected further
         // down straight from the segment store — a tp >= cleaned_below is received
@@ -1229,6 +1323,9 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_interval_tp(&mut self, time_point: usize) -> InfinityIntervalsReturn {
+        if self.identity {
+            return self.identity_tp(time_point);
+        }
         let pos = self.locate_bin_memo(time_point);
         match self.seg(pos) {
             Literal(_, b) => InfinityIntervalsReturn::Literal(b),
@@ -1238,6 +1335,9 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn new_associated_interval_tp(&mut self, time_point: usize) -> Option<(usize, usize)> {
+        if self.identity {
+            return (time_point >= self.cleaned_below).then_some((time_point, time_point));
+        }
         let pos = self.locate_bin_memo(time_point);
         match self.seg(pos) {
             Literal(_, b) => Some((b, b)),
@@ -1253,6 +1353,9 @@ impl TimeSeq for ObservationSequence {
         direction: TimeMode,
     ) -> InfinityIntervalsReturn {
         let is_past = matches!(direction, TimeMode::Past);
+        if self.identity {
+            return self.identity_ts_exact(lower_ts, upper_ts, direction);
+        }
         let key = TsQuery::Exact(lower_ts, upper_ts, is_past);
         if let Some(hit) = self.ts_memo.get(&key) {
             return *hit;
@@ -1308,6 +1411,9 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
+        if self.identity {
+            return InfinityIntervalsReturn::Literal(ts.max(self.cleaned_below));
+        }
         if let Some(hit) = self.ts_memo.get(&TsQuery::Lower(ts)) {
             return *hit;
         }
@@ -1382,6 +1488,9 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
+        if self.identity {
+            return self.identity_tp(ts);
+        }
         if let Some(hit) = self.ts_memo.get(&TsQuery::Upper(ts)) {
             return *hit;
         }
@@ -1505,6 +1614,11 @@ impl TimeSeq for ObservationSequence {
     /// consumers (truncation_functions.rs) keep running the flat module-level
     /// helpers over the returned Vec.
     fn range_query(&mut self, low: usize, up: usize) -> Vec<InfinityIntervals> {
+        if self.identity {
+            let first = low.max(self.cleaned_below);
+            let last = up.max(self.cleaned_below);
+            return (first..=last).map(|t| Literal(t, t)).collect();
+        }
         let lower = self.locate_find(low);
         let upper = self.locate_find(up);
         let mut res = Vec::new();
@@ -1520,6 +1634,13 @@ impl TimeSeq for ObservationSequence {
 
     /* Frontier tp is always a Literal */
     fn clean_up_tp(&mut self, frontier_tp: usize) {
+        if self.identity {
+            if frontier_tp > self.cleaned_below {
+                self.cleaned_below = frontier_tp;
+                self.cleaned_up = true;
+            }
+            return;
+        }
         let (ci, si) = self.locate_bin(frontier_tp);
         // Drops segments and moves the bounds below: invalidate the derived caches
         // before touching the store.
@@ -1547,6 +1668,13 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn clean_up_ts(&mut self, frontier_ts: usize) {
+        if self.identity {
+            if frontier_ts >= self.cleaned_below {
+                self.cleaned_below = frontier_ts + 1;
+                self.cleaned_up = true;
+            }
+            return;
+        }
         // scan of the leading Literal run, verbatim over the global view;
         // the tp of the matched Literal is captured during the scan (the flat
         // code re-read observations[up], which is that same Literal)
@@ -2267,6 +2395,88 @@ mod chunked_differential_tests {
                 d_chunked,
                 d_flat.as_secs_f64() / d_chunked.as_secs_f64()
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    struct XorShift(u64);
+
+    impl XorShift {
+        fn below(&mut self, n: usize) -> usize {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            (x % n as u64) as usize
+        }
+    }
+
+    /// The tp = ts sequence answers every query exactly as a dated store does
+    /// once it holds Literal(t, t) for every time point, through any sequence of
+    /// clean-ups. Queries stay clear of the dated store's end sentinel, beyond
+    /// which only the identity keeps answering; `highest_resolved_tp` is the
+    /// highest inserted tp in both.
+    #[test]
+    fn identity_matches_a_store_with_every_time_point_dated() {
+        for seed in 1..400u64 {
+            let mut rng = XorShift(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let n = 40 + rng.below(120);
+            let limit = n - 30;
+            let mut order: Vec<usize> = (0..=n).collect();
+            for i in (1..order.len()).rev() {
+                let j = rng.below(i + 1);
+                order.swap(i, j);
+            }
+            let mut real = ObservationSequence::init();
+            let mut ident = ObservationSequence::init_identity();
+            for &t in &order {
+                real.insert(t, t);
+                ident.insert(t, t);
+            }
+            for step in 0..300 {
+                let a = rng.below(limit);
+                let b = rng.below(limit);
+                let ctx = format!("seed {seed}, step {step}, a {a}, b {b}, cleaned_below {}", real.cleaned_below);
+                match rng.below(12) {
+                    0 => {
+                        real.clean_up_tp(a);
+                        ident.clean_up_tp(a);
+                    }
+                    1 => {
+                        real.clean_up_ts(a);
+                        ident.clean_up_ts(a);
+                    }
+                    2 => assert_eq!(real.associated_interval_tp(a), ident.associated_interval_tp(a), "interval_tp: {ctx}"),
+                    3 => assert_eq!(real.new_associated_interval_tp(a), ident.new_associated_interval_tp(a), "new_interval_tp: {ctx}"),
+                    4 => assert_eq!(
+                        real.associated_interval_ts_exact(a, b, TimeMode::Past),
+                        ident.associated_interval_ts_exact(a, b, TimeMode::Past),
+                        "ts_exact past: {ctx}"
+                    ),
+                    5 => assert_eq!(
+                        real.associated_interval_ts_exact(a, b, TimeMode::Future),
+                        ident.associated_interval_ts_exact(a, b, TimeMode::Future),
+                        "ts_exact future: {ctx}"
+                    ),
+                    6 => assert_eq!(real.associated_lower_bound_ts(a), ident.associated_lower_bound_ts(a), "lower_bound: {ctx}"),
+                    7 => assert_eq!(real.associated_upper_bound_ts(a), ident.associated_upper_bound_ts(a), "upper_bound: {ctx}"),
+                    8 => assert_eq!(real.interval_at(a), ident.interval_at(a), "interval_at: {ctx}"),
+                    9 => assert_eq!(real.interval_at_capped(a, b), ident.interval_at_capped(a, b), "interval_at_capped: {ctx}"),
+                    10 => assert_eq!(real.range_query(a.min(b), a.max(b)), ident.range_query(a.min(b), a.max(b)), "range_query: {ctx}"),
+                    _ => {
+                        real.insert(a, a);
+                        ident.insert(a, a);
+                    }
+                }
+                assert_eq!(real.cleaned_below, ident.cleaned_below, "cleaned_below: {ctx}");
+                assert_eq!(real.cleaned_up, ident.cleaned_up, "cleaned_up: {ctx}");
+                assert_eq!(real.highest_resolved_tp(), ident.highest_resolved_tp(), "highest_resolved_tp: {ctx}");
+            }
         }
     }
 }

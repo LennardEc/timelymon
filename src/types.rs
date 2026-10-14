@@ -541,6 +541,11 @@ pub struct OperatorOptions {
     clean_up_threshold: f64,
     clean_up_step: f64,
     samples: Option<usize>,
+    /// The input promises tp = ts: one time point per timestamp unit, and every
+    /// unit is a time point. Bounded ONCE and EVENTUALLY then date every time
+    /// point before it arrives and answer window queries by arithmetic; the
+    /// other operators keep the dated observation sequence.
+    tp_eq_ts: bool,
 }
 
 impl OperatorOptions {
@@ -566,7 +571,8 @@ impl OperatorOptions {
             relational_clean_up: 0.1,
             clean_up_threshold: 0.1,
             clean_up_step: 0.025,
-            samples: None
+            samples: None,
+            tp_eq_ts: false,
         }
     }
 
@@ -591,7 +597,8 @@ impl OperatorOptions {
             relational_clean_up: self.relational_clean_up.clone(),
             clean_up_threshold: self.clean_up_threshold.clone(),
             clean_up_step: self.clean_up_step.clone(),
-            samples: self.samples.clone()
+            samples: self.samples.clone(),
+            tp_eq_ts: self.tp_eq_ts,
         }
     }
 
@@ -709,6 +716,12 @@ impl OperatorOptions {
         self.check = check;
     }
     pub fn set_samples(&mut self, samples: Option<usize>) { self.samples = samples; }
+    pub fn tp_eq_ts(&self) -> bool {
+        self.tp_eq_ts
+    }
+    pub fn set_tp_eq_ts(&mut self, tp_eq_ts: bool) {
+        self.tp_eq_ts = tp_eq_ts;
+    }
     pub fn set_batch_delimiter(&mut self, batch_delimiter: String) {
         self.batch_delimiter = batch_delimiter
     }

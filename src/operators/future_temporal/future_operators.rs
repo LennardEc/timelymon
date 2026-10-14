@@ -1770,7 +1770,16 @@ let owed: Vec<TDataTime>;
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
+        // tp = ts: a beta's whole window [j-b, j-a] is known when it arrives and
+        // is emitted then, so a time event cannot add to any key (no window is
+        // incomplete; a beta parks only when j < a, and then for good). The
+        // per-time-event sweep and the agenda index that steers it are skipped;
+        // the time path keeps the clock, the clean-up registration and the
+        // rule-floor release (the downgrade below reads the frontiers, not the
+        // sweep). Test builds still run the sweep and check that it would not
+        // have changed a key.
+        let sweeps = !options.tp_eq_ts();
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> =
@@ -1812,6 +1821,9 @@ let owed: Vec<TDataTime>;
                             fin_max_tp = Some(fin_max_tp.map_or(tp, |m: usize| m.max(tp)));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
+                            if !sweeps && !cfg!(test) {
+                                return;
+                            }
 
                             if let Some(relevant_range) = eventually_relevant_range(
                                 ts + interval.get_start(),
@@ -1821,6 +1833,21 @@ let owed: Vec<TDataTime>;
                             ) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
+
+                                if !sweeps {
+                                    // tp = ts (see `sweeps`): the check of test builds.
+                                    for (tup, beta_sats) in betas.iter_mut() {
+                                        let before = (beta_sats.agenda_edge(), beta_sats.min_max_len());
+                                        let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
+                                        let after = (beta_sats.agenda_edge(), beta_sats.min_max_len());
+                                        assert!(
+                                            vals.is_empty() && before == after,
+                                            "tp = ts: the skipped EVENTUALLY sweep would have changed key \
+                                             {tup:?}: emitted {vals:?}, (edge, min/max/len) {before:?} -> {after:?}"
+                                        );
+                                    }
+                                    return;
+                                }
 
                                 // Seed-repair (Special cleaner, once mirror):
                                 // reproduce the sweep's post-reset first-key
@@ -1952,9 +1979,10 @@ let owed: Vec<TDataTime>;
                                 state_cleaner
                                     .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
-                                // Index maintenance (I1).
+                                // Index maintenance (I1). Only the sweep reads it.
                                 let new_u = beta_sats.agenda_edge();
                                 match old_u {
+                                    _ if !sweeps => {}
                                     None => {
                                         key_index.insert((new_u, tuple.clone()));
                                     }
@@ -1998,10 +2026,13 @@ let owed: Vec<TDataTime>;
                         });
                         // Index rebuild (I1 restore) after the retain. The
                         // index carries no ts-derived values, so the tp-axis
-                        // obs_seq truncation below cannot orphan it.
+                        // obs_seq truncation below cannot orphan it. Only the
+                        // sweep reads it.
                         key_index.clear();
-                        for (tup, beta) in betas.iter() {
-                            key_index.insert((beta.agenda_edge(), tup.clone()));
+                        if sweeps {
+                            for (tup, beta) in betas.iter() {
+                                key_index.insert((beta.agenda_edge(), tup.clone()));
+                            }
                         }
                         obs_seq.clean_up_tp(tp);
                         state_cleaner.dynamic_adapting();
@@ -2064,9 +2095,10 @@ let owed: Vec<TDataTime>;
                     }
 
                     #[cfg(debug_assertions)]
-                    if !caps.is_empty() {
+                    if sweeps && !caps.is_empty() {
                         // Activation-end I1 tripwire (owed-gated: the index is
-                        // never queried once the owed set empties at EOS).
+                        // never queried once the owed set empties at EOS; tp = ts
+                        // keeps no index).
                         debug_assert_eq!(key_index.len(), betas.len(), "I1 size desync");
                         for (tup, beta) in betas.iter() {
                             debug_assert!(

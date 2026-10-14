@@ -344,6 +344,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let key_was_present = self.letpast_keys.insert(let_key.clone());
                 let mut new_options = options.clone();
                 new_options.set_is_in_let_past(true);
+                // The recursion unfolds one feedback round per time point the
+                // time stream dates. Under tp = ts the body would date every
+                // later time point at once and unfold the fixpoint ahead of the
+                // clock without end, so it keeps the dated sequence.
+                new_options.set_tp_eq_ts(false);
 
                 let (alpha_sig, alpha_attrs, alpha_stream) =
                     self.create_stream_from_evaluation_plan(*alpha, new_options.clone(), let_map);

@@ -69,6 +69,10 @@ The monitor supports two modes: offline and online monitoring.
 - **Timestamp Pre-Sampling in File Mode (optional, default: 1000):**  
   ```-t 500```
 
+- **Time Point Equals Timestamp (optional):**  
+  ```--tp-eq-ts```
+  The input promises that a time point's number is its timestamp and that every timestamp unit is a time point (for example a feed numbered by the second with every second populated). Bounded ONCE and EVENTUALLY then answer window queries by arithmetic, and their verdicts can cover time points without facts, also before the first and after the last fact; every other operator works as without the flag. The time domain that the end of the input closes still ends at the last time point the input dated. Facts whose timestamp differs from their time point are dropped with a warning; an ELAPSED claim whose timestamp differs from its time point still elapses it, but its timestamp is not used.
+
 ### Examples
 
 **Online Monitoring:**

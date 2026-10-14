@@ -143,6 +143,22 @@ pub struct ProgArgs {
     #[structopt(long = "merged-connectives")]
     merged_connectives: bool,
 
+    /// The input promises tp = ts: a time point's number is its timestamp and
+    /// every timestamp unit is a time point (a feed numbered by the second with
+    /// every second populated). Bounded ONCE and EVENTUALLY then know each time
+    /// point's timestamp before it arrives: they answer window queries by
+    /// arithmetic instead of building the tp -> ts relation from the time
+    /// stream, and their verdicts can cover time points without facts, also
+    /// before the first and after the last fact (under the promise those are
+    /// empty time points). The time domain that the end of the input closes
+    /// still ends at the last time point the input dated. Every other operator
+    /// works as without the flag. A fact without a timestamp is dated with its
+    /// tp; a fact or ELAPSED claim whose timestamp differs from its tp breaks
+    /// the promise: the fact is dropped and the claim's timestamp is not used,
+    /// with a warning
+    #[structopt(long = "tp-eq-ts")]
+    tp_eq_ts: bool,
+
 }
 
 /// Main-thread pre-flight type check. Runs the same parse + plan + type
@@ -251,6 +267,7 @@ fn main() {
     options.set_relational_clean_up(args.relational_clean_up);
     options.set_clean_up_step(args.clean_up_step);
     options.set_merged_connectives(args.merged_connectives);
+    options.set_tp_eq_ts(args.tp_eq_ts);
 
     let out_put_mode = match args.mode_out_put {
         // 3 (disregard output) is documented in the README and legal.
@@ -409,6 +426,7 @@ fn execute_with_latency_markers(
 
     let output_mode = options.get_output_mode();
     let batch_delimiter = options.get_batch_delimiter();
+    let tp_eq_ts = options.tp_eq_ts();
     // P8: if a signature is loaded, its column types govern parsed values.
     let sig_preds = options
         .get_signature_file()
@@ -441,7 +459,7 @@ fn execute_with_latency_markers(
                 });
 
             if worker.index() == 0 {
-                let mut guard = SourceGuard::new();
+                let mut guard = SourceGuard::new(tp_eq_ts);
                 let mut islands = IslandInputs::new(cap, time_cap);
                 for line_res in io::stdin().lines() {
                     if let Ok(lines) = line_res {
@@ -454,7 +472,8 @@ fn execute_with_latency_markers(
                         for line in lines.split(&batch_delimiter) {
                             match parser_extended_wrapper(line) {
                                 ParserReturn::Data(tp, ts, mut val) => {
-                                    if guard.admit_fact(tp) {
+                                    if guard.admit_fact(tp) && guard.admit_tp_eq_ts(tp, ts) {
+                                        let ts = if tp_eq_ts { Some(tp) } else { ts };
                                         if ts.is_some() {
                                             // ts-monotonicity check (see SourceGuard). Idempotent
                                             // per tp; driven by this ordered loop so it also covers any
@@ -514,7 +533,7 @@ fn execute_with_latency_markers(
                                     // Date the tp first: the elapse may be the
                                     // only line carrying its timestamp, and the
                                     // mint must happen BEFORE the island retires.
-                                    if !tp_to_ts.contains_key(&tp) {
+                                    if !tp_to_ts.contains_key(&tp) && guard.admit_claim_tp_eq_ts(tp, ts) {
                                         guard.check_ts(tp, ts);
                                         if let Some(tc) = islands.mint_time(tp) {
                                             time_input.activate().session(&tc).give(ts);
@@ -656,6 +675,7 @@ fn execute_from_stdin(
     let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
 
     let output_mode = options.get_output_mode();
+    let tp_eq_ts = options.tp_eq_ts();
     // P8: if a signature is loaded, its column types govern parsed values.
     let sig_preds = options
         .get_signature_file()
@@ -689,7 +709,7 @@ fn execute_from_stdin(
                 });
 
             if worker.index() == 0 {
-                let mut guard = SourceGuard::new();
+                let mut guard = SourceGuard::new(tp_eq_ts);
                 let mut islands = IslandInputs::new(cap, time_cap);
                 let mut reader = BufReader::with_capacity(STDIN_READ_BUFFER, io::stdin());
                 let mut raw = Vec::new();
@@ -759,7 +779,8 @@ fn execute_from_stdin(
                     if let Ok(line) = std::str::from_utf8(&raw) {
                         match parser_extended_wrapper(line) {
                             ParserReturn::Data(tp, ts, mut val) => {
-                                if guard.admit_fact(tp) {
+                                if guard.admit_fact(tp) && guard.admit_tp_eq_ts(tp, ts) {
+                                    let ts = if tp_eq_ts { Some(tp) } else { ts };
                                     if ts.is_some() {
                                         // ts-monotonicity check (see SourceGuard). Idempotent
                                         // per tp; driven by this ordered loop so it also covers any
@@ -810,7 +831,7 @@ fn execute_from_stdin(
                                 // Date the tp first: the elapse may be the only
                                 // line carrying its timestamp, and the mint must
                                 // happen BEFORE the island retires.
-                                if !tp_to_ts.contains_key(&tp) {
+                                if !tp_to_ts.contains_key(&tp) && guard.admit_claim_tp_eq_ts(tp, ts) {
                                     guard.check_ts(tp, ts);
                                     if let Some(tc) = islands.mint_time(tp) {
                                         time_input.activate().session(&tc).give(ts);
@@ -916,6 +937,7 @@ fn execute_from_file(
     let (tp_send, tp_recv) = std::sync::mpsc::channel();
     let tp_send = std::sync::Arc::new(std::sync::Mutex::new(tp_send));
     let output_mode = options.get_output_mode();
+    let tp_eq_ts = options.tp_eq_ts();
 
     let x = timely::execute(
         timely::Config::process(options.get_workers()),
@@ -976,7 +998,7 @@ fn execute_from_file(
                     }
                 }
 
-                let mut guard = SourceGuard::new();
+                let mut guard = SourceGuard::new(tp_eq_ts);
                 let mut islands = IslandInputs::new(cap, time_cap);
                 for segs in segments {
                     match segs {
@@ -997,7 +1019,8 @@ fn execute_from_file(
                             if val.is_empty() {
                                 continue;
                             }
-                            if guard.admit_fact(tp) {
+                            if guard.admit_fact(tp) && guard.admit_tp_eq_ts(tp, ts) {
+                                let ts = if tp_eq_ts { Some(tp) } else { ts };
                                 if ts.is_some() {
                                     // ts-monotonicity check (see SourceGuard). Idempotent
                                     // per tp; driven by this ordered loop so it also covers any
@@ -1245,6 +1268,11 @@ struct SourceGuard {
     dropped_facts: usize,
     malformed_facts: usize,
     ts_violations: usize,
+    /// --tp-eq-ts: facts and ELAPSED claims are checked for ts = tp, and these
+    /// many facts and claims were not.
+    tp_eq_ts: bool,
+    tp_ts_mismatches: usize,
+    tp_ts_claim_mismatches: usize,
     /// tp -> ts for the still-open region (tp >= watermark). Pruned below the
     /// watermark on advance so the map stays bounded to the live window,
     /// mirroring obs_seq's own GC; the finalized prefix is summarized by a
@@ -1259,13 +1287,16 @@ struct SourceGuard {
 const SOURCE_GUARD_WARN_CAP: usize = 20;
 
 impl SourceGuard {
-    fn new() -> Self {
+    fn new(tp_eq_ts: bool) -> Self {
         SourceGuard {
             watermark: 0,
             ignored_watermarks: 0,
             dropped_facts: 0,
             malformed_facts: 0,
             ts_violations: 0,
+            tp_eq_ts,
+            tp_ts_mismatches: 0,
+            tp_ts_claim_mismatches: 0,
             open_ts: BTreeMap::new(),
             committed_max_ts: None,
         }
@@ -1401,8 +1432,61 @@ impl SourceGuard {
         }
     }
 
+    /// --tp-eq-ts: true = the fact keeps the promise (its timestamp is its tp,
+    /// or it has none). A fact that breaks it is dropped: its tp would be dated
+    /// with the wrong timestamp, so no verdict could be trusted.
+    fn admit_tp_eq_ts(&mut self, tp: usize, ts: Option<usize>) -> bool {
+        match ts {
+            Some(ts) if self.tp_eq_ts && ts != tp => {
+                self.tp_ts_mismatches += 1;
+                if self.tp_ts_mismatches <= SOURCE_GUARD_WARN_CAP {
+                    eprintln!("warning: fact at tp {tp} has ts {ts}, but --tp-eq-ts promises ts = tp — dropped");
+                    if self.tp_ts_mismatches == SOURCE_GUARD_WARN_CAP {
+                        eprintln!("warning: further facts with ts != tp will be counted silently");
+                    }
+                }
+                false
+            }
+            _ => true,
+        }
+    }
+
+    /// --tp-eq-ts: true = the timestamp of an `>ELAPSED tp @ ts<` claim keeps
+    /// the promise and may date its tp. A claim that breaks it still elapses
+    /// its tp (the elapse says nothing about timestamps), but its timestamp is
+    /// not used, as for a fact that breaks it.
+    fn admit_claim_tp_eq_ts(&mut self, tp: usize, ts: usize) -> bool {
+        if self.tp_eq_ts && ts != tp {
+            self.tp_ts_claim_mismatches += 1;
+            if self.tp_ts_claim_mismatches <= SOURCE_GUARD_WARN_CAP {
+                eprintln!(
+                    "warning: ELAPSED claim for tp {tp} has ts {ts}, but --tp-eq-ts promises ts = tp \
+                     — its timestamp is not used"
+                );
+                if self.tp_ts_claim_mismatches == SOURCE_GUARD_WARN_CAP {
+                    eprintln!("warning: further claims with ts != tp will be counted silently");
+                }
+            }
+            false
+        } else {
+            true
+        }
+    }
+
     /// End-of-source summary; silent when nothing was refused.
     fn report(&self) {
+        if self.tp_ts_mismatches > 0 {
+            eprintln!(
+                "source guard: {} fact(s) with ts != tp dropped (--tp-eq-ts)",
+                self.tp_ts_mismatches
+            );
+        }
+        if self.tp_ts_claim_mismatches > 0 {
+            eprintln!(
+                "source guard: {} ELAPSED claim(s) with ts != tp, their timestamps not used (--tp-eq-ts)",
+                self.tp_ts_claim_mismatches
+            );
+        }
         if self.ignored_watermarks > 0
             || self.dropped_facts > 0
             || self.malformed_facts > 0
@@ -1426,7 +1510,7 @@ mod source_guard_tests {
 
     #[test]
     fn regressing_watermark_is_ignored_and_state_keeps_max() {
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         assert!(g.admit_watermark(5));
         assert!(!g.admit_watermark(3), "regression must be refused");
         assert!(g.admit_watermark(5), "equal watermark is a legal no-op downgrade");
@@ -1438,7 +1522,7 @@ mod source_guard_tests {
 
     #[test]
     fn facts_below_watermark_drop_at_or_above_pass() {
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         assert!(g.admit_fact(0), "no watermark yet: everything passes");
         assert!(g.admit_watermark(4));
         assert!(!g.admit_fact(3), "below the watermark would panic delayed()");
@@ -1449,7 +1533,7 @@ mod source_guard_tests {
 
     #[test]
     fn facts_at_elapsed_tps_count_as_late_not_malformed() {
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         assert!(g.admit_watermark(2));
         assert!(!g.admit_fact(1));
         g.reject_elapsed(7);
@@ -1458,7 +1542,7 @@ mod source_guard_tests {
 
     #[test]
     fn monotone_ts_in_tp_order_is_clean() {
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         for (tp, ts) in [(0, 0), (1, 5), (2, 5), (3, 9)] {
             g.check_ts(tp, ts);
         }
@@ -1469,7 +1553,7 @@ mod source_guard_tests {
     fn out_of_order_arrival_of_monotone_relation_is_not_flagged() {
         // The relation (tp -> ts) is monotone; only the ARRIVAL order is
         // shuffled. An OOO-aware check must not flag this.
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         for (tp, ts) in [(5, 50), (3, 30), (4, 40), (1, 10), (2, 20)] {
             g.check_ts(tp, ts);
         }
@@ -1478,7 +1562,7 @@ mod source_guard_tests {
 
     #[test]
     fn later_tp_with_earlier_ts_is_flagged() {
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         g.check_ts(1, 10);
         g.check_ts(2, 5); // tp 2 > tp 1 but ts 5 < 10: a genuine violation
         assert_eq!(g.ts_violations, 1);
@@ -1487,7 +1571,7 @@ mod source_guard_tests {
     #[test]
     fn earlier_tp_exceeding_a_later_committed_ts_is_flagged() {
         // tp 4 already committed at ts 40; a late tp 2 must have ts <= 40.
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         g.check_ts(4, 40);
         g.check_ts(2, 99); // between nothing-below and tp4=40, 99 > 40
         assert_eq!(g.ts_violations, 1);
@@ -1495,7 +1579,7 @@ mod source_guard_tests {
 
     #[test]
     fn check_ts_is_idempotent_per_tp() {
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         g.check_ts(2, 20);
         g.check_ts(2, 20); // re-fed (file-mode warm-up + guarded loop)
         g.check_ts(1, 10); // legitimately earlier tp, earlier ts
@@ -1504,7 +1588,7 @@ mod source_guard_tests {
 
     #[test]
     fn watermark_prunes_open_map_but_keeps_the_lower_bound() {
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         g.check_ts(0, 0);
         g.check_ts(1, 10);
         assert!(g.admit_watermark(2)); // finalizes tp 0 and 1
@@ -1518,8 +1602,24 @@ mod source_guard_tests {
     }
 
     #[test]
+    fn tp_eq_ts_drops_facts_whose_ts_is_not_their_tp() {
+        let mut g = SourceGuard::new(true);
+        assert!(g.admit_tp_eq_ts(4, Some(4)));
+        assert!(g.admit_tp_eq_ts(5, None), "no timestamp: dated with the tp");
+        assert!(!g.admit_tp_eq_ts(6, Some(7)));
+        assert_eq!(g.tp_ts_mismatches, 1);
+        assert!(g.admit_claim_tp_eq_ts(8, 8));
+        assert!(!g.admit_claim_tp_eq_ts(9, 10), "the claim's timestamp is not used");
+        assert_eq!((g.tp_ts_mismatches, g.tp_ts_claim_mismatches), (1, 1));
+        let mut off = SourceGuard::new(false);
+        assert!(off.admit_tp_eq_ts(6, Some(7)), "without the flag nothing is checked");
+        assert!(off.admit_claim_tp_eq_ts(9, 10));
+        assert_eq!((off.tp_ts_mismatches, off.tp_ts_claim_mismatches), (0, 0));
+    }
+
+    #[test]
     fn violations_below_watermark_are_ignored() {
-        let mut g = SourceGuard::new();
+        let mut g = SourceGuard::new(false);
         assert!(g.admit_watermark(5));
         g.check_ts(3, 999); // tp < watermark: admit_fact already dropped it
         assert_eq!(g.ts_violations, 0);

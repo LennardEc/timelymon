@@ -2569,7 +2569,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
+        // tp = ts: a beta's whole window is known when it arrives and is emitted
+        // then, so a time event cannot add to any key (no window is incomplete,
+        // no beta waits for its timestamp). The per-time-event sweep and the
+        // agenda index that steers it are skipped; the time path keeps the
+        // clock, the clean-up registration and the owed-hull bookkeeping (the
+        // downgrade below reads the frontiers, not the sweep). Test builds
+        // still run the sweep and check that it would not have changed a key.
+        let sweeps = !options.tp_eq_ts();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
@@ -2660,6 +2668,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
+                            if !sweeps && !cfg!(test) {
+                                return;
+                            }
                             let a = interval.get_start();
                             let lower = if a > ts { None } else { Some(ts - a) };
                             let b = interval.get_raw_end();
@@ -2674,6 +2685,21 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
+
+                                if !sweeps {
+                                    // tp = ts (see `sweeps`): the check of test builds.
+                                    for (tup, beta_sats) in betas.iter_mut() {
+                                        let before = (beta_sats.agenda_edge(), beta_sats.min_max_len());
+                                        let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
+                                        let after = (beta_sats.agenda_edge(), beta_sats.min_max_len());
+                                        assert!(
+                                            vals.is_empty() && before == after,
+                                            "tp = ts: the skipped ONCE sweep would have changed key \
+                                             {tup:?}: emitted {vals:?}, (edge, min/max/len) {before:?} -> {after:?}"
+                                        );
+                                    }
+                                    return;
+                                }
 
                                 // Seed-repair: the full sweep's FIRST
                                 // update_range after a stats reset SEEDS the
@@ -2864,9 +2890,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 // Index maintenance (I1): new keys enter at
                                 // their current edge; existing keys move only
-                                // when the edge changed.
+                                // when the edge changed. Only the sweep reads it.
                                 let new_u = beta_sats.agenda_edge();
                                 match old_u {
+                                    _ if !sweeps => {}
                                     None => {
                                         key_index.insert((new_u, tuple.clone()));
                                     }
@@ -2919,9 +2946,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // from survivors absorbs every such edit and removes
                         // the deletion-bookkeeping bug class. O(keys log
                         // keys) inside a block that is already O(keys).
+                        // Only the sweep reads it.
                         key_index.clear();
-                        for (tup, beta) in betas.iter() {
-                            key_index.insert((beta.agenda_edge(), tup.clone()));
+                        if sweeps {
+                            for (tup, beta) in betas.iter() {
+                                key_index.insert((beta.agenda_edge(), tup.clone()));
+                            }
                         }
                         if let InfinityIntervalsReturn::Literal(frontier_ts) =
                             obs_seq.associated_interval_tp(tp)
@@ -2970,8 +3000,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     );
 
                     #[cfg(debug_assertions)]
-                    {
-                        // Activation-end tripwire for invariant I1.
+                    if sweeps {
+                        // Activation-end tripwire for invariant I1 (tp = ts
+                        // keeps no index).
                         debug_assert_eq!(key_index.len(), betas.len(), "I1 size desync");
                         for (tup, beta) in betas.iter() {
                             debug_assert!(

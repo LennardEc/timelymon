@@ -1,2 +1,3 @@
 mod dataflow_constructor_test;
+mod tp_eq_ts_equivalence_test;
 mod worker_count_equivalence_test;
