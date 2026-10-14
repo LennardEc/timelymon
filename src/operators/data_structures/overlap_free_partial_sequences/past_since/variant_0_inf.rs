@@ -4,7 +4,7 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::perform_alpha_merge_updates_0;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{relevant_sats_0, PastSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence, insert_into_sats_0};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_0, insert_beta_relevant_sequence, insert_into_sats_0};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::insert_alpha_subscribers_generic;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
@@ -89,7 +89,13 @@ pub fn clean_up(
     frontier_tp: usize,
     stats: &mut RangeStats,
 ) -> CleanUp {
-    let verdict = if let Some(_) = beta_alpha.satisfactions.has_gap(frontier_tp) {
+    // A key without any alpha has no alpha at or below the cut, and all of it
+    // has arrived: every retained beta's run is broken right after its reach,
+    // exactly as behind a gap. has_gap answers None for a sequence that never
+    // held a run, so without this such beta-only keys were never removed.
+    let alpha_gap = beta_alpha.satisfactions.has_gap(frontier_tp).is_some()
+        || beta_alpha.satisfactions.is_empty();
+    let verdict = if alpha_gap {
         beta_alpha.subscribers.retain(|_, subs| {
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
@@ -121,9 +127,7 @@ pub fn clean_up(
         .min()
         .unwrap_or(usize::MAX);
 
-    if min_tps <= frontier_tp && min_tps > 0 {
-        beta_alpha.satisfactions.clean_up(min_tps - 1);
-    }
+    trim_dead_alpha(&mut beta_alpha.satisfactions, min_tps, frontier_tp);
     combined_verdict(
         verdict,
         if beta_alpha.satisfactions.satisfactions.is_empty() {

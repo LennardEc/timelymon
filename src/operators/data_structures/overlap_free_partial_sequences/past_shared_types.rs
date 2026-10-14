@@ -33,6 +33,21 @@ pub struct PastSatsA {
     pub(crate) max_tp: Option<usize>,
 }
 
+impl PastSatsA {
+    /// The earliest tp over the runs and the parked betas, computed exactly:
+    /// run anchors ascend along the run list and `parked` is sorted by tp.
+    /// For callers that drop parked betas, since folding the survivors'
+    /// minimum into `min_tp` can only lower it.
+    pub(crate) fn exact_min_tp(&self) -> Option<usize> {
+        self.satisfactions
+            .first()
+            .map(|s| s.prev_tp)
+            .into_iter()
+            .chain(self.parked.first().map(|p| p.tp))
+            .min()
+    }
+}
+
 impl PastSatBounds for PastSat0 {
     fn lowest(&self) -> usize {
         self.lowest_out

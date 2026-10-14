@@ -6,7 +6,7 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions_a;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{relevant_sats_a, relevant_seqs_a, PastSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceA};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a, perform_time_updates_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a, perform_time_updates_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_past_ab, drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSatA;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
@@ -402,9 +402,7 @@ pub fn clean_up(
         .min()
         .unwrap_or(usize::MAX);
 
-    if min_tps <= frontier_tp && min_tps > 0 {
-        beta_alpha.satisfactions.clean_up(min_tps - 1);
-    }
+    trim_dead_alpha(&mut beta_alpha.satisfactions, min_tps, frontier_tp);
     combined_verdict(
         verdict,
         if beta_alpha.satisfactions.satisfactions.is_empty() {

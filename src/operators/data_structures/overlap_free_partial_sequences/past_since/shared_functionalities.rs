@@ -12,6 +12,20 @@ use crate::types::Intervals::{Interval, Literal};
 use std::cmp::{max, min};
 use std::ops::Range;
 
+/// Drops the alpha positions no verdict can still use. A retained beta at tp j
+/// uses only the alpha run above j, and every beta that can still arrive lies
+/// above the cut and uses only alpha above itself. So everything at or below
+/// min(oldest retained beta - 1, cut) is dead, also when no beta is retained
+/// or every retained one lies above the cut: without that, a key that only
+/// ever saw alpha facts kept its whole alpha sequence and was never removed.
+/// `oldest_beta` is usize::MAX when no beta is retained.
+pub fn trim_dead_alpha(satisfactions: &mut PartialSequence, oldest_beta: usize, cut: usize) {
+    if oldest_beta == 0 {
+        return;
+    }
+    satisfactions.clean_up((oldest_beta - 1).min(cut));
+}
+
 pub fn insert_beta_relevant_sequence(beta_alpha: &PartialSequence, tp: usize) -> Intervals {
     match beta_alpha.get_seq_suffix(tp) {
         None => Literal(tp),

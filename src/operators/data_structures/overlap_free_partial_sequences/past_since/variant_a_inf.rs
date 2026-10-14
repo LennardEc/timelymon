@@ -5,14 +5,15 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions_a;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{relevant_sats_inf, relevant_seqs_inf, PastSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceAInf};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a, perform_time_updates_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a, perform_time_updates_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_past_ab, drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSatA;
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSatA, PastSeqA};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, TransmissionRange, Valuation};
-use crate::types::Intervals::{Interval};
+use crate::types::Intervals::{Interval, Literal};
 
 pub fn insert_beta_variant(
     beta_alpha: &mut BetaAlphaSequenceAInf,
@@ -303,13 +304,51 @@ fn unpark_sats(
     new_sats
 }
 
+/// Whether a parked beta can still produce a verdict. Its run reaches as far as
+/// the alphas after it are contiguous; once that reach lies below the cut, the
+/// alpha after it has arrived and is absent, so the run is final. A parked
+/// beta has emitted nothing, so it owes verdicts exactly when the window opens
+/// inside the final run: ts(reach) >= ts(tp) + a. Timestamps at or below the
+/// cut are known; a lookup that finds none keeps the beta.
+fn parked_owes(
+    alphas: &PartialSequence,
+    obs_seq: &mut ObservationSequence,
+    a: usize,
+    parked: &PastSeqA,
+    frontier_tp: usize,
+) -> bool {
+    let reach = match insert_beta_relevant_sequence(alphas, parked.tp) {
+        Interval(_, end) => end,
+        Literal(_) => parked.tp,
+    };
+    if reach >= frontier_tp {
+        return true;
+    }
+    match (
+        obs_seq.new_associated_interval_tp(parked.tp),
+        obs_seq.new_associated_interval_tp(reach),
+    ) {
+        (Some((beta_ts, _)), Some((_, reach_ts))) => reach_ts >= beta_ts.saturating_add(a),
+        _ => true,
+    }
+}
+
 pub fn clean_up(
     beta_alpha: &mut BetaAlphaSequenceAInf,
     frontier_tp: usize,
-    _obs_seq: &mut ObservationSequence,
+    obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
 ) -> CleanUp {
-    let verdict = if let Some(_) = beta_alpha.satisfactions.has_gap(frontier_tp) {
+    // A key without any alpha has no alpha at or below the cut, and all of it
+    // has arrived: every retained beta's run, parked or not, is broken right
+    // after its reach, exactly as behind a gap. has_gap answers None for a
+    // sequence that never held a run, so without this such beta-only keys were
+    // never removed.
+    let alpha_empty = beta_alpha.satisfactions.is_empty();
+    let alpha_gap = alpha_empty || beta_alpha.satisfactions.has_gap(frontier_tp).is_some();
+    let verdict = if alpha_gap {
+        let alphas = &beta_alpha.satisfactions;
+        let a = beta_alpha.interval.get_start();
         beta_alpha.subscribers.retain(|_, subs| {
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
@@ -319,6 +358,11 @@ pub fn clean_up(
                 |sub| sub.current_tp < frontier_tp && sub.seq < frontier_tp,
                 |fs| fs.prev_tp,
             );
+            let parked_before = subs.parked.len();
+            subs.parked.retain(|parked| parked_owes(alphas, obs_seq, a, parked, frontier_tp));
+            if subs.parked.len() != parked_before {
+                subs.min_tp = subs.exact_min_tp();
+            }
             // Fold the parked minimum back into min_tp (see drain core comment;
             // parked is sorted by tp).
             if let Some(p) = subs.parked.first() {
@@ -352,9 +396,7 @@ pub fn clean_up(
         .min()
         .unwrap_or(usize::MAX);
 
-    if min_tps <= frontier_tp && min_tps > 0 {
-        beta_alpha.satisfactions.clean_up(min_tps - 1);
-    }
+    trim_dead_alpha(&mut beta_alpha.satisfactions, min_tps, frontier_tp);
     combined_verdict(
         verdict,
         if beta_alpha.satisfactions.satisfactions.is_empty() {
