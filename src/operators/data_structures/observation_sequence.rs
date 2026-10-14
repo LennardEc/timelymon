@@ -1675,23 +1675,27 @@ impl TimeSeq for ObservationSequence {
             }
             return;
         }
-        // scan of the leading Literal run, verbatim over the global view;
-        // the tp of the matched Literal is captured during the scan (the flat
-        // code re-read observations[up], which is that same Literal)
+        // Scan of the leading run of segments at or below the bound, over the
+        // global view: known time points with a timestamp at most `frontier_ts`,
+        // and unknown stretches (time points that never got a timestamp) whose
+        // upper bound, their next known neighbour's timestamp, is at most it.
+        // Such a stretch lies below the watermark, so no timestamp can arrive
+        // for it any more; stopping at it would end every later prune. The
+        // highest tp of the last matched segment is captured during the scan.
         let mut index: Option<(usize, usize)> = None;
         self.ensure_view();
         {
             let view = self.view();
             let mut running_index = 0usize;
             loop {
-                if let Literal(tp, ts) = *view.get(running_index) {
-                    if ts <= frontier_ts {
+                match *view.get(running_index) {
+                    Literal(tp, ts) if ts <= frontier_ts => {
                         index = Some((running_index, tp));
-                    } else {
-                        break;
                     }
-                } else {
-                    break;
+                    Interval(_, tp_hi, _, ts_hi) if ts_hi <= frontier_ts => {
+                        index = Some((running_index, tp_hi));
+                    }
+                    _ => break,
                 }
                 // The trailing InfInterval sentinel (always present, always
                 // last) breaks the Literal-run scan strictly before the last
@@ -1710,13 +1714,13 @@ impl TimeSeq for ObservationSequence {
         if let Some((up, last_tp)) = index {
             // About to drop segments and move the bounds: invalidate the caches.
             self.touch();
-            // the segment at `up` is the highest drained Literal; the drained prefix is a run
-            // of Literals with consecutive tps, so every tp below its successor is cleaned
+            // the segment at `up` is the highest drained one; the drained prefix covers
+            // consecutive tps, so every tp below its successor is cleaned
             if last_tp + 1 > self.cleaned_below {
                 self.cleaned_below = last_tp + 1;
             }
             // membership pruning is implicit: drop_prefix_global removes exactly
-            // the drained Literal run, i.e. the received tps below cleaned_below
+            // the drained run, whose Literals are the received tps below cleaned_below
             self.drop_prefix_global(up + 1);
             self.cleaned_up = true;
         }
@@ -2141,14 +2145,10 @@ pub(crate) mod flat_oracle {
             let mut index: Option<usize> = None;
 
             loop {
-                if let Literal(_, ts) = self.observations[running_index] {
-                    if ts <= frontier_ts {
-                        index = Some(running_index);
-                    } else {
-                        break;
-                    }
-                } else {
-                    break;
+                match self.observations[running_index] {
+                    Literal(_, ts) if ts <= frontier_ts => index = Some(running_index),
+                    Interval(_, _, _, ts_hi) if ts_hi <= frontier_ts => index = Some(running_index),
+                    _ => break,
                 }
                 if running_index < self.observations.len() {
                     running_index += 1
@@ -2158,9 +2158,14 @@ pub(crate) mod flat_oracle {
             }
 
             if let Some(up) = index {
-                // observations[up] is the highest drained Literal; the drained prefix is a run
-                // of Literals with consecutive tps, so every tp below its successor is cleaned
-                if let Literal(last_tp, _) = self.observations[up] {
+                // observations[up] is the highest drained segment; the drained prefix covers
+                // consecutive tps, so every tp below its successor is cleaned
+                let last_tp = match self.observations[up] {
+                    Literal(tp, _) => Some(tp),
+                    Interval(_, tp_hi, _, _) => Some(tp_hi),
+                    InfInterval(_, _) => None,
+                };
+                if let Some(last_tp) = last_tp {
                     if last_tp + 1 > self.cleaned_below {
                         self.cleaned_below = last_tp + 1;
                     }

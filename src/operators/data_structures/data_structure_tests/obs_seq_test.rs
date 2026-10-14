@@ -13,6 +13,48 @@ mod test_obs_seq {
 
     extern crate itertools;
 
+    // A time point that never gets a timestamp (no fact carried it) leaves an
+    // unknown stretch between its known neighbours. The timestamp prune used to
+    // stop at the first such stretch, so the history of a trace with empty time
+    // points was never pruned again; it now passes a stretch whose upper bound
+    // lies at or below the bound, and still stops at one that may lie above it.
+    #[test]
+    fn clean_up_ts_passes_unknown_stretches_below_the_bound() {
+        let mut obs = ObservationSequence::init();
+        for (tp, ts) in [(0, 0), (2, 2), (3, 3), (5, 5), (6, 6)] {
+            obs.insert(tp, ts);
+        }
+        assert_eq!(
+            obs.to_flat(),
+            vec![
+                Literal(0, 0),
+                Interval(1, 1, 0, 2),
+                Literal(2, 2),
+                Literal(3, 3),
+                Interval(4, 4, 3, 5),
+                Literal(5, 5),
+                Literal(6, 6),
+                InfInterval(7, 6),
+            ]
+        );
+        obs.clean_up_ts(3);
+        assert_eq!(
+            obs.to_flat(),
+            vec![
+                Interval(4, 4, 3, 5),
+                Literal(5, 5),
+                Literal(6, 6),
+                InfInterval(7, 6),
+            ]
+        );
+        // tp 4 may carry a timestamp up to 5: it stays below a bound of 4
+        obs.clean_up_ts(4);
+        assert_eq!(obs.to_flat()[0], Interval(4, 4, 3, 5));
+        obs.clean_up_ts(5);
+        assert_eq!(obs.to_flat(), vec![Literal(6, 6), InfInterval(7, 6)]);
+        assert_eq!(obs.associated_interval_tp(6), InfinityIntervalsReturn::Literal(6));
+    }
+
     #[test]
     fn assoc_lower_bound_test() {
         let intervals = vec![
