@@ -71,7 +71,9 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 /// window of its earliest recorded interval, the interval itself, and visited
 /// only once the settled set covers it. No input can arrive at a settled time
 /// point any more, so a visit forgets only intervals no later input can
-/// overlap, and no pass walks all keys.
+/// overlap, and no pass walks all keys. A record is read only by input at its
+/// own time point and reads no timestamp, so the input's frontier is all the
+/// settled set needs.
 ///
 /// The window is checked against the settled SET: under the interval order a
 /// frontier of `{[4, 6], open(10)}` has settled 7..=9 while 4..=6 are live, and

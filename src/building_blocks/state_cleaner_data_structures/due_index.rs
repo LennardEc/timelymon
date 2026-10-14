@@ -5,9 +5,15 @@
 //! change the state a visit would remove. The key is due when the settled set
 //! covers its window from start to finish: an interval check on the
 //! complement of the operator's input frontiers (`SettledCut`), and nothing
-//! else decides it. A window above a live island is due as soon as the window
-//! itself is settled; an island below it holds nothing back, one inside it
-//! holds the key until it settles.
+//! else decides it. A live island inside the window holds the key until it
+//! settles; one below the window's start or above its finish holds nothing
+//! back. That needs the window to be the state's whole window. For
+//! per-time-point state (the projection's dedup records) it is the time point
+//! itself. A temporal record that has emitted outputs keeps them as its dedup
+//! memory, and a late input in an island below the record can derive them
+//! again: its window starts two hops down, below its lowest output by the
+//! temporal window's length, so such an island lies inside it (see `DueSeq`
+//! in operators/due_clean.rs).
 //!
 //! A key waits under its BLOCKER, a time point of its window that was live when
 //! the key was last looked at: first its finish, later the latest time point
@@ -28,9 +34,13 @@
 //! visits, and a short-lived key is visited once, when its window settles.
 //!
 //! The window only decides when a key is looked at. What a visit removes is
-//! decided by the operator's clean-up rule. A window that ends late keeps dead
-//! state longer and one that ends early costs a visit that files the key
-//! again; neither changes a verdict.
+//! decided by the operator's clean-up rule, which computes each item's window
+//! again from its current state: a key's state grows (a merge lowers an
+//! item's start or raises its finish), and the window it was filed under is
+//! then too narrow for it. The operator refiles a key whose state grew
+//! (`lower`, `reset`), and a visit trusts no filed window. Under that rule a
+//! window that ends late keeps dead state longer and one that ends early costs
+//! a visit that files the key again; neither changes a verdict.
 
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{SettledCut, TDataTime};
@@ -95,7 +105,8 @@ impl DueWindow {
 
     /// The window of the state a visit removes first when the key holds the
     /// state of both: it starts at the earlier start and ends at the earlier
-    /// end, so it covers whichever of the two ends first.
+    /// end, so it covers whichever of the two ends first. It only schedules
+    /// the visit: the rule checks every item against that item's own window.
     pub fn lowered(self, other: DueWindow) -> Self {
         Self { start: self.start.min(other.start), finish: self.finish.earlier(other.finish) }
     }
@@ -247,7 +258,8 @@ impl DueIndex {
     }
 
     /// By bounds, not by variant: a covering stamp `Interval(lo, hi)` bounds
-    /// its payload, so `hi` is the highest time point it can carry.
+    /// its payload, so `hi` is the highest time point it can carry. Register
+    /// the time points of every input `settled` reads, the time input's too.
     pub fn register_time(&mut self, time: &TDataTime) {
         if let Some((_, hi)) = time.bounds() {
             self.highest = Some(self.highest.map_or(hi, |h| h.max(hi)));
@@ -258,6 +270,15 @@ impl DueIndex {
     /// have become due since the last pass: the set changed, or a key was
     /// filed since. With no input tail left, every registered time point
     /// outside the islands is settled.
+    ///
+    /// `frontiers` holds the frontier of every input the state depends on,
+    /// and the TIME input's whenever a window or the clean-up rule reads a
+    /// timestamp or the operator still answers time points the time input
+    /// delivers (every temporal operator, see `DueClean`): a time point the
+    /// data inputs have settled can still be dated, or still owe its verdict,
+    /// and state a window protects can be read then. Only state whose window
+    /// is its own time point and reads no timestamp needs no time input: the
+    /// projection's dedup records (`RelDue`), whose operator has none.
     pub fn settled(&mut self, frontiers: &[AntichainRef<'_, TDataTime>]) -> Option<SettledCut> {
         let tail = frontiers
             .iter()
@@ -306,19 +327,35 @@ impl DueIndex {
     }
 
     /// The key's state now includes state whose window is `window` (it
-    /// arrived out of order, or moved ahead of the key's earliest): its window
-    /// becomes the lowered one. A key that is not filed at the moment (out
-    /// for a visit) or holds nothing protected keeps its place.
+    /// arrived out of order, moved ahead of the key's earliest, or an item's
+    /// start moved down in a merge): its window becomes the lowered one. The
+    /// end never moves later here (`reset` lets it). A key that is not filed
+    /// at the moment (out for a visit) or holds nothing protected keeps its
+    /// place.
     pub fn lower(&mut self, id: u32, window: DueWindow) {
-        let filed = self.filed[id as usize];
         let Some(old) = self.window[id as usize] else {
             return;
         };
-        if filed == OUT || filed == READY {
+        self.move_to(id, old, old.lowered(window));
+    }
+
+    /// The key's window is now `window`, computed again from its state after
+    /// an item grew: a merge lowered its start, or a merge or an extension
+    /// raised its finish. Unlike `lower` the end may move later, and the start
+    /// too when another item now ends first. A key that is not filed at the
+    /// moment (out for a visit) or holds nothing protected keeps its place;
+    /// its visit computes the window again.
+    pub fn reset(&mut self, id: u32, window: DueWindow) {
+        let Some(old) = self.window[id as usize] else {
             return;
-        }
-        let new = old.lowered(window);
-        if new == old {
+        };
+        self.move_to(id, old, window);
+    }
+
+    /// File key `id`, filed under the window `old`, under `new` instead.
+    fn move_to(&mut self, id: u32, old: DueWindow, new: DueWindow) {
+        let filed = self.filed[id as usize];
+        if filed == OUT || filed == READY || new == old {
             return;
         }
         match old.finish {
@@ -592,6 +629,32 @@ mod due_index_tests {
         assert_eq!(pass(&mut d, &[open(9)]), vec![b]);
         d.lower(a, DueWindow::new(0, 0));
         assert_eq!(d.window(a), Some(DueWindow::new(2, 6)));
+        assert_eq!(d.filed(), 0);
+    }
+
+    /// An item that grew (a merge lowered its start and a bridging merge
+    /// raised its finish) moves its key to the later end, which `lower` never
+    /// does; an unknown end waits again. A key out for a visit or a wake keeps
+    /// its place.
+    #[test]
+    fn a_reset_window_may_end_later() {
+        let mut d = DueIndex::new();
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(10, 20)), 10);
+        d.lower(a, DueWindow::new(12, 30));
+        assert_eq!(d.window(a), Some(DueWindow::new(10, 20)));
+        d.reset(a, DueWindow::new(6, 30));
+        assert_eq!(d.window(a), Some(DueWindow::new(6, 30)));
+        // its old end settles: not due
+        assert!(pass(&mut d, &[open(21)]).is_empty());
+        assert_eq!(pass(&mut d, &[open(31)]), vec![a]);
+        d.refile(a, Some(DueWindow::new(6, 40)));
+        d.reset(a, DueWindow::unfinished(6, 77));
+        assert!(pass(&mut d, &[]).is_empty());
+        let mut woken = Vec::new();
+        d.wake(77, &mut woken);
+        assert_eq!(woken, vec![a]);
+        d.reset(a, DueWindow::new(0, 0));
+        assert_eq!(d.window(a), Some(DueWindow::unfinished(6, 77)));
         assert_eq!(d.filed(), 0);
     }
 

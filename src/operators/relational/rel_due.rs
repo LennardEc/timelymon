@@ -13,7 +13,13 @@
 //!
 //! The window is checked against the settled SET, not its prefix: a key whose
 //! ranges lie above a live island is cleaned as soon as they are settled,
-//! however long the island stays live.
+//! however long the island stays live. The records are per time point: the
+//! record at c is read and changed only by input at c, so its window is
+//! `[c, c]` (a range of such records, the earliest range) and an island below
+//! or above it holds nothing back. Neither the window nor the rule reads a
+//! timestamp, so the input frontiers alone decide it: the projection has no
+//! time input (a temporal operator's windows need its time input's frontier
+//! too, see `DueIndex::settled`).
 //!
 //! What a visit removes is decided by the store's clean-up rule, as before,
 //! applied at the settled stretch that starts at the key's earliest range. The
@@ -73,7 +79,9 @@ impl RelDue {
     }
 
     /// Visit the due keys of a store keyed like the index, under the settled
-    /// set of the inputs whose frontiers are given. `visit` applies the
+    /// set of the inputs whose frontiers are given (every input of the store;
+    /// per-time-point records need no time input, see the module doc). Call
+    /// it after the activation's outputs are given. `visit` applies the
     /// clean-up rule under the settled set and reports whether the key may go,
     /// whether it freed a whole range and the window of its earliest remaining
     /// range; a key that may go is removed from the store.
@@ -182,7 +190,8 @@ mod rel_due_tests {
     }
 
     /// The window is checked against the settled set: a live island below the
-    /// first range does not hold the key, one inside it does.
+    /// first range does not hold the key, one inside it does (per-time-point
+    /// records, whose window is their own time points).
     #[test]
     fn a_live_island_below_holds_nothing_back() {
         let mut d = RelDue::new();
