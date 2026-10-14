@@ -83,7 +83,16 @@ pub fn clean_up(
     frontier_tp: usize,
     stats: &mut RangeStats,
 ) -> CleanUp {
-    if let Some(gap_tp) = beta_alpha.satisfactions.has_gap(frontier_tp) {
+    // has_gap answers None for a sequence that never held a run: the
+    // operator's capability logic relies on that. At the cut, though, every
+    // alpha up to it has arrived, and with none there is no alpha run a beta
+    // still to come could reach back through: the cut itself is the gap.
+    // Without this, a key that only ever saw betas was never removed.
+    let gap = beta_alpha
+        .satisfactions
+        .has_gap(frontier_tp)
+        .or_else(|| beta_alpha.satisfactions.is_empty().then_some(frontier_tp));
+    if let Some(gap_tp) = gap {
         beta_alpha.subscribers.retain(|_, subs| {
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
