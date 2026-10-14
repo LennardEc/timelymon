@@ -172,12 +172,14 @@ fn compute_sats(
 pub fn clean_up_a_b(
     beta_alpha: &mut NegativeBetaAlphaSequenceAB,
     frontier_tp: usize,
+    dead_below: Option<usize>,
     stats: &mut RangeStats,
 ) -> CleanUp {
     clean_up_neg_future_a(
         &mut beta_alpha.satisfactions,
         &mut beta_alpha.subscribers,
         frontier_tp,
+        dead_below,
         stats,
     )
 }

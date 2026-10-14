@@ -144,6 +144,19 @@ pub struct AntiPartialSequence {
     /// live subscribers.
     pub(crate) first_run_orig_low: Option<usize>,
 }
+impl AntiPartialSequence {
+    /// True when no alpha is known above `cut`: a single unbounded NOT-alpha
+    /// run that starts at or below cut + 1. The start matters: an alpha is
+    /// stored as the hole before a run, so after trimming, [InfInterval(c)]
+    /// with c > cut + 1 still records the alpha at c - 1. The sequence always
+    /// ends in an unbounded run, so it is never empty, and a test for
+    /// emptiness never let a NOT SINCE key go. With no alpha above the cut,
+    /// the sequence answers like a fresh one for every beta still to come.
+    pub(crate) fn holds_no_alpha_above(&self, cut: usize) -> bool {
+        matches!(self.satisfactions.as_slice(), [InfInterval(start)] if *start <= cut + 1)
+    }
+}
+
 impl AntiSatisfactionDs for AntiPartialSequence {
     fn empty() -> Self {
         let mut vec = Vec::with_capacity(8);

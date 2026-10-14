@@ -26,6 +26,11 @@ impl DedupSequence {
         self.sats.first().map(|x| x.maximum_of())
     }
 
+    /// The highest position recorded as emitted, if any.
+    pub(crate) fn last_position(&self) -> Option<usize> {
+        self.sats.last().map(|interval| interval.maximum_of())
+    }
+
     pub(crate) fn dedup(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
         if ranges.is_empty() {
             return vec![];

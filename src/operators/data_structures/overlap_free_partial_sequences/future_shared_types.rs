@@ -19,6 +19,21 @@ pub struct FutureSatsA {
     pub(crate) max_tp: Option<usize>,
 }
 
+impl FutureSatsA {
+    /// The earliest tp over the runs and the parked betas, computed exactly:
+    /// run anchors ascend along the run list and `parked` is sorted by tp.
+    /// For callers that drop parked betas, since folding the survivors'
+    /// minimum into `min_tp` can only lower it.
+    pub(crate) fn exact_min_tp(&self) -> Option<usize> {
+        self.satisfactions
+            .first()
+            .map(|s| s.prev_tp)
+            .into_iter()
+            .chain(self.parked.first().map(|p| p.tp))
+            .min()
+    }
+}
+
 /// O(1) key-level fast-reject for the positive-until agenda. Given the
 /// ceiling invariant (PO-U1: tp_ceiling >= every subscriber anchor —
 /// FutureSat0.tp / FutureSatA.current_tp / parked FutureSeqA.tp), `true`

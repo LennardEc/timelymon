@@ -850,11 +850,37 @@ where
     }
 }
 
+/// Time rule for the bounded NOT UNTIL variants. `dead_below` is the first tp
+/// whose timestamp reaches ts(frontier_tp) - b (safe_cut_off). A beta still
+/// to come lies above the cut, so its window starts at or above that
+/// timestamp: no position below `dead_below` can get a verdict again, which
+/// is also where the operator holds its output capability. Runs whose output
+/// lies below it, parked betas below it (every position they could emit lies
+/// at or below their tp, and compute_sats already ran with all of it known)
+/// and the alpha positions below it are dead. Returns whether the key then
+/// holds nothing: no subscriber and no alpha at or above `dead_below`. The
+/// alpha at `dead_below - 1` can survive only as the start of the last run,
+/// which holds_no_alpha_above accounts for.
+fn clean_up_neg_future_dead_below<S>(
+    satisfactions: &mut AntiPartialSequence,
+    subscribers: &mut HashMap<Vec<Constant>, S>,
+    dead_below: usize,
+    mut drain: impl FnMut(&mut S, usize) -> bool,
+) -> bool {
+    if dead_below == 0 {
+        return false;
+    }
+    subscribers.retain(|_, subs| drain(subs, dead_below));
+    satisfactions.clean_up(dead_below - 1);
+    subscribers.is_empty() && satisfactions.holds_no_alpha_above(dead_below - 1)
+}
+
 #[inline]
 pub fn clean_up_neg_future_0(
     satisfactions: &mut AntiPartialSequence,
     subscribers: &mut HashMap<Vec<Constant>, FutureSats0>,
     frontier_tp: usize,
+    dead_below: Option<usize>,
     stats: &mut RangeStats,
 ) -> CleanUp {
     if let Some(gap_tp) = satisfactions.has_gap(frontier_tp) {
@@ -876,11 +902,26 @@ pub fn clean_up_neg_future_0(
         });
 
         satisfactions.clean_up(gap_tp);
-        if subscribers.is_empty() && satisfactions.satisfactions.is_empty() {
-            CleanUp::CleanUp
-        } else {
-            CleanUp::Keep
-        }
+    }
+    // The sequence always ends in an unbounded NOT-alpha run, so it is never
+    // empty, and without a time bound the key must keep its last alpha: a
+    // beta arbitrarily far ahead reaches back to it. Only the bounded
+    // variants ever let a key go.
+    let done = dead_below.map_or(false, |dead_below| {
+        clean_up_neg_future_dead_below(satisfactions, subscribers, dead_below, |subs, dead_below| {
+            drain_expired_sats_prefix(
+                &mut subs.satisfactions,
+                &mut subs.min_tp,
+                subs.max_tp,
+                stats,
+                |beta| beta.highest_out < dead_below,
+                |fs| fs.tp,
+            );
+            !subs.satisfactions.is_empty()
+        })
+    });
+    if done {
+        CleanUp::CleanUp
     } else {
         CleanUp::Keep
     }
@@ -891,6 +932,7 @@ pub fn clean_up_neg_future_a(
     satisfactions: &mut AntiPartialSequence,
     subscribers: &mut HashMap<Vec<Constant>, FutureSatsA>,
     frontier_tp: usize,
+    dead_below: Option<usize>,
     stats: &mut RangeStats,
 ) -> CleanUp {
     if let Some(gap_tp) = satisfactions.has_gap(frontier_tp) {
@@ -913,11 +955,30 @@ pub fn clean_up_neg_future_a(
         });
 
         satisfactions.clean_up(gap_tp);
-        if subscribers.is_empty() && satisfactions.satisfactions.is_empty() {
-            CleanUp::CleanUp
-        } else {
-            CleanUp::Keep
-        }
+    }
+    // See clean_up_neg_future_0: only the bounded variants let a key go.
+    let done = dead_below.map_or(false, |dead_below| {
+        clean_up_neg_future_dead_below(satisfactions, subscribers, dead_below, |subs, dead_below| {
+            drain_expired_sats_prefix(
+                &mut subs.satisfactions,
+                &mut subs.min_tp,
+                subs.max_tp,
+                stats,
+                |beta| beta.highest_out < dead_below,
+                |fs| fs.prev_tp,
+            );
+            let parked_before = subs.parked.len();
+            subs.parked.retain(|p| p.tp >= dead_below);
+            if subs.parked.len() != parked_before {
+                subs.min_tp = subs.exact_min_tp();
+            } else if let Some(p) = subs.parked.first() {
+                subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+            }
+            !subs.satisfactions.is_empty() || !subs.parked.is_empty()
+        })
+    });
+    if done {
+        CleanUp::CleanUp
     } else {
         CleanUp::Keep
     }

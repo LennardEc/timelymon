@@ -36,7 +36,14 @@ pub trait OverlapFreePartialSequencesFuture {
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
     ) -> Vec<Range<usize>>;
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp;
+    /// `dead_below`: for a bounded interval, the first tp no verdict can reach
+    /// any more (safe_cut_off at the cut); None for an unbounded one.
+    fn clean_up(
+        self: &mut Self,
+        frontier_tp: usize,
+        dead_below: Option<usize>,
+        state: &mut RangeStats,
+    ) -> CleanUp;
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
@@ -197,8 +204,13 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
         variant_0_b::insert_beta_variant_0_b(self, tuple, tp, stats)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
-        variant_0_b::clean_up_0_b(self, frontier_tp, state)
+    fn clean_up(
+        self: &mut Self,
+        frontier_tp: usize,
+        dead_below: Option<usize>,
+        state: &mut RangeStats,
+    ) -> CleanUp {
+        variant_0_b::clean_up_0_b(self, frontier_tp, dead_below, state)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -247,8 +259,13 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
         variant_0_inf::insert_beta_variant_0_inf(self, tuple, tp, stats)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
-        variant_0_inf::clean_up_0_inf(self, frontier_tp, state)
+    fn clean_up(
+        self: &mut Self,
+        frontier_tp: usize,
+        dead_below: Option<usize>,
+        state: &mut RangeStats,
+    ) -> CleanUp {
+        variant_0_inf::clean_up_0_inf(self, frontier_tp, dead_below, state)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -304,8 +321,13 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
         variant_a_inf::insert_beta_variant_a_inf(self, tuple, tp, stats)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
-        variant_a_inf::clean_up_a_inf(self, frontier_tp, state)
+    fn clean_up(
+        self: &mut Self,
+        frontier_tp: usize,
+        dead_below: Option<usize>,
+        state: &mut RangeStats,
+    ) -> CleanUp {
+        variant_a_inf::clean_up_a_inf(self, frontier_tp, dead_below, state)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -354,8 +376,13 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
         variant_a_b::insert_beta_variant_a_b(self, tuple, tp, stats)
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
-        variant_a_b::clean_up_a_b(self, frontier_tp, state)
+    fn clean_up(
+        self: &mut Self,
+        frontier_tp: usize,
+        dead_below: Option<usize>,
+        state: &mut RangeStats,
+    ) -> CleanUp {
+        variant_a_b::clean_up_a_b(self, frontier_tp, dead_below, state)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {

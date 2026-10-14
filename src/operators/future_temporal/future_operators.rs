@@ -3034,12 +3034,38 @@ let owed: Vec<TDataTime>;
                             time_frontier.frontier().scalar(),
                         ])
                     {
+                        // Bounded window: positions below safe_cut_off at the cut
+                        // can no longer get a verdict (the capability is held
+                        // there too), so what only serves them is dead.
+                        let dead_below = if interval.is_infinite() {
+                            None
+                        } else {
+                            safe_cut_off(frontier_tp, interval.get_raw_end(), &mut obs_seq)
+                        };
                         let mut to_remove = Vec::new();
                         for a_key in to_clean.iter() {
                             if let Some(inner_map) = alphas.get_mut(a_key) {
-                                if CleanUp::CleanUp
-                                    == inner_map.clean_up(frontier_tp, state_cleaner.get_mut(a_key))
-                                {
+                                // clean_up drains subscribers, which moves the key's
+                                // earliest pending tp, and a removed key must leave
+                                // the agenda: the sweep above unwraps every key it
+                                // finds there.
+                                let old_min = inner_map.min_tp();
+                                let verdict = inner_map.clean_up(
+                                    frontier_tp,
+                                    dead_below,
+                                    state_cleaner.get_mut(a_key),
+                                );
+                                let new_min = inner_map.min_tp();
+                                if old_min != new_min {
+                                    if let Some(om) = old_min {
+                                        key_index.remove(&(om, a_key.clone()));
+                                    }
+                                    if let Some(nm) = new_min {
+                                        key_index.insert((nm, a_key.clone()));
+                                    }
+                                }
+                                if CleanUp::CleanUp == verdict {
+                                    debug_assert!(new_min.is_none(), "neg_until removed a key with a pending beta");
                                     to_remove.push(a_key.clone());
                                 }
                             }
@@ -3047,6 +3073,15 @@ let owed: Vec<TDataTime>;
                         for key in to_remove {
                             let _ = alphas.remove(&key);
                             state_cleaner.remove_data(&key);
+                        }
+                        // A tuple whose emitted positions all lie below the bound
+                        // has no run left (the time rule drained them), and a new
+                        // beta for it only emits at or above the bound, so its
+                        // dedup record can never filter anything again.
+                        if let Some(dead_below) = dead_below {
+                            emitted_ranges.retain(|_, emitted| {
+                                emitted.last_position().map_or(false, |last| last >= dead_below)
+                            });
                         }
                     }
 

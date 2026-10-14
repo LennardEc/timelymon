@@ -74,12 +74,14 @@ fn time_updates(
 pub fn clean_up_0_b(
     beta_alpha: &mut NegativeBetaAlphaSequence0A,
     frontier_tp: usize,
+    dead_below: Option<usize>,
     stats: &mut RangeStats,
 ) -> CleanUp {
     clean_up_neg_future_0(
         &mut beta_alpha.satisfactions,
         &mut beta_alpha.subscribers,
         frontier_tp,
+        dead_below,
         stats,
     )
 }
