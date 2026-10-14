@@ -91,8 +91,9 @@ impl Dates {
 pub(crate) struct Window {
     pub(crate) a: usize,
     pub(crate) b: Option<usize>,
-    /// Every time point is its own timestamp (development's `--tp-eq-ts`; this
-    /// line has no such flag yet, so the join always reads the time stream).
+    /// --tp-eq-ts: every time point is its own timestamp. The dataflow
+    /// constructor sets it only where B and C hold at delivered time points
+    /// alone, whose timestamps the flag fixes; elsewhere the window reads dates.
     pub(crate) tp_eq_ts: bool,
 }
 

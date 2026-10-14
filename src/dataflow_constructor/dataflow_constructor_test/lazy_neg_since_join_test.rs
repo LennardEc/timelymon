@@ -2,7 +2,8 @@
 //! must answer `B AND ((NOT A) SINCE_I C)` exactly as the negated SINCE joined
 //! with B: on random traces (repeated timestamps, gaps), under every feed order,
 //! watermarked or settled time point by time point, and worker count, against
-//! the plain plan in order at one worker.
+//! the plain plan in order at one worker; and under `--tp-eq-ts` on traces
+//! that keep its promise, gaps included.
 #[cfg(test)]
 mod tests {
     use super::super::neg_since_harness::{run, trace, Feed, Round, Verdicts};
@@ -71,7 +72,7 @@ mod tests {
         for seed in 1..=3u64 {
             for ts_is_tp in [false, true] {
                 let rounds = trace(seed, ts_is_tp);
-                let reference = run(policy, &rounds, 1, Feed::Together, false);
+                let reference = run(policy, &rounds, 1, Feed::Together, false, false);
                 *nonempty += !reference.is_empty() as usize;
                 let worker_counts: &[usize] = if policy == ONE_WORKER_ONLY { &[1] } else { &[1, 2] };
                 for &workers in worker_counts {
@@ -82,14 +83,20 @@ mod tests {
                         Feed::Shuffled(seed * 7),
                         Feed::Elapsed(seed * 11),
                     ] {
-                        let lazy = run(policy, &rounds, workers, feed, true);
-                        assert_eq!(
-                            reference, lazy,
-                            "`{policy}`, seed {seed}, ts = tp {ts_is_tp}, {workers} worker(s), {feed:?}: \
-                             lazy misses {:?}, adds {:?}",
-                            reference.difference(&lazy).collect::<Vec<_>>(),
-                            lazy.difference(&reference).collect::<Vec<_>>()
-                        );
+                        let mut modes = vec![false];
+                        if ts_is_tp {
+                            modes.push(true);
+                        }
+                        for flag in modes {
+                            let lazy = run(policy, &rounds, workers, feed, true, flag);
+                            assert_eq!(
+                                reference, lazy,
+                                "`{policy}`, seed {seed}, ts = tp {ts_is_tp}, --tp-eq-ts {flag}, \
+                                 {workers} worker(s), {feed:?}: lazy misses {:?}, adds {:?}",
+                                reference.difference(&lazy).collect::<Vec<_>>(),
+                                lazy.difference(&reference).collect::<Vec<_>>()
+                            );
+                        }
                     }
                 }
                 if !ts_is_tp {
@@ -116,7 +123,7 @@ mod tests {
     /// [a,b] clean-up on a C without a timestamp (fixed on development in the
     /// plain operator by 7ac6301d, not on this line).
     fn plain_unless_it_panics(policy: &str, rounds: &[Round], workers: usize, feed: Feed) -> Option<Verdicts> {
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(policy, rounds, workers, feed, false))).ok()
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(policy, rounds, workers, feed, false, false))).ok()
     }
 
     /// Time points without a timestamp. The plain plan is no reference there
@@ -134,9 +141,9 @@ mod tests {
     fn check_undated(policy: &str, rounds: &[Round], seed: u64, skipped: &mut usize) {
         let feed = Feed::Undated(seed);
         let worker_counts: &[usize] = if policy == ONE_WORKER_ONLY { &[1] } else { &[1, 2] };
-        let lazy = run(policy, rounds, 1, feed, true);
+        let lazy = run(policy, rounds, 1, feed, true, false);
         if worker_counts.contains(&2) {
-            let lazy2 = run(policy, rounds, 2, feed, true);
+            let lazy2 = run(policy, rounds, 2, feed, true, false);
             assert_eq!(
                 lazy, lazy2,
                 "`{policy}`, seed {seed}, {feed:?}: lazy at 2 workers misses {:?}, adds {:?}",
@@ -201,5 +208,65 @@ mod tests {
         eprintln!("note: the plain plan panicked on {skipped} runs with undated time points");
         // Not vacuous: most references hold verdicts.
         assert!(nonempty > FORMULAS.len() * 4, "only {nonempty} references had verdicts");
+    }
+
+    /// `--tp-eq-ts` across gaps (time points the input never delivers). The
+    /// window is arithmetic only where B and C hold at delivered time points
+    /// alone (the first four, the fourth with A a window); a C that can hold
+    /// in a gap keeps the dated window. The last two catch arithmetic there:
+    /// it would put a C in a gap at exactly the distance a = b, which the
+    /// timestamps around the gap do not guarantee. Windows inside have a lower
+    /// bound a > 0: a `[0,b]` or `[0,*)` ONCE at two workers is a known
+    /// multi-worker defect of this line.
+    const GAP_FORMULAS: [&str; 10] = [
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] C(x0))",
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [2,5] C(x0))",
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [1,*) C(x0))",
+        "B(x0,x1) AND ((NOT (ONCE [1,2] A(x0))) SINCE [2,5] C(x0))",
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] (ONCE [1,*) C(x0)))",
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [2,5] (ONCE [1,2] C(x0)))",
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [1,3] (C(x0) OR (ONCE [1,1] C(x0))))",
+        "B(x0,x1) AND ((NOT (ONCE [1,2] A(x0))) SINCE [1,4] (ONCE [1,*) C(x0)))",
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [2,2] (ONCE [1,*) C(x0)))",
+        "B(x0,x1) AND ((NOT A(x0)) SINCE [1,1] (ONCE [1,3] C(x0)))",
+    ];
+
+    /// Under `--tp-eq-ts` the verdicts are those without it, gaps included:
+    /// the lazy join with the flag at one and two workers against the lazy
+    /// join without it at one, and that against the plain plan where its
+    /// negated SINCE does not panic.
+    #[test]
+    fn tp_eq_ts_keeps_the_verdicts_of_the_dated_window_across_gaps() {
+        let mut nonempty = 0;
+        let mut skipped = 0;
+        for policy in GAP_FORMULAS {
+            let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)));
+            assert!(has_lazy_shape(&plan), "`{policy}` is not routed to the lazy join: {plan:?}");
+            for seed in 1..=4u64 {
+                let rounds = trace(seed, true);
+                let dated = run(policy, &rounds, 1, Feed::Gaps, true, false);
+                nonempty += !dated.is_empty() as usize;
+                match plain_unless_it_panics(policy, &rounds, 1, Feed::Gaps) {
+                    Some(plain) => assert_eq!(
+                        plain, dated,
+                        "`{policy}`, seed {seed}, gaps: lazy misses {:?}, adds {:?}",
+                        plain.difference(&dated).collect::<Vec<_>>(),
+                        dated.difference(&plain).collect::<Vec<_>>()
+                    ),
+                    None => skipped += 1,
+                }
+                for workers in [1, 2] {
+                    let eq = run(policy, &rounds, workers, Feed::Gaps, true, true);
+                    assert_eq!(
+                        dated, eq,
+                        "`{policy}`, seed {seed}, gaps, {workers} worker(s): --tp-eq-ts misses {:?}, adds {:?}",
+                        dated.difference(&eq).collect::<Vec<_>>(),
+                        eq.difference(&dated).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
+        eprintln!("note: the plain plan panicked on {skipped} runs with gaps");
+        assert!(nonempty > GAP_FORMULAS.len() * 3, "only {nonempty} references had verdicts");
     }
 }

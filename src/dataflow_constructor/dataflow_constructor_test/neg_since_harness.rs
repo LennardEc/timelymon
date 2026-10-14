@@ -43,6 +43,10 @@ pub(super) enum Feed {
     /// receive something there, or see a frontier beyond it before the inputs
     /// close, which depends on the schedule (in the plain plan as well).
     Undated(u64),
+    /// In order, and the time points without facts get no timestamp: gaps.
+    /// Under `--tp-eq-ts` the readers date every fact with its time point, so
+    /// a time point without a timestamp is one the input never delivers.
+    Gaps,
 }
 
 pub(super) struct XorShift(pub(super) u64);
@@ -129,8 +133,8 @@ fn retire(held: &mut Vec<ActivateCapability<TDataTime>>, to: Vec<TDataTime>) {
 }
 
 /// The verdicts at the time points of the trace; `lazy` is the default plan
-/// (`--eager-neg-since` off).
-pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, lazy: bool) -> Verdicts {
+/// (`--eager-neg-since` off), `tp_eq_ts` the flag.
+pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, lazy: bool, tp_eq_ts: bool) -> Verdicts {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
     let policy_owned = policy.to_string();
@@ -157,6 +161,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
                 let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
                 let mut options = default_options();
                 options.set_lazy_neg_since(lazy);
+                options.set_tp_eq_ts(tp_eq_ts);
                 let (_attrs, output) =
                     create_dataflow::<TDataTime>(parse_formula(&policy_owned), stream, time_stream, options);
                 let (probe, output) = output.probe();
@@ -173,9 +178,9 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
             let mut data_given = vec![false; rounds.len()];
             let mut time_given = vec![false; rounds.len()];
             let mut steps: Vec<(Option<usize>, Option<usize>)> = Vec::new();
-            let undated = undated_rounds(feed, rounds.len());
+            let undated = undated_rounds(feed, rounds);
             match feed {
-                Feed::Together | Feed::Shuffled(_) | Feed::Elapsed(_) | Feed::Undated(_) => {
+                Feed::Together | Feed::Shuffled(_) | Feed::Elapsed(_) | Feed::Undated(_) | Feed::Gaps => {
                     steps.extend(order.iter().map(|&round| (Some(round), Some(round))));
                 }
                 Feed::DataThenTime => {
@@ -231,14 +236,22 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
 }
 
 /// Which rounds the feed leaves without a timestamp.
-pub(super) fn undated_rounds(feed: Feed, rounds: usize) -> Vec<bool> {
-    let mut undated = vec![false; rounds];
-    if let Feed::Undated(seed) = feed {
-        let mut rng = XorShift(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
-        undated.iter_mut().for_each(|u| *u = rng.below(5) == 0);
-        if let Some(last) = undated.last_mut() {
-            *last = false;
+pub(super) fn undated_rounds(feed: Feed, rounds: &[Round]) -> Vec<bool> {
+    let mut undated = vec![false; rounds.len()];
+    match feed {
+        Feed::Undated(seed) => {
+            let mut rng = XorShift(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
+            undated.iter_mut().for_each(|u| *u = rng.below(5) == 0);
         }
+        Feed::Gaps => {
+            for (u, (_, _, facts)) in undated.iter_mut().zip(rounds) {
+                *u = facts.is_empty();
+            }
+        }
+        _ => {}
+    }
+    if let Some(last) = undated.last_mut() {
+        *last = false;
     }
     undated
 }

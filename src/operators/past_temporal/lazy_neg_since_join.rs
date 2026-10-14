@@ -12,7 +12,9 @@
 //! A's variables (the key; C binds them all), each worker keeps the state of
 //! neg_since_state, and every fact of B asks once, at its own time point i, when
 //! A, B and C are complete at i (and the timestamps, where the window needs
-//! them); see neg_since_state for the answer and the clean-up.
+//! them); see neg_since_state for the answer and the clean-up. Under
+//! `--tp-eq-ts`, where B and C hold at delivered time points only, nothing
+//! waits for the time stream.
 //!
 //! Questions come at time points >= P, the probe floor (B's frontier, or a B
 //! still waiting below it). Keys are pruned for it when touched and in a sweep
@@ -43,8 +45,8 @@ use crate::operators::support::support_operators::route_broadcast_all;
 use crate::timeunits::TimeInterval;
 use crate::types::TransmissionRange::Single;
 use crate::types::{
-    downgrade_owed, emit_cover_partitioned, flatten_transmission_ranges, FrontierScalar, TDataTime,
-    TransmissionType, Valuation,
+    downgrade_owed, emit_cover_partitioned, flatten_transmission_ranges, FrontierScalar, OperatorOptions,
+    TDataTime, TransmissionType, Valuation,
 };
 
 /// `B AND ((NOT A) SINCE_I C)`, attributes of C among B's and of A among C's
@@ -60,11 +62,12 @@ pub fn lazy_neg_since_join<'scope>(
     beta_attrs: &[String],
     out_attrs: &[String],
     interval: TimeInterval,
+    options: &OperatorOptions,
 ) -> MonitorStream<'scope, TDataTime> {
     let window = Window {
         a: interval.get_start(),
         b: interval.get_end(),
-        tp_eq_ts: false,
+        tp_eq_ts: options.tp_eq_ts(),
     };
     let key_in_beta = indices_of(alpha_attrs, beta_attrs);
     let key_in_b = indices_of(alpha_attrs, b_attrs);

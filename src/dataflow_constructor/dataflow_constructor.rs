@@ -1342,6 +1342,15 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         };
         let out_sig = merge_signature(at.clone(), sig, at1.clone(), sig1);
         let out_attrs = merge_variables_string(at, at1);
+        // tp = ts: the window is arithmetic only where it measures between time
+        // points the input delivers, whose timestamps the flag fixes: B's (the
+        // question) and C's (the witness). A C that can hold in a gap (a
+        // window, TRUE) keeps the dated window, whose verdicts are those
+        // without the flag.
+        let mut join_options = options.clone();
+        join_options.set_tp_eq_ts(
+            options.tp_eq_ts() && delivered_only(b_plan, let_map) && delivered_only(beta_plan, let_map),
+        );
         let stream = lazy_neg_since_join(
             b_stream,
             alpha_stream,
@@ -1352,6 +1361,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             &beta_attrs,
             &out_attrs,
             interval,
+            &join_options,
         );
         Some((out_sig, out_attrs, stream))
     }

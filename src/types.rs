@@ -545,8 +545,10 @@ pub struct OperatorOptions {
     /// unit is a time point (`--tp-eq-ts`, read by the readers and the dataflow
     /// constructor). A bounded ONCE or EVENTUALLY then dates every time point
     /// before it arrives and answers window queries by arithmetic where the
-    /// constructor leaves this set for it, which is only under a `domain_cut`;
-    /// every other operator keeps the dated observation sequence.
+    /// constructor leaves this set for it, which is only under a `domain_cut`,
+    /// and so does the lazy negated SINCE join's window where B and C hold at
+    /// delivered time points only; every other operator keeps the dated
+    /// observation sequence.
     tp_eq_ts: bool,
     /// Set per operand by the dataflow constructor under tp = ts: the consumer
     /// of the subformula being built discards every verdict it gives at a time
