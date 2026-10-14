@@ -3824,6 +3824,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // so it only moves on insert_beta and compute_sats; insert_alpha never
         // touches the index. Turns the O(all keys) scan into O(hot keys).
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        // Keys whose agenda slot moved during a visit (see the agenda loop).
+        let mut moved_slots: Vec<(usize, Vec<Constant>, Option<usize>)> = Vec::new();
         let mut obs_seq: ObservationSequence = ObservationSequence::init();
         // [a,b] and [a,*): resolving a pending beta can move a run's lowest
         // output down, and with it the key's due window.
@@ -4064,16 +4066,18 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // collapsed floor: a key anchored above a straggler island
                     // can still resolve. Per-record gating happens inside
                     // compute_sats; this is only the O(hot) selection.
-                    let hot: Vec<(usize, Vec<Constant>)> = key_index
-                        .range(..(cut.ceiling().saturating_add(1), Vec::new()))
-                        .cloned()
-                        .collect();
-                    for (old_min, tuple) in hot {
-                        let Some(betas) = alphas.get_mut(&tuple) else {
+                    //
+                    // Most visits leave the key's slot as it was, so the index
+                    // is walked in place and only the keys whose slot moved are
+                    // refiled afterwards.
+                    for (old_min, tuple) in
+                        key_index.range(..(cut.ceiling().saturating_add(1), Vec::new()))
+                    {
+                        let Some(betas) = alphas.get_mut(tuple) else {
                             // Stale agenda entry: the clean-up dropped the key.
                             // The visits keep the index in step; drop it rather
                             // than aborting the worker if it ever is not.
-                            key_index.remove(&(old_min, tuple));
+                            moved_slots.push((*old_min, tuple.clone(), None));
                             continue;
                         };
                         for (tup, vals) in betas.compute_sats(&cut, &mut obs_seq, &mut stats) {
@@ -4087,14 +4091,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // [a,b], [a,*): a run whose lowest output moved down
                         // moves the key's window with it.
                         for tup in emitted.drain(..) {
-                            due.lower(&tuple, &betas.due_state(Some(&tup)), &mut obs_seq);
+                            due.lower(tuple, &betas.due_state(Some(&tup)), &mut obs_seq);
                         }
-                        // Re-slot the key. compute_sats does NOT advance min_tp
-                        // (it is the smallest stored ANCHOR, not a resolution
-                        // pointer; keys leave the agenda only through the
-                        // clean-up), so this normally re-inserts the same slot;
-                        // it is kept because the clean-up's drain CAN move it.
+                        // compute_sats does NOT advance min_tp (it is the
+                        // smallest stored ANCHOR, not a resolution pointer; keys
+                        // leave the agenda only through the clean-up), so this
+                        // normally keeps the same slot; the clean-up's drain CAN
+                        // move it.
                         let new_min = betas.min_tp();
+                        if new_min != Some(*old_min) {
+                            moved_slots.push((*old_min, tuple.clone(), new_min));
+                        }
+                    }
+                    for (old_min, tuple, new_min) in moved_slots.drain(..) {
                         key_index.remove(&(old_min, tuple.clone()));
                         if let Some(nm) = new_min {
                             key_index.insert((nm, tuple));
