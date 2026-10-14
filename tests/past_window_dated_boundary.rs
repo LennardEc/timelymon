@@ -15,8 +15,9 @@ const SIG: &str = "p(x:int)\nq(x:int)\n";
 const FORMULA: &str = "p(x) AND NOT ONCE[1,60] q(x)\n";
 
 /// Verdict lines (`(1): Time point(s) 2`) with the input line they followed.
-fn run(input: &str) -> Vec<(String, usize)> {
-    let dir = std::env::temp_dir().join(format!("tm_past_dated_{}_{}", std::process::id(), input.len()));
+/// `case` names the scratch directory: the tests run in parallel, one each.
+fn run(case: &str, input: &str) -> Vec<(String, usize)> {
+    let dir = std::env::temp_dir().join(format!("tm_past_dated_{}_{}", std::process::id(), case));
     std::fs::create_dir_all(&dir).unwrap();
     let (sig, formula) = (dir.join("sig.sig"), dir.join("f.mfotl"));
     std::fs::write(&sig, SIG).unwrap();
@@ -55,7 +56,7 @@ fn dated_boundary_outside_the_window_does_not_hold_the_verdict() {
                  >ELAPSED 2 @ 100<\n\
                  q, tp=0, ts=10, x=8\n\
                  >ELAPSED 0 @ 10<\n";
-    assert_eq!(run(input), vec![("(1): Time point(s) 2".to_string(), 5)]);
+    assert_eq!(run("outside", input), vec![("(1): Time point(s) 2".to_string(), 5)]);
 }
 
 /// The same with tp 0 at ts 45, inside the window, and a straggler q(1) that
@@ -69,7 +70,7 @@ fn dated_boundary_inside_the_window_still_waits() {
                  >ELAPSED 2 @ 100<\n\
                  q, tp=0, ts=45, x=1\n\
                  >ELAPSED 0 @ 45<\n";
-    assert_eq!(run(input), vec![]);
+    assert_eq!(run("inside", input), vec![]);
 }
 
 /// tp 0 is undated until its straggler arrives (line 5, ts 10): only then is
@@ -82,5 +83,5 @@ fn undated_boundary_holds_the_verdict_until_it_is_dated() {
                  >ELAPSED 2 @ 100<\n\
                  q, tp=0, ts=10, x=8\n\
                  >ELAPSED 0 @ 10<\n";
-    assert_eq!(run(input), vec![("(1): Time point(s) 2".to_string(), 5)]);
+    assert_eq!(run("undated", input), vec![("(1): Time point(s) 2".to_string(), 5)]);
 }
