@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod until_next_clean_up_rules_test {
-    use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::init_overlap_free_partial_future;
     use crate::operators::data_structures::types::CleanUp;
@@ -18,9 +17,6 @@ mod until_next_clean_up_rules_test {
         obs
     }
 
-    fn stats() -> RangeStats {
-        RangeStats::init(0.1, 0.025)
-    }
 
     // A UNTIL [0,*) B: a key that only ever saw a beta. With no alpha at or
     // below the cut, no beta still to come reaches back past it, so the key
@@ -30,10 +26,9 @@ mod until_next_clean_up_rules_test {
     fn unbounded_until_beta_only_key_is_removed() {
         let mut ds = init_overlap_free_partial_future(TimeInterval::new(0, TS::INFINITY));
         let mut obs = identity_obs(20);
-        let mut st = stats();
-        ds.insert_beta(&vec![Int(7)], 5, &mut obs, &mut st);
+        ds.insert_beta(&vec![Int(7)], 5, &mut obs);
         assert_eq!(None, ds.has_gap(15));
-        assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut st));
+        assert_eq!(CleanUp::CleanUp, ds.clean_up(15));
     }
 
     // A UNTIL [2,*) B: with no alpha a beta's window holds no position, so
@@ -45,9 +40,8 @@ mod until_next_clean_up_rules_test {
     fn unbounded_until_parked_beta_keeps_its_key() {
         let mut ds = init_overlap_free_partial_future(TimeInterval::new(2, TS::INFINITY));
         let mut obs = identity_obs(20);
-        let mut st = stats();
-        assert!(ds.insert_beta(&vec![Int(7)], 5, &mut obs, &mut st).is_empty());
-        assert_eq!(CleanUp::Keep, ds.clean_up(15, &mut st));
+        assert!(ds.insert_beta(&vec![Int(7)], 5, &mut obs).is_empty());
+        assert_eq!(CleanUp::Keep, ds.clean_up(15));
     }
 
     // The gap stand-in applies only when the key has no alpha: a key whose
@@ -56,11 +50,10 @@ mod until_next_clean_up_rules_test {
     fn unbounded_until_key_with_alpha_at_the_cut_is_kept() {
         let mut ds = init_overlap_free_partial_future(TimeInterval::new(0, TS::INFINITY));
         let mut obs = identity_obs(20);
-        let mut st = stats();
-        ds.insert_alpha(vec![TransmissionRange::Multiple(10, 15)], &mut obs, &mut st);
-        ds.insert_beta(&vec![Int(7)], 16, &mut obs, &mut st);
+        ds.insert_alpha(vec![TransmissionRange::Multiple(10, 15)], &mut obs);
+        ds.insert_beta(&vec![Int(7)], 16, &mut obs);
         assert_eq!(Some(9), ds.has_gap(15));
-        assert_eq!(CleanUp::Keep, ds.clean_up(15, &mut st));
+        assert_eq!(CleanUp::Keep, ds.clean_up(15));
     }
 
     // NEXT's clean-up bound. The operator prunes its observation sequence to

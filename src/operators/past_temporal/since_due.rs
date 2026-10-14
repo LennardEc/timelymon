@@ -85,7 +85,6 @@
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast as NegSinceSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::SinceDueState;
@@ -210,12 +209,6 @@ fn rule_cut(start: usize, cut: &SettledCut, obs_seq: &ObservationSequence, reads
     dated_at_or_below(obs_seq, high).filter(|&at| at >= start)
 }
 
-/// The sequences still take the statistics of the old trigger; a visit hands
-/// them a throwaway set, nothing reads it.
-fn scratch_stats() -> RangeStats {
-    RangeStats::init(0.1, 0.025)
-}
-
 impl DueSeq for dyn SinceSeq {
     /// The window is computed again from the key's state: the one it was filed
     /// under only scheduled the visit. Called by the core, its start is `from`
@@ -233,7 +226,7 @@ impl DueSeq for dyn SinceSeq {
             return CleanUp::CleanUp;
         };
         match rule_cut(w.start, cut, obs_seq, state.reads_ts) {
-            Some(at) => self.clean_up(at, obs_seq, &mut scratch_stats()),
+            Some(at) => self.clean_up(at, obs_seq),
             None => CleanUp::Keep,
         }
     }
@@ -261,7 +254,7 @@ impl DueSeq for dyn NegSinceSeq {
             return CleanUp::CleanUp;
         };
         match rule_cut(w.start, cut, obs_seq, state.reads_ts) {
-            Some(at) => self.clean_up_window(at, obs_seq, &mut scratch_stats()),
+            Some(at) => self.clean_up_window(at, obs_seq),
             None => CleanUp::Keep,
         }
     }
@@ -380,7 +373,6 @@ mod since_due_tests {
     use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::SinceDueState;
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
-    use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{
         init_overlap_free_partial_neg_since, OverlapFreePartialSequencesPast as NegSinceSeq,
@@ -410,10 +402,6 @@ mod since_due_tests {
 
     fn open(tp: usize) -> (usize, usize) {
         (tp, usize::MAX)
-    }
-
-    fn stats() -> RangeStats {
-        RangeStats::init(0.1, 0.025)
     }
 
     type Emitted = BTreeMap<Valuation, BTreeMap<usize, usize>>;
@@ -493,7 +481,7 @@ mod since_due_tests {
                 }
                 let Some(range) = relevant(lower, upper, obs, tp) else { continue };
                 for (key, seq) in keys.iter_mut() {
-                    for (val, vals) in seq.insert_time(obs, range.clone(), tp, &mut stats()) {
+                    for (val, vals) in seq.insert_time(obs, range.clone(), tp) {
                         if cleaned && a > 0 && !vals.is_empty() {
                             self.due.lower(key, &seq.due_state(Some(&val)), obs);
                         }
@@ -515,7 +503,7 @@ mod since_due_tests {
                 let is_new = !keys.contains_key(&key);
                 let seq = keys.entry(key.clone()).or_insert_with(|| init_overlap_free_partial_since(interval));
                 let first = seq.first_alpha();
-                for (val, vals) in seq.insert_alpha(vec![TransmissionRange::Single(tp)], obs, &mut stats()) {
+                for (val, vals) in seq.insert_alpha(vec![TransmissionRange::Single(tp)], obs) {
                     if cleaned && !is_new && interval.get_start() > 0 && !vals.is_empty() {
                         self.due.lower(&key, &seq.due_state(Some(&val)), obs);
                     }
@@ -542,7 +530,7 @@ mod since_due_tests {
             ] {
                 let is_new = !keys.contains_key(&key);
                 let seq = keys.entry(key.clone()).or_insert_with(|| init_overlap_free_partial_since(interval));
-                let vals = seq.insert_beta(&val, tp, obs, &mut stats());
+                let vals = seq.insert_beta(&val, tp, obs);
                 record(out, &val, &vals);
                 if cleaned {
                     if is_new {
@@ -635,7 +623,7 @@ mod since_due_tests {
             let interval = self.interval;
             let is_new = !self.keys.contains_key(&key);
             let seq = self.keys.entry(key.clone()).or_insert_with(|| init_overlap_free_partial_neg_since(interval));
-            let vals = seq.insert_beta(&val, tp, &mut self.obs, &mut stats());
+            let vals = seq.insert_beta(&val, tp, &mut self.obs);
             record(&mut self.emitted, &val, &vals);
             if is_new {
                 self.due.file(key.clone(), &seq.due_state(None), &mut self.obs);
@@ -643,7 +631,7 @@ mod since_due_tests {
                 self.due.lower(&key, &seq.due_state(Some(&val)), &mut self.obs);
             }
             let seq = self.all.entry(key).or_insert_with(|| init_overlap_free_partial_neg_since(interval));
-            let vals = seq.insert_beta(&val, tp, &mut self.obs_all, &mut stats());
+            let vals = seq.insert_beta(&val, tp, &mut self.obs_all);
             record(&mut self.reference, &val, &vals);
         }
 
@@ -653,7 +641,7 @@ mod since_due_tests {
             let cut = SettledCut::from_frontier(f.borrow(), self.highest + 1);
             let lowers = self.interval.get_start() > 0;
             for (key, seq) in self.keys.iter_mut() {
-                for (val, vals) in seq.compute_sats(&cut, &mut self.obs, &mut stats()) {
+                for (val, vals) in seq.compute_sats(&cut, &mut self.obs) {
                     if lowers && !vals.is_empty() {
                         self.due.lower(key, &seq.due_state(Some(&val)), &mut self.obs);
                     }
@@ -661,7 +649,7 @@ mod since_due_tests {
                 }
             }
             for seq in self.all.values_mut() {
-                for (val, vals) in seq.compute_sats(&cut, &mut self.obs_all, &mut stats()) {
+                for (val, vals) in seq.compute_sats(&cut, &mut self.obs_all) {
                     record(&mut self.reference, &val, &vals);
                 }
             }
@@ -959,7 +947,7 @@ mod since_due_tests {
                 // that already hold a beta
                 for (tuple, tp) in [(t(1), 7), (t(2), 5), (t(3), 6), (t(1), 8), (t(2), 3), (t(3), 1), (t(1), 2)] {
                     let before: Vec<_> = tuples.iter().map(|u| ds.due_state(Some(u))).collect();
-                    ds.insert_beta(&tuple, tp, &mut obs, &mut stats());
+                    ds.insert_beta(&tuple, tp, &mut obs);
                     let after: Vec<_> = tuples.iter().map(|u| ds.due_state(Some(u))).collect();
                     for (i, u) in tuples.iter().enumerate() {
                         if *u != tuple {
@@ -998,10 +986,10 @@ mod since_due_tests {
         let mut seq = init_overlap_free_partial_since(TimeInterval::new(0, TS::new(10)));
         // a run with witnesses 10 and 12, alpha 3..=20
         for tp in 3..=20 {
-            seq.insert_alpha(vec![TransmissionRange::Single(tp)], &mut obs, &mut stats());
+            seq.insert_alpha(vec![TransmissionRange::Single(tp)], &mut obs);
         }
-        seq.insert_beta(&vec![Int(0), Int(0)], 12, &mut obs, &mut stats());
-        seq.insert_beta(&vec![Int(0), Int(0)], 10, &mut obs, &mut stats());
+        seq.insert_beta(&vec![Int(0), Int(0)], 12, &mut obs);
+        seq.insert_beta(&vec![Int(0), Int(0)], 10, &mut obs);
         let state = seq.due_state(None);
         assert_eq!((state.first_out, state.first_top, state.oldest), (Some(10), Some(12), Some(12)));
         assert_eq!((state.first_alpha, state.out_breaker, state.alpha_breaker), (Some(3), Some(2), Some(2)));

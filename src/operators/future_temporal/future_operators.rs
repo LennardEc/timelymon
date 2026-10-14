@@ -9,7 +9,6 @@ use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::{Antichain, Timestamp};
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::future_temporal::until_due::{dedup_window, file_or_lower_alpha, file_or_lower_beta};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
@@ -152,8 +151,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut due = DueClean::new(interval);
         // After each pass the history below what is still read is dropped.
         let mut prune = HistoryCut::new(interval);
-        // The sequences still take statistics; nothing reads them.
-        let mut stats = RangeStats::init(0.1, 0.025);
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
@@ -214,7 +211,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 &mut obs_seq,
                                                 relevant_range.clone(),
                                                 tp,
-                                                &mut stats,
                                             )
                                             .into_iter()
                                             .for_each(|(tup, vals)| {
@@ -254,7 +250,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 &mut obs_seq,
                                                 relevant_range.clone(),
                                                 tp,
-                                                &mut stats,
                                             )
                                             .into_iter()
                                             .for_each(|(tup, vals)| {
@@ -290,7 +285,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let first_alpha = pseq.first_alpha();
                                 let arrived = sats.iter().map(|r| r.start()).min();
-                                pseq.insert_alpha(sats, &mut obs_seq, &mut stats)
+                                pseq.insert_alpha(sats, &mut obs_seq)
                                     .into_iter()
                                     .for_each(|(tup, vals)| {
                                         ranges_to_result(tup, vals, &mut results);
@@ -333,7 +328,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
                                     .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, &mut stats)
+                                        pseq.insert_beta(&tuple, tp, &mut obs_seq)
                                     })
                                     .collect::<Vec<Range<usize>>>();
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), old_u.is_none(), &mut obs_seq);
@@ -395,7 +390,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             // until_agg's release_all flush.
                             for alpha in alphas.values_mut() {
                                 alpha
-                                    .flush_parked(&mut obs_seq, &mut stats)
+                                    .flush_parked(&mut obs_seq)
                                     .into_iter()
                                     .for_each(|(tup, vals)| {
                                         ranges_to_result(tup, vals, &mut results);
@@ -518,8 +513,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // After each pass the history below what is still read is dropped
         // ([0,*) reads no past timestamp; [a,*) keeps its history).
         let mut prune = HistoryCut::new(interval);
-        // The sequences still take statistics; nothing reads them.
-        let mut stats = RangeStats::init(0.1, 0.025);
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
@@ -562,7 +555,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 &mut obs_seq,
                                                 relevant_range.clone(),
                                                 tp,
-                                                &mut stats,
                                             )
                                             .into_iter()
                                             .for_each(|(tup, vals)| {
@@ -590,7 +582,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let first_alpha = pseq.first_alpha();
                                 let arrived = sats.iter().map(|r| r.start()).min();
-                                pseq.insert_alpha(sats, &mut obs_seq, &mut stats)
+                                pseq.insert_alpha(sats, &mut obs_seq)
                                     .into_iter()
                                     .for_each(|(tup, vals)| {
                                         ranges_to_result(tup, vals, &mut results);
@@ -619,7 +611,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
                                     .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, &mut stats)
+                                        pseq.insert_beta(&tuple, tp, &mut obs_seq)
                                     })
                                     .collect::<Vec<Range<usize>>>();
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), is_new, &mut obs_seq);
@@ -719,7 +711,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             // through its per-invocation compute_beta).
                             for alpha in alphas.values_mut() {
                                 alpha
-                                    .flush_parked(&mut obs_seq, &mut stats)
+                                    .flush_parked(&mut obs_seq)
                                     .into_iter()
                                     .for_each(|(tup, vals)| {
                                         ranges_to_result(tup, vals, &mut results);
@@ -775,8 +767,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut due = DueClean::new(interval);
         // After each pass the history below what is still read is dropped.
         let mut prune = HistoryCut::new(interval);
-        // The sequences still take statistics; nothing reads them.
-        let mut stats = RangeStats::init(0.1, 0.025);
         // PO-3: many keys fold into ONE GroupAggregationSeqs, so the hot arm's
         // index order is admissible only for commuting aggregators; Sum/Avg take
         // the order-preserving filtered-full arm.
@@ -865,8 +855,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 )
                             };
                             // [0,inf): BetaAlphaSequence0Inf::insert_time is
-                            // unconditionally vec![] and does not even bind
-                            // _stats, so this sweep is pure O(keys) waste per
+                            // unconditionally vec![] and mutates nothing, so
+                            // this sweep is pure O(keys) waste per
                             // time event (landed precedent: until_infinite /
                             // eventually_infinite). Dropping the sweep's
                             // state_cleaner.get_mut calls is inert: get_mut
@@ -890,7 +880,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             &mut obs_seq,
                                             relevant_range.clone(),
                                             tp,
-                                            &mut stats,
                                         )
                                         .into_iter()
                                         .for_each(|(tup, vals)| {
@@ -936,7 +925,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             &mut obs_seq,
                                             relevant_range.clone(),
                                             tp,
-                                            &mut stats,
                                         )
                                         .into_iter()
                                         .for_each(|(tup, vals)| {
@@ -981,7 +969,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let first_alpha = pseq.first_alpha();
                                 let arrived = sats.iter().map(|r| r.start()).min();
-                                pseq.insert_alpha(sats, &mut obs_seq, &mut stats)
+                                pseq.insert_alpha(sats, &mut obs_seq)
                                     .into_iter()
                                     .for_each(|(tup, vals)| {
                                         if !vals.is_empty() {
@@ -1033,7 +1021,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
                                     let vals =
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, &mut stats);
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq);
                                     if !vals.is_empty() {
                                         let val_key =
                                             reorder_agg_attributes(&tuple, &group_by_indices);
@@ -2628,8 +2616,6 @@ let owed: Vec<TDataTime>;
         // Bounded windows and [0,*) drop the history below what is still read
         // after each pass.
         let mut prune = HistoryCut::new(interval);
-        // The sequences still take statistics; nothing reads them.
-        let mut stats = RangeStats::init(0.1, 0.025);
         let mut obs_seq = ObservationSequence::init();
         // Finding 15: for an UNBOUNDED interval a later beta witness re-derives
         // absence positions an earlier witness already certified, so the same
@@ -2770,7 +2756,7 @@ let owed: Vec<TDataTime>;
                                 let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
                                     .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, &mut stats)
+                                        pseq.insert_beta(&tuple, tp, &mut obs_seq)
                                     })
                                     .collect::<Vec<Range<usize>>>();
                                 // A new key is filed under its window; an older beta can
@@ -2846,7 +2832,7 @@ let owed: Vec<TDataTime>;
                             // filed ones. Development's lowering after an emit,
                             // fb633f29, has nothing left to do here.)
                             for (tup, vals) in
-                                betas.compute_sats(&cut, &mut obs_seq, &mut stats)
+                                betas.compute_sats(&cut, &mut obs_seq)
                             {
                                 let vals = dedup_new_ranges(&mut emitted_ranges, &tup, vals);
                                 dedup_added += vals.len();

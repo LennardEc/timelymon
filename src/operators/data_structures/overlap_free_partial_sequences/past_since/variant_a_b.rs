@@ -1,6 +1,5 @@
 use std::cmp::{max, min};
 use std::ops::Range;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions_a;
@@ -20,14 +19,13 @@ pub fn insert_beta_variant(
     valuation: &Valuation,
     tp: usize,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let (sat, init) = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
     // Agenda ceiling fold (PO-S1): covers both the live insert and the parked
     // PastSeqA { seq: sat.seq, .. } analogue.
     beta_alpha.seq_ceiling = beta_alpha.seq_ceiling.max(sat.seq);
-    insert_into_sats_a(&mut beta_alpha.subscribers, valuation, sat, init, stats)
+    insert_into_sats_a(&mut beta_alpha.subscribers, valuation, sat, init)
 }
 
 fn insert_beta_compute_sat(
@@ -55,7 +53,6 @@ pub fn insert_alpha_variant(
     beta_alpha: &mut BetaAlphaSequenceA,
     tps: Vec<TransmissionRange>,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let new_intervals: Vec<_> = tps
         .into_iter()
@@ -72,14 +69,6 @@ pub fn insert_alpha_variant(
     insert_alpha_subscribers_generic(
         &mut beta_alpha.subscribers,
         new_intervals,
-        stats,
-        |sats| {
-            (
-                sats.min_tp.unwrap_or(0),
-                sats.max_tp.unwrap_or(0),
-                sats.satisfactions.len(),
-            )
-        },
         |sats, _new_interval| {
             (!(sats.satisfactions.is_empty() && sats.parked.is_empty())).then_some(())
         },
@@ -157,7 +146,6 @@ pub fn update_time_variant(
     obs_seq: &mut ObservationSequence,
     relevant_range: Range<usize>,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     if beta_alpha.satisfactions.is_empty() {
         return Vec::new();
@@ -174,9 +162,7 @@ pub fn update_time_variant(
     let interval = beta_alpha.interval;
     update_time_subscribers(
         &mut beta_alpha.subscribers,
-        stats,
         |sats| sats.satisfactions.is_empty() && sats.parked.is_empty(),
-        |sats| (sats.min_tp.unwrap_or(0), sats.max_tp.unwrap_or(0), sats.satisfactions.len()),
         |sats| update_time_sats(sats, new_interval_op, interval, obs_seq, &relevant_range, tp),
     )
 }
@@ -317,7 +303,6 @@ pub fn clean_up(
     beta_alpha: &mut BetaAlphaSequenceA,
     frontier_tp: usize,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
 ) -> CleanUp {
     fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
         if let InfinityIntervals::Literal(_, ts) = ii {
@@ -343,8 +328,6 @@ pub fn clean_up(
         drain_expired_sats_prefix(
             &mut subs.satisfactions,
             &mut subs.min_tp,
-            subs.max_tp,
-            stats,
             |sub| {
                 if has_gap && sub.seq < has_gap_opt.unwrap() {
                     true

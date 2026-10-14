@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod neg_until_clean_up_rules_test {
-    use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::init_overlap_free_future_neg_until;
     use crate::operators::data_structures::types::CleanUp;
@@ -26,9 +25,6 @@ mod neg_until_clean_up_rules_test {
         obs
     }
 
-    fn stats() -> RangeStats {
-        RangeStats::init(0.1, 0.025)
-    }
 
     // What the operator passes: the first tp at or above ts(cut) - b.
     fn dead_below(interval: TimeInterval, cut: usize, obs: &mut ObservationSequence) -> Option<usize> {
@@ -50,10 +46,9 @@ mod neg_until_clean_up_rules_test {
         for interval in bounded() {
             let mut ds = init_overlap_free_future_neg_until(interval);
             let mut obs = identity_obs(30);
-            let mut st = stats();
             ds.insert_alpha(1, &mut obs);
             let d = dead_below(interval, 20, &mut obs);
-            assert_eq!(CleanUp::CleanUp, ds.clean_up(20, d, &mut st), "{:?}", interval);
+            assert_eq!(CleanUp::CleanUp, ds.clean_up(20, d), "{:?}", interval);
         }
     }
 
@@ -64,9 +59,8 @@ mod neg_until_clean_up_rules_test {
         for interval in unbounded() {
             let mut ds = init_overlap_free_future_neg_until(interval);
             let mut obs = identity_obs(30);
-            let mut st = stats();
             ds.insert_alpha(1, &mut obs);
-            assert_eq!(CleanUp::Keep, ds.clean_up(20, None, &mut st), "{:?}", interval);
+            assert_eq!(CleanUp::Keep, ds.clean_up(20, None), "{:?}", interval);
         }
     }
 
@@ -77,14 +71,13 @@ mod neg_until_clean_up_rules_test {
     fn alpha_at_the_bound_keeps_the_key() {
         for interval in bounded() {
             let mut obs = identity_obs(30);
-            let mut st = stats();
             let mut ds = init_overlap_free_future_neg_until(interval);
             ds.insert_alpha(10, &mut obs);
-            assert_eq!(CleanUp::Keep, ds.clean_up(20, Some(10), &mut st), "{:?}", interval);
-            assert_eq!(CleanUp::CleanUp, ds.clean_up(21, Some(11), &mut st), "{:?}", interval);
+            assert_eq!(CleanUp::Keep, ds.clean_up(20, Some(10)), "{:?}", interval);
+            assert_eq!(CleanUp::CleanUp, ds.clean_up(21, Some(11)), "{:?}", interval);
             let mut ds = init_overlap_free_future_neg_until(interval);
             ds.insert_alpha(9, &mut obs);
-            assert_eq!(CleanUp::CleanUp, ds.clean_up(20, Some(10), &mut st), "{:?}", interval);
+            assert_eq!(CleanUp::CleanUp, ds.clean_up(20, Some(10)), "{:?}", interval);
         }
     }
 
@@ -96,12 +89,11 @@ mod neg_until_clean_up_rules_test {
         for interval in bounded() {
             let mut ds = init_overlap_free_future_neg_until(interval);
             let mut obs = identity_obs(40);
-            let mut st = stats();
-            ds.insert_beta(&vec![Int(7)], 15, &mut obs, &mut st);
-            ds.compute_sats(&SettledCut::scalar(21), &mut obs, &mut st);
-            assert_eq!(CleanUp::Keep, ds.clean_up(20, Some(10), &mut st), "{:?}", interval);
+            ds.insert_beta(&vec![Int(7)], 15, &mut obs);
+            ds.compute_sats(&SettledCut::scalar(21), &mut obs);
+            assert_eq!(CleanUp::Keep, ds.clean_up(20, Some(10)), "{:?}", interval);
             assert!(ds.min_tp().is_some() || interval.get_start() == 0, "{:?}", interval);
-            assert_eq!(CleanUp::CleanUp, ds.clean_up(35, Some(25), &mut st), "{:?}", interval);
+            assert_eq!(CleanUp::CleanUp, ds.clean_up(35, Some(25)), "{:?}", interval);
             assert_eq!(None, ds.min_tp(), "{:?}", interval);
         }
     }
@@ -113,11 +105,10 @@ mod neg_until_clean_up_rules_test {
         let interval = TimeInterval::new(2, TS::new(6));
         let mut ds = init_overlap_free_future_neg_until(interval);
         let mut obs = identity_obs(30);
-        let mut st = stats();
-        ds.insert_beta(&vec![Int(7)], 1, &mut obs, &mut st);
-        assert!(ds.compute_sats(&SettledCut::scalar(21), &mut obs, &mut st).iter().all(|(_, v)| v.is_empty()));
+        ds.insert_beta(&vec![Int(7)], 1, &mut obs);
+        assert!(ds.compute_sats(&SettledCut::scalar(21), &mut obs).iter().all(|(_, v)| v.is_empty()));
         assert_eq!(Some(1), ds.min_tp());
-        assert_eq!(CleanUp::CleanUp, ds.clean_up(20, Some(14), &mut st));
+        assert_eq!(CleanUp::CleanUp, ds.clean_up(20, Some(14)));
         assert_eq!(None, ds.min_tp());
     }
 
@@ -129,17 +120,16 @@ mod neg_until_clean_up_rules_test {
         let interval = TimeInterval::new(0, TS::new(10));
         let mut ds = init_overlap_free_future_neg_until(interval);
         let mut obs = identity_obs(40);
-        let mut st = stats();
         ds.insert_alpha(1, &mut obs);
-        assert_eq!(CleanUp::CleanUp, ds.clean_up(20, Some(10), &mut st));
+        assert_eq!(CleanUp::CleanUp, ds.clean_up(20, Some(10)));
         let mut ds = init_overlap_free_future_neg_until(interval);
         let beta = vec![Int(7)];
         let mut emitted: Vec<usize> = ds
-            .insert_beta(&beta, 25, &mut obs, &mut st)
+            .insert_beta(&beta, 25, &mut obs)
             .into_iter()
             .flatten()
             .collect();
-        for (tuple, ranges) in ds.compute_sats(&SettledCut::scalar(26), &mut obs, &mut st) {
+        for (tuple, ranges) in ds.compute_sats(&SettledCut::scalar(26), &mut obs) {
             assert_eq!(tuple, beta);
             emitted.extend(ranges.into_iter().flatten());
         }
@@ -166,14 +156,13 @@ mod neg_until_clean_up_rules_test {
         for clean in [false, true] {
             let mut ds = init_overlap_free_future_neg_until(interval);
             let mut obs = identity_obs(40);
-            let mut st = stats();
             let beta = vec![Int(7)];
             let mut emitted: Vec<usize> = ds
-                .insert_beta(&beta, 21, &mut obs, &mut st)
+                .insert_beta(&beta, 21, &mut obs)
                 .into_iter()
                 .flatten()
                 .collect();
-            for (_, ranges) in ds.compute_sats(&with_island, &mut obs, &mut st) {
+            for (_, ranges) in ds.compute_sats(&with_island, &mut obs) {
                 emitted.extend(ranges.into_iter().flatten());
             }
             emitted.sort();
@@ -181,10 +170,10 @@ mod neg_until_clean_up_rules_test {
             if clean {
                 let d = dead_below(interval, 17, &mut obs);
                 assert_eq!(Some(7), d);
-                assert_eq!(CleanUp::Keep, ds.clean_up(17, d, &mut st));
+                assert_eq!(CleanUp::Keep, ds.clean_up(17, d));
                 assert_eq!(Some(21), ds.min_tp());
             }
-            for (_, ranges) in ds.compute_sats(&SettledCut::scalar(34), &mut obs, &mut st) {
+            for (_, ranges) in ds.compute_sats(&SettledCut::scalar(34), &mut obs) {
                 emitted.extend(ranges.into_iter().flatten());
             }
             emitted.sort();

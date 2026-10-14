@@ -1,5 +1,4 @@
 use std::ops::Range;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
@@ -17,16 +16,14 @@ pub fn insert_beta_variant_0_b(
     betas: &mut NegativeBetaAlphaSequence0A,
     tuple: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
-    insert_beta_neg_0(&mut betas.subscribers, tuple, tp, stats)
+    insert_beta_neg_0(&mut betas.subscribers, tuple, tp)
 }
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequence0A,
     cut: &crate::types::SettledCut,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let interval = betas.interval;
     compute_beta_neg_0(
@@ -36,7 +33,6 @@ pub fn compute_beta(
         // No cursor: time_updates consults obs_seq, so entries below the
         // frontier are NOT final (results change as timestamps resolve).
         None,
-        stats,
         |tp, intervals| time_updates(tp, intervals, interval, obs_seq),
         |new_low| new_low,
     )
@@ -75,14 +71,12 @@ pub fn clean_up_0_b(
     beta_alpha: &mut NegativeBetaAlphaSequence0A,
     frontier_tp: usize,
     dead_below: Option<usize>,
-    stats: &mut RangeStats,
 ) -> CleanUp {
     clean_up_neg_future_0(
         &mut beta_alpha.satisfactions,
         &mut beta_alpha.subscribers,
         frontier_tp,
         dead_below,
-        stats,
     )
 }
 

@@ -6,7 +6,6 @@ use std::ops::Range;
 
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
@@ -531,9 +530,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             move |capability, _| {
                 // Clean-up: every key filed under its due window (since_due).
                 let mut due = SinceDue::new(interval);
-                // The sequences still take the statistics of the old trigger;
-                // nothing reads them any more.
-                let mut stats = RangeStats::init(0.1, 0.025);
                 // The owed-islands capability set, hulls form: downgraded
                 // after every emission of an activation to the owed antichain
                 // of `owed_hulls` (bounded per-island claims plus the open
@@ -588,7 +584,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             &mut obs_seq,
                                             relevant_range.clone(),
                                             tp,
-                                            &mut stats,
                                         ) {
                                             if lowers && !vals.is_empty() {
                                                 due.lower(tuple, &alpha.due_state(Some(&tup)), &mut obs_seq);
@@ -628,7 +623,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             &mut obs_seq,
                                             relevant_range.clone(),
                                             tp,
-                                            &mut stats,
                                         ) {
                                             if lowers && !vals.is_empty() {
                                                 due.lower(&key, &alpha.due_state(Some(&tup)), &mut obs_seq);
@@ -664,7 +658,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let first_alpha = pseq.first_alpha();
-                                for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq, &mut stats) {
+                                for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq) {
                                     if lowers && old_u.is_some() && !vals.is_empty() {
                                         due.lower(&tuple, &pseq.due_state(Some(&tup)), &mut obs_seq);
                                     }
@@ -751,7 +745,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let vals = flatten_transmission_ranges(sats)
                                     .iter()
                                     .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, &mut stats)
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq)
                                     })
                                     .collect::<Vec<Range<usize>>>();
                                 // A new key is filed; a beta moves an existing
@@ -931,9 +925,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             move |capability, _| {
                 // Clean-up: every key filed under its due window (since_due).
                 let mut due = SinceDue::new(interval);
-                // The sequences still take the statistics of the old trigger;
-                // nothing reads them any more.
-                let mut stats = RangeStats::init(0.1, 0.025);
                 // The owed-islands capability set, hulls form: downgraded
                 // after every emission of an activation to the owed antichain
                 // of `owed_hulls` (bounded per-island claims plus the open
@@ -975,7 +966,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             &mut obs_seq,
                                             relevant_range.clone(),
                                             tp,
-                                            &mut stats,
                                         ) {
                                             if lowers && !vals.is_empty() {
                                                 due.lower(tuple, &alpha.due_state(Some(&tup)), &mut obs_seq);
@@ -1004,7 +994,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let first_alpha = pseq.first_alpha();
-                                for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq, &mut stats) {
+                                for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq) {
                                     if lowers && !is_new && !vals.is_empty() {
                                         due.lower(&tuple, &pseq.due_state(Some(&tup)), &mut obs_seq);
                                     }
@@ -1076,7 +1066,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let vals = flatten_transmission_ranges(sats)
                                     .iter()
                                     .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, &mut stats)
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq)
                                     })
                                     .collect::<Vec<Range<usize>>>();
                                 // A new key is filed; a beta moves an existing
@@ -1251,9 +1241,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // Clean-up of the SINCE state: every key filed under its due
                 // window (since_due). The aggregates are released apart.
                 let mut due = SinceDue::new(interval);
-                // The sequences still take the statistics of the old trigger;
-                // nothing reads them any more.
-                let mut stats = RangeStats::init(0.1, 0.025);
                 // Owed-islands capability set (aggregation plane, step 3): the
                 // old single `cap` was notification-advanced to a scalar and
                 // min-stamped every batch, so no gap could leave this operator.
@@ -1300,7 +1287,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         &mut obs_seq,
                                         relevant_range.clone(),
                                         tp,
-                                        &mut stats,
                                     ) {
                                             if !vals.is_empty() {
                                                 if lowers {
@@ -1347,7 +1333,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         &mut obs_seq,
                                         relevant_range.clone(),
                                         tp,
-                                        &mut stats,
                                     ) {
                                             if !vals.is_empty() {
                                                 if lowers {
@@ -1392,7 +1377,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let first_alpha = pseq.first_alpha();
-                                for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq, &mut stats) {
+                                for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq) {
                                         if !vals.is_empty() {
                                             if lowers && old_u.is_some() {
                                                 due.lower(&tuple, &pseq.due_state(Some(&tup)), &mut obs_seq);
@@ -1460,7 +1445,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
                                     let vals =
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, &mut stats);
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq);
                                     if !vals.is_empty() {
                                         let val_key =
                                             reorder_agg_attributes(&tuple, &group_by_indices);
@@ -1721,9 +1706,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // the feedback input's included. The aggregates are released
                 // apart.
                 let mut due = SinceDue::new(interval);
-                // The sequences still take the statistics of the old trigger;
-                // nothing reads them any more.
-                let mut stats = RangeStats::init(0.1, 0.025);
                 // The owed-islands capability set: per-activation islands
                 // minted at arrival on the feedback-capable input, plus an open
                 // tail over the deadlock-safe inputs that FREEZES (never
@@ -1775,7 +1757,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         &mut obs_seq,
                                         relevant_range.clone(),
                                         tp,
-                                        &mut stats,
                                     ) {
                                             if !vals.is_empty() {
                                                 if lowers {
@@ -1823,7 +1804,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         &mut obs_seq,
                                         relevant_range.clone(),
                                         tp,
-                                        &mut stats,
                                     ) {
                                             if !vals.is_empty() {
                                                 if lowers {
@@ -1868,7 +1848,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
                                 let first_alpha = pseq.first_alpha();
-                                for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq, &mut stats) {
+                                for (tup, vals) in pseq.insert_alpha(sats, &mut obs_seq) {
                                         if !vals.is_empty() {
                                             if lowers && old_u.is_some() {
                                                 due.lower(&tuple, &pseq.due_state(Some(&tup)), &mut obs_seq);
@@ -1968,7 +1948,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 flatten_transmission_ranges(sats).iter().for_each(|tp| {
                                     let vals =
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq, &mut stats);
+                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq);
                                     if !vals.is_empty() {
                                         let cst = tuple[term_index].clone();
                                         aggreg
@@ -3892,9 +3872,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // paced by one timestamp, since the sweep below walks every
                 // pending beta at every activation.
                 let mut due = SinceDue::swept(interval);
-                // The sequences still take the statistics of the old trigger;
-                // nothing reads them any more.
-                let mut stats = RangeStats::init(0.1, 0.025);
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(
                     if interval.get_start() == 0 {
                         capability
@@ -4009,7 +3986,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
                                     .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, &mut stats)
+                                        pseq.insert_beta(&tuple, tp, &mut obs_seq)
                                     })
                                     .collect::<Vec<Range<usize>>>();
                                 // A new key is filed; a beta moves an existing
@@ -4084,7 +4061,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             moved_slots.push((*old_min, tuple.clone(), None));
                             continue;
                         };
-                        for (tup, vals) in betas.compute_sats(&cut, &mut obs_seq, &mut stats) {
+                        for (tup, vals) in betas.compute_sats(&cut, &mut obs_seq) {
                             if !vals.is_empty() {
                                 if lowers {
                                     emitted.push(tup.clone());

@@ -1,6 +1,5 @@
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{overlap_0, update_time_subscribers};
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::perform_alpha_merge_updates_0;
@@ -22,14 +21,13 @@ pub fn insert_beta_variant(
     valuation: &Valuation,
     tp: usize,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     // Agenda ceiling fold (PO-U1): the insert_beta tp is the single
     // anchor-introduction site for this variant.
     beta_alpha.tp_ceiling = beta_alpha.tp_ceiling.max(tp);
     let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
     let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, sat, stats)
+    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, sat)
 }
 
 fn insert_beta_compute_sat(
@@ -56,7 +54,6 @@ pub fn insert_alpha_variant(
     beta_alpha: &mut BetaAlphaSequence0,
     tps: Vec<TransmissionRange>,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let new_intervals: Vec<_> = tps
         .into_iter()
@@ -67,14 +64,6 @@ pub fn insert_alpha_variant(
     insert_alpha_subscribers_generic(
         &mut beta_alpha.subscribers,
         new_intervals,
-        stats,
-        |sats| {
-            (
-                sats.min_tp.unwrap_or(0),
-                sats.max_tp.unwrap_or(0),
-                sats.satisfactions.len(),
-            )
-        },
         |sats, new_interval| relevant_sats_0(&sats.satisfactions, new_interval),
         |sats, (lower, upper), new_interval| {
             insert_alpha_sats(sats, lower, upper, new_interval, interval, obs_seq)
@@ -147,7 +136,6 @@ pub fn update_time_variant(
     obs_seq: &mut ObservationSequence,
     relevant_range: Range<usize>,
     _tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     if beta_alpha.satisfactions.is_empty() {
         return Vec::new();
@@ -155,9 +143,7 @@ pub fn update_time_variant(
     let interval = beta_alpha.interval;
     update_time_subscribers(
         &mut beta_alpha.subscribers,
-        stats,
         |_| false,
-        |sats| (sats.min_tp.unwrap_or(0), sats.max_tp.unwrap_or(0), sats.satisfactions.len()),
         |sats| update_time_sats(sats, interval, obs_seq, &relevant_range),
     )
 }
@@ -241,14 +227,11 @@ fn time_update(
 pub fn clean_up(
     beta_alpha: &mut BetaAlphaSequence0,
     frontier_tp: usize,
-    stats: &mut RangeStats,
 ) -> CleanUp {
     beta_alpha.subscribers.retain(|_, subs| {
         drain_expired_sats_prefix(
             &mut subs.satisfactions,
             &mut subs.min_tp,
-            subs.max_tp,
-            stats,
             // Expire on the OUTPUT top, not on `tp` (see FutureSat0): a merged
             // entry min-folds `tp` to the group's lowest beta while its emitted
             // output reaches `highest_out`. Dropping it early loses the record

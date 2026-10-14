@@ -2,7 +2,6 @@
 mod until_parked_flush_test {
     use crate::building_blocks::fast_hash::FastMap as HashMap;
 
-    use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
     use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
@@ -32,17 +31,16 @@ mod until_parked_flush_test {
             flushes: true,
         };
         let mut obs = ObservationSequence::init();
-        let mut stats = RangeStats::init(0.1, 0.025);
         let beta_val = vec![Int(7), Int(9)];
 
         // beta@3 first: ts(3)=10 known, everything below unresolved ->
         // associated_upper_bound_ts(8) is Empty -> parked, nothing emitted.
         obs.insert(3, 10);
-        assert!(ds.insert_beta(&beta_val, 3, &mut obs, &mut stats).is_empty());
+        assert!(ds.insert_beta(&beta_val, 3, &mut obs).is_empty());
 
         // Alphas arrive while their timestamps are still unknown: the
         // alpha-path unpark connects but the window stays unresolvable.
-        let res = ds.insert_alpha(vec![TransmissionRange::Multiple(1, 2)], &mut obs, &mut stats);
+        let res = ds.insert_alpha(vec![TransmissionRange::Multiple(1, 2)], &mut obs);
         assert!(res.iter().all(|(_, v)| v.is_empty()));
 
         // The missing timestamps resolve without any further event reaching
@@ -51,10 +49,10 @@ mod until_parked_flush_test {
         obs.insert(2, 6);
 
         // EOS flush converts the parked beta: verdicts at tps 1 and 2.
-        let flushed = ds.flush_parked(&mut obs, &mut stats);
+        let flushed = ds.flush_parked(&mut obs);
         assert_eq!(flushed, vec![(beta_val.clone(), vec![1..3])]);
         // Flushing again must not re-emit.
-        assert!(ds.flush_parked(&mut obs, &mut stats).is_empty());
+        assert!(ds.flush_parked(&mut obs).is_empty());
     }
 
     // Ranges already emitted mid-stream must not be re-emitted by the flush:
@@ -87,14 +85,13 @@ mod until_parked_flush_test {
         let mut ds = BetaAlphaSequenceAInf { satisfactions, subscribers, interval, resolved: Vec::new(), flushes: true };
 
         let mut obs = ObservationSequence::init();
-        let mut stats = RangeStats::init(0.1, 0.025);
         obs.insert(1, 5);
         obs.insert(2, 6);
         obs.insert(3, 10);
 
         // The parked entry resolves to [1,2], but tp 2 is already covered:
         // only the new tp 1 may come out.
-        let flushed = ds.flush_parked(&mut obs, &mut stats);
+        let flushed = ds.flush_parked(&mut obs);
         assert_eq!(flushed, vec![(beta_val, vec![1..2])]);
     }
 }

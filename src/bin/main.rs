@@ -81,15 +81,19 @@ pub struct ProgArgs {
     #[structopt(short = "b", long, default_value = "1")]
     batch_output: usize,
 
-    /// initial clean up threshold Future: GC is attempted once the fraction of
-    /// the tracked mean state range lying at-or-below the elapsed frontier
-    /// exceeds this value in [0, 1) (0.0 = eager, near 1.0 = lazy); the
-    /// threshold then self-tunes by --clean-up-step
+    /// initial clean up threshold Future (NEXT and the merged connectives): GC
+    /// is attempted once the fraction of the tracked mean state range lying
+    /// at-or-below the elapsed frontier exceeds this value in [0, 1) (0.0 =
+    /// eager, near 1.0 = lazy); the threshold then self-tunes by
+    /// --clean-up-step. EVENTUALLY and UNTIL clean each key once its due window
+    /// is settled and take no threshold
     #[structopt(long, default_value = "0.1")]
     future_temporal_clean_up: f64,
 
-    /// initial clean up threshold Past: same fraction-outdated semantics as
-    /// --future-temporal-clean-up
+    /// initial clean up threshold Past (PREVIOUS, the LETPAST ONCE aggregation
+    /// and the merged connectives): same fraction-outdated semantics as
+    /// --future-temporal-clean-up. ONCE and SINCE clean each key once its due
+    /// window is settled and take no threshold
     #[structopt(long, default_value = "0.1")]
     past_temporal_clean_up: f64,
 

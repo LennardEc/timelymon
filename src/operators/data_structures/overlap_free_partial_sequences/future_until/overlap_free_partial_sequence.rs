@@ -3,7 +3,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_sh
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::AGENDA_EDGE_UNBOUNDED;
 use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::until_due::{
     alpha_run_window, alpha_runs_trim, alpha_window, bounded_trim, bounded_window, first_window_0,
@@ -31,21 +30,18 @@ pub trait OverlapFreePartialSequencesFuture {
         self: &mut Self,
         tps: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_beta(
         self: &mut Self,
         tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>>;
     fn insert_time(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
         relevant_range: Range<usize>,
         tp: usize,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
     /// End-of-stream pass: convert parked betas whose anchor windows are
     /// resolvable against the now-final ObservationSequence and return their
@@ -55,9 +51,8 @@ pub trait OverlapFreePartialSequencesFuture {
     fn flush_parked(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp;
+    fn clean_up(self: &mut Self, frontier_tp: usize) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
 
@@ -67,23 +62,12 @@ pub trait OverlapFreePartialSequencesFuture {
     fn agenda_edge(&self) -> usize {
         AGENDA_EDGE_UNBOUNDED
     }
-    /// True ONLY if insert_time(_, l..u, tp, stats) provably returns vec![]
+    /// True ONLY if insert_time(_, l..u, tp) provably returns vec![]
     /// with zero structure mutation, zero obs_seq access and no parked
-    /// release; its only suppressed effects are per-subscriber old==new
-    /// stats brackets, and NONE when the alpha sequence or subscriber map is
-    /// empty (PO-U2). Default never skips.
+    /// release (PO-U2). Default never skips.
     fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
         false
     }
-    /// The (min_tp, max_tp, len) triple — IN THAT ORDER, NOT
-    /// get_information's (len, min, max) — that the time sweep's FIRST
-    /// subscriber stats bracket would use on this key, or None when the
-    /// sweep would write no stats at all. Consumed by the operator's
-    /// watchlist seeding (PO-U5).
-    fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
-        None
-    }
-
     /// The due window of the state a visit would remove first (see
     /// `until_due`): the earliest of the windows of each subscriber's first
     /// record (and first parked beta, where the rule drops those) and of the
@@ -307,9 +291,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
         self: &mut Self,
         tps: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::insert_alpha_variant(self, tps, obs_seq, stats)
+        variant_0_b::insert_alpha_variant(self, tps, obs_seq)
     }
 
     fn insert_beta(
@@ -317,9 +300,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
         tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>> {
-        variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq, stats)
+        variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq)
     }
 
     fn insert_time(
@@ -327,21 +309,19 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
         obs_seq: &mut ObservationSequence,
         relevant_range: Range<usize>,
         tp: usize,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp, stats)
+        variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
     fn flush_parked(
         self: &mut Self,
         _obs_seq: &mut ObservationSequence,
-        _stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         vec![] // the 0-variants have no parked state
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
-        variant_0_b::clean_up(self, frontier_tp, state)
+    fn clean_up(self: &mut Self, frontier_tp: usize) -> CleanUp {
+        variant_0_b::clean_up(self, frontier_tp)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -371,17 +351,6 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
             self.tp_ceiling,
             lower,
         )
-    }
-
-    fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
-        if self.satisfactions.is_empty() {
-            return None;
-        }
-        // 0_b sweep skip closure is |_| false: first FastMap subscriber.
-        self.subscribers
-            .iter()
-            .next()
-            .map(|(_, s)| (s.min_tp.unwrap_or(0), s.max_tp.unwrap_or(0), s.satisfactions.len()))
     }
 }
 
@@ -430,9 +399,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
         self: &mut Self,
         tps: Vec<TransmissionRange>,
         _obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_inf::insert_alpha_variant(self, tps, stats)
+        variant_0_inf::insert_alpha_variant(self, tps)
     }
 
     fn insert_beta(
@@ -440,9 +408,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
         tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>> {
-        variant_0_inf::insert_beta_variant(self, tuple, tp, stats)
+        variant_0_inf::insert_beta_variant(self, tuple, tp)
     }
 
     fn insert_time(
@@ -450,7 +417,6 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
         _obs_seq: &mut ObservationSequence,
         _relevant_range: Range<usize>,
         _tp: usize,
-        _stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         vec![]
     }
@@ -458,13 +424,12 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
     fn flush_parked(
         self: &mut Self,
         _obs_seq: &mut ObservationSequence,
-        _stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         vec![] // the 0-variants have no parked state
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
-        variant_0_inf::clean_up(self, frontier_tp, state)
+    fn clean_up(self: &mut Self, frontier_tp: usize) -> CleanUp {
+        variant_0_inf::clean_up(self, frontier_tp)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -567,9 +532,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         self: &mut Self,
         tps: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::insert_alpha_variant(self, tps, obs_seq, stats)
+        variant_a_b::insert_alpha_variant(self, tps, obs_seq)
     }
 
     fn insert_beta(
@@ -577,9 +541,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>> {
-        variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq, stats)
+        variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq)
     }
 
     fn insert_time(
@@ -587,23 +550,21 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         obs_seq: &mut ObservationSequence,
         relevant_range: Range<usize>,
         tp: usize,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp, stats)
+        variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
     fn flush_parked(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         let mut res = std::mem::take(&mut self.resolved);
-        res.extend(variant_a_b::flush_parked(self, obs_seq, stats));
+        res.extend(variant_a_b::flush_parked(self, obs_seq));
         res
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
-        variant_a_b::clean_up(self, frontier_tp, state)
+    fn clean_up(self: &mut Self, frontier_tp: usize) -> CleanUp {
+        variant_a_b::clean_up(self, frontier_tp)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -633,18 +594,6 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
             self.tp_ceiling,
             lower,
         )
-    }
-
-    fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
-        if self.satisfactions.is_empty() {
-            return None;
-        }
-        // Mirror of the a_b sweep skip closure: first subscriber with a
-        // non-empty satisfactions-or-parked band.
-        self.subscribers
-            .iter()
-            .find(|(_, s)| !(s.satisfactions.is_empty() && s.parked.is_empty()))
-            .map(|(_, s)| (s.min_tp.unwrap_or(0), s.max_tp.unwrap_or(0), s.satisfactions.len()))
     }
 }
 
@@ -719,9 +668,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
         self: &mut Self,
         tps: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::insert_alpha_variant(self, tps, obs_seq, stats)
+        variant_a_inf::insert_alpha_variant(self, tps, obs_seq)
     }
 
     fn insert_beta(
@@ -729,9 +677,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
         tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>> {
-        variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq, stats)
+        variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq)
     }
 
     fn insert_time(
@@ -739,23 +686,21 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
         obs_seq: &mut ObservationSequence,
         relevant_range: Range<usize>,
         tp: usize,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp, stats)
+        variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp)
     }
 
     fn flush_parked(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         let mut res = std::mem::take(&mut self.resolved);
-        res.extend(variant_a_inf::flush_parked(self, obs_seq, stats));
+        res.extend(variant_a_inf::flush_parked(self, obs_seq));
         res
     }
 
-    fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
-        variant_a_inf::clean_up(self, frontier_tp, state)
+    fn clean_up(self: &mut Self, frontier_tp: usize) -> CleanUp {
+        variant_a_inf::clean_up(self, frontier_tp)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {

@@ -1,5 +1,4 @@
 use std::ops::Range;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
@@ -20,16 +19,14 @@ pub fn insert_beta_variant_0_b(
     betas: &mut NegativeBetaAlphaSequence0A,
     tuple: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
-    insert_beta_neg_0(&mut betas.subscribers, tuple, tp, stats)
+    insert_beta_neg_0(&mut betas.subscribers, tuple, tp)
 }
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequence0A,
     cut: &crate::types::SettledCut,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let interval = betas.interval;
     compute_beta_neg_0(
@@ -39,7 +36,6 @@ pub fn compute_beta(
         // No cursor: time_updates consults obs_seq, so entries below the
         // frontier are NOT final (results change as timestamps resolve).
         None,
-        stats,
         |tp, intervals| time_updates(tp, intervals, interval, obs_seq),
         |new_high| new_high,
     )
@@ -75,7 +71,6 @@ pub fn clean_up_0_b(
     beta_alpha: &mut NegativeBetaAlphaSequence0A,
     frontier_tp: usize,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
     window: bool,
 ) -> CleanUp {
     fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
@@ -102,8 +97,6 @@ pub fn clean_up_0_b(
         drain_expired_sats_prefix(
             &mut subs.satisfactions,
             &mut subs.min_tp,
-            subs.max_tp,
-            stats,
             |sub| {
                 if has_gap && sub.highest_out < has_gap_opt.unwrap() {
                     true

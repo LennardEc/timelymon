@@ -1,6 +1,5 @@
 use std::cmp::{min};
 use std::ops::Range;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
@@ -20,24 +19,17 @@ pub fn insert_beta_variant_a_b(
     betas: &mut NegativeBetaAlphaSequenceAB,
     tuple: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
-    insert_beta_neg_a(&mut betas.subscribers, tuple, tp, stats)
+    insert_beta_neg_a(&mut betas.subscribers, tuple, tp)
 }
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequenceAB,
     cut: &crate::types::SettledCut,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     for (tuple, beta) in betas.subscribers.iter_mut() {
-        let (old_min, old_max, old_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
             // Evidence below the record only (see compute_beta_neg_0): the
@@ -119,19 +111,6 @@ pub fn compute_beta(
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
-        let (new_min, new_max, new_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
     }
     result
 }
@@ -173,13 +152,11 @@ pub fn clean_up_a_b(
     beta_alpha: &mut NegativeBetaAlphaSequenceAB,
     frontier_tp: usize,
     dead_below: Option<usize>,
-    stats: &mut RangeStats,
 ) -> CleanUp {
     clean_up_neg_future_a(
         &mut beta_alpha.satisfactions,
         &mut beta_alpha.subscribers,
         frontier_tp,
         dead_below,
-        stats,
     )
 }

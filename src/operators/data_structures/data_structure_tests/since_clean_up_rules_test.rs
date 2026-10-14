@@ -2,7 +2,6 @@
 mod since_clean_up_rules_test {
     use crate::building_blocks::fast_hash::FastMap as HashMap;
 
-    use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
     use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
@@ -36,9 +35,6 @@ mod since_clean_up_rules_test {
         obs
     }
 
-    fn stats() -> RangeStats {
-        RangeStats::init(0.1, 0.025)
-    }
 
     // A key that only ever saw alpha facts owes nothing: no beta can use
     // alpha at or below the cut. Before trim_dead_alpha, the alpha sequence
@@ -49,9 +45,8 @@ mod since_clean_up_rules_test {
         for interval in intervals() {
             let mut ds = init_overlap_free_partial_since(interval);
             let mut obs = identity_obs(20);
-            let mut st = stats();
-            ds.insert_alpha(vec![TransmissionRange::Single(1)], &mut obs, &mut st);
-            assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs, &mut st), "{:?}", interval);
+            ds.insert_alpha(vec![TransmissionRange::Single(1)], &mut obs);
+            assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs), "{:?}", interval);
         }
     }
 
@@ -63,9 +58,8 @@ mod since_clean_up_rules_test {
         for interval in intervals() {
             let mut ds = init_overlap_free_partial_since(interval);
             let mut obs = identity_obs(20);
-            let mut st = stats();
-            ds.insert_beta(&vec![Int(7)], 1, &mut obs, &mut st);
-            assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs, &mut st), "{:?}", interval);
+            ds.insert_beta(&vec![Int(7)], 1, &mut obs);
+            assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs), "{:?}", interval);
         }
     }
 
@@ -78,10 +72,9 @@ mod since_clean_up_rules_test {
         for interval in intervals() {
             let mut ds = init_overlap_free_partial_since(interval);
             let mut obs = identity_obs(20);
-            let mut st = stats();
-            ds.insert_alpha(vec![TransmissionRange::Single(1)], &mut obs, &mut st);
-            ds.insert_beta(&vec![Int(7)], 1, &mut obs, &mut st);
-            assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs, &mut st), "{:?}", interval);
+            ds.insert_alpha(vec![TransmissionRange::Single(1)], &mut obs);
+            ds.insert_beta(&vec![Int(7)], 1, &mut obs);
+            assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs), "{:?}", interval);
         }
     }
 
@@ -91,11 +84,10 @@ mod since_clean_up_rules_test {
     fn a_inf_parked_beta_whose_run_ends_before_the_window_is_dropped() {
         let mut ds = init_overlap_free_partial_since(TimeInterval::new(2, TS::INFINITY));
         let mut obs = identity_obs(20);
-        let mut st = stats();
-        assert!(ds.insert_beta(&vec![Int(7)], 1, &mut obs, &mut st).is_empty());
-        let res = ds.insert_alpha(vec![TransmissionRange::Single(2)], &mut obs, &mut st);
+        assert!(ds.insert_beta(&vec![Int(7)], 1, &mut obs).is_empty());
+        let res = ds.insert_alpha(vec![TransmissionRange::Single(2)], &mut obs);
         assert!(res.iter().all(|(_, v)| v.is_empty()));
-        assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs, &mut st));
+        assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs));
     }
 
     // [2,*): beta at 1, alpha at 2, ts(3) not yet known. At cut 2 the run may
@@ -105,19 +97,18 @@ mod since_clean_up_rules_test {
     fn a_inf_parked_beta_with_open_run_is_kept_and_later_emits() {
         let mut ds = init_overlap_free_partial_since(TimeInterval::new(2, TS::INFINITY));
         let mut obs = identity_obs(2);
-        let mut st = stats();
         let beta = vec![Int(7)];
-        assert!(ds.insert_beta(&beta, 1, &mut obs, &mut st).is_empty());
-        let res = ds.insert_alpha(vec![TransmissionRange::Single(2)], &mut obs, &mut st);
+        assert!(ds.insert_beta(&beta, 1, &mut obs).is_empty());
+        let res = ds.insert_alpha(vec![TransmissionRange::Single(2)], &mut obs);
         assert!(res.iter().all(|(_, v)| v.is_empty()));
 
-        assert_eq!(CleanUp::Keep, ds.clean_up(2, &mut obs, &mut st));
+        assert_eq!(CleanUp::Keep, ds.clean_up(2, &mut obs));
 
         obs.insert(3, 3);
         let emitted: Vec<_> = ds
-            .insert_time(&mut obs, 0..2, 3, &mut st)
+            .insert_time(&mut obs, 0..2, 3)
             .into_iter()
-            .chain(ds.insert_alpha(vec![TransmissionRange::Single(3)], &mut obs, &mut st))
+            .chain(ds.insert_alpha(vec![TransmissionRange::Single(3)], &mut obs))
             .filter(|(_, v)| !v.is_empty())
             .collect();
         assert_eq!(emitted, vec![(beta, vec![3..4])]);
@@ -148,10 +139,9 @@ mod since_clean_up_rules_test {
             interval: TimeInterval::new(2, TS::INFINITY),
         };
         let mut obs = identity_obs(20);
-        let mut st = stats();
 
         // Run 2..=4 is final at cut 5 and ts(4) = 4 >= ts(1) + 2.
-        assert_eq!(CleanUp::Keep, ds.clean_up(5, &mut obs, &mut st));
+        assert_eq!(CleanUp::Keep, ds.clean_up(5, &mut obs));
         assert_eq!(ds.subscribers[&beta].parked, vec![PastSeqA { tp: 1, seq: 4 }]);
         // The alpha it needs is kept too.
         assert_eq!(ds.satisfactions.satisfactions, vec![Interval(2, 4)]);

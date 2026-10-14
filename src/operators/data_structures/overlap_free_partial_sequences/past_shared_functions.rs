@@ -1,4 +1,3 @@
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
     AntiIntervals, AntiPartialSequence, AntiSatisfactionDs,
@@ -333,16 +332,11 @@ fn insert_handle_pred_succ(
 }
 
 /// Shared insert-beta for the negative-Since 0-shape variants (0_b, 0_inf).
-///
-/// The "old" min/max is read BEFORE updating min_tp/max_tp: RangeStats::
-/// update_range_general does delta accounting (sum += new - old), so old_min/old_max
-/// must be the pre-insert values or a range extension is never registered.
 #[inline]
 pub fn insert_beta_neg_0(
     subscribers: &mut HashMap<Valuation, PastSats0>,
     tuple: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     let Some(beta) = subscribers.get_mut(tuple) else {
         let p = PastSats0 {
@@ -359,8 +353,6 @@ pub fn insert_beta_neg_0(
         return vec![tp..tp + 1];
     };
 
-    let (old_min, old_max) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0));
-    let old_len = beta.satisfactions.len();
     beta.min_tp = min_tp(beta.min_tp, tp);
     beta.max_tp = max_tp(beta.max_tp, tp);
     let res = insert_into_satisfactions(
@@ -371,19 +363,6 @@ pub fn insert_beta_neg_0(
             seq: 0,
             highest_out: tp,
         },
-    );
-    let (new_min, new_max, new_len) = (
-        beta.min_tp.unwrap_or(0),
-        beta.max_tp.unwrap_or(0),
-        beta.satisfactions.len(),
-    );
-    stats.update_range_general(
-        old_min as f64,
-        old_max as f64,
-        new_min as f64,
-        new_max as f64,
-        old_len,
-        new_len,
     );
     res
 }
@@ -400,30 +379,11 @@ pub fn insert_beta_neg_a(
     subscribers: &mut HashMap<Valuation, PastSatsA>,
     tuple: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     if let Some(beta) = subscribers.get_mut(tuple) {
-        let (old_min, old_max, old_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
         beta.min_tp = min_tp(beta.min_tp, tp);
         beta.max_tp = max_tp(beta.max_tp, tp);
         let res = insert_into_park(beta, PastSeqA { tp, seq: tp });
-        let (new_min, new_max, new_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
         res
     } else {
         let p = PastSatsA {
@@ -646,7 +606,6 @@ pub(crate) fn compute_beta_neg_0<T, F>(
     alpha_sats: &mut AntiPartialSequence,
     cut: &crate::types::SettledCut,
     cursor: Option<&mut usize>,
-    stats: &mut RangeStats,
     mut make_update: F,
     mut extract: impl FnMut(T) -> usize,
 ) -> Vec<(Valuation, Vec<Range<usize>>)>
@@ -670,11 +629,6 @@ where
     let skip_below = cursor.as_ref().map_or(0, |c| **c);
     let mut result = Vec::new();
     for (tuple, beta) in subscribers.iter_mut() {
-        let (old_min, old_max, old_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
         // Scan + apply to a FIXPOINT within this call: when an extension
         // merges away a successor that had its own pending update,
         // update_loop_neg_0 drops that update and reports it (`dropped`).
@@ -733,19 +687,6 @@ where
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
-        let (new_min, new_max, new_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
     }
     if let Some(c) = cursor {
         // Every per-tuple loop above ran to a no-drop fixpoint, so the
@@ -834,7 +775,6 @@ pub(crate) fn compute_beta_neg_a<F>(
     interval: TimeInterval,
     cut: &crate::types::SettledCut,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
     compute_sats: F,
 ) -> Vec<(Valuation, Vec<Range<usize>>)>
 where
@@ -842,11 +782,6 @@ where
 {
     let mut result = Vec::new();
     for (tuple, beta) in subscribers.iter_mut() {
-        let (old_min, old_max, old_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
             if b.tp >= cut.ceiling() {
@@ -930,19 +865,6 @@ where
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
-        let (new_min, new_max, new_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
     }
     result
 }

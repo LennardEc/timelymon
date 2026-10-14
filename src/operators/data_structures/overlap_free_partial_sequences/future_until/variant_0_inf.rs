@@ -1,5 +1,4 @@
 use std::ops::Range;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::perform_alpha_merge_updates_0;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_0, FutureSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0Inf};
@@ -14,17 +13,15 @@ pub fn insert_beta_variant(
     beta_alpha: &mut BetaAlphaSequence0Inf,
     valuation: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     let seq_low = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp).minimum_of();
     let sat = init_sat_0(tp, seq_low, seq_low, tp);
-    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, sat, stats)
+    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, sat)
 }
 
 pub fn insert_alpha_variant(
     beta_alpha: &mut BetaAlphaSequence0Inf,
     tps: Vec<TransmissionRange>,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let new_intervals: Vec<_> = tps
         .into_iter()
@@ -34,14 +31,6 @@ pub fn insert_alpha_variant(
     insert_alpha_subscribers_generic(
         &mut beta_alpha.subscribers,
         new_intervals,
-        stats,
-        |sats| {
-            (
-                sats.min_tp.unwrap_or(0),
-                sats.max_tp.unwrap_or(0),
-                sats.satisfactions.len(),
-            )
-        },
         |sats, new_interval| relevant_sats_0(&sats.satisfactions, new_interval),
         |sats, (lower, upper), new_interval| {
             insert_alpha_sats_update(sats, lower, upper, new_interval)
@@ -81,7 +70,6 @@ fn insert_alpha_sats_update_multiple(
 pub fn clean_up(
     beta_alpha: &mut BetaAlphaSequence0Inf,
     frontier_tp: usize,
-    stats: &mut RangeStats,
 ) -> CleanUp {
     // has_gap answers None for a sequence that never held a run: the
     // operator's capability logic relies on that. At the cut, though, every
@@ -97,8 +85,6 @@ pub fn clean_up(
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
                 &mut subs.min_tp,
-                subs.max_tp,
-                stats,
                 // Expire on the OUTPUT top, not on `tp`: a merged entry
                 // min-folds `tp` to the group's lowest beta while its emitted
                 // output reaches `highest_out` (see FutureSat0). `tp < gap_tp`
@@ -126,7 +112,6 @@ pub fn clean_up(
 mod test {
     use super::{clean_up, insert_alpha_variant, insert_beta_variant};
     use crate::building_blocks::fast_hash::FastMap as HashMap;
-    use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::BetaAlphaSequence0Inf;
     use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
     use crate::parser::formula_syntax_tree::Constant::Int;
@@ -163,17 +148,16 @@ mod test {
     fn clean_up_keeps_a_group_that_already_emitted_above_the_gap() {
         let mut s = seq();
         let val: Valuation = vec![Int(3), Int(4)];
-        let mut stats = RangeStats::init(0.0, 0.0);
 
         // Alpha run {34}, so the gap sits at 35.
-        insert_alpha_variant(&mut s, vec![Single(34)], &mut stats);
+        insert_alpha_variant(&mut s, vec![Single(34)]);
 
         // Three betas merge into ONE group: tp min-folds to 34, highest_out
         // max-folds to 36.
         let mut emitted = Vec::new();
         for beta_tp in [34usize, 35, 36] {
             emitted.extend(positions(&insert_beta_variant(
-                &mut s, &val, beta_tp, &mut stats,
+                &mut s, &val, beta_tp,
             )));
         }
         assert_eq!(vec![34, 35, 36], emitted);
@@ -186,15 +170,15 @@ mod test {
 
         // Cleanup at the alpha gap (35). tp=34 is below it; highest_out=36 is not.
         assert_eq!(Some(35), s.satisfactions.has_gap(35));
-        clean_up(&mut s, 35, &mut stats);
+        clean_up(&mut s, 35);
         assert!(
             s.subscribers.contains_key(&val),
             "group emitted up to 36 but was expired at gap 35"
         );
 
         // Alpha run [36,37] now lets a beta at 38 reach back down to 36.
-        insert_alpha_variant(&mut s, vec![Multiple(36, 38)], &mut stats);
-        let late = positions(&insert_beta_variant(&mut s, &val, 38, &mut stats));
+        insert_alpha_variant(&mut s, vec![Multiple(36, 38)]);
+        let late = positions(&insert_beta_variant(&mut s, &val, 38));
 
         assert_eq!(vec![37, 38], late, "re-emitted an already-emitted position");
         let mut all = emitted;

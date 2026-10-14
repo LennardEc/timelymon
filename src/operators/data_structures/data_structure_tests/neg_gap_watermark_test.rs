@@ -2,7 +2,6 @@
 mod neg_gap_watermark_test {
     use crate::building_blocks::fast_hash::FastMap as HashMap;
 
-    use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
         AntiPartialSequence, AntiSatisfactionDs,
@@ -31,17 +30,16 @@ mod neg_gap_watermark_test {
             scan_cursor: 0,
         };
         let mut obs = ObservationSequence::init();
-        let mut stats = RangeStats::init(0.1, 0.025);
         let beta_val = vec![Int(7)];
 
         // beta at tp 5; alpha is NEVER observed
-        let _ = ds.insert_beta(&beta_val, 5, &mut obs, &mut stats);
+        let _ = ds.insert_beta(&beta_val, 5, &mut obs);
         assert!(ds.subscribers.contains_key(&beta_val));
 
         // frontier 10: has_gap is None (no alpha evidence), so the drain leg
         // is skipped — but the min_tps leg still runs clean_up(4) and
         // truncates [InfInterval(0)] to [InfInterval(5)].
-        let _ = ds.clean_up(10, &mut obs, &mut stats);
+        let _ = ds.clean_up(10, &mut obs);
         assert!(ds.subscribers.contains_key(&beta_val));
 
         // The truncated sequence must still report "no gap": the uncleaned
@@ -51,7 +49,7 @@ mod neg_gap_watermark_test {
         // frontier 20: a fabricated Some(4) would enable the drain leg
         // (tp 5 < 20 && highest_out 5 < 20) and delete the subscriber,
         // silencing every verdict from tp 20 on.
-        let _ = ds.clean_up(20, &mut obs, &mut stats);
+        let _ = ds.clean_up(20, &mut obs);
         assert!(
             ds.subscribers.contains_key(&beta_val),
             "truncating clean_up fabricated gap evidence and drained a live subscriber"
@@ -75,7 +73,6 @@ mod neg_gap_watermark_test {
             seq_ceiling: 0,
         };
         let mut obs = ObservationSequence::init();
-        let mut stats = RangeStats::init(0.001, 0.025);
         let beta_val = vec![Int(7)];
 
         // alpha runs at tps 1..=2, far below the beta
@@ -85,7 +82,6 @@ mod neg_gap_watermark_test {
             &mut ds,
             vec![TransmissionRange::Multiple(1, 2)],
             &mut obs,
-            &mut stats,
         );
         assert!(!ds.satisfactions.is_empty());
 
@@ -93,13 +89,13 @@ mod neg_gap_watermark_test {
         // (seq = tp = 100) and survives every drain predicate at frontier 100.
         obs.insert(100, 50);
         let _ = past_since::variant_0_b::insert_beta_variant(
-            &mut ds, &beta_val, 100, &mut obs, &mut stats,
+            &mut ds, &beta_val, 100, &mut obs,
         );
         assert!(ds.subscribers.contains_key(&beta_val));
 
         // frontier 100: min_tps = 100 -> clean_up(99) clears every alpha run;
         // the subscriber key survives (its satisfactions are non-empty).
-        let _ = past_since::variant_0_b::clean_up(&mut ds, 100, &mut obs, &mut stats);
+        let _ = past_since::variant_0_b::clean_up(&mut ds, 100, &mut obs);
         assert!(
             ds.subscribers.contains_key(&beta_val),
             "subscriber must survive the emptying clean_up"

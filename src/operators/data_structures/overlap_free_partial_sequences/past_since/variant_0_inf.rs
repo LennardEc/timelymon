@@ -1,6 +1,5 @@
 use std::cmp::{max};
 use std::ops::Range;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::perform_alpha_merge_updates_0;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{relevant_sats_0, PastSats0};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf};
@@ -16,19 +15,17 @@ pub fn insert_beta_variant(
     beta_alpha: &mut BetaAlphaSequence0Inf,
     valuation: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     let (low, up) = match insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp) {
         Interval(seq_low, seq_up) => (seq_low, seq_up),
         Literal(a) => (a, a),
     };
-    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, init_sat_0(tp, low, up, up), stats)
+    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, init_sat_0(tp, low, up, up))
 }
 
 pub fn insert_alpha_variant(
     beta_alpha: &mut BetaAlphaSequence0Inf,
     tps: Vec<TransmissionRange>,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let new_intervals: Vec<_> = tps
         .into_iter()
@@ -38,14 +35,6 @@ pub fn insert_alpha_variant(
     insert_alpha_subscribers_generic(
         &mut beta_alpha.subscribers,
         new_intervals,
-        stats,
-        |sats| {
-            (
-                sats.min_tp.unwrap_or(0),
-                sats.max_tp.unwrap_or(0),
-                sats.satisfactions.len(),
-            )
-        },
         |sats, new_interval| relevant_sats_0(&sats.satisfactions, new_interval),
         |sats, (lower, upper), new_interval| {
             insert_alpha_sats_update(sats, lower, upper, new_interval)
@@ -87,7 +76,6 @@ fn insert_alpha_sats_update_multiple(
 pub fn clean_up(
     beta_alpha: &mut BetaAlphaSequence0Inf,
     frontier_tp: usize,
-    stats: &mut RangeStats,
 ) -> CleanUp {
     // A key without any alpha has no alpha at or below the cut, and all of it
     // has arrived: every retained beta's run is broken right after its reach,
@@ -100,8 +88,6 @@ pub fn clean_up(
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
                 &mut subs.min_tp,
-                subs.max_tp,
-                stats,
                 |sub| sub.tp < frontier_tp && sub.seq < frontier_tp,
                 |fs| fs.tp,
             );

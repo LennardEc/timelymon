@@ -1,5 +1,4 @@
 use std::ops::Range;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSeqA;
@@ -20,16 +19,14 @@ pub fn insert_beta_variant_a_inf(
     betas: &mut NegativeBetaAlphaSequenceAInf,
     tuple: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
-    insert_beta_neg_a(&mut betas.subscribers, tuple, tp, stats)
+    insert_beta_neg_a(&mut betas.subscribers, tuple, tp)
 }
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequenceAInf,
     cut: &crate::types::SettledCut,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     compute_beta_neg_a(
         &mut betas.subscribers,
@@ -37,7 +34,6 @@ pub fn compute_beta(
         betas.interval,
         cut,
         obs_seq,
-        stats,
         compute_sats,
     )
 }
@@ -113,7 +109,6 @@ pub fn clean_up_a_inf(
     beta_alpha: &mut NegativeBetaAlphaSequenceAInf,
     frontier_tp: usize,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
     window: bool,
 ) -> CleanUp {
     let verdict = if let Some(_) = beta_alpha.satisfactions.has_gap(frontier_tp) {
@@ -123,8 +118,6 @@ pub fn clean_up_a_inf(
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
                 &mut subs.min_tp,
-                subs.max_tp,
-                stats,
                 |sub| sub.current_tp < frontier_tp && sub.highest_out < frontier_tp,
                 |fs| fs.prev_tp,
             );
@@ -150,10 +143,6 @@ pub fn clean_up_a_inf(
         Keep
     };
 
-    match verdict {
-        CleanUp::CleanUp => stats.register_remove(),
-        Keep => stats.register_nothing(),
-    }
     let min_tps = beta_alpha
         .subscribers
         .values()

@@ -1,5 +1,4 @@
 use std::ops::Range;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequence0Inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{compute_beta_neg_0, insert_beta_neg_0};
@@ -17,25 +16,22 @@ pub fn insert_beta_variant_0_inf(
     betas: &mut NegativeBetaAlphaSequence0Inf,
     tuple: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     // A fresh (out-of-order) beta below the scan cursor is live and must be
     // rescanned by compute_beta; lower the cursor to keep it in scan range.
     betas.scan_cursor = betas.scan_cursor.min(tp);
-    insert_beta_neg_0(&mut betas.subscribers, tuple, tp, stats)
+    insert_beta_neg_0(&mut betas.subscribers, tuple, tp)
 }
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequence0Inf,
     cut: &crate::types::SettledCut,
-    stats: &mut RangeStats,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     compute_beta_neg_0(
         &mut betas.subscribers,
         &mut betas.satisfactions,
         cut,
         Some(&mut betas.scan_cursor),
-        stats,
         |_, intervals| Some(intervals),
         |anti_interval| match anti_interval {
             AntiIntervals::Literal(a) => a,
@@ -50,7 +46,6 @@ pub fn compute_beta(
 pub fn clean_up_0_inf(
     beta_alpha: &mut NegativeBetaAlphaSequence0Inf,
     frontier_tp: usize,
-    stats: &mut RangeStats,
     window: bool,
 ) -> CleanUp {
     let verdict = if let Some(_) = beta_alpha.satisfactions.has_gap(frontier_tp) {
@@ -58,8 +53,6 @@ pub fn clean_up_0_inf(
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
                 &mut subs.min_tp,
-                subs.max_tp,
-                stats,
                 |sub| sub.tp < frontier_tp && sub.highest_out < frontier_tp,
                 |fs| fs.tp,
             );

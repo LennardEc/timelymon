@@ -524,7 +524,6 @@ mod until_due_tests {
     };
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
-    use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
         AntiPartialSequence, AntiSatisfactionDs,
@@ -674,14 +673,13 @@ mod until_due_tests {
             for tp in 0..=20 {
                 obs.insert(tp, tp);
             }
-            let mut stats = RangeStats::init(0.1, 0.025);
             let mut until = init_overlap_free_partial_future(interval);
             let mut neg = init_overlap_free_future_neg_until(interval);
             for (tuple, tp) in inserts.iter() {
                 let before: Vec<_> = tuples.iter().map(|u| until.subscriber_window(u, &mut obs)).collect();
                 let neg_before: Vec<_> = tuples.iter().map(|u| neg.subscriber_window(u, &mut obs)).collect();
-                until.insert_beta(tuple, *tp, &mut obs, &mut stats);
-                neg.insert_beta(tuple, *tp, &mut obs, &mut stats);
+                until.insert_beta(tuple, *tp, &mut obs);
+                neg.insert_beta(tuple, *tp, &mut obs);
                 let after: Vec<_> = tuples.iter().map(|u| until.subscriber_window(u, &mut obs)).collect();
                 let neg_after: Vec<_> = tuples.iter().map(|u| neg.subscriber_window(u, &mut obs)).collect();
                 for (i, u) in tuples.iter().enumerate() {
@@ -712,28 +710,27 @@ mod until_due_tests {
     ) -> (Vec<(usize, i64)>, Vec<(usize, i64)>) {
         let (store, never) = stores;
         let (obs, obs_never) = obs;
-        let mut stats = RangeStats::init(0.1, 0.025);
         let (mut got, mut want) = (Vec::new(), Vec::new());
         for &k in alphas {
             let is_new = !store.contains_key(&key(k));
             let seq = store.entry(key(k)).or_insert_with(|| init_overlap_free_partial_future(interval));
             let first = seq.first_alpha();
-            for (t, ranges) in seq.insert_alpha(vec![Single(tp)], obs, &mut stats) {
+            for (t, ranges) in seq.insert_alpha(vec![Single(tp)], obs) {
                 got.extend(positions(ranges).into_iter().map(|p| (p, t[0].clone().as_i64())));
             }
             super::file_or_lower_alpha(due, &key(k), seq.as_ref(), is_new, first, Some(tp), obs);
             let seq = never.entry(key(k)).or_insert_with(|| init_overlap_free_partial_future(interval));
-            for (t, ranges) in seq.insert_alpha(vec![Single(tp)], obs_never, &mut stats) {
+            for (t, ranges) in seq.insert_alpha(vec![Single(tp)], obs_never) {
                 want.extend(positions(ranges).into_iter().map(|p| (p, t[0].clone().as_i64())));
             }
         }
         for &k in betas {
             let is_new = !store.contains_key(&key(k));
             let seq = store.entry(key(k)).or_insert_with(|| init_overlap_free_partial_future(interval));
-            got.extend(positions(seq.insert_beta(&tuple(k), tp, obs, &mut stats)).into_iter().map(|p| (p, k)));
+            got.extend(positions(seq.insert_beta(&tuple(k), tp, obs)).into_iter().map(|p| (p, k)));
             super::file_or_lower_beta(due, &key(k), &tuple(k), seq.as_ref(), is_new, obs);
             let seq = never.entry(key(k)).or_insert_with(|| init_overlap_free_partial_future(interval));
-            want.extend(positions(seq.insert_beta(&tuple(k), tp, obs_never, &mut stats)).into_iter().map(|p| (p, k)));
+            want.extend(positions(seq.insert_beta(&tuple(k), tp, obs_never)).into_iter().map(|p| (p, k)));
         }
         (got, want)
     }
@@ -863,14 +860,13 @@ mod until_due_tests {
         let mut due = DueClean::new(interval);
         let mut store: Untils = HashMap::default();
         let mut obs = ObservationSequence::init();
-        let mut stats = RangeStats::init(0.1, 0.025);
         for tp in 0..=10 {
             obs.insert(tp, tp);
             due.register_time(&TDataTime::TimePoint(tp));
         }
         let mut seq = init_overlap_free_partial_future(interval);
-        seq.insert_alpha(vec![Multiple(5, 7)], &mut obs, &mut stats);
-        seq.insert_beta(&tuple(1), 8, &mut obs, &mut stats);
+        seq.insert_alpha(vec![Multiple(5, 7)], &mut obs);
+        seq.insert_beta(&tuple(1), 8, &mut obs);
         due.file(key(1), seq.key_window(&mut obs));
         store.insert(key(1), seq);
         due.register_time(&TDataTime::TimePoint(20));
@@ -898,15 +894,14 @@ mod until_due_tests {
                 let mut due = DueClean::new(interval);
                 let mut store: Untils = HashMap::default();
                 let mut obs = ObservationSequence::init();
-                let mut stats = RangeStats::init(0.1, 0.025);
                 obs.insert(0, 0);
                 obs.insert(3, 10);
                 let mut seq = init_overlap_free_partial_future(interval);
                 if flushes {
                     seq.flushes_parked();
                 }
-                assert!(seq.insert_beta(&tuple(7), 3, &mut obs, &mut stats).is_empty());
-                let res = seq.insert_alpha(vec![Multiple(1, 2)], &mut obs, &mut stats);
+                assert!(seq.insert_beta(&tuple(7), 3, &mut obs).is_empty());
+                let res = seq.insert_alpha(vec![Multiple(1, 2)], &mut obs);
                 assert!(res.iter().all(|(_, v)| v.is_empty()));
                 obs.insert(1, 5);
                 obs.insert(2, 6);
@@ -921,7 +916,7 @@ mod until_due_tests {
                 let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
                 let flushed = store
                     .get_mut(&key(7))
-                    .map(|seq| seq.flush_parked(&mut obs, &mut stats))
+                    .map(|seq| seq.flush_parked(&mut obs))
                     .unwrap_or_default();
                 if flushes {
                     assert_eq!(flushed, vec![(tuple(7), vec![1..3])], "{:?}", interval);
@@ -941,14 +936,13 @@ mod until_due_tests {
         let mut due = DueClean::new(interval);
         let mut store: Untils = HashMap::default();
         let mut obs = ObservationSequence::init();
-        let mut stats = RangeStats::init(0.1, 0.025);
         for tp in 0..=60 {
             obs.insert(tp, tp);
             due.register_time(&TDataTime::TimePoint(tp));
         }
         let mut seq = init_overlap_free_partial_future(interval);
-        seq.insert_alpha(vec![Multiple(10, 14), Multiple(16, 19)], &mut obs, &mut stats);
-        assert_eq!(positions(seq.insert_beta(&tuple(1), 20, &mut obs, &mut stats)), vec![16, 17, 18, 19, 20]);
+        seq.insert_alpha(vec![Multiple(10, 14), Multiple(16, 19)], &mut obs);
+        assert_eq!(positions(seq.insert_beta(&tuple(1), 20, &mut obs)), vec![16, 17, 18, 19, 20]);
         due.file(key(1), seq.key_window(&mut obs));
         store.insert(key(1), seq);
         // 15 is live: an alpha there would join the runs
@@ -982,7 +976,6 @@ mod until_due_tests {
     ) -> (BTreeSet<(usize, i64)>, BTreeSet<(usize, i64)>) {
         let (store, never) = stores;
         let (obs, obs_never) = obs;
-        let mut stats = RangeStats::init(0.1, 0.025);
         let (mut got, mut want) = (BTreeSet::new(), BTreeSet::new());
         for &k in alphas {
             let is_new = !store.contains_key(&key(k));
@@ -998,22 +991,22 @@ mod until_due_tests {
         for &k in betas {
             let is_new = !store.contains_key(&key(k));
             let seq = store.entry(key(k)).or_insert_with(|| init_overlap_free_future_neg_until(interval));
-            got.extend(positions(seq.insert_beta(&tuple(k), tp, obs, &mut stats)).into_iter().map(|p| (p, k)));
+            got.extend(positions(seq.insert_beta(&tuple(k), tp, obs)).into_iter().map(|p| (p, k)));
             if is_new {
                 due.file(key(k), seq.key_window(obs));
             } else if let Some(window) = seq.subscriber_window(&tuple(k), obs) {
                 due.lower(&key(k), window);
             }
             let seq = never.entry(key(k)).or_insert_with(|| init_overlap_free_future_neg_until(interval));
-            want.extend(positions(seq.insert_beta(&tuple(k), tp, obs_never, &mut stats)).into_iter().map(|p| (p, k)));
+            want.extend(positions(seq.insert_beta(&tuple(k), tp, obs_never)).into_iter().map(|p| (p, k)));
         }
         for (k, seq) in store.iter_mut() {
-            for (_, ranges) in seq.compute_sats(swept, obs, &mut stats) {
+            for (_, ranges) in seq.compute_sats(swept, obs) {
                 got.extend(positions(ranges).into_iter().map(|p| (p, k[0].clone().as_i64())));
             }
         }
         for (k, seq) in never.iter_mut() {
-            for (_, ranges) in seq.compute_sats(swept, obs_never, &mut stats) {
+            for (_, ranges) in seq.compute_sats(swept, obs_never) {
                 want.extend(positions(ranges).into_iter().map(|p| (p, k[0].clone().as_i64())));
             }
         }

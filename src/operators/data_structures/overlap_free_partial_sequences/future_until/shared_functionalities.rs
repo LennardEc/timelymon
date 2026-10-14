@@ -1,4 +1,3 @@
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{insert_into_park, insert_into_satisfactions, insert_into_satisfactions_a, perform_alpha_updates_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
@@ -63,7 +62,6 @@ pub fn insert_into_sats_0(
     subscribers: &mut HashMap<Valuation, FutureSats0>,
     valuation: &Valuation,
     sat: FutureSat0,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     let Some(sats) = subscribers.get_mut(valuation) else {
         let res = sat.lowest_out..sat.highest_out + 1;
@@ -75,27 +73,9 @@ pub fn insert_into_sats_0(
         subscribers.insert(valuation.clone(), new_sats);
         return vec![res];
     };
-    let (old_min, old_max, old_len) = (
-        sats.min_tp.unwrap_or(0),
-        sats.max_tp.unwrap_or(0),
-        sats.satisfactions.len(),
-    );
     sats.min_tp = min_tp(sats.min_tp, sat.tp);
     sats.max_tp = max_tp(sats.max_tp, sat.tp);
     let res = insert_into_satisfactions(sats, sat);
-    let (new_min, new_max, new_len) = (
-        sats.min_tp.unwrap_or(0),
-        sats.max_tp.unwrap_or(0),
-        sats.satisfactions.len(),
-    );
-    stats.update_range_general(
-        old_min as f64,
-        old_max as f64,
-        new_min as f64,
-        new_max as f64,
-        old_len,
-        new_len,
-    );
     res
 }
 
@@ -106,14 +86,8 @@ pub fn insert_into_sats_a(
     valuation: &Valuation,
     sat: FutureSatA,
     init: bool,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     if let Some(sats) = subscribers.get_mut(valuation) {
-        let (old_min, old_max, old_len) = (
-            sats.min_tp.unwrap_or(0),
-            sats.max_tp.unwrap_or(0),
-            sats.satisfactions.len(),
-        );
         sats.min_tp = min_tp(sats.min_tp, sat.current_tp);
         sats.max_tp = max_tp(sats.max_tp, sat.current_tp);
         let res = if init {
@@ -121,19 +95,6 @@ pub fn insert_into_sats_a(
         } else {
             insert_into_park(sats, FutureSeqA { tp: sat.current_tp, seq: sat.seq })
         };
-        let (new_min, new_max, new_len) = (
-            sats.min_tp.unwrap_or(0),
-            sats.max_tp.unwrap_or(0),
-            sats.satisfactions.len(),
-        );
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
         res
     } else {
         if init {
@@ -236,7 +197,6 @@ pub fn flush_parked_a_generic<F>(
     subscribers: &mut HashMap<Valuation, FutureSatsA>,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
-    stats: &mut RangeStats,
     compute_sat: F,
 ) -> Vec<(Valuation, Vec<Range<usize>>)>
 where
@@ -247,11 +207,6 @@ where
         if subs.parked.is_empty() {
             continue;
         }
-        let (old_min, old_max, old_len) = (
-            subs.min_tp.unwrap_or(0),
-            subs.max_tp.unwrap_or(0),
-            subs.satisfactions.len(),
-        );
         let mut kept = Vec::with_capacity(subs.parked.len());
         let mut converted = Vec::new();
         for sat in std::mem::take(&mut subs.parked) {
@@ -265,19 +220,6 @@ where
         for sat in converted {
             ranges.append(&mut insert_into_satisfactions_a(subs, sat));
         }
-        let (new_min, new_max, new_len) = (
-            subs.min_tp.unwrap_or(0),
-            subs.max_tp.unwrap_or(0),
-            subs.satisfactions.len(),
-        );
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
         if !ranges.is_empty() {
             result.push((tuple.clone(), ranges));
         }

@@ -10,7 +10,6 @@ use crate::operators::data_structures::types::CompressedUpdateVariantab::{
 use std::cmp::{max, min};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::Interval;
 
@@ -188,9 +187,8 @@ pub fn _maximum(_max: &mut Option<usize>, val: usize) {
 }
 
 /// Shared core of every variant's `clean_up`: scan the (tp-ordered) prefix of
-/// `satisfactions` for entries that are expired according to `expired`, drop that
-/// prefix, and register the outcome on `stats` (remove / modified+add_range /
-/// nothing) exactly like the sixteen former per-variant copies did.
+/// `satisfactions` for entries that are expired according to `expired` and drop
+/// that prefix.
 ///
 /// `expired` is the per-variant cut condition; `new_min_src` selects the field a
 /// variant uses to recompute `min_tp` from the new first entry (`.tp` for the
@@ -199,8 +197,6 @@ pub fn _maximum(_max: &mut Option<usize>, val: usize) {
 pub fn drain_expired_sats_prefix<S>(
     satisfactions: &mut Vec<S>,
     min_tp_field: &mut Option<usize>,
-    max_tp_field: Option<usize>,
-    stats: &mut RangeStats,
     mut expired: impl FnMut(&S) -> bool,
     new_min_src: impl Fn(&S) -> usize,
 ) {
@@ -227,10 +223,8 @@ pub fn drain_expired_sats_prefix<S>(
         if up + 1 == satisfactions.len() {
             satisfactions.clear();
             *min_tp_field = None;
-            stats.register_remove();
         } else {
             let _ = satisfactions.drain(..=up);
-            stats.register_modified();
             if let Some(first) = satisfactions.first() {
                 // Exact recompute: anchors ascend across the run list and the
                 // drained prefix held the lowest ones, so the first survivor's
@@ -241,31 +235,18 @@ pub fn drain_expired_sats_prefix<S>(
                 // min_tp also covers parked entries there.
                 *min_tp_field = Some(new_min_src(first));
             }
-            let (n_min, n_max, n_n) = (
-                min_tp_field.unwrap_or(0),
-                max_tp_field.unwrap_or(0),
-                satisfactions.len(),
-            );
-            stats.add_range(n_min as f64, n_max as f64, n_n);
         }
-    } else {
-        stats.register_nothing();
     }
 }
 
 /// Shared subscriber loop of the positive-family `insert_alpha_variant`s.
 ///
 /// For every freshly inserted alpha interval, visits every subscriber, skips it
-/// when `relevant` returns `None`, and otherwise brackets `update` with the
-/// `stats.update_range_general` bookkeeping. The order of operations is identical
-/// to the former per-variant copies: relevance check, old stats snapshot,
-/// `valuation.clone()`, update, new stats snapshot, stats call.
+/// when `relevant` returns `None`, and otherwise applies `update`.
 #[inline]
 pub fn insert_alpha_subscribers_generic<S, G>(
     subscribers: &mut HashMap<Valuation, S>,
     new_intervals: Vec<Intervals>,
-    stats: &mut RangeStats,
-    mut min_max_len: impl FnMut(&S) -> (usize, usize, usize),
     mut relevant: impl FnMut(&S, Intervals) -> Option<G>,
     mut update: impl FnMut(&mut S, G, Intervals) -> Vec<Range<usize>>,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
@@ -275,17 +256,7 @@ pub fn insert_alpha_subscribers_generic<S, G>(
             let Some(guard) = relevant(sats, new_interval) else {
                 continue;
             };
-            let (old_min, old_max, old_len) = min_max_len(sats);
             results.push((valuation.clone(), update(sats, guard, new_interval)));
-            let (new_min, new_max, new_len) = min_max_len(sats);
-            stats.update_range_general(
-                old_min as f64,
-                old_max as f64,
-                new_min as f64,
-                new_max as f64,
-                old_len,
-                new_len,
-            );
         }
     }
     results
@@ -330,15 +301,12 @@ pub fn overlap_0(seq_low: usize, seq_high: usize, out_low: usize, out_high: usiz
 }
 
 /// Shared subscriber loop of `update_time_variant` (all positive variants):
-/// iterates all subscriber satisfaction sets, applies `update` to each,
-/// collects non-empty results per valuation and reports range statistics
-/// exactly as every variant did.
+/// iterates all subscriber satisfaction sets, applies `update` to each and
+/// collects the non-empty results per valuation.
 #[inline]
 pub fn update_time_subscribers<Sats>(
     subscribers: &mut HashMap<Valuation, Sats>,
-    stats: &mut RangeStats,
     skip: impl Fn(&Sats) -> bool,
-    stat_view: impl Fn(&Sats) -> (usize, usize, usize),
     mut update: impl FnMut(&mut Sats) -> Vec<Range<usize>>,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
@@ -346,20 +314,10 @@ pub fn update_time_subscribers<Sats>(
         if skip(sats) {
             continue;
         }
-        let (old_min, old_max, old_len) = stat_view(sats);
         let res = update(sats);
         if !res.is_empty() {
             result.push((valuation.clone(), res));
         }
-        let (new_min, new_max, new_len) = stat_view(sats);
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
     }
     result
 }

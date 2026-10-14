@@ -1,4 +1,3 @@
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{insert_into_park, insert_into_satisfactions, insert_into_satisfactions_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{PastSats0, PastSatsA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, remove_loop_past_generic};
@@ -202,15 +201,11 @@ pub fn perform_time_updates_a(
 }
 
 /// Consolidated body of the 0-shape `insert_into_sats` (variant_0_b and variant_0_inf).
-/// The "old" stats snapshot is taken BEFORE updating min_tp/max_tp: RangeStats::
-/// update_range_general does delta accounting (sum += new - old), so old_min/old_max
-/// must be the pre-insert values or a range extension is never registered.
 #[inline]
 pub fn insert_into_sats_0(
     subscribers: &mut HashMap<Valuation, PastSats0>,
     valuation: &Valuation,
     sat: PastSat0,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     let Some(sats) = subscribers.get_mut(valuation) else {
         let res = sat.lowest_out..sat.highest_out + 1;
@@ -223,27 +218,9 @@ pub fn insert_into_sats_0(
         return vec![res];
     };
 
-    let (old_min, old_max, old_len) = (
-        sats.min_tp.unwrap_or(0),
-        sats.max_tp.unwrap_or(0),
-        sats.satisfactions.len(),
-    );
     sats.min_tp = min_tp(sats.min_tp, sat.tp);
     sats.max_tp = max_tp(sats.max_tp, sat.tp);
     let res = insert_into_satisfactions(sats, sat);
-    let (new_min, new_max, new_len) = (
-        sats.min_tp.unwrap_or(0),
-        sats.max_tp.unwrap_or(0),
-        sats.satisfactions.len(),
-    );
-    stats.update_range_general(
-        old_min as f64,
-        old_max as f64,
-        new_min as f64,
-        new_max as f64,
-        old_len,
-        new_len,
-    );
     res
 }
 
@@ -254,14 +231,8 @@ pub fn insert_into_sats_a(
     valuation: &Valuation,
     sat: PastSatA,
     init: bool,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     if let Some(sats) = subscribers.get_mut(valuation) {
-        let (old_min, old_max, old_len) = (
-            sats.min_tp.unwrap_or(0),
-            sats.max_tp.unwrap_or(0),
-            sats.satisfactions.len(),
-        );
         sats.min_tp = min_tp(sats.min_tp, sat.current_tp);
         sats.max_tp = max_tp(sats.max_tp, sat.current_tp);
         let res = if init {
@@ -269,19 +240,6 @@ pub fn insert_into_sats_a(
         } else {
             insert_into_park(sats, PastSeqA { tp: sat.current_tp, seq: sat.seq })
         };
-        let (new_min, new_max, new_len) = (
-            sats.min_tp.unwrap_or(0),
-            sats.max_tp.unwrap_or(0),
-            sats.satisfactions.len(),
-        );
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
         res
     } else {
         if init {

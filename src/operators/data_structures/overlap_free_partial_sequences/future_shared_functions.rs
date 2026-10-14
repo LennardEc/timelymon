@@ -1,4 +1,3 @@
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
@@ -335,16 +334,11 @@ fn insert_handle_pred_succ(
 }
 
 /// Shared insert-beta for the negative-Until 0-shape variants (0_b, 0_inf).
-///
-/// The "old" min/max is read BEFORE updating min_tp/max_tp: RangeStats::
-/// update_range_general does delta accounting (sum += new - old), so old_min/old_max
-/// must be the pre-insert values or a range extension is never registered.
 #[inline]
 pub fn insert_beta_neg_0(
     subscribers: &mut HashMap<Valuation, FutureSats0>,
     tuple: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     let Some(beta) = subscribers.get_mut(tuple) else {
         let p = FutureSats0 {
@@ -361,8 +355,6 @@ pub fn insert_beta_neg_0(
         return vec![tp..tp + 1];
     };
 
-    let (old_min, old_max) = (beta.min_tp.unwrap_or(0), beta.max_tp.unwrap_or(0));
-    let old_len = beta.satisfactions.len();
     beta.min_tp = min_tp(beta.min_tp, tp);
     beta.max_tp = max_tp(beta.max_tp, tp);
     let res = insert_into_satisfactions(
@@ -373,19 +365,6 @@ pub fn insert_beta_neg_0(
             lowest_out: tp,
             highest_out: tp,
         },
-    );
-    let (new_min, new_max, new_len) = (
-        beta.min_tp.unwrap_or(0),
-        beta.max_tp.unwrap_or(0),
-        beta.satisfactions.len(),
-    );
-    stats.update_range_general(
-        old_min as f64,
-        old_max as f64,
-        new_min as f64,
-        new_max as f64,
-        old_len,
-        new_len,
     );
     res
 }
@@ -399,30 +378,11 @@ pub fn insert_beta_neg_a(
     subscribers: &mut HashMap<Valuation, FutureSatsA>,
     tuple: &Valuation,
     tp: usize,
-    stats: &mut RangeStats,
 ) -> Vec<Range<usize>> {
     if let Some(beta) = subscribers.get_mut(tuple) {
-        let (old_min, old_max, old_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
         beta.min_tp = min_tp(beta.min_tp, tp);
         beta.max_tp = max_tp(beta.max_tp, tp);
         let res = insert_into_park(beta, FutureSeqA { tp, seq: tp });
-        let (new_min, new_max, new_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
         res
     } else {
         let p = FutureSatsA {
@@ -881,15 +841,12 @@ pub fn clean_up_neg_future_0(
     subscribers: &mut HashMap<Vec<Constant>, FutureSats0>,
     frontier_tp: usize,
     dead_below: Option<usize>,
-    stats: &mut RangeStats,
 ) -> CleanUp {
     if let Some(gap_tp) = satisfactions.has_gap(frontier_tp) {
         subscribers.retain(|_, subs| {
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
                 &mut subs.min_tp,
-                subs.max_tp,
-                stats,
                 // Expire on the OUTPUT top, not on `tp` (see FutureSat0). The
                 // neg 0-shape merges through the same insert_into_satisfactions
                 // that min-folds `tp`, so it inherits the same hazard: an entry
@@ -912,8 +869,6 @@ pub fn clean_up_neg_future_0(
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
                 &mut subs.min_tp,
-                subs.max_tp,
-                stats,
                 |beta| beta.highest_out < dead_below,
                 |fs| fs.tp,
             );
@@ -933,15 +888,12 @@ pub fn clean_up_neg_future_a(
     subscribers: &mut HashMap<Vec<Constant>, FutureSatsA>,
     frontier_tp: usize,
     dead_below: Option<usize>,
-    stats: &mut RangeStats,
 ) -> CleanUp {
     if let Some(gap_tp) = satisfactions.has_gap(frontier_tp) {
         subscribers.retain(|_, subs| {
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
                 &mut subs.min_tp,
-                subs.max_tp,
-                stats,
                 |beta| beta.current_tp < gap_tp,
                 |fs| fs.prev_tp,
             );
@@ -962,8 +914,6 @@ pub fn clean_up_neg_future_a(
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
                 &mut subs.min_tp,
-                subs.max_tp,
-                stats,
                 |beta| beta.highest_out < dead_below,
                 |fs| fs.prev_tp,
             );
@@ -994,7 +944,6 @@ pub(crate) fn compute_beta_neg_0<T, F>(
     alpha_sats: &mut AntiPartialSequence,
     cut: &crate::types::SettledCut,
     cursor: Option<&mut usize>,
-    stats: &mut RangeStats,
     mut make_update: F,
     mut extract: impl FnMut(T) -> usize,
 ) -> Vec<(Valuation, Vec<Range<usize>>)>
@@ -1016,11 +965,6 @@ where
     let skip_below = cursor.as_ref().map_or(0, |c| **c);
     let mut result = Vec::new();
     for (tuple, beta) in subscribers.iter_mut() {
-        let (old_min, old_max, old_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
         let mut updates = Vec::new();
         // Entries are sorted by tp; resume after the frozen prefix (VALUE
         // cursor + partition_point: immune to index shifts from merges and
@@ -1054,19 +998,6 @@ where
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
-        let (new_min, new_max, new_len) = (
-            beta.min_tp.unwrap_or(0),
-            beta.max_tp.unwrap_or(0),
-            beta.satisfactions.len(),
-        );
-        stats.update_range_general(
-            old_min as f64,
-            old_max as f64,
-            new_min as f64,
-            new_max as f64,
-            old_len,
-            new_len,
-        );
     }
     if let Some(c) = cursor {
         // PERMANENT skip cursor: only below the lowest LIVE time-point, since

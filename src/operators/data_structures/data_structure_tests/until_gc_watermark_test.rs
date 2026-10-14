@@ -2,7 +2,6 @@
 mod until_gc_watermark_test {
     use crate::building_blocks::fast_hash::FastMap as HashMap;
 
-    use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
         FutureSats0, FutureSatsA,
     };
@@ -56,12 +55,11 @@ mod until_gc_watermark_test {
             resolved: Vec::new(),
             flushes: true,
         };
-        let mut stats = RangeStats::init(0.1, 0.025);
 
         // frontier 5: has_gap(5) == Some(5) (all alpha runs <= 2), the
         // cleaner drains the expired sat, keeps the key for its parked beta,
         // and clean_up(5) empties the alpha sequence.
-        assert_eq!(CleanUp::Keep, ds.clean_up(5, &mut stats));
+        assert_eq!(CleanUp::Keep, ds.clean_up(5));
         assert!(ds.satisfactions.satisfactions.is_empty());
         assert_eq!(1, ds.subscribers.len());
         assert!(!ds.subscribers[&beta_val].parked.is_empty());
@@ -75,7 +73,7 @@ mod until_gc_watermark_test {
         assert_eq!(Some(9), ds.has_gap(9));
 
         // A later gap-gated cleaner round must also stay functional.
-        assert_eq!(CleanUp::Keep, ds.clean_up(7, &mut stats));
+        assert_eq!(CleanUp::Keep, ds.clean_up(7));
         assert_eq!(Some(8), ds.has_gap(8));
     }
 
@@ -107,9 +105,8 @@ mod until_gc_watermark_test {
             satisfactions,
             subscribers,
         };
-        let mut stats = RangeStats::init(0.1, 0.025);
 
-        assert_eq!(CleanUp::Keep, ds.clean_up(5, &mut stats));
+        assert_eq!(CleanUp::Keep, ds.clean_up(5));
         assert!(ds.satisfactions.satisfactions.is_empty());
         assert_eq!(1, ds.subscribers.len());
 

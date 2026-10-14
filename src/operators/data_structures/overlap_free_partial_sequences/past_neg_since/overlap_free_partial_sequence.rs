@@ -1,4 +1,3 @@
-use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
     AntiPartialSequence, AntiSatisfactionDs,
@@ -22,7 +21,6 @@ pub trait OverlapFreePartialSequencesPast {
         self: &mut Self,
         cut: &crate::types::SettledCut,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_alpha(
         self: &mut Self,
@@ -34,13 +32,11 @@ pub trait OverlapFreePartialSequencesPast {
         tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>>;
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp;
     /// The clean-up rule under a due window (past_temporal::since_due): as
     /// `clean_up` for the betas, but the alpha at or below the cut is forgotten
@@ -49,7 +45,6 @@ pub trait OverlapFreePartialSequencesPast {
         self: &mut Self,
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn min_tp(self: &mut Self) -> Option<usize>;
@@ -241,9 +236,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         self: &mut Self,
         cut: &crate::types::SettledCut,
         _obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_inf::compute_beta(self, cut, stats)
+        variant_0_inf::compute_beta(self, cut)
     }
 
     fn insert_alpha(
@@ -260,18 +254,16 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>> {
-        variant_0_inf::insert_beta_variant_0_inf(self, tuple, tp, stats)
+        variant_0_inf::insert_beta_variant_0_inf(self, tuple, tp)
     }
 
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
         _obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp {
-        variant_0_inf::clean_up_0_inf(self, frontier_tp, state, false)
+        variant_0_inf::clean_up_0_inf(self, frontier_tp, false)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -290,9 +282,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         self: &mut Self,
         frontier_tp: usize,
         _obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp {
-        variant_0_inf::clean_up_0_inf(self, frontier_tp, state, true)
+        variant_0_inf::clean_up_0_inf(self, frontier_tp, true)
     }
 
     fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
@@ -310,9 +301,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         self: &mut Self,
         cut: &crate::types::SettledCut,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::compute_beta(self, cut, obs_seq, stats)
+        variant_0_b::compute_beta(self, cut, obs_seq)
     }
 
     fn insert_alpha(
@@ -329,18 +319,16 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>> {
-        variant_0_b::insert_beta_variant_0_b(self, tuple, tp, stats)
+        variant_0_b::insert_beta_variant_0_b(self, tuple, tp)
     }
 
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp {
-        variant_0_b::clean_up_0_b(self, frontier_tp, obs_seq, state, false)
+        variant_0_b::clean_up_0_b(self, frontier_tp, obs_seq, false)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -359,9 +347,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         self: &mut Self,
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp {
-        variant_0_b::clean_up_0_b(self, frontier_tp, obs_seq, state, true)
+        variant_0_b::clean_up_0_b(self, frontier_tp, obs_seq, true)
     }
 
     fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
@@ -386,9 +373,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         self: &mut Self,
         cut: &crate::types::SettledCut,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::compute_beta(self, cut, obs_seq, stats)
+        variant_a_b::compute_beta(self, cut, obs_seq)
     }
 
     fn insert_alpha(
@@ -405,18 +391,16 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>> {
-        variant_a_b::insert_beta_variant_a_b(self, tuple, tp, stats)
+        variant_a_b::insert_beta_variant_a_b(self, tuple, tp)
     }
 
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp {
-        variant_a_b::clean_up_a_b(self, frontier_tp, obs_seq, state, false)
+        variant_a_b::clean_up_a_b(self, frontier_tp, obs_seq, false)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -435,9 +419,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         self: &mut Self,
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp {
-        variant_a_b::clean_up_a_b(self, frontier_tp, obs_seq, state, true)
+        variant_a_b::clean_up_a_b(self, frontier_tp, obs_seq, true)
     }
 
     fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
@@ -455,9 +438,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         self: &mut Self,
         cut: &crate::types::SettledCut,
         obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::compute_beta(self, cut, obs_seq, stats)
+        variant_a_inf::compute_beta(self, cut, obs_seq)
     }
 
     fn insert_alpha(
@@ -474,18 +456,16 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         tuple: &Valuation,
         tp: usize,
         _obs_seq: &mut ObservationSequence,
-        stats: &mut RangeStats,
     ) -> Vec<Range<usize>> {
-        variant_a_inf::insert_beta_variant_a_inf(self, tuple, tp, stats)
+        variant_a_inf::insert_beta_variant_a_inf(self, tuple, tp)
     }
 
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp {
-        variant_a_inf::clean_up_a_inf(self, frontier_tp, obs_seq, state, false)
+        variant_a_inf::clean_up_a_inf(self, frontier_tp, obs_seq, false)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -504,9 +484,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         self: &mut Self,
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
-        state: &mut RangeStats,
     ) -> CleanUp {
-        variant_a_inf::clean_up_a_inf(self, frontier_tp, obs_seq, state, true)
+        variant_a_inf::clean_up_a_inf(self, frontier_tp, obs_seq, true)
     }
 
     fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
