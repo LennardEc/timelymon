@@ -1840,4 +1840,158 @@ mod test {
 
         assert_eq!(expected_res, actual_res);
     }
+
+    // ONCE parks a beta until a position reaches its window, and a key's death
+    // does not count parked betas. Here the beta at 1 (ts 10) is parked while
+    // the later beta at 4 (ts 17) is unparked first, and the clean at 11 files
+    // the key under 4's death (24). Time point 3's timestamp arrives late (as
+    // it can across workers) and unparks 1, dead at 17, ahead of the key's
+    // first run: without moving the key, the clean at 20 finds it holding a
+    // beta dead for a pace ("due point too late" in debug builds). The
+    // verdicts must equal those of the in-order run.
+    #[test]
+    fn once_unparked_beta_moves_its_key() {
+        use crate::operators::test_infrastructure::{run_unary_scripted, ScriptStep::*, ScriptedOperator};
+        let late = vec![
+            (Time(0, 8), 8),
+            (Complete(0), 8),
+            (Time(1, 10), 8),
+            (Fact(1, vec![3, 4]), 8),
+            (Time(2, 11), 8),
+            (Time(4, 17), 8),
+            (Fact(4, vec![3, 4]), 8),
+            (Time(5, 20), 8),
+            (Complete(2), 8),
+            (Time(3, 14), 8),
+            (Complete(5), 8),
+        ];
+        let in_order = vec![
+            (Time(0, 8), 8),
+            (Time(1, 10), 8),
+            (Fact(1, vec![3, 4]), 8),
+            (Time(2, 11), 8),
+            (Time(3, 14), 8),
+            (Time(4, 17), 8),
+            (Fact(4, vec![3, 4]), 8),
+            (Time(5, 20), 8),
+            (Complete(5), 8),
+        ];
+        let op = ScriptedOperator::Once(TimeInterval::new(2, TS::FINITE(6)));
+        let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
+        let expected = run_unary_scripted(op, attrs.clone(), in_order, 1).unwrap();
+        let got = run_unary_scripted(op, attrs, late, 1).unwrap();
+        assert_eq!(expected, got);
+    }
+
+    /// Time point 0 stays live in an island of the data input while the facts
+    /// above it stream through and settle (its timestamp is known), then its
+    /// own facts arrive. Meanwhile the keys whose due windows lie above the
+    /// island are cleaned as those settle, and those a late beta at 0 can
+    /// still reach are held: its facts merge into their runs. Every verdict
+    /// appears once, at exactly the positions a beta within the window
+    /// satisfies (tp = ts).
+    #[test]
+    fn once_verdicts_under_a_persistent_island() {
+        use crate::types::TransmissionRange::Single;
+        use crate::types::TransmissionType;
+        use std::collections::BTreeMap;
+
+        for interval in [TimeInterval::new(0, TS::new(5)), TimeInterval::new(2, TS::new(5))] {
+            let horizon = 150usize;
+            // a key per time point, keys that come back every 21, one that
+            // comes back every 5, and the island's keys again just above it
+            let facts = |tp: usize| -> Vec<Vec<i64>> {
+                let mut f = vec![vec![1_000 + tp as i64, 0], vec![(tp % 7) as i64, (tp % 3) as i64]];
+                if tp % 5 == 0 {
+                    f.push(vec![2_000 + (tp / 25) as i64, 1]);
+                }
+                if tp == 4 {
+                    f.push(vec![1_000, 0]);
+                }
+                f
+            };
+            let straggler: Vec<Vec<i64>> = vec![vec![1_000, 0], vec![0, 0], vec![1_005, 0]];
+            let attrs: Vec<String> = vec!["x".into(), "y".into()];
+            let (send, recv) = std::sync::mpsc::channel();
+            let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+            let straggler_w = straggler.clone();
+            let attrs_w = attrs.clone();
+            timely::execute(timely::Config::process(1), move |worker| {
+                let send = send.lock().unwrap().clone();
+                let ((mut data_in, cap_data), (mut time_in, cap_time)) =
+                    worker.dataflow::<TDataTime, _, _>(|scope| {
+                        let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                        let (data_input, data_stream) = scope.new_unordered_input::<TransmissionType>();
+                        data_stream
+                            .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs_w, &vec![])
+                            .once_finite(time_stream.broadcast(), &attrs_w, interval, default_options())
+                            .1
+                            .sink_costume(default_options())
+                            .capture_into(send);
+                        (data_input, time_input)
+                    });
+                let island = cap_data.delayed(&TimePoint(0));
+                let mut tail = cap_data.delayed(&TDataTime::open(1));
+                drop(cap_data);
+                let mut clock = cap_time;
+                time_in.activate().session(&clock.delayed(&TimePoint(0))).give(0usize);
+                for tp in 1..horizon {
+                    time_in.activate().session(&clock.delayed(&TimePoint(tp))).give(tp);
+                    {
+                        let at = tail.delayed(&TimePoint(tp));
+                        let mut session = data_in.activate();
+                        let mut session = session.session(&at);
+                        for f in facts(tp) {
+                            session.give((f.into_iter().map(Int).collect::<Vec<Constant>>(), vec![Single(tp)]));
+                        }
+                    }
+                    clock.downgrade(&TDataTime::open(tp + 1));
+                    tail = tail.delayed(&TDataTime::open(tp + 1));
+                    worker.step();
+                    worker.step();
+                }
+                {
+                    let mut session = data_in.activate();
+                    let mut session = session.session(&island);
+                    for f in straggler_w.iter() {
+                        session.give((f.iter().copied().map(Int).collect::<Vec<Constant>>(), vec![Single(0)]));
+                    }
+                }
+                for _ in 0..3 {
+                    worker.step();
+                }
+                drop(island);
+                drop(tail);
+                drop(clock);
+                for _ in 0..4 {
+                    worker.step();
+                }
+            })
+            .unwrap();
+
+            let mut got: BTreeMap<(usize, Vec<Constant>), usize> = BTreeMap::new();
+            for event in recv {
+                if let Event::Messages(_time, data) = event {
+                    for (val, tps) in data {
+                        for tp in flatten_transmission_ranges(tps) {
+                            *got.entry((tp, val.clone())).or_insert(0) += 1;
+                        }
+                    }
+                }
+            }
+            assert!(got.values().all(|n| *n == 1), "a verdict was emitted twice for {interval:?}");
+            let mut betas: Vec<(usize, Vec<i64>)> = straggler.iter().map(|f| (0, f.clone())).collect();
+            for tp in 1..horizon {
+                betas.extend(facts(tp).into_iter().map(|f| (tp, f)));
+            }
+            let (a, b) = (interval.get_start(), interval.get_raw_end());
+            let mut expected: BTreeMap<(usize, Vec<Constant>), usize> = BTreeMap::new();
+            for (j, f) in betas {
+                for i in j + a..=(j + b).min(horizon - 1) {
+                    expected.insert((i, f.iter().copied().map(Int).collect()), 1);
+                }
+            }
+            assert_eq!(got, expected, "verdicts of ONCE {interval:?} under an island");
+        }
+    }
 }
