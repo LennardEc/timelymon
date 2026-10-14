@@ -50,6 +50,9 @@ pub trait AntiSatisfactionSequenceAlpha {
     /// set while this is `Some`: the frontiers describe pending INPUT, never
     /// what already-received state will yet emit.
     fn lowest_stashed_tp(&self) -> Option<usize>;
+    /// The parked intervals that start in `[lo, hi]`, in order: where the
+    /// anti-join's park index files the key.
+    fn parked_starting_in(&self, lo: usize, hi: usize) -> &[Intervals];
 }
 
 impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
@@ -216,6 +219,13 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
 
     fn lowest_stashed_tp(&self) -> Option<usize> {
         self.stash.first().map(|i| i.clone().minimum_of())
+    }
+
+    fn parked_starting_in(&self, lo: usize, hi: usize) -> &[Intervals] {
+        // the stash is sorted and disjoint, so its starts ascend
+        let from = self.stash.partition_point(|i| i.minimum_of() < lo);
+        let to = self.stash.partition_point(|i| i.minimum_of() <= hi);
+        &self.stash[from..to.max(from)]
     }
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) {
