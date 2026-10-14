@@ -542,10 +542,20 @@ pub struct OperatorOptions {
     clean_up_step: f64,
     samples: Option<usize>,
     /// The input promises tp = ts: one time point per timestamp unit, and every
-    /// unit is a time point. Bounded ONCE and EVENTUALLY then date every time
-    /// point before it arrives and answer window queries by arithmetic; the
-    /// other operators keep the dated observation sequence.
+    /// unit is a time point (`--tp-eq-ts`, read by the readers and the dataflow
+    /// constructor). A bounded ONCE or EVENTUALLY then dates every time point
+    /// before it arrives and answers window queries by arithmetic where the
+    /// constructor leaves this set for it, which is only under a `domain_cut`;
+    /// every other operator keeps the dated observation sequence.
     tp_eq_ts: bool,
+    /// Set per operand by the dataflow constructor under tp = ts: the consumer
+    /// of the subformula being built discards every verdict it gives outside
+    /// the delivered time domain (before the first or after the last time point
+    /// the input dates), because it meets the verdicts with a side that holds
+    /// only at delivered time points. Only there may a bounded ONCE or
+    /// EVENTUALLY date by the identity, which also dates the time points
+    /// outside that domain. Read and cleared on entry to every plan node.
+    domain_cut: bool,
 }
 
 impl OperatorOptions {
@@ -573,6 +583,7 @@ impl OperatorOptions {
             clean_up_step: 0.025,
             samples: None,
             tp_eq_ts: false,
+            domain_cut: false,
         }
     }
 
@@ -599,6 +610,7 @@ impl OperatorOptions {
             clean_up_step: self.clean_up_step.clone(),
             samples: self.samples.clone(),
             tp_eq_ts: self.tp_eq_ts,
+            domain_cut: self.domain_cut,
         }
     }
 
@@ -721,6 +733,18 @@ impl OperatorOptions {
     }
     pub fn set_tp_eq_ts(&mut self, tp_eq_ts: bool) {
         self.tp_eq_ts = tp_eq_ts;
+    }
+    pub fn domain_cut(&self) -> bool {
+        self.domain_cut
+    }
+    pub fn set_domain_cut(&mut self, domain_cut: bool) {
+        self.domain_cut = domain_cut;
+    }
+    /// A copy for an operand, with `domain_cut` set.
+    pub fn with_domain_cut(&self, domain_cut: bool) -> OperatorOptions {
+        let mut options = self.clone();
+        options.domain_cut = domain_cut;
+        options
     }
     pub fn set_batch_delimiter(&mut self, batch_delimiter: String) {
         self.batch_delimiter = batch_delimiter

@@ -301,6 +301,14 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         {
             return self.stream_map.get(&plan).unwrap().clone();
         }
+        // tp = ts: does this node's consumer discard its verdicts outside the
+        // delivered time domain (see `domain_cut`)? The operands are judged
+        // afresh: `cut1` / `cut2` for the arms that pass a cut on, none for
+        // the others.
+        let cut = options.tp_eq_ts() && options.domain_cut();
+        let (cut1, cut2) = operand_cuts(&plan, cut, options.tp_eq_ts(), let_map);
+        let mut options = options;
+        options.set_domain_cut(false);
         let out = match plan.clone() {
             FULL => self.create_true_stream(),
             EMPTY => self.create_false_stream(),
@@ -504,10 +512,16 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // bound for the same reason the anti-joins do -- its owed tail
                 // is otherwise pinned by its own reflected capability.
                 let cp_in_cycle = self.operand_on_cycle(&e1) || self.operand_on_cycle(&e2);
-                let (sig, at, lhs) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
-                let (sig1, at1, rhs) =
-                    self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                let (sig, at, lhs) = self.create_stream_from_evaluation_plan(
+                    *e1.clone(),
+                    options.with_domain_cut(cut1),
+                    let_map,
+                );
+                let (sig1, at1, rhs) = self.create_stream_from_evaluation_plan(
+                    *e2.clone(),
+                    options.with_domain_cut(cut2),
+                    let_map,
+                );
 
                 let set1: HashSet<_> = at.iter().cloned().collect();
                 let set2: HashSet<_> = at1.iter().cloned().collect();
@@ -571,10 +585,16 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 }
             }
             UnionJoin(e1, e2) => {
-                let (sig, at, lhs) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
-                let (_, at1, rhs) =
-                    self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                let (sig, at, lhs) = self.create_stream_from_evaluation_plan(
+                    *e1.clone(),
+                    options.with_domain_cut(cut1),
+                    let_map,
+                );
+                let (_, at1, rhs) = self.create_stream_from_evaluation_plan(
+                    *e2.clone(),
+                    options.with_domain_cut(cut2),
+                    let_map,
+                );
                 let (at, stream) = if at == at1 {
                     (
                         at.clone(),
@@ -635,10 +655,16 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 aj_options.set_rhs_on_cycle(self.operand_on_cycle(&e2));
                 let aj_in_cycle = aj_options.get_lhs_on_cycle() || aj_options.get_rhs_on_cycle();
 
-                let (sig, at, lhs) =
-                    self.create_stream_from_evaluation_plan(*e1.clone(), options.clone(), let_map);
-                let (_, at1, rhs) =
-                    self.create_stream_from_evaluation_plan(*e2.clone(), options.clone(), let_map);
+                let (sig, at, lhs) = self.create_stream_from_evaluation_plan(
+                    *e1.clone(),
+                    options.with_domain_cut(cut1),
+                    let_map,
+                );
+                let (_, at1, rhs) = self.create_stream_from_evaluation_plan(
+                    *e2.clone(),
+                    options.with_domain_cut(cut2),
+                    let_map,
+                );
                 // Only the twins take it, and only they need it: off the cycle
                 // there is no ratchet to end, and materialising the broadcast
                 // would add an operator for nothing.
@@ -755,6 +781,8 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                             .1,
                     )
                 } else {
+                    let mut once_options = options.clone();
+                    once_options.set_tp_eq_ts(dates_by_identity(&plan, cut, let_map));
                     (
                         sig,
                         at.clone(),
@@ -764,7 +792,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 self.broadcast_time_stream(),
                                 &at,
                                 interval,
-                                options,
+                                once_options,
                             )
                             .1,
                     )
@@ -788,6 +816,8 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                             .1,
                     )
                 } else {
+                    let mut eventually_options = options.clone();
+                    eventually_options.set_tp_eq_ts(dates_by_identity(&plan, cut, let_map));
                     (
                         sig,
                         at.clone(),
@@ -797,7 +827,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 self.broadcast_time_stream(),
                                 &at,
                                 interval,
-                                options,
+                                eventually_options,
                             )
                             .1,
                     )
@@ -914,8 +944,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 (sig, attrs, stream)
             }
             Project(vars, expr) => {
-                let (sig, at, stream) =
-                    self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(
+                    *expr.clone(),
+                    options.with_domain_cut(cut1),
+                    let_map,
+                );
                 let new_sig = get_wanted_indices(&at, &vars)
                     .0
                     .iter()
@@ -925,8 +958,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 (new_sig, at, stream)
             }
             ExtendVar(var1, var2, expr) => {
-                let (mut sig, at, stream) =
-                    self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let (mut sig, at, stream) = self.create_stream_from_evaluation_plan(
+                    *expr.clone(),
+                    options.with_domain_cut(cut1),
+                    let_map,
+                );
                 let target_index = at
                     .iter()
                     .position(|fv| fv == &var1)
@@ -936,21 +972,30 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 (sig, at, stream)
             }
             ExtendVal(name, arg, expr) => {
-                let (mut sig, at, stream) =
-                    self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let (mut sig, at, stream) = self.create_stream_from_evaluation_plan(
+                    *expr.clone(),
+                    options.with_domain_cut(cut1),
+                    let_map,
+                );
                 let (at, stream) = stream.extend(&mut at.clone(), &name, arg.clone());
                 sig.push(constant_to_sig_type(arg));
                 (sig, at, stream)
             }
             Filter(var, val, expr, bin_op) => {
-                let (sig, at, stream) =
-                    self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(
+                    *expr.clone(),
+                    options.with_domain_cut(cut1),
+                    let_map,
+                );
                 let (at, stream) = stream.stream_filter(at, var, val, bin_op);
                 (sig, at, stream)
             }
             NegFilter(var, val, expr) => {
-                let (sig, at, stream) =
-                    self.create_stream_from_evaluation_plan(*expr.clone(), options, let_map);
+                let (sig, at, stream) = self.create_stream_from_evaluation_plan(
+                    *expr.clone(),
+                    options.with_domain_cut(cut1),
+                    let_map,
+                );
                 let (at, stream) = stream.stream_filter_neg(at, var, val);
                 (sig, at, stream)
             }
@@ -1236,7 +1281,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             _ => panic!("Evaluation operator not recognised: {:?}", plan),
         };
 
-        if !mentions_let_bound_fact(&plan, let_map) {
+        // A subformula built under a cut may hold outside the time domain, so it
+        // is not shared with an occurrence whose verdicts there are kept.
+        if !mentions_let_bound_fact(&plan, let_map) && !cut {
             self.stream_map.insert(plan, out.clone());
         }
         out
@@ -1290,6 +1337,158 @@ pub fn assign_d_vars(f_args: &[Arg], d_args: Vec<Constant>) -> Option<Vec<Consta
     }
 
     Some(new_d_vars)
+}
+
+/// tp = ts: the domain cuts (see `OperatorOptions::domain_cut`) the operands of
+/// `plan` are built under, given the cut on `plan` itself. The identity dates
+/// the time points the input never delivers too, before the first and after
+/// the last, and a bounded ONCE or EVENTUALLY on it holds there where the dated
+/// one does not. A verdict there is harmless only once something meets it with
+/// a side that holds only at delivered time points: a join partner, or the
+/// positive side of an anti-join for its negated side. Projections, extensions,
+/// filters and unions keep their operands' time points, so a cut on them
+/// passes through; every other operator needs exact operands.
+fn operand_cuts<V>(
+    plan: &Expr,
+    cut: bool,
+    tp_eq_ts: bool,
+    let_map: &HashMap<(String, usize), V>,
+) -> (bool, bool) {
+    if !tp_eq_ts {
+        return (false, false);
+    }
+    match plan {
+        // Under a cut both operands pass it on. Otherwise one side is the
+        // partner, built without a cut and so exact.
+        Join(a, b) => {
+            if cut {
+                (true, true)
+            } else if reaches_window(b) && delivered_only(a, let_map) {
+                (false, true)
+            } else if reaches_window(a) && delivered_only(b, let_map) {
+                (true, false)
+            } else {
+                (false, false)
+            }
+        }
+        Antijoin(a, _) => (cut, cut || delivered_only(a, let_map)),
+        UnionJoin(_, _)
+        | Project(_, _)
+        | ExtendVar(_, _, _)
+        | ExtendVal(_, _, _)
+        | Filter(_, _, _, _)
+        | NegFilter(_, _, _) => (cut, cut),
+        _ => (false, false),
+    }
+}
+
+/// tp = ts: does the bounded ONCE or EVENTUALLY `plan` date by the identity?
+/// Only under a cut, and only over an operand that holds at delivered time
+/// points alone: a beta there has, inside the domain, exactly the dated
+/// window. Every other bounded ONCE and EVENTUALLY keeps the dated sequence.
+fn dates_by_identity<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize), V>) -> bool {
+    match plan {
+        Once(a, interval) | Eventually(a, interval) => {
+            cut && !interval.is_infinite() && delivered_only(a, let_map)
+        }
+        _ => false,
+    }
+}
+
+/// tp = ts: does every verdict of `e` lie at a time point the input delivers?
+/// Conservative, true only where each verdict sits at an operand's time point
+/// or a dated one: base predicates (a fact dates its own time point), the
+/// relational connectives over such operands, and ONCE and bounded EVENTUALLY
+/// over them. Not, e.g., TRUE or `EVENTUALLY [0,*)`, which also hold at the
+/// undated time points before the first delivered one, nor a let-bound name.
+fn delivered_only<V>(e: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
+    match e {
+        EMPTY => true,
+        Fact(name, args) => !let_map.contains_key(&(name.clone(), args.len())),
+        Join(a, b) => delivered_only(a, let_map) || delivered_only(b, let_map),
+        UnionJoin(a, b) => delivered_only(a, let_map) && delivered_only(b, let_map),
+        Antijoin(a, _) => delivered_only(a, let_map),
+        Project(_, a)
+        | ExtendVar(_, _, a)
+        | ExtendVal(_, _, a)
+        | Filter(_, _, a, _)
+        | NegFilter(_, _, a)
+        | Once(a, _) => delivered_only(a, let_map),
+        Eventually(a, interval) => !interval.is_infinite() && delivered_only(a, let_map),
+        _ => false,
+    }
+}
+
+/// tp = ts: the bounded ONCE and EVENTUALLY of `policy`'s plan that date by the
+/// identity, decided by the same rules as the constructor's walk.
+#[cfg(test)]
+pub(crate) fn identity_windows(policy: &str) -> Vec<Expr> {
+    fn walk(e: &Expr, cut: bool, bound: &mut HashMap<(String, usize), ()>, out: &mut Vec<Expr>) {
+        if dates_by_identity(e, cut, bound) {
+            out.push(e.clone());
+        }
+        let (cut1, cut2) = operand_cuts(e, cut, true, bound);
+        match e {
+            Join(a, b) | UnionJoin(a, b) | Antijoin(a, b) => {
+                walk(a, cut1, bound, out);
+                walk(b, cut2, bound, out);
+            }
+            Project(_, a)
+            | ExtendVar(_, _, a)
+            | ExtendVal(_, _, a)
+            | Filter(_, _, a, _)
+            | NegFilter(_, _, a) => walk(a, cut1, bound, out),
+            Once(a, _)
+            | Eventually(a, _)
+            | Prev(a, _)
+            | Next(a, _)
+            | Aggregation(_, _, _, _, a)
+            | OnceAgg(_, _, _, _, a, _)
+            | EventuallyAgg(_, _, _, _, a, _) => walk(a, cut1, bound, out),
+            Since(a, b, _)
+            | Until(a, b, _)
+            | NegSince(a, b, _)
+            | NegUntil(a, b, _)
+            | SinceAgg(_, _, _, _, a, b, _)
+            | UntilAgg(_, _, _, _, a, b, _) => {
+                walk(a, cut1, bound, out);
+                walk(b, cut2, bound, out);
+            }
+            // A LETPAST body keeps the dated sequence; both bodies bind the
+            // name for the IN part.
+            LetPast(name, args, _, b) | LetSimple(name, args, _, b) => {
+                if let LetSimple(_, _, a, _) = e {
+                    walk(a, false, bound, out);
+                }
+                let key = (name.clone(), args.len());
+                let shadowed = bound.insert(key.clone(), ());
+                walk(b, false, bound, out);
+                if shadowed.is_none() {
+                    bound.remove(&key);
+                }
+            }
+            FULL | EMPTY | Fact(_, _) | Equals(_, _, _) | VarEquals(_, _, _) => {}
+            other => panic!("identity_windows does not cover {other:?}"),
+        }
+    }
+    let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)));
+    let mut out = Vec::new();
+    walk(&plan, false, &mut HashMap::default(), &mut out);
+    out
+}
+
+/// tp = ts: can a cut on `e` reach a bounded ONCE or EVENTUALLY?
+fn reaches_window(e: &Expr) -> bool {
+    match e {
+        Once(_, interval) | Eventually(_, interval) => !interval.is_infinite(),
+        Project(_, a)
+        | ExtendVar(_, _, a)
+        | ExtendVal(_, _, a)
+        | Filter(_, _, a, _)
+        | NegFilter(_, _, a) => reaches_window(a),
+        Join(a, b) | UnionJoin(a, b) | Antijoin(a, b) => reaches_window(a) || reaches_window(b),
+        _ => false,
+    }
 }
 
 // A subplan that mentions a Let-bound predicate (by name+arity — the let_map

@@ -145,17 +145,17 @@ pub struct ProgArgs {
 
     /// The input promises tp = ts: a time point's number is its timestamp and
     /// every timestamp unit is a time point (a feed numbered by the second with
-    /// every second populated). Bounded ONCE and EVENTUALLY then know each time
-    /// point's timestamp before it arrives: they answer window queries by
-    /// arithmetic instead of building the tp -> ts relation from the time
-    /// stream, and their verdicts can cover time points without facts, also
-    /// before the first and after the last fact (under the promise those are
-    /// empty time points). The time domain that the end of the input closes
-    /// still ends at the last time point the input dated. Every other operator
-    /// works as without the flag. A fact without a timestamp is dated with its
-    /// tp; a fact or ELAPSED claim whose timestamp differs from its tp breaks
-    /// the promise: the fact is dropped and the claim's timestamp is not used,
-    /// with a warning
+    /// every second populated). A bounded ONCE or EVENTUALLY over facts then
+    /// knows each time point's timestamp before it arrives and answers window
+    /// queries by arithmetic, wherever the formula meets its verdicts with facts
+    /// (joined with them, or negated under them). Arithmetic also dates the
+    /// time points before the first and after the last one the input dates,
+    /// and only such a meeting discards the verdicts there; every other window
+    /// and operator stays dated. The verdicts are those without the flag: the
+    /// time domain still ends at the last time point the input dated. A fact
+    /// without a timestamp is dated with its tp; a fact or ELAPSED claim whose
+    /// timestamp differs from its tp breaks the promise: the fact is dropped
+    /// and the claim's timestamp is not used, with a warning
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
 
