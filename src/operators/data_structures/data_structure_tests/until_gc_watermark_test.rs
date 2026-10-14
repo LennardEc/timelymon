@@ -53,6 +53,8 @@ mod until_gc_watermark_test {
             satisfactions,
             subscribers,
             interval,
+            resolved: Vec::new(),
+            flushes: true,
         };
         let mut stats = RangeStats::init(0.1, 0.025);
 

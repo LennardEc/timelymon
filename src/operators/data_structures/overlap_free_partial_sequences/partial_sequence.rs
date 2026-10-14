@@ -53,6 +53,12 @@ pub struct PartialSequence {
     /// that never held a satisfaction stays `None`, preserving the
     /// conservative `has_gap == None` for beta-only keys.
     pub(crate) cleaned_up_to: Option<usize>,
+    /// The lowest time point a `clean_up` ever discarded. Every run the
+    /// sequence lost lay at or above it, so the uncleaned sequence answers a
+    /// query below it as an empty one does: due-window clean-up can discard
+    /// runs above a live island, which a query below the island must not see
+    /// as lost evidence.
+    pub(crate) cleaned_from: Option<usize>,
 }
 
 impl PartialSequence {
@@ -60,6 +66,7 @@ impl PartialSequence {
         PartialSequence {
             satisfactions: Vec::with_capacity(8),
             cleaned_up_to: None,
+            cleaned_from: None,
         }
     }
 
@@ -273,8 +280,11 @@ impl PartialSequence {
             // destroyed evidence; report no gap (conservative: the
             // frontier-monotone callers re-query at/above the watermark
             // once their frontier advances).
-            return match self.cleaned_up_to {
-                Some(watermark) if inclusive_bound >= watermark => Some(inclusive_bound),
+            return match (self.cleaned_up_to, self.cleaned_from) {
+                (Some(watermark), _) if inclusive_bound >= watermark => Some(inclusive_bound),
+                // Below every discarded run the uncleaned sequence's first run
+                // lies above the bound too: the bound itself is the gap.
+                (_, Some(from)) if inclusive_bound < from => Some(inclusive_bound),
                 _ => None,
             };
         }
@@ -317,6 +327,9 @@ impl PartialSequence {
         // discipline guarantees (audited 2026-07-15).
         if !self.satisfactions.is_empty() || self.cleaned_up_to.is_some() {
             self.cleaned_up_to = Some(self.cleaned_up_to.map_or(tp, |old| old.max(tp)));
+        }
+        if let Some(first) = self.satisfactions.first().map(|run| run.minimum_of()).filter(|f| *f <= tp) {
+            self.cleaned_from = Some(self.cleaned_from.map_or(first, |old| old.min(first)));
         }
 
         let Some(index) = find_index_neg(&self.satisfactions, tp) else {
@@ -698,7 +711,10 @@ mod test {
         // Below the watermark the evidence is destroyed: conservative None
         // (uncleaned would say Some(6) — callers only query >= the bound).
         assert_eq!(None, cleaned.has_gap(6));
-        assert_eq!(None, cleaned.has_gap(0));
+        // Below every discarded run the uncleaned answer is known: the bound
+        // itself (see has_gap_below_every_discarded_run).
+        assert_eq!(uncleaned.has_gap(0), cleaned.has_gap(0));
+        assert_eq!(Some(2), cleaned.has_gap(2));
     }
 
     #[test]
@@ -710,6 +726,25 @@ mod test {
         assert_eq!(None, p.cleaned_up_to);
         assert_eq!(None, p.has_gap(3));
         assert_eq!(None, p.has_gap(10));
+    }
+
+    /// A due-window clean-up above a live island empties the sequence while a
+    /// query below the island still comes: below every discarded run the
+    /// uncleaned sequence's answer (the bound is the gap) stands; inside the
+    /// discarded stretch it stays unknown.
+    #[test]
+    fn has_gap_below_every_discarded_run() {
+        let mut p = PartialSequence::empty();
+        p.range_insert(Multiple(20, 25));
+        p.clean_up(30);
+        assert_eq!(Some(20), p.cleaned_from);
+        assert_eq!(Some(10), p.has_gap(10));
+        assert_eq!(None, p.has_gap(22));
+        assert_eq!(Some(30), p.has_gap(30));
+        // an alpha arriving in the island answers from the stored run again
+        p.insert(12);
+        assert_eq!(Some(11), p.has_gap(12));
+        assert_eq!(Some(10), p.has_gap(10));
     }
 
     #[test]
@@ -929,6 +964,7 @@ mod test {
         let mut ds = PartialSequence {
             satisfactions: vec![Interval(11, 16), Interval(19, 24), Interval(29, 43)],
             cleaned_up_to: None,
+            cleaned_from: None,
         };
         let y = ds.range_insert(Multiple(17, 18));
         assert_eq!(ds.satisfactions, vec![Interval(11, 24), Interval(29, 43)]);
@@ -952,6 +988,7 @@ mod test {
                 Interval(29, 43),
             ],
             cleaned_up_to: None,
+            cleaned_from: None,
         };
         let y = ds.range_insert(Multiple(4, 18));
         assert_eq!(ds.satisfactions, vec![Interval(4, 24), Interval(29, 43)]);

@@ -254,30 +254,11 @@ where
         );
         let mut kept = Vec::with_capacity(subs.parked.len());
         let mut converted = Vec::new();
-        for mut sat in std::mem::take(&mut subs.parked) {
-            // Re-anchor against the final alpha sequence, exactly like
-            // insert_beta does on arrival.
-            if let Interval(seq_low, _) = insert_beta_relevant_sequence(satisfactions, sat.tp) {
-                sat.seq = min(sat.seq, seq_low);
+        for sat in std::mem::take(&mut subs.parked) {
+            match convert_parked(satisfactions, interval, obs_seq, &compute_sat, sat) {
+                Ok(sat) => converted.push(sat),
+                Err(sat) => kept.push(sat),
             }
-            let Some((new_low, new_up)) = compute_sat(obs_seq, interval, sat.tp) else {
-                kept.push(sat);
-                continue;
-            };
-            let adj_low = max(new_low, sat.seq);
-            let adj_up = min(new_up, sat.tp);
-            // Same consistency window as generic_unpark_sats.
-            if adj_low > new_up || adj_up < new_low || adj_low > adj_up {
-                kept.push(sat);
-                continue;
-            }
-            converted.push(FutureSatA {
-                prev_tp: sat.tp,
-                current_tp: sat.tp,
-                seq: sat.seq,
-                lowest_out: adj_low,
-                highest_out: adj_up,
-            });
         }
         subs.parked = kept;
         let mut ranges = Vec::new();
@@ -297,6 +278,96 @@ where
             old_len,
             new_len,
         );
+        if !ranges.is_empty() {
+            result.push((tuple.clone(), ranges));
+        }
+    }
+    result
+}
+
+/// A parked beta converted against the alpha sequence and timestamps as they
+/// stand, through the same bounds checks as `generic_unpark_sats`: the run it
+/// becomes, or the beta back when it is not convertible.
+fn convert_parked<F>(
+    satisfactions: &PartialSequence,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+    compute_sat: &F,
+    mut sat: FutureSeqA,
+) -> Result<FutureSatA, FutureSeqA>
+where
+    F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
+{
+    // Re-anchor against the final alpha sequence, exactly like
+    // insert_beta does on arrival.
+    if let Interval(seq_low, _) = insert_beta_relevant_sequence(satisfactions, sat.tp) {
+        sat.seq = min(sat.seq, seq_low);
+    }
+    let Some((new_low, new_up)) = compute_sat(obs_seq, interval, sat.tp) else {
+        return Err(sat);
+    };
+    let adj_low = max(new_low, sat.seq);
+    let adj_up = min(new_up, sat.tp);
+    // Same consistency window as generic_unpark_sats.
+    if adj_low > new_up || adj_up < new_low || adj_low > adj_up {
+        return Err(sat);
+    }
+    Ok(FutureSatA {
+        prev_tp: sat.tp,
+        current_tp: sat.tp,
+        seq: sat.seq,
+        lowest_out: adj_low,
+        highest_out: adj_up,
+    })
+}
+
+/// Due-window visit of a positive Until a-variant: resolve every parked beta
+/// whose conversion reads only settled time points with frozen timestamps
+/// (`settled`, given the alpha sequence), so that its outcome is final. Without an alpha or time event
+/// reaching it any more, an event-driven unpark never comes; the end-of-stream
+/// flush would decide it exactly as now. With `convert` it becomes a run as
+/// the flush would make it, merged with the subscriber's runs (which are the
+/// dedup memory of what was emitted, so a run whose window is settled can go
+/// only after this), and the verdict ranges it adds are returned; otherwise
+/// (an operator without the flush) it goes. A parked beta that does not
+/// convert emitted nothing and never will: it goes either way.
+pub fn resolve_parked_a_generic<F>(
+    satisfactions: &PartialSequence,
+    subscribers: &mut HashMap<Valuation, FutureSatsA>,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+    mut settled: impl FnMut(&PartialSequence, &FutureSeqA, &mut ObservationSequence) -> bool,
+    convert: bool,
+    compute_sat: F,
+) -> Vec<(Valuation, Vec<Range<usize>>)>
+where
+    F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
+{
+    let mut result = Vec::new();
+    for (tuple, subs) in subscribers.iter_mut() {
+        if subs.parked.is_empty() {
+            continue;
+        }
+        let before = subs.parked.len();
+        let mut kept = Vec::with_capacity(subs.parked.len());
+        let mut converted = Vec::new();
+        for sat in std::mem::take(&mut subs.parked) {
+            if !settled(satisfactions, &sat, obs_seq) {
+                kept.push(sat);
+            } else if convert {
+                if let Ok(run) = convert_parked(satisfactions, interval, obs_seq, &compute_sat, sat) {
+                    converted.push(run);
+                }
+            }
+        }
+        subs.parked = kept;
+        let mut ranges = Vec::new();
+        for sat in converted {
+            ranges.append(&mut insert_into_satisfactions_a(subs, sat));
+        }
+        if subs.parked.len() != before {
+            subs.min_tp = subs.exact_min_tp();
+        }
         if !ranges.is_empty() {
             result.push((tuple.clone(), ranges));
         }

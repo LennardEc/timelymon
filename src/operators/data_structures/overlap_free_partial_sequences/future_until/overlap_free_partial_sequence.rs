@@ -2,8 +2,15 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_sh
     until_band_edge, until_band_rejects,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::AGENDA_EDGE_UNBOUNDED;
+use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::future_temporal::until_due::{
+    alpha_run_window, alpha_runs_trim, alpha_window, bounded_trim, bounded_window, first_window_0,
+    first_window_a, lowest, min_subscriber_tp, parked_resolution, retain_unsettled_0,
+    retain_unsettled_a, until_item_window, waiting,
+};
+use crate::types::SettledCut;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
     FutureSats0, FutureSatsA,
 };
@@ -75,6 +82,80 @@ pub trait OverlapFreePartialSequencesFuture {
     fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
         None
     }
+
+    /// The due window of the state a visit would remove first (see
+    /// `until_due`): the earliest of the windows of each subscriber's first
+    /// record (and first parked beta, where the rule drops those) and of the
+    /// earliest alpha. `None` when the key holds nothing and can go.
+    fn key_window(&self, obs_seq: &mut ObservationSequence) -> Option<DueWindow>;
+    /// The window of subscriber `tuple`'s first item alone. A beta insert
+    /// changes no other subscriber, and the key's window already covers
+    /// theirs, so the insert path lowers the key by this instead of walking
+    /// every subscriber (development's 6e7794e4).
+    fn subscriber_window(&self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow>;
+    /// The earliest stored alpha.
+    fn first_alpha(&self) -> Option<usize>;
+    /// The window of the earliest stored alpha (the run it starts, for an
+    /// unbounded window).
+    fn first_alpha_window(&self, obs_seq: &mut ObservationSequence) -> Option<DueWindow>;
+    /// Earliest stored item; it moves when a visit removed something.
+    fn oldest_tp(&self) -> Option<usize>;
+    /// The clean-up rule at a due-window visit: every record and parked beta
+    /// whose own window `cut` covers goes (what the rule dropped behind the
+    /// settled prefix), the alphas go from below while their windows are
+    /// covered, and the key goes when it then holds nothing. Each window is
+    /// computed from the item's current state; the key's filed window only
+    /// scheduled the visit.
+    fn clean_settled(&mut self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp;
+    /// The operator converts the parked betas left at the end of the stream
+    /// (`flush_parked`): a visit then converts a parked beta whose outcome is
+    /// final, as the flush would, instead of dropping it, and keeps its
+    /// verdicts for the flush. Without the flush (the UNTIL aggregation) such
+    /// a beta never emits, and a visit drops it.
+    fn flushes_parked(&mut self) {}
+}
+
+/// The verdict on a key after a visit: it goes when it holds nothing.
+fn emptied<S>(alphas: &PartialSequence, subscribers: &HashMap<Vec<Constant>, S>) -> CleanUp {
+    if alphas.is_empty() && subscribers.is_empty() {
+        CleanUp::CleanUp
+    } else {
+        CleanUp::Keep
+    }
+}
+
+/// Bounded windows: drop the alphas from below whose windows `cut` covers.
+fn trim_bounded(alphas: &mut PartialSequence, cut: &SettledCut, b: usize, obs_seq: &mut ObservationSequence) {
+    let first = alphas.satisfactions.first().map(|run| run.minimum_of());
+    if let Some(bound) = first.and_then(|first| bounded_trim(cut, first, b, obs_seq)) {
+        alphas.clean_up(bound);
+    }
+}
+
+/// Unbounded windows: drop the alpha runs from below that lie between settled
+/// holes.
+fn trim_unbounded(alphas: &mut PartialSequence, cut: &SettledCut) {
+    if let Some(hole) = alpha_runs_trim(cut, alphas) {
+        alphas.clean_up(hole);
+    }
+}
+
+fn first_alpha_bounded(alphas: &PartialSequence, b: usize, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+    let first = alphas.satisfactions.first()?.minimum_of();
+    Some(alpha_window(obs_seq, first, first, b))
+}
+
+fn first_alpha_unbounded(alphas: &PartialSequence) -> Option<DueWindow> {
+    let (first, last) = alphas.satisfactions.first()?.flatten();
+    Some(alpha_run_window(first, last))
+}
+
+fn oldest<S>(alphas: &PartialSequence, subscribers: &HashMap<Vec<Constant>, S>, min_tp: impl Fn(&S) -> Option<usize>) -> Option<usize> {
+    let first = alphas.satisfactions.first().map(|run| run.minimum_of());
+    match (first, min_subscriber_tp(subscribers, min_tp)) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 pub fn init_overlap_free_partial_future(
@@ -91,6 +172,8 @@ pub fn init_overlap_free_partial_future(
                 satisfactions: PartialSequence::empty(),
                 subscribers: HashMap::default(),
                 interval,
+                resolved: Vec::new(),
+                flushes: false,
             })
         }
     } else {
@@ -107,6 +190,8 @@ pub fn init_overlap_free_partial_future(
                 subscribers: HashMap::default(),
                 interval,
                 tp_ceiling: 0,
+                resolved: Vec::new(),
+                flushes: false,
             })
         }
     }
@@ -182,6 +267,41 @@ fn get_info_one_a(
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
+    fn key_window(&self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let b = self.interval.get_raw_end();
+        let mut window = first_alpha_bounded(&self.satisfactions, b, obs_seq);
+        for s in self.subscribers.values() {
+            window = lowest(window, first_window_0(s, |_, first, last| bounded_window(obs_seq, first, last, b)));
+        }
+        window
+    }
+
+    fn subscriber_window(&self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let b = self.interval.get_raw_end();
+        first_window_0(self.subscribers.get(tuple)?, |_, first, last| bounded_window(obs_seq, first, last, b))
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        self.satisfactions.satisfactions.first().map(|run| run.minimum_of())
+    }
+
+    fn first_alpha_window(&self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        first_alpha_bounded(&self.satisfactions, self.interval.get_raw_end(), obs_seq)
+    }
+
+    fn oldest_tp(&self) -> Option<usize> {
+        oldest(&self.satisfactions, &self.subscribers, |s| s.min_tp)
+    }
+
+    fn clean_settled(&mut self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp {
+        let b = self.interval.get_raw_end();
+        retain_unsettled_0(&mut self.subscribers, |_, first, last| {
+            bounded_window(obs_seq, first, last, b).settled_in(cut)
+        });
+        trim_bounded(&mut self.satisfactions, cut, b, obs_seq);
+        emptied(&self.satisfactions, &self.subscribers)
+    }
+
     fn insert_alpha(
         self: &mut Self,
         tps: Vec<TransmissionRange>,
@@ -265,6 +385,46 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
+    fn key_window(&self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let alphas = &self.satisfactions;
+        let mut window = first_alpha_unbounded(alphas);
+        for s in self.subscribers.values() {
+            window = lowest(
+                window,
+                first_window_0(s, |seq, _, last| until_item_window(false, alphas, seq, last, obs_seq)),
+            );
+        }
+        window
+    }
+
+    fn subscriber_window(&self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let alphas = &self.satisfactions;
+        first_window_0(self.subscribers.get(tuple)?, |seq, _, last| {
+            until_item_window(false, alphas, seq, last, obs_seq)
+        })
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        self.satisfactions.satisfactions.first().map(|run| run.minimum_of())
+    }
+
+    fn first_alpha_window(&self, _obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        first_alpha_unbounded(&self.satisfactions)
+    }
+
+    fn oldest_tp(&self) -> Option<usize> {
+        oldest(&self.satisfactions, &self.subscribers, |s| s.min_tp)
+    }
+
+    fn clean_settled(&mut self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp {
+        let alphas = &self.satisfactions;
+        retain_unsettled_0(&mut self.subscribers, |seq, _, last| {
+            until_item_window(false, alphas, seq, last, obs_seq).settled_in(cut)
+        });
+        trim_unbounded(&mut self.satisfactions, cut);
+        emptied(&self.satisfactions, &self.subscribers)
+    }
+
     fn insert_alpha(
         self: &mut Self,
         tps: Vec<TransmissionRange>,
@@ -327,15 +487,81 @@ pub struct BetaAlphaSequenceA {
     // parked tp). Monotone-raise, stale-high safe. Any NEW writer minting an
     // anchor MUST max-fold this ceiling (see also insert_into_sats_0/a).
     pub(crate) tp_ceiling: usize,
+    /// See `BetaAlphaSequenceAInf::resolved`.
+    pub(crate) resolved: Vec<(Valuation, Vec<Range<usize>>)>,
+    /// See `BetaAlphaSequenceAInf::flushes`.
+    pub(crate) flushes: bool,
 }
 
 pub struct BetaAlphaSequenceAInf {
     pub(crate) satisfactions: PartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSatsA>,
     pub(crate) interval: TimeInterval,
+    /// Verdicts of parked betas a due-window visit converted, emitted by the
+    /// end-of-stream flush (`flush_parked`) like the conversions it makes.
+    pub(crate) resolved: Vec<(Valuation, Vec<Range<usize>>)>,
+    /// The operator converts the parked betas left at the end of the stream
+    /// (`flushes_parked`).
+    pub(crate) flushes: bool,
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
+    fn key_window(&self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let b = self.interval.get_raw_end();
+        let mut window = first_alpha_bounded(&self.satisfactions, b, obs_seq);
+        for s in self.subscribers.values() {
+            window = lowest(window, first_window_a(s, true, |_, first, last| bounded_window(obs_seq, first, last, b)));
+        }
+        // Verdicts kept for the end-of-stream flush hold the key until then.
+        window.or((!self.resolved.is_empty()).then(waiting))
+    }
+
+    fn subscriber_window(&self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let b = self.interval.get_raw_end();
+        first_window_a(self.subscribers.get(tuple)?, true, |_, first, last| bounded_window(obs_seq, first, last, b))
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        self.satisfactions.satisfactions.first().map(|run| run.minimum_of())
+    }
+
+    fn first_alpha_window(&self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        first_alpha_bounded(&self.satisfactions, self.interval.get_raw_end(), obs_seq)
+    }
+
+    fn oldest_tp(&self) -> Option<usize> {
+        oldest(&self.satisfactions, &self.subscribers, |s| s.exact_min_tp())
+    }
+
+    fn clean_settled(&mut self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp {
+        let b = self.interval.get_raw_end();
+        // Parked betas whose outcome is final are resolved first: the runs
+        // are the dedup memory such a conversion merges into.
+        let flushes = self.flushes;
+        let resolved = variant_a_b::resolve_parked(
+            self,
+            obs_seq,
+            |alphas, p, obs_seq| parked_resolution(Some(b), alphas, p.seq, p.tp, obs_seq).settled_in(cut),
+            flushes,
+        );
+        self.resolved.extend(resolved);
+        // A parked beta left dies with its window, as behind the settled
+        // prefix (`clean_up` drops it once its window is passed).
+        retain_unsettled_a(&mut self.subscribers, true, |_, first, last| {
+            bounded_window(obs_seq, first, last, b).settled_in(cut)
+        });
+        trim_bounded(&mut self.satisfactions, cut, b, obs_seq);
+        if self.resolved.is_empty() {
+            emptied(&self.satisfactions, &self.subscribers)
+        } else {
+            CleanUp::Keep
+        }
+    }
+
+    fn flushes_parked(&mut self) {
+        self.flushes = true;
+    }
+
     fn insert_alpha(
         self: &mut Self,
         tps: Vec<TransmissionRange>,
@@ -370,7 +596,9 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::flush_parked(self, obs_seq, stats)
+        let mut res = std::mem::take(&mut self.resolved);
+        res.extend(variant_a_b::flush_parked(self, obs_seq, stats));
+        res
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {
@@ -420,6 +648,72 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
 }
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
+    fn key_window(&self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let alphas = &self.satisfactions;
+        let mut window = first_alpha_unbounded(alphas);
+        for s in self.subscribers.values() {
+            window = lowest(
+                window,
+                first_window_a(s, false, |seq, _, last| until_item_window(true, alphas, seq, last, obs_seq)),
+            );
+        }
+        // Parked betas stay until their outcome is final (`clean_up` never
+        // dropped them), and verdicts kept for the end-of-stream flush until
+        // then: a key holding only those waits for its parked betas'
+        // resolution windows, or for the end.
+        let parked = self.subscribers.values().fold(None, |acc, s| {
+            lowest(acc, s.parked.first().map(|p| parked_resolution(None, alphas, p.seq, p.tp, obs_seq)))
+        });
+        window = lowest(window, parked);
+        window.or((!self.resolved.is_empty()).then(waiting))
+    }
+
+    fn subscriber_window(&self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let alphas = &self.satisfactions;
+        first_window_a(self.subscribers.get(tuple)?, false, |seq, _, last| {
+            until_item_window(true, alphas, seq, last, obs_seq)
+        })
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        self.satisfactions.satisfactions.first().map(|run| run.minimum_of())
+    }
+
+    fn first_alpha_window(&self, _obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        first_alpha_unbounded(&self.satisfactions)
+    }
+
+    fn oldest_tp(&self) -> Option<usize> {
+        oldest(&self.satisfactions, &self.subscribers, |s| s.exact_min_tp())
+    }
+
+    fn clean_settled(&mut self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp {
+        // Parked betas whose outcome is final are resolved first (see
+        // BetaAlphaSequenceA).
+        let flushes = self.flushes;
+        let resolved = variant_a_inf::resolve_parked(
+            self,
+            obs_seq,
+            |alphas, p, obs_seq| parked_resolution(None, alphas, p.seq, p.tp, obs_seq).settled_in(cut),
+            flushes,
+        );
+        self.resolved.extend(resolved);
+        let alphas = &self.satisfactions;
+        retain_unsettled_a(&mut self.subscribers, false, |seq, _, last| {
+            until_item_window(true, alphas, seq, last, obs_seq).settled_in(cut)
+        });
+        trim_unbounded(&mut self.satisfactions, cut);
+        if self.resolved.is_empty() {
+            emptied(&self.satisfactions, &self.subscribers)
+        } else {
+            CleanUp::Keep
+        }
+    }
+
+    fn flushes_parked(&mut self) {
+        self.flushes = true;
+    }
+
     fn insert_alpha(
         self: &mut Self,
         tps: Vec<TransmissionRange>,
@@ -454,7 +748,9 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
         obs_seq: &mut ObservationSequence,
         stats: &mut RangeStats,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::flush_parked(self, obs_seq, stats)
+        let mut res = std::mem::take(&mut self.resolved);
+        res.extend(variant_a_inf::flush_parked(self, obs_seq, stats));
+        res
     }
 
     fn clean_up(self: &mut Self, frontier_tp: usize, state: &mut RangeStats) -> CleanUp {

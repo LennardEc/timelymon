@@ -28,6 +28,8 @@ mod until_parked_flush_test {
             satisfactions: PartialSequence::empty(),
             subscribers: HashMap::default(),
             interval,
+            resolved: Vec::new(),
+            flushes: true,
         };
         let mut obs = ObservationSequence::init();
         let mut stats = RangeStats::init(0.1, 0.025);
@@ -82,7 +84,7 @@ mod until_parked_flush_test {
         );
         let mut satisfactions = PartialSequence::empty();
         satisfactions.range_insert(TransmissionRange::Multiple(1, 2));
-        let mut ds = BetaAlphaSequenceAInf { satisfactions, subscribers, interval };
+        let mut ds = BetaAlphaSequenceAInf { satisfactions, subscribers, interval, resolved: Vec::new(), flushes: true };
 
         let mut obs = ObservationSequence::init();
         let mut stats = RangeStats::init(0.1, 0.025);

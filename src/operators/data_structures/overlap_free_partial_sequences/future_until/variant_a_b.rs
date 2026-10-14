@@ -5,9 +5,10 @@ use crate::operators::data_structures::observation_sequence::TimeMode::{Future};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{generic_insert_alpha_sats_update_sat_a, generic_time_update_sats, insert_into_satisfactions_a, overlap_a, perform_time_updates_a, generic_unpark_sats};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_a, relevant_seqs_a, FutureSatsA};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequenceA};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{flush_parked_a_generic, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{flush_parked_a_generic, resolve_parked_a_generic, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_future_ab, drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
@@ -240,6 +241,25 @@ pub fn flush_parked(
         beta_alpha.interval,
         obs_seq,
         stats,
+        insert_alpha_compute_sat,
+    )
+}
+
+/// Due-window resolution of the parked betas `settled` admits; see
+/// resolve_parked_a_generic.
+pub fn resolve_parked(
+    beta_alpha: &mut BetaAlphaSequenceA,
+    obs_seq: &mut ObservationSequence,
+    settled: impl FnMut(&PartialSequence, &FutureSeqA, &mut ObservationSequence) -> bool,
+    convert: bool,
+) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    resolve_parked_a_generic(
+        &beta_alpha.satisfactions,
+        &mut beta_alpha.subscribers,
+        beta_alpha.interval,
+        obs_seq,
+        settled,
+        convert,
         insert_alpha_compute_sat,
     )
 }
