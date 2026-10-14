@@ -329,3 +329,123 @@ pub fn probe_live_below(
 ) -> bool {
     probe.with_frontier(|f| f.iter().any(|t| t.bounds().is_some_and(|(lo, _)| lo < tp)))
 }
+
+#[cfg(test)]
+pub use scripted::*;
+
+/// Scripted runs: an operator fed in a chosen order, including orders that
+/// only runs across workers produce.
+#[cfg(test)]
+mod scripted {
+    use crate::operators::future_temporal::future_operators::FutureOperators;
+    use crate::operators::past_temporal::past_operators::PastOperators;
+    use crate::operators::support::support_operators::SupportOperators;
+    use crate::parser::formula_syntax_tree::Constant;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::timeunits::TimeInterval;
+    use crate::types::DistributeOperator::Temporal;
+    use crate::types::DistributeSide::RHS;
+    use crate::types::TDataTime::TimePoint;
+    use crate::types::{
+        default_options, flatten_transmission_ranges, DistributeOperatorType, TDataTime, TransmissionRange,
+        TransmissionType,
+    };
+    use timely::dataflow::operators::capture::Event;
+    use timely::dataflow::operators::vec::{Broadcast, UnorderedInput};
+    use timely::dataflow::operators::Capture;
+
+    /// One step of a scripted run of a unary temporal operator (see
+    /// `run_unary_scripted`).
+    #[derive(Clone, Debug)]
+    pub enum ScriptStep {
+        /// A time point's timestamp.
+        Time(usize, usize),
+        /// A fact at a time point.
+        Fact(usize, Vec<i32>),
+        /// Every time point up to this one is complete.
+        Complete(usize),
+    }
+
+    /// The unary temporal operators a script can drive.
+    #[derive(Clone, Copy, Debug)]
+    pub enum ScriptedOperator {
+        Once(TimeInterval),
+        Eventually(TimeInterval),
+    }
+
+    /// Runs `op` over the steps in order, wired as the dataflow constructor wires
+    /// it. Worker 0 gives each timestamp and fact, every worker advances its
+    /// capabilities at a completion (to the open tail above it), and after each
+    /// step the workers step `after` times (0 puts the step into one activation
+    /// with the next). So the operator sees what a run across workers can
+    /// deliver: a fact before its time point's timestamp, and frontier advances
+    /// one by one or coalesced. Returns the sorted (tp, tuple) verdicts, or the
+    /// error of a panicking worker (its message goes to stderr).
+    pub fn run_unary_scripted(
+        op: ScriptedOperator,
+        attrs: Vec<String>,
+        steps: Vec<(ScriptStep, usize)>,
+        workers: usize,
+    ) -> Result<Vec<(usize, Vec<Constant>)>, String> {
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        let guards = timely::execute(timely::Config::process(workers), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let attrs = attrs.clone();
+            let ((mut fact_input, mut cap_fact), (mut time_input, mut cap_time)) =
+                worker.dataflow::<TDataTime, _, _>(|scope| {
+                    let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                    let (fact_input, fact_stream) = scope.new_unordered_input::<TransmissionType>();
+                    let facts =
+                        fact_stream.distribute(RHS, Temporal, DistributeOperatorType::Other, &vec![], &attrs);
+                    let out = match op {
+                        ScriptedOperator::Once(interval) => {
+                            facts.once_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
+                        }
+                        ScriptedOperator::Eventually(interval) => {
+                            facts.eventually_finite(time_stream.broadcast(), &attrs, interval, default_options()).1
+                        }
+                    };
+                    out.sink_costume(default_options()).capture_into(send);
+                    (fact_input, time_input)
+                });
+            for (step, after) in &steps {
+                match step {
+                    ScriptStep::Time(tp, ts) if worker.index() == 0 => {
+                        time_input.activate().session(&cap_time.delayed(&TimePoint(*tp))).give(*ts);
+                    }
+                    ScriptStep::Fact(tp, values) if worker.index() == 0 => {
+                        let fact: Vec<Constant> = values.iter().map(|v| Int(*v as i64)).collect();
+                        fact_input
+                            .activate()
+                            .session(&cap_fact.delayed(&TimePoint(*tp)))
+                            .give((fact, vec![TransmissionRange::Single(*tp)]));
+                    }
+                    ScriptStep::Complete(tp) => {
+                        cap_time.downgrade(&TDataTime::open(tp + 1));
+                        cap_fact.downgrade(&TDataTime::open(tp + 1));
+                    }
+                    _ => {}
+                }
+                for _ in 0..*after {
+                    worker.step();
+                }
+            }
+        })?;
+        for r in guards.join() {
+            r?;
+        }
+        let mut verdicts: Vec<(usize, Vec<Constant>)> = Vec::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        verdicts.push((tp, val.clone()));
+                    }
+                }
+            }
+        }
+        verdicts.sort();
+        Ok(verdicts)
+    }
+}

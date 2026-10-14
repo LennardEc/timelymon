@@ -1,4 +1,6 @@
-use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
+use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
+    CleanUpReport, NoReport, TemporalStateCleanerSpecial,
+};
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
     band_edge, band_rejects, AGENDA_EDGE_UNBOUNDED,
 };
@@ -44,6 +46,31 @@ pub trait OverlapFreeSequencesFuture {
         frontier_tp: usize,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp;
+    /// The clean-up rule of `clean_up` without the statistics.
+    fn clean_below(&mut self, frontier_tp: usize) -> CleanUp;
+    /// Bounded windows: the position whose timestamp decides when the stored
+    /// beta that goes first is dead; the rule drops it once the cut (the
+    /// frontier minus the window) passes it. `None` when nothing is stored or
+    /// nothing expires with time.
+    fn next_death_tp(&self) -> Option<usize> {
+        None
+    }
+    /// Bounded windows: the earliest beta of the run the rule cuts first. A
+    /// time point dated at least its timestamp minus b can still join the
+    /// run, so it bounds how far down the run is read (see
+    /// `eventually_due`). `None` when no run is stored.
+    fn first_run_beta(&self) -> Option<usize> {
+        None
+    }
+    /// The earliest parked beta: one whose window cannot be placed yet. The
+    /// rule never removes it; an update that places it starts a run.
+    fn first_parked(&self) -> Option<usize> {
+        None
+    }
+    /// The window's end b for a bounded window, `None` for an unbounded one.
+    fn window_end(&self) -> Option<usize> {
+        None
+    }
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
     /// Relevance ceiling in the same tp axis as `update`'s relevant range.
@@ -169,6 +196,10 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
         clean_up(self, frontier_tp)
     }
 
+    fn clean_below(&mut self, frontier_tp: usize) -> CleanUp {
+        clean_up(self, frontier_tp)
+    }
+
     fn set_max_tp(self: &mut Self, _max_tp: usize) {}
 
     fn min_max_len(self: &mut Self) -> (usize, usize, usize) {
@@ -242,6 +273,24 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         clean_up_0_b(self, frontier_tp, state)
     }
 
+    fn clean_below(&mut self, frontier_tp: usize) -> CleanUp {
+        clean_up_0_b(self, frontier_tp, &mut NoReport)
+    }
+
+    fn next_death_tp(&self) -> Option<usize> {
+        self.satisfactions.first().map(|beta| beta.highest)
+    }
+
+    /// A run's `tp` is its earliest beta; its lowest position follows that
+    /// beta's timestamp less b.
+    fn first_run_beta(&self) -> Option<usize> {
+        self.satisfactions.first().map(|beta| beta.tp)
+    }
+
+    fn window_end(&self) -> Option<usize> {
+        Some(self.interval.get_raw_end())
+    }
+
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
@@ -288,6 +337,10 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0Inf {
         CleanUp::Keep
     }
 
+    fn clean_below(&mut self, _frontier_tp: usize) -> CleanUp {
+        CleanUp::Keep
+    }
+
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
@@ -324,6 +377,28 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
         clean_up_a_b(self, frontier_tp, state)
+    }
+
+    fn clean_below(&mut self, frontier_tp: usize) -> CleanUp {
+        clean_up_a_b(self, frontier_tp, &mut NoReport)
+    }
+
+    /// The earliest run's first position: once the cut passes it the rule
+    /// cuts the run back or drops it. Parked betas are never cleaned.
+    fn next_death_tp(&self) -> Option<usize> {
+        self.satisfactions.first().map(|run| run.lowest_tp)
+    }
+
+    fn first_run_beta(&self) -> Option<usize> {
+        self.satisfactions.first().map(|run| run.lowest_tp)
+    }
+
+    fn first_parked(&self) -> Option<usize> {
+        self.parked.first().map(|beta| beta.lowest_tp)
+    }
+
+    fn window_end(&self) -> Option<usize> {
+        Some(self.interval.get_raw_end())
     }
 
     fn set_max_tp(self: &mut Self, max_tps: usize) {
@@ -383,6 +458,10 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
         CleanUp::Keep
     }
 
+    fn clean_below(&mut self, _frontier_tp: usize) -> CleanUp {
+        CleanUp::Keep
+    }
+
     fn set_max_tp(self: &mut Self, max_tps: usize) {
         self.max_tp = max_tp(self.max_tp, max_tps);
     }
@@ -395,7 +474,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
 fn clean_up_0_b(
     betas: &mut BetaSatisfaction0,
     frontier_tp: usize,
-    state: &mut TemporalStateCleanerSpecial,
+    state: &mut impl CleanUpReport,
 ) -> CleanUp {
     let mut running_index = 0usize;
     let mut opt_up: Option<usize> = None;
@@ -436,7 +515,7 @@ fn clean_up_0_b(
 fn clean_up_a_b(
     betas: &mut BetaSatisfactionA,
     frontier_tp: usize,
-    state: &mut TemporalStateCleanerSpecial,
+    state: &mut impl CleanUpReport,
 ) -> CleanUp {
     let mut running_index = 0usize;
     let mut opt_up: Option<usize> = None;

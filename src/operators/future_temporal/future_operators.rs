@@ -23,6 +23,8 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
+use crate::operators::due_clean::DueClean;
+use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks, HistoryCut};
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, release_cut_off, safe_cut_off};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
@@ -1811,10 +1813,9 @@ let owed: Vec<TDataTime>;
                 // The FrontierNotificator is GONE: its capability advance was
                 // the Bug 8 race. The owed-hull downgrade below derives the
                 // trailing floor from the FRONTIER instead.
-                let mut state_cleaner = TemporalStateCleanerSpecial::init(
-                    options.get_future_temporal_clean_up(),
-                    options.get_clean_up_step(),
-                );
+                // Clean-up at due windows (see `eventually_due`).
+                let mut due = DueClean::new(interval);
+                let mut history = HistoryCut::new(interval);
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut fin_max_tp: Option<usize> = None;
@@ -1822,11 +1823,13 @@ let owed: Vec<TDataTime>;
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
                             fin_max_tp = Some(fin_max_tp.map_or(tp, |m: usize| m.max(tp)));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
+                            // A window end waiting for this date can be known now.
+                            due.dated(ts, &mut betas, &mut obs_seq);
                             if !sweeps && !cfg!(test) {
                                 return;
                             }
@@ -1855,37 +1858,20 @@ let owed: Vec<TDataTime>;
                                     return;
                                 }
 
-                                // Seed-repair (Special cleaner, once mirror):
-                                // reproduce the sweep's post-reset first-key
-                                // seeding exactly; fallback if map-iteration
-                                // determinism is ever lost: GC cadence drifts
-                                // but stays emission-neutral on the tp axis
-                                // (safe_cut_off frontier bound).
-                                let mut seed_front: Option<Vec<Constant>> = None;
-                                if state_cleaner.is_reset() {
-                                    if let Some((k0, s0)) = betas.iter_mut().next() {
-                                        if s0.band_reject(lo, hi) {
-                                            let (m, mx, n) = s0.min_max_len();
-                                            state_cleaner.insert_range(m, mx, n);
-                                        } else {
-                                            seed_front = Some(k0.clone());
-                                        }
-                                    }
-                                }
-
                                 if lo == 0 {
                                     betas.iter_mut().for_each(|(tup, beta_sats)| {
                                         if beta_sats.band_reject(lo, hi) {
                                             return;
                                         }
                                         let old_u = beta_sats.agenda_edge();
-                                        let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                        let marks = window_marks(beta_sats.as_ref());
                                         let vals = beta_sats
                                             .update(&mut obs_seq, relevant_range.clone());
-                                        let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                        state_cleaner.update_range(
-                                            old_min, old_max, new_min, new_max, old_n, new_n,
-                                        );
+                                        // An update can place a parked beta ahead of the
+                                        // key's first run: the key moves to its window.
+                                        if window_marks(beta_sats.as_ref()) != marks {
+                                            file_or_lower(&mut due, tup, false, beta_sats.as_ref(), &mut obs_seq);
+                                        }
                                         let new_u = beta_sats.agenda_edge();
                                         if new_u != old_u {
                                             key_index.remove(&(old_u, tup.clone()));
@@ -1899,18 +1885,6 @@ let owed: Vec<TDataTime>;
                                     hot_scratch.clear();
                                     hot_scratch
                                         .extend(key_index.range((lo, Vec::new())..).cloned());
-                                    if let Some(k0) = seed_front {
-                                        if let Some(pos) =
-                                            hot_scratch.iter().position(|(_, k)| *k == k0)
-                                        {
-                                            hot_scratch.swap(0, pos);
-                                        } else {
-                                            debug_assert!(
-                                                false,
-                                                "seed key not collected (PO-E3)"
-                                            );
-                                        }
-                                    }
                                     #[cfg(debug_assertions)]
                                     {
                                         let cand: std::collections::HashSet<&Vec<Constant>> =
@@ -1923,29 +1897,19 @@ let owed: Vec<TDataTime>;
                                             );
                                         }
                                     }
-                                    // GC-liveness heartbeat (stats no-op while
-                                    // seed-repair exists; insurance).
-                                    if hot_scratch.is_empty() {
-                                        if let Some((_, tup)) =
-                                            key_index.iter().next().cloned()
-                                        {
-                                            let beta_sats = betas.get_mut(&tup).unwrap();
-                                            let (mn, mx, n) = beta_sats.min_max_len();
-                                            state_cleaner.update_range(mn, mx, mn, mx, n, n);
-                                        }
-                                    }
                                     for (slot_u, tup) in hot_scratch.drain(..) {
                                         let beta_sats = betas.get_mut(&tup).unwrap();
                                         if beta_sats.band_reject(lo, hi) {
                                             continue;
                                         }
-                                        let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                        let marks = window_marks(beta_sats.as_ref());
                                         let vals = beta_sats
                                             .update(&mut obs_seq, relevant_range.clone());
-                                        let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                        state_cleaner.update_range(
-                                            old_min, old_max, new_min, new_max, old_n, new_n,
-                                        );
+                                        // An update can place a parked beta ahead of the
+                                        // key's first run: the key moves to its window.
+                                        if window_marks(beta_sats.as_ref()) != marks {
+                                            file_or_lower(&mut due, &tup, false, beta_sats.as_ref(), &mut obs_seq);
+                                        }
                                         let new_u = beta_sats.agenda_edge();
                                         if new_u != slot_u {
                                             key_index.remove(&(slot_u, tup.clone()));
@@ -1962,7 +1926,7 @@ let owed: Vec<TDataTime>;
                     });
 
                     data_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        due.register_time(time.time());
                         if let Some((_tp, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !betas.contains_key(&tuple) {
@@ -1976,14 +1940,17 @@ let owed: Vec<TDataTime>;
                                 };
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
-                                let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                let marks = window_marks(beta_sats.as_ref());
                                 let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
                                     .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
                                     .collect::<Vec<Range<usize>>>();
-                                let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                // A new key is filed under its first run's window; an
+                                // older beta can arrive after the key was filed and
+                                // lowers it.
+                                if old_u.is_none() || window_marks(beta_sats.as_ref()) != marks {
+                                    file_or_lower(&mut due, &tuple, old_u.is_none(), beta_sats.as_ref(), &mut obs_seq);
+                                }
 
                                 // Index maintenance (I1). Only the sweep reads it.
                                 let new_u = beta_sats.agenda_edge();
@@ -2019,30 +1986,21 @@ let owed: Vec<TDataTime>;
                         }
                     }
 
-                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up_future(
-                        vec![
-                            time_frontier.frontier().scalar(),
-                            data_frontier.frontier().scalar(),
-                        ],
-                        interval.get_raw_end(),
+                    // Clean-up at the keys whose window the settled set covers;
+                    // the agenda index follows each visited key's slot (only the
+                    // sweep reads it). The index carries no ts-derived values, so
+                    // the tp-axis obs_seq truncation cannot orphan it.
+                    if let Some(cut) = due.clean(
+                        &[time_frontier.frontier(), data_frontier.frontier()],
+                        &mut betas,
+                        sweeps.then_some(&mut key_index),
                         &mut obs_seq,
                     ) {
-                        betas.retain(|_, beta| {
-                            CleanUp::Keep == beta.clean_up(tp, &mut state_cleaner)
-                        });
-                        // Index rebuild (I1 restore) after the retain. The
-                        // index carries no ts-derived values, so the tp-axis
-                        // obs_seq truncation below cannot orphan it. Only the
-                        // sweep reads it.
-                        key_index.clear();
-                        if sweeps {
-                            for (tup, beta) in betas.iter() {
-                                key_index.insert((beta.agenda_edge(), tup.clone()));
-                            }
+                        if let Some(bound) = history.bound(&due, &cut, &mut obs_seq) {
+                            obs_seq.clean_up_tp(bound);
                         }
-                        obs_seq.clean_up_tp(tp);
-                        state_cleaner.dynamic_adapting();
                     }
+                    debug_assert_eq!(due.len(), betas.len(), "due windows: key count desync");
 
                     // (notification-driven advance removed; see the downgrade below)
 
@@ -2227,7 +2185,7 @@ let owed: Vec<TDataTime>;
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        options: OperatorOptions,
+        _options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -2275,10 +2233,10 @@ let owed: Vec<TDataTime>;
             "Eventually finite",
             move |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
-                let mut state_cleaner = TemporalStateCleanerSpecial::init(
-                    options.get_future_temporal_clean_up(),
-                    options.get_clean_up_step(),
-                );
+                // Clean-up at due windows, for finite windows only (see
+                // `eventually_due`).
+                let mut due = DueClean::new(interval);
+                let mut history = HistoryCut::new(interval);
                 // Same gate as neg_until: an infinite window has no bounded
                 // downward reach (`safe_cut_off` is None for every tp), so it
                 // keeps the min-stamped capability. This operator serves both
@@ -2306,12 +2264,16 @@ let owed: Vec<TDataTime>;
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
                             agg_max_tp = Some(agg_max_tp.map_or(tp, |m: usize| m.max(tp)));
                             notifier.register_time_point(tp);
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
+                            if agenda_on {
+                                // A window end waiting for this date can be known now.
+                                due.dated(ts, &mut betas, &mut obs_seq);
+                            }
 
                             let relevant_range_opt = if interval.is_infinite() {
                                 eventually_relevant_range_a_inf(
@@ -2336,32 +2298,21 @@ let owed: Vec<TDataTime>;
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
 
-                                let mut seed_front: Option<Vec<Constant>> = None;
-                                if agenda_on && state_cleaner.is_reset() {
-                                    if let Some((k0, s0)) = betas.iter_mut().next() {
-                                        if s0.band_reject(lo, hi) {
-                                            let (m, mx, n) = s0.min_max_len();
-                                            state_cleaner.insert_range(m, mx, n);
-                                        } else {
-                                            seed_front = Some(k0.clone());
-                                        }
-                                    }
-                                }
-
                                 if !agenda_on || !reorder_safe || lo == 0 {
                                     betas.iter_mut().for_each(|(tup, beta_sats)| {
                                         if agenda_on && beta_sats.band_reject(lo, hi) {
                                             return;
                                         }
                                         let old_u = beta_sats.agenda_edge();
-                                        let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                        let marks = window_marks(beta_sats.as_ref());
                                         let vals =
                                             beta_sats.update(&mut obs_seq, relevant_range.clone());
-                                        let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                        state_cleaner.update_range(
-                                            old_min, old_max, new_min, new_max, old_n, new_n,
-                                        );
                                         if agenda_on {
+                                            // An update can place a parked beta ahead of the
+                                            // key's first run: the key moves to its window.
+                                            if window_marks(beta_sats.as_ref()) != marks {
+                                                file_or_lower(&mut due, tup, false, beta_sats.as_ref(), &mut obs_seq);
+                                            }
                                             let new_u = beta_sats.agenda_edge();
                                             if new_u != old_u {
                                                 key_index.remove(&(old_u, tup.clone()));
@@ -2382,15 +2333,6 @@ let owed: Vec<TDataTime>;
                                     hot_scratch.clear();
                                     hot_scratch
                                         .extend(key_index.range((lo, Vec::new())..).cloned());
-                                    if let Some(k0) = seed_front {
-                                        if let Some(pos) =
-                                            hot_scratch.iter().position(|(_, k)| *k == k0)
-                                        {
-                                            hot_scratch.swap(0, pos);
-                                        } else {
-                                            debug_assert!(false, "seed key not collected");
-                                        }
-                                    }
                                     #[cfg(debug_assertions)]
                                     {
                                         let cand: std::collections::HashSet<&Vec<Constant>> =
@@ -2402,25 +2344,19 @@ let owed: Vec<TDataTime>;
                                             );
                                         }
                                     }
-                                    if hot_scratch.is_empty() {
-                                        if let Some((_, tup)) = key_index.iter().next().cloned() {
-                                            let beta_sats = betas.get_mut(&tup).unwrap();
-                                            let (mn, mx, n) = beta_sats.min_max_len();
-                                            state_cleaner.update_range(mn, mx, mn, mx, n, n);
-                                        }
-                                    }
                                     for (slot_u, tup) in hot_scratch.drain(..) {
                                         let beta_sats = betas.get_mut(&tup).unwrap();
                                         if beta_sats.band_reject(lo, hi) {
                                             continue;
                                         }
-                                        let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                        let marks = window_marks(beta_sats.as_ref());
                                         let vals =
                                             beta_sats.update(&mut obs_seq, relevant_range.clone());
-                                        let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                        state_cleaner.update_range(
-                                            old_min, old_max, new_min, new_max, old_n, new_n,
-                                        );
+                                        // An update can place a parked beta ahead of the
+                                        // key's first run: the key moves to its window.
+                                        if window_marks(beta_sats.as_ref()) != marks {
+                                            file_or_lower(&mut due, &tup, false, beta_sats.as_ref(), &mut obs_seq);
+                                        }
                                         let new_u = beta_sats.agenda_edge();
                                         if new_u != slot_u {
                                             key_index.remove(&(slot_u, tup.clone()));
@@ -2443,7 +2379,7 @@ let owed: Vec<TDataTime>;
                     });
 
                     data_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        due.register_time(time.time());
                         if let Some((_, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !betas.contains_key(&tuple) {
@@ -2457,14 +2393,19 @@ let owed: Vec<TDataTime>;
                                 };
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
-                                let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                let marks = window_marks(beta_sats.as_ref());
                                 let vals = truncation_fn(sats)
                                     .into_iter()
                                     .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
                                     .collect::<Vec<Range<usize>>>();
-                                let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                // A new key is filed under its first run's window; an
+                                // older beta can arrive after the key was filed and
+                                // lowers it. Finite windows only.
+                                if agenda_on
+                                    && (old_u.is_none() || window_marks(beta_sats.as_ref()) != marks)
+                                {
+                                    file_or_lower(&mut due, &tuple, old_u.is_none(), beta_sats.as_ref(), &mut obs_seq);
+                                }
 
                                 if agenda_on {
                                     let new_u = beta_sats.agenda_edge();
@@ -2605,27 +2546,20 @@ let owed: Vec<TDataTime>;
                     // GC and the infinite variants' clean_up is a no-op), and the
                     // observation sequence must be kept in full.
                     if !interval.is_infinite() {
-                        if let Some(tp) = state_cleaner.highest_tp_to_clean_up_future(
-                            vec![
-                                time_frontier.frontier().scalar(),
-                                data_frontier.frontier().scalar(),
-                            ],
-                            interval.get_raw_end(),
+                        // Clean-up at the keys whose window the settled set
+                        // covers; the agenda index (kept for finite windows, as
+                        // here) follows each visited key's slot.
+                        if let Some(cut) = due.clean(
+                            &[time_frontier.frontier(), data_frontier.frontier()],
+                            &mut betas,
+                            Some(&mut key_index),
                             &mut obs_seq,
                         ) {
-                            betas.retain(|_, beta| {
-                                CleanUp::Keep == beta.clean_up(tp, &mut state_cleaner)
-                            });
-                            // I1 restore after clean_up.
-                            if agenda_on {
-                                key_index.clear();
-                                for (tup, beta) in betas.iter() {
-                                    key_index.insert((beta.agenda_edge(), tup.clone()));
-                                }
+                            if let Some(bound) = history.bound(&due, &cut, &mut obs_seq) {
+                                obs_seq.clean_up_tp(bound);
                             }
-                            obs_seq.clean_up_tp(tp);
-                            state_cleaner.dynamic_adapting();
                         }
+                        debug_assert_eq!(due.len(), betas.len(), "due windows: key count desync");
                     }
 
 

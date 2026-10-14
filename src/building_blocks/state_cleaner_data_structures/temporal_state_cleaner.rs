@@ -8,6 +8,40 @@ use crate::operators::future_temporal::future_shared_functionalities::safe_cut_o
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{TDataTime, Valuation};
 
+/// Where a clean-up rule reports what it did: the statistics trigger of the
+/// operators that still use it, or nowhere on the due-point path.
+pub trait CleanUpReport {
+    fn register_remove(&mut self);
+    fn register_modified(&mut self);
+    fn register_nothing(&mut self);
+    fn insert_range(&mut self, new_min: usize, new_max: usize, n: usize);
+}
+
+impl CleanUpReport for TemporalStateCleanerSpecial {
+    fn register_remove(&mut self) {
+        TemporalStateCleanerSpecial::register_remove(self)
+    }
+    fn register_modified(&mut self) {
+        TemporalStateCleanerSpecial::register_modified(self)
+    }
+    fn register_nothing(&mut self) {
+        TemporalStateCleanerSpecial::register_nothing(self)
+    }
+    fn insert_range(&mut self, new_min: usize, new_max: usize, n: usize) {
+        TemporalStateCleanerSpecial::insert_range(self, new_min, new_max, n)
+    }
+}
+
+/// No statistics: rules applied at due points report nothing.
+pub struct NoReport;
+
+impl CleanUpReport for NoReport {
+    fn register_remove(&mut self) {}
+    fn register_modified(&mut self) {}
+    fn register_nothing(&mut self) {}
+    fn insert_range(&mut self, _new_min: usize, _new_max: usize, _n: usize) {}
+}
+
 pub struct TemporalStateCleanerSpecial {
     notified_until: Option<usize>,
     lowest_time_point: Option<usize>,
