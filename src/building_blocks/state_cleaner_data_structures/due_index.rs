@@ -1,77 +1,417 @@
-//! Due points for clean-up.
+//! Due windows for clean-up.
 //!
-//! Every key an operator holds is filed under a due point, the cut position at
-//! which visiting the key pays: something it stores is dead by then, and the key
-//! has not been looked at too recently. A key is paced by its last wait, so a
-//! key whose state keeps living costs a logarithmic number of visits, and a
-//! short-lived key is visited once, when it dies. Each advance of the cut takes
-//! out only the due keys, so no pass walks all keys.
+//! Every key an operator holds is filed under a due WINDOW `[start, finish]` of
+//! time points: the stretch that holds every time point that can still read or
+//! change the state a visit would remove. The key is due when the settled set
+//! covers its window from start to finish: an interval check on the
+//! complement of the operator's input frontiers (`SettledCut`), and nothing
+//! else decides it. A window above a live island is due as soon as the window
+//! itself is settled; an island below it holds nothing back, one inside it
+//! holds the key until it settles.
 //!
-//! The due point only decides when a key is looked at. What a visit removes is
-//! decided by the operator's clean-up rule, which is safe at any cut. A late due
-//! point keeps dead state longer and an early one costs a visit that files the
-//! key again; neither changes a verdict.
+//! A key waits under its BLOCKER, a time point of its window that was live when
+//! the key was last looked at: first its finish, later the latest time point
+//! of the window still live. A change of the settled set looks only at the
+//! keys whose blocker it settled; each is due, or waits under the latest live
+//! time point left in its window, which settles no earlier than any other.
+//! Under a settled prefix a key is looked at once, when its window settles.
+//! No pass walks all keys.
+//!
+//! A window whose finish is not known yet (say, no time point dated past the
+//! window's timestamp bound has arrived) is not due. Its key waits under a
+//! wake value in the operator's own domain (`Finish::Unknown`) and is filed
+//! under its blocker once the operator knows the finish.
+//!
+//! A key is paced by its last wait: after a visit that removed nothing, its
+//! window reaches at least as far past the visit as the key has gone
+//! unchanged, so a key whose state keeps living costs a logarithmic number of
+//! visits, and a short-lived key is visited once, when its window settles.
+//!
+//! The window only decides when a key is looked at. What a visit removes is
+//! decided by the operator's clean-up rule. A window that ends late keeps dead
+//! state longer and one that ends early costs a visit that files the key
+//! again; neither changes a verdict.
 
 use crate::parser::formula_syntax_tree::Constant;
-use std::collections::BTreeSet;
+use crate::types::{SettledCut, TDataTime};
+use std::collections::{BTreeMap, BTreeSet};
+use timely::progress::frontier::AntichainRef;
+
+/// Where a due window ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Finish {
+    /// At this time point.
+    At(usize),
+    /// Not known yet. The end can become known once the operator's own domain
+    /// (a timestamp, for a bounded window) reaches `wake`; the operator then
+    /// files the key again (`DueIndex::wake`).
+    Unknown { wake: usize },
+}
+
+impl Finish {
+    /// The later of two ends; known only when both are.
+    pub fn later(self, other: Finish) -> Finish {
+        match (self, other) {
+            (Finish::At(a), Finish::At(b)) => Finish::At(a.max(b)),
+            (Finish::Unknown { wake: a }, Finish::Unknown { wake: b }) => {
+                Finish::Unknown { wake: a.max(b) }
+            }
+            (u @ Finish::Unknown { .. }, Finish::At(_))
+            | (Finish::At(_), u @ Finish::Unknown { .. }) => u,
+        }
+    }
+
+    /// The earlier of two ends; a known end comes before an unknown one.
+    pub fn earlier(self, other: Finish) -> Finish {
+        match (self, other) {
+            (Finish::At(a), Finish::At(b)) => Finish::At(a.min(b)),
+            (Finish::Unknown { wake: a }, Finish::Unknown { wake: b }) => {
+                Finish::Unknown { wake: a.min(b) }
+            }
+            (a @ Finish::At(_), Finish::Unknown { .. })
+            | (Finish::Unknown { .. }, a @ Finish::At(_)) => a,
+        }
+    }
+}
+
+/// The time points `[start, finish]` that can still read or change the state a
+/// visit would remove.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DueWindow {
+    pub start: usize,
+    pub finish: Finish,
+}
+
+impl DueWindow {
+    pub fn new(start: usize, finish: usize) -> Self {
+        Self { start, finish: Finish::At(finish) }
+    }
+
+    /// A window whose end is not known before the operator's domain reaches
+    /// `wake`.
+    pub fn unfinished(start: usize, wake: usize) -> Self {
+        Self { start, finish: Finish::Unknown { wake } }
+    }
+
+    /// The window of the state a visit removes first when the key holds the
+    /// state of both: it starts at the earlier start and ends at the earlier
+    /// end, so it covers whichever of the two ends first.
+    pub fn lowered(self, other: DueWindow) -> Self {
+        Self { start: self.start.min(other.start), finish: self.finish.earlier(other.finish) }
+    }
+
+    /// The window, reaching at least to `floor`.
+    pub fn reaching(self, floor: Finish) -> Self {
+        Self { start: self.start, finish: self.finish.later(floor) }
+    }
+
+    /// Whether the settled set covers the window from start to finish.
+    pub fn settled_in(&self, cut: &SettledCut) -> bool {
+        match self.finish {
+            Finish::At(f) => cut.bound_from(self.start) > f,
+            Finish::Unknown { .. } => false,
+        }
+    }
+}
+
+/// `filed[id]` for a key that is not filed: taken out for a visit (or for a
+/// wake), or free.
+const OUT: usize = usize::MAX;
+/// `filed[id]` for a key due at the next pass: it holds nothing a window
+/// protects.
+const READY: usize = usize::MAX - 1;
+
+/// The latest time point of `window` that is live under `cut`, or `None` when
+/// the settled set covers the window from start to finish (the window's
+/// finish must be known). Agrees with `DueWindow::settled_in`: past the
+/// highest registered time point nothing counts as settled.
+fn latest_live(cut: &SettledCut, start: usize, finish: usize) -> Option<usize> {
+    if finish >= cut.ceiling() {
+        return Some(finish);
+    }
+    // below the ceiling only the islands are live
+    let low = cut.settled_down_from(finish + 1);
+    (low > start).then(|| low - 1)
+}
+
+/// `cur` minus `prev`, both sorted and disjoint closed ranges.
+fn newly_settled(cur: &[(usize, usize)], prev: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    for &(lo, hi) in cur {
+        let mut lo = lo;
+        for &(plo, phi) in prev {
+            if phi < lo || plo > hi {
+                continue;
+            }
+            if plo > lo {
+                out.push((lo, plo - 1));
+            }
+            lo = phi.saturating_add(1);
+            if lo > hi {
+                break;
+            }
+        }
+        if lo <= hi {
+            out.push((lo, hi));
+        }
+    }
+    out
+}
 
 pub struct DueIndex {
-    /// (due point, key id): the keys in the order they fall due.
-    due: BTreeSet<(usize, u32)>,
+    /// (blocker, key id): keys with a known finish, by the latest time point
+    /// of their window that was live when they were last looked at. Under
+    /// the settled prefix that is the window's finish, so a key is looked at
+    /// once, when its window settles; an island that stays live inside the
+    /// window becomes the blocker once everything after it has settled.
+    blocked: BTreeSet<(usize, u32)>,
+    /// (wake, key id): keys whose window finish is not known yet.
+    awaiting: BTreeSet<(usize, u32)>,
+    /// Keys due at the next pass.
+    ready: Vec<u32>,
+    /// Keys filed under a blocker since the last pass, which may be settled
+    /// already.
+    fresh: Vec<u32>,
     /// Key id -> key; `None` marks a free id.
     keys: Vec<Option<Vec<Constant>>>,
-    /// Key id -> the due point it is filed under.
-    due_of: Vec<usize>,
+    /// Key id -> its window; `None` when it holds nothing a window protects.
+    window: Vec<Option<DueWindow>>,
+    /// Key id -> its blocker (`blocked`), its wake (`awaiting`), `READY` or `OUT`.
+    filed: Vec<usize>,
     free: Vec<u32>,
     live: usize,
-    /// Key id -> position of the cut at which a visit last removed something
-    /// from it (or at which it was filed).
+    /// Key id -> time point a visit last removed something from it at (or the
+    /// one its pacing counts from when it was filed).
     changed: Vec<usize>,
-    /// Position of the last cut: new keys are paced from it.
-    last_cut: usize,
+    /// Highest time point registered: with no input tail left, every time
+    /// point up to it is settled outside the remaining islands.
+    highest: Option<usize>,
+    /// The settled set of the last pass, and its regions.
+    last_cut: Option<SettledCut>,
+    /// The highest ceiling a pass has seen: once no tail is left, everything
+    /// below it stays settled outside the islands, even past `highest`.
+    ceiling: usize,
+    last_regions: Vec<(usize, usize)>,
+    /// Window start -> number of keys whose window starts there, kept when
+    /// the operator asks for `lowest_start`.
+    starts: Option<BTreeMap<usize, u32>>,
+    /// Blocked entries the passes have looked at, for the tests.
+    checked: u64,
 }
 
 impl DueIndex {
     pub fn new() -> Self {
         Self {
-            due: BTreeSet::new(),
+            blocked: BTreeSet::new(),
+            awaiting: BTreeSet::new(),
+            ready: Vec::new(),
+            fresh: Vec::new(),
             keys: Vec::new(),
-            due_of: Vec::new(),
+            window: Vec::new(),
+            filed: Vec::new(),
             free: Vec::new(),
-            changed: Vec::new(),
             live: 0,
-            last_cut: 0,
+            changed: Vec::new(),
+            highest: None,
+            last_cut: None,
+            ceiling: 0,
+            last_regions: Vec::new(),
+            starts: None,
+            checked: 0,
         }
     }
 
-    /// Record the position of the cut being cleaned up to.
-    pub fn set_last_cut(&mut self, pos: usize) {
-        self.last_cut = self.last_cut.max(pos);
+    /// Also keep the lowest window start of the keys held (`lowest_start`).
+    pub fn tracking_starts(mut self) -> Self {
+        self.starts = Some(BTreeMap::new());
+        self
     }
 
-    pub fn last_cut(&self) -> usize {
-        self.last_cut
+    /// Set key `id`'s window, keeping the start counts.
+    fn set_window(&mut self, id: u32, window: Option<DueWindow>) {
+        let i = id as usize;
+        if let Some(starts) = self.starts.as_mut() {
+            if let Some(old) = self.window[i] {
+                if let Some(n) = starts.get_mut(&old.start) {
+                    *n -= 1;
+                    if *n == 0 {
+                        starts.remove(&old.start);
+                    }
+                }
+            }
+            if let Some(new) = window {
+                *starts.entry(new.start).or_insert(0) += 1;
+            }
+        }
+        self.window[i] = window;
     }
 
-    /// File a new key under `due`.
-    pub fn file_new(&mut self, key: Vec<Constant>, due: usize) -> u32 {
+    /// By bounds, not by variant: a covering stamp `Interval(lo, hi)` bounds
+    /// its payload, so `hi` is the highest time point it can carry.
+    pub fn register_time(&mut self, time: &TDataTime) {
+        if let Some((_, hi)) = time.bounds() {
+            self.highest = Some(self.highest.map_or(hi, |h| h.max(hi)));
+        }
+    }
+
+    /// The settled set of the inputs whose frontiers are given, when a key can
+    /// have become due since the last pass: the set changed, or a key was
+    /// filed since. With no input tail left, every registered time point
+    /// outside the islands is settled.
+    pub fn settled(&mut self, frontiers: &[AntichainRef<'_, TDataTime>]) -> Option<SettledCut> {
+        let tail = frontiers
+            .iter()
+            .any(|f| f.iter().any(|t| matches!(t.bounds(), Some((_, usize::MAX)))));
+        // The bound past the last island counts only when no tail is left;
+        // fixing it otherwise keeps equal settled sets equal.
+        let eos = if tail { 0 } else { self.highest.map_or(0, |h| h + 1).max(self.ceiling) };
+        let cut = SettledCut::from_frontiers(frontiers, eos);
+        let unchanged = self.last_cut.as_ref() == Some(&cut);
+        if unchanged && self.fresh.is_empty() && self.ready.is_empty() {
+            return None;
+        }
+        Some(cut)
+    }
+
+    /// File a new key under `window`. `since` is the time point its pacing
+    /// counts from.
+    pub fn file_new(&mut self, key: Vec<Constant>, window: Option<DueWindow>, since: usize) -> u32 {
         let id = match self.free.pop() {
             Some(id) => {
                 self.keys[id as usize] = Some(key);
-                self.changed[id as usize] = self.last_cut;
                 id
             }
             None => {
                 self.keys.push(Some(key));
-                self.changed.push(self.last_cut);
-                self.due_of.push(0);
+                self.window.push(None);
+                self.filed.push(OUT);
+                self.changed.push(0);
                 (self.keys.len() - 1) as u32
             }
         };
         self.live += 1;
-        self.due_of[id as usize] = due;
-        self.due.insert((due, id));
+        self.changed[id as usize] = since;
+        self.set_window(id, window);
+        self.place(id);
         id
+    }
+
+    /// File a key that is out (visited or woken) under `window`. A visited key
+    /// is filed under a window that reaches past the visit (its pacing),
+    /// otherwise the next pass visits it again.
+    pub fn refile(&mut self, id: u32, window: Option<DueWindow>) {
+        debug_assert_eq!(self.filed[id as usize], OUT, "due index: refile of a filed key");
+        self.set_window(id, window);
+        self.place(id);
+    }
+
+    /// The key's state now includes state whose window is `window` (it
+    /// arrived out of order, or moved ahead of the key's earliest): its window
+    /// becomes the lowered one. A key that is not filed at the moment (out
+    /// for a visit) or holds nothing protected keeps its place.
+    pub fn lower(&mut self, id: u32, window: DueWindow) {
+        let filed = self.filed[id as usize];
+        let Some(old) = self.window[id as usize] else {
+            return;
+        };
+        if filed == OUT || filed == READY {
+            return;
+        }
+        let new = old.lowered(window);
+        if new == old {
+            return;
+        }
+        match old.finish {
+            Finish::At(_) => self.blocked.remove(&(filed, id)),
+            Finish::Unknown { wake } => self.awaiting.remove(&(wake, id)),
+        };
+        self.set_window(id, Some(new));
+        self.place(id);
+    }
+
+    /// File key `id` (its window set) under its finish, its wake, or as ready.
+    fn place(&mut self, id: u32) {
+        let i = id as usize;
+        match self.window[i] {
+            Some(DueWindow { finish: Finish::Unknown { wake }, .. }) => {
+                self.awaiting.insert((wake, id));
+                self.filed[i] = wake;
+            }
+            Some(DueWindow { finish: Finish::At(f), .. }) => {
+                self.blocked.insert((f, id));
+                self.filed[i] = f;
+                self.fresh.push(id);
+            }
+            None => {
+                self.ready.push(id);
+                self.filed[i] = READY;
+            }
+        }
+    }
+
+    /// Move every key whose window finish can have become known by the
+    /// operator's domain reaching `upto` into `out`, taken out: the operator
+    /// computes their windows again and files them with `refile`.
+    pub fn wake(&mut self, upto: usize, out: &mut Vec<u32>) {
+        while let Some(&(wake, id)) = self.awaiting.first() {
+            if wake > upto {
+                break;
+            }
+            self.awaiting.pop_first();
+            self.filed[id as usize] = OUT;
+            out.push(id);
+        }
+    }
+
+    /// Move every key due under the settled set `cut` into `out`, taken out:
+    /// the keys found ready, and those whose window `cut` covers from start to
+    /// finish. Only keys whose blocker `cut` settled since the last pass, or
+    /// that were filed since, are looked at; one whose window is not covered
+    /// yet waits under the latest time point of its window that is still live.
+    pub fn take_due(&mut self, cut: &SettledCut, out: &mut Vec<u32>) {
+        for id in self.ready.drain(..) {
+            self.filed[id as usize] = OUT;
+            out.push(id);
+        }
+        let regions = cut.settled_regions();
+        let mut look = Vec::new();
+        for (lo, hi) in newly_settled(&regions, &self.last_regions) {
+            look.extend(self.blocked.range((lo, 0)..=(hi, u32::MAX)).copied());
+        }
+        for id in self.fresh.drain(..) {
+            let blocker = self.filed[id as usize];
+            if blocker != OUT && blocker != READY && cut.bound_from(blocker) > blocker {
+                look.push((blocker, id));
+            }
+        }
+        self.ceiling = self.ceiling.max(cut.ceiling());
+        self.last_cut = Some(cut.clone());
+        self.last_regions = regions;
+        for (blocker, id) in look {
+            // a fresh key can also lie in a newly settled range
+            if !self.blocked.remove(&(blocker, id)) {
+                continue;
+            }
+            self.checked += 1;
+            let Some(DueWindow { start, finish: Finish::At(finish) }) = self.window[id as usize] else {
+                unreachable!("due index: blocked key without a known finish");
+            };
+            match latest_live(cut, start, finish) {
+                None => {
+                    self.filed[id as usize] = OUT;
+                    out.push(id);
+                }
+                Some(live) => {
+                    self.blocked.insert((live, id));
+                    self.filed[id as usize] = live;
+                }
+            }
+        }
+    }
+
+    /// The window key `id` is filed under.
+    pub fn window(&self, id: u32) -> Option<DueWindow> {
+        self.window[id as usize]
     }
 
     /// How long a key has gone without a visit removing anything, measured to
@@ -85,40 +425,20 @@ impl DueIndex {
         self.changed[id as usize] = now;
     }
 
-    /// Move every key due at cut position `pos` into `out`.
-    pub fn take_due(&mut self, pos: usize, out: &mut Vec<u32>) {
-        while let Some(&(due, id)) = self.due.first() {
-            if due > pos {
-                break;
-            }
-            self.due.pop_first();
-            out.push(id);
-        }
-    }
-
     pub fn key(&self, id: u32) -> &Vec<Constant> {
         self.keys[id as usize].as_ref().expect("due index: stale key id")
     }
 
-    /// File a visited key again under its next due point.
-    pub fn refile(&mut self, id: u32, due: usize) {
-        self.due_of[id as usize] = due;
-        self.due.insert((due, id));
+    /// The key filed under `id`, or `None` when the id is free.
+    pub fn try_key(&self, id: u32) -> Option<&Vec<Constant>> {
+        self.keys.get(id as usize).and_then(|k| k.as_ref())
     }
 
-    /// Move a filed key to an earlier due point. A key that is not filed at
-    /// the moment (taken out for a visit) keeps its place.
-    pub fn lower(&mut self, id: u32, due: usize) {
-        let filed = self.due_of[id as usize];
-        if due < filed && self.due.remove(&(filed, id)) {
-            self.due_of[id as usize] = due;
-            self.due.insert((due, id));
-        }
-    }
-
-    /// Drop a visited key the operator removed, handing back the key.
+    /// Drop a key that is out (the operator removed it), handing back the key.
     pub fn release(&mut self, id: u32) -> Vec<Constant> {
+        debug_assert_eq!(self.filed[id as usize], OUT, "due index: release of a filed key");
         let key = self.keys[id as usize].take().expect("due index: stale key id");
+        self.set_window(id, None);
         self.free.push(id);
         self.live -= 1;
         key
@@ -131,83 +451,262 @@ impl DueIndex {
 
     /// Filed entries; equals `len()` between visits.
     pub fn filed(&self) -> usize {
-        self.due.len()
+        self.blocked.len() + self.awaiting.len() + self.ready.len()
+    }
+
+    /// Blocked entries the passes have looked at so far.
+    pub fn checked(&self) -> u64 {
+        self.checked
+    }
+
+    /// The lowest window start of the keys held (filed or out), when the index
+    /// keeps them (`tracking_starts`): no key's state reads a time point below
+    /// it.
+    pub fn lowest_start(&self) -> Option<usize> {
+        self.starts.as_ref()?.keys().next().copied()
     }
 }
 
 #[cfg(test)]
 mod due_index_tests {
-    use super::DueIndex;
+    use super::{DueIndex, DueWindow, Finish};
     use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::types::{SettledCut, TDataTime};
+    use timely::progress::Antichain;
 
-    #[test]
-    fn keys_come_out_in_due_order_and_only_when_due() {
-        let mut d = DueIndex::new();
-        let a = d.file_new(vec![Int(1)], 30);
-        let b = d.file_new(vec![Int(2)], 10);
-        let c = d.file_new(vec![Int(3)], 20);
-        let mut out = Vec::new();
-        d.take_due(9, &mut out);
-        assert!(out.is_empty());
-        d.take_due(20, &mut out);
-        assert_eq!(out, vec![b, c]);
-        out.clear();
-        d.refile(b, 40);
-        d.take_due(35, &mut out);
-        assert_eq!(out, vec![a]);
-        // only b is filed: a and c were taken and not filed again
-        assert_eq!(d.filed(), 1);
-        assert_eq!(d.len(), 3);
+    /// An input frontier from its live bounds: `(lo, usize::MAX)` is the open
+    /// tail at `lo`, `(t, t)` the single live time point `t`.
+    fn frontier(live: &[(usize, usize)]) -> Antichain<TDataTime> {
+        let mut a = Antichain::new();
+        for &(lo, hi) in live {
+            a.insert(TDataTime::covering(lo, hi));
+        }
+        a
     }
 
-    #[test]
-    fn a_key_can_be_moved_earlier_but_not_later() {
-        let mut d = DueIndex::new();
-        let a = d.file_new(vec![Int(1)], 30);
-        let b = d.file_new(vec![Int(2)], 20);
-        d.lower(a, 40);
-        d.lower(a, 10);
+    fn open(tp: usize) -> (usize, usize) {
+        (tp, usize::MAX)
+    }
+
+    fn pass(d: &mut DueIndex, live: &[(usize, usize)]) -> Vec<u32> {
+        let f = frontier(live);
         let mut out = Vec::new();
-        d.take_due(15, &mut out);
-        assert_eq!(out, vec![a]);
-        // taken out for a visit: lowering does not file it again
-        d.lower(a, 5);
+        if let Some(cut) = d.settled(&[f.borrow()]) {
+            d.take_due(&cut, &mut out);
+        }
+        out.sort();
+        out
+    }
+
+    /// A live island below a window holds nothing back: the window is due as
+    /// soon as it is settled itself.
+    #[test]
+    fn a_window_above_a_live_island_is_due_once_settled() {
+        let mut d = DueIndex::new();
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(10, 12)), 10);
+        assert!(pass(&mut d, &[(0, 0), open(11)]).is_empty());
+        // 0 stays live all along
+        assert_eq!(pass(&mut d, &[(0, 0), open(13)]), vec![a]);
+        // the scalar prefix would still be at 0
+        let cut = SettledCut::from_frontiers(&[frontier(&[(0, 0), open(13)]).borrow()], 0);
+        assert_eq!(cut.floor(), 0);
+        assert!(DueWindow::new(10, 12).settled_in(&cut));
+    }
+
+    /// An island inside the window holds the key until it settles; the parts
+    /// around it settling first do not make it due.
+    #[test]
+    fn a_window_crossing_a_live_island_is_not_due() {
+        let mut d = DueIndex::new();
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(10, 20)), 10);
+        assert!(pass(&mut d, &[(14, 15), open(30)]).is_empty());
+        assert!(pass(&mut d, &[(15, 15), open(40)]).is_empty());
+        assert_eq!(pass(&mut d, &[open(40)]), vec![a]);
+    }
+
+    /// A window whose finish is unknown is not due, however much is settled;
+    /// once the operator learns the finish, the key is filed and falls due.
+    #[test]
+    fn a_window_with_an_unknown_finish_is_not_due() {
+        let mut d = DueIndex::new();
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::unfinished(5, 100)), 5);
+        assert!(pass(&mut d, &[open(50)]).is_empty());
+        assert!(pass(&mut d, &[]).is_empty());
+        let mut woken = Vec::new();
+        d.wake(99, &mut woken);
+        assert!(woken.is_empty());
+        d.wake(100, &mut woken);
+        assert_eq!(woken, vec![a]);
+        assert_eq!(d.filed(), 0);
+        d.refile(a, Some(DueWindow::new(5, 30)));
+        assert_eq!(pass(&mut d, &[open(50)]), vec![a]);
+    }
+
+    /// A change of the settled set looks only at the keys whose blocker it
+    /// settled, not at every key.
+    #[test]
+    fn a_change_looks_only_at_keys_whose_blocker_settled() {
+        let mut d = DueIndex::new();
+        // 1000 keys far above, 10 keys low
+        for k in 0..1000 {
+            d.file_new(vec![Int(k)], Some(DueWindow::new(1000 + k as usize, 1000 + k as usize)), 0);
+        }
+        let low: Vec<u32> = (0..10)
+            .map(|k| d.file_new(vec![Int(5000 + k)], Some(DueWindow::new(k as usize, k as usize + 3)), 0))
+            .collect();
+        assert!(pass(&mut d, &[open(0)]).is_empty());
+        assert_eq!(d.checked(), 0);
+        // settling 0..=4 looks at the keys blocked at 0..=4 only
+        // (a key waits under its window's finish: 3..=12 for the low ones)
+        assert_eq!(pass(&mut d, &[open(5)]), low[..2].to_vec());
+        assert_eq!(d.checked(), 2);
+        // an unchanged settled set is no pass at all
+        assert!(pass(&mut d, &[open(5)]).is_empty());
+        assert_eq!(d.checked(), 2);
+        // settling 5..=12 looks at the other 8 only
+        assert_eq!(pass(&mut d, &[open(13)]), low[2..].to_vec());
+        assert_eq!(d.checked(), 10);
+        assert_eq!(d.filed(), 1000);
+    }
+
+    /// Lowering takes the earlier start and the earlier end; a key out for a
+    /// visit keeps its place.
+    #[test]
+    fn lowering_covers_the_state_that_ends_first() {
+        let mut d = DueIndex::new();
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(10, 30)), 10);
+        d.lower(a, DueWindow::new(12, 40));
+        assert_eq!(d.window(a), Some(DueWindow::new(10, 30)));
+        // an older item arrived: earlier start, earlier end
+        d.lower(a, DueWindow::new(4, 6));
+        assert_eq!(d.window(a), Some(DueWindow::new(4, 6)));
+        // the item's start went back, its end did not
+        d.lower(a, DueWindow::new(2, 9));
+        assert_eq!(d.window(a), Some(DueWindow::new(2, 6)));
+        // a known end lowers an unknown one
+        let b = d.file_new(vec![Int(2)], Some(DueWindow::unfinished(3, 50)), 3);
+        d.lower(b, DueWindow::new(3, 8));
+        assert_eq!(d.window(b), Some(DueWindow::new(3, 8)));
+        // 7 is live inside b's window, outside a's
+        assert_eq!(pass(&mut d, &[(7, 7), open(9)]), vec![a]);
+        assert_eq!(pass(&mut d, &[open(9)]), vec![b]);
+        d.lower(a, DueWindow::new(0, 0));
+        assert_eq!(d.window(a), Some(DueWindow::new(2, 6)));
+        assert_eq!(d.filed(), 0);
+    }
+
+    /// A key whose window ends at or below its blocker (the end moved down
+    /// into the settled stretch) is due at the next pass.
+    #[test]
+    fn a_window_known_settled_is_due_at_the_next_pass() {
+        let mut d = DueIndex::new();
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(0, 20)), 0);
+        let _ = pass(&mut d, &[open(10)]);
+        // blocked at 10 now; its end moves to 8
+        d.lower(a, DueWindow::new(0, 8));
+        assert_eq!(pass(&mut d, &[open(10)]), vec![a]);
+        // nothing protected: due at the next pass as well
+        let b = d.file_new(vec![Int(2)], None, 0);
+        assert_eq!(pass(&mut d, &[open(10)]), vec![b]);
+    }
+
+    /// With no input tail left, everything registered outside the islands is
+    /// settled; nothing registered is not.
+    #[test]
+    fn closed_inputs_settle_up_to_the_highest_registered_time_point() {
+        let mut d = DueIndex::new();
+        d.register_time(&TDataTime::covering(8, 13));
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(9, 13)), 9);
+        let b = d.file_new(vec![Int(2)], Some(DueWindow::new(9, 14)), 9);
+        let c = d.file_new(vec![Int(3)], Some(DueWindow::new(2, 5)), 2);
+        assert_eq!(pass(&mut d, &[(3, 3)]), vec![a]);
+        assert_eq!(pass(&mut d, &[]), vec![c]);
+        let _ = b;
         assert_eq!(d.filed(), 1);
-        d.take_due(20, &mut out);
+    }
+
+    /// A frontier at `Top` holds no time point: it settles as much as a
+    /// closed input, and another input's tail still binds.
+    #[test]
+    fn a_frontier_at_top_holds_nothing() {
+        let mut d = DueIndex::new();
+        d.register_time(&TDataTime::TimePoint(9));
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(2, 3)), 2);
+        let b = d.file_new(vec![Int(2)], Some(DueWindow::new(6, 7)), 6);
+        let top = Antichain::from_elem(TDataTime::Top);
+        let tail = frontier(&[open(5)]);
+        let mut out = Vec::new();
+        let cut = d.settled(&[top.borrow(), tail.borrow()]).unwrap();
+        d.take_due(&cut, &mut out);
+        assert_eq!(out, vec![a]);
+        let cut = d.settled(&[top.borrow()]).unwrap();
+        d.take_due(&cut, &mut out);
         assert_eq!(out, vec![a, b]);
     }
 
     #[test]
     fn released_ids_are_reused_and_counted() {
         let mut d = DueIndex::new();
-        let a = d.file_new(vec![Int(1)], 5);
-        let mut out = Vec::new();
-        d.take_due(5, &mut out);
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(0, 5)), 0);
+        assert_eq!(pass(&mut d, &[open(6)]), vec![a]);
         assert_eq!(d.release(a), vec![Int(1)]);
         assert_eq!(d.len(), 0);
-        let b = d.file_new(vec![Int(7)], 8);
+        let b = d.file_new(vec![Int(7)], Some(DueWindow::new(8, 8)), 8);
         assert_eq!(a, b);
         assert_eq!(d.key(b), &vec![Int(7)]);
         assert_eq!(d.len(), 1);
+        assert_eq!(d.try_key(b + 1), None);
     }
 
     #[test]
     fn age_counts_from_the_last_change() {
         let mut d = DueIndex::new();
-        d.set_last_cut(4);
-        let a = d.file_new(vec![Int(1)], 5);
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(4, 5)), 4);
         // fruitless visits leave the age growing, so the intervals double
         assert_eq!(d.age(a, 5), 1);
         assert_eq!(d.age(a, 6), 2);
         assert_eq!(d.age(a, 8), 4);
         d.renew(a, 8);
         assert_eq!(d.age(a, 9), 1);
-        d.set_last_cut(9);
-        let mut out = Vec::new();
-        d.take_due(9, &mut out);
+        assert_eq!(pass(&mut d, &[open(9)]), vec![a]);
         let _ = d.release(a);
-        // a reused id starts from the last cut, not from the old key's change
-        let b = d.file_new(vec![Int(2)], 12);
+        // a reused id counts from its own window start, not the old key's change
+        let b = d.file_new(vec![Int(2)], Some(DueWindow::new(9, 12)), 9);
         assert_eq!(d.age(b, 12), 3);
+    }
+
+    #[test]
+    fn the_lowest_start_follows_the_windows() {
+        let mut d = DueIndex::new().tracking_starts();
+        assert_eq!(d.lowest_start(), None);
+        let a = d.file_new(vec![Int(1)], Some(DueWindow::new(10, 20)), 10);
+        let b = d.file_new(vec![Int(2)], Some(DueWindow::new(10, 30)), 10);
+        let c = d.file_new(vec![Int(3)], None, 0);
+        assert_eq!(d.lowest_start(), Some(10));
+        d.lower(b, DueWindow::new(4, 8));
+        assert_eq!(d.lowest_start(), Some(4));
+        assert_eq!(pass(&mut d, &[open(9)]), vec![b, c]);
+        // out for a visit, the key still counts
+        assert_eq!(d.lowest_start(), Some(4));
+        d.refile(b, Some(DueWindow::new(12, 30)));
+        let _ = d.release(c);
+        assert_eq!(d.lowest_start(), Some(10));
+        assert_eq!(pass(&mut d, &[open(21)]), vec![a]);
+        let _ = d.release(a);
+        assert_eq!(d.lowest_start(), Some(12));
+    }
+
+    #[test]
+    fn finishes_combine_known_before_unknown() {
+        let (a, b) = (Finish::At(3), Finish::At(7));
+        let (u, v) = (Finish::Unknown { wake: 4 }, Finish::Unknown { wake: 9 });
+        assert_eq!(a.later(b), b);
+        assert_eq!(a.earlier(b), a);
+        assert_eq!(a.later(u), u);
+        assert_eq!(u.earlier(b), b);
+        assert_eq!(u.later(v), v);
+        assert_eq!(u.earlier(v), u);
+        assert_eq!(DueWindow::new(2, 5).reaching(Finish::At(9)), DueWindow::new(2, 9));
+        assert_eq!(DueWindow::new(2, 5).reaching(Finish::At(1)), DueWindow::new(2, 5));
     }
 }

@@ -164,4 +164,178 @@ mod test {
 
         assert_eq!(expected_res, actual_res);
     }
+
+    /// An input frontier from its live bounds: `(lo, usize::MAX)` is the open
+    /// tail at `lo`, `(t, t)` the single live time point `t`.
+    fn frontier(live: &[(usize, usize)]) -> timely::progress::Antichain<TDataTime> {
+        let mut a = timely::progress::Antichain::new();
+        for &(lo, hi) in live {
+            a.insert(TDataTime::covering(lo, hi));
+        }
+        a
+    }
+
+    /// The store's clean-up under a straggler: time point 0 stays live in an
+    /// island while 1, 2, ... settle. The keys whose history lies above the
+    /// island are cleaned as their intervals settle, so the store stays
+    /// bounded, and every output equals the one of a store that never
+    /// forgets, including the straggler's own facts when they arrive.
+    #[test]
+    fn projection_store_cleans_above_a_live_island() {
+        use crate::operators::quantifiers::quantifier_operator::ProjectionStore;
+        use crate::types::TransmissionRange::Single;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let mut store = ProjectionStore::new();
+        let mut seen: BTreeMap<Valuation, BTreeSet<usize>> = BTreeMap::new();
+        let mut check = |store: &mut ProjectionStore, key: i64, ranges: Vec<crate::types::TransmissionRange>| {
+            let key = vec![Int(key)];
+            let tps: BTreeSet<usize> = ranges.iter().cloned().flat_map(|r| r.into_iter()).collect();
+            let got: BTreeSet<usize> = flatten_transmission_ranges(store.dedup(&key, ranges)).into_iter().collect();
+            let known = seen.entry(key).or_default();
+            let novel: BTreeSet<usize> = tps.difference(known).copied().collect();
+            known.extend(tps);
+            assert_eq!(got, novel);
+        };
+        let mut most = 0;
+        for tp in 1..3_000usize {
+            store.register_time(&TimePoint(tp));
+            // a hot key at every time point, a fresh one sent twice, and one
+            // that comes back after 5 time points
+            check(&mut store, -1, vec![Single(tp)]);
+            check(&mut store, tp as i64, vec![Single(tp)]);
+            check(&mut store, tp as i64, vec![Single(tp)]);
+            check(&mut store, 100_000 + (tp / 5) as i64, vec![Single(tp)]);
+            store.clean(&[frontier(&[(0, 0), (tp + 1, usize::MAX)]).borrow()]);
+            most = most.max(store.len());
+        }
+        assert!(most <= 4, "the store reached {most} keys");
+        // the straggler's facts arrive, twice, among the history above it
+        store.register_time(&TimePoint(0));
+        for _ in 0..2 {
+            check(&mut store, -1, vec![Single(0)]);
+            check(&mut store, 7, vec![Single(0)]);
+        }
+        store.clean(&[frontier(&[(0, 0), (3_000, usize::MAX)]).borrow()]);
+        assert!(store.len() <= 2);
+        store.clean(&[frontier(&[]).borrow()]);
+        assert_eq!(store.len(), 0);
+    }
+
+    /// A visit forgets only settled history: a value recorded at an island
+    /// that settles and at a live time point keeps the live one, so a second
+    /// fact there is no second verdict.
+    #[test]
+    fn projection_store_keeps_the_history_of_live_time_points() {
+        use crate::operators::quantifiers::quantifier_operator::ProjectionStore;
+        use crate::types::TransmissionRange::Single;
+
+        let mut store = ProjectionStore::new();
+        let key = vec![Int(9)];
+        for tp in 1..=5 {
+            store.register_time(&TimePoint(tp));
+        }
+        // 1 is an island, 5 lies under the tail
+        assert_eq!(flatten_transmission_ranges(store.dedup(&key, vec![Single(1)])), vec![1]);
+        assert_eq!(flatten_transmission_ranges(store.dedup(&key, vec![Single(5)])), vec![5]);
+        store.clean(&[frontier(&[(1, 1), (5, usize::MAX)]).borrow()]);
+        // the island settles: the key's first interval is due
+        store.clean(&[frontier(&[(5, usize::MAX)]).borrow()]);
+        assert_eq!(store.len(), 1);
+        assert!(store.dedup(&key, vec![Single(5)]).is_empty());
+        store.clean(&[frontier(&[(6, usize::MAX)]).borrow()]);
+        assert_eq!(store.len(), 0);
+    }
+
+    /// The same through the operator: time point 0 is held live by a
+    /// capability while the data above it streams through and settles, then
+    /// the straggler's facts arrive. Every value appears once per time point,
+    /// at exactly the time points of its facts.
+    #[test]
+    fn projection_verdicts_under_a_persistent_island() {
+        use crate::types::TransmissionRange::Single;
+        use std::collections::BTreeSet;
+        use timely::dataflow::operators::vec::UnorderedInput;
+
+        let horizon = 200usize;
+        let straggler: Vec<(i64, i64)> = vec![(1, 7), (2, 9), (1, 8), (2, 10), (1, 7)];
+        // two facts per projected value and time point
+        let fact = |tp: usize, j: i64| -> (i64, i64) { ((tp as i64 + j / 2) % 7, j) };
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        let straggler_w = straggler.clone();
+        timely::execute(timely::Config::process(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let (mut input, cap) = worker.dataflow::<TDataTime, _, _>(|scope| {
+                let (input, stream) = scope.new_unordered_input::<TransmissionType>();
+                stream
+                    .projection(&vec!["x".into(), "y".into()], &vec!["y".into()])
+                    .1
+                    .capture_into(send);
+                (input.0, input.1)
+            });
+            let island = cap.delayed(&TimePoint(0));
+            let mut tail = cap.delayed(&TDataTime::open(1));
+            drop(cap);
+            for tp in 1..horizon {
+                // each value's two facts in separate batches, a step apart
+                for half in 0..2 {
+                    {
+                        let at = tail.delayed(&TimePoint(tp));
+                        let mut session = input.activate();
+                        let mut session = session.session(&at);
+                        for j in (0..4).filter(|j| j % 2 == half) {
+                            let (x, y) = fact(tp, j);
+                            session.give((vec![Int(x), Int(y)], vec![Single(tp)]));
+                        }
+                    }
+                    worker.step();
+                }
+                tail = tail.delayed(&TDataTime::open(tp + 1));
+                worker.step();
+            }
+            // in batches of two, with the island still live in between
+            for part in straggler_w.chunks(2) {
+                {
+                    let mut session = input.activate();
+                    let mut session = session.session(&island);
+                    for (x, y) in part.iter() {
+                        session.give((vec![Int(*x), Int(*y)], vec![Single(0)]));
+                    }
+                }
+                for _ in 0..3 {
+                    worker.step();
+                }
+            }
+            drop(island);
+            drop(tail);
+            for _ in 0..4 {
+                worker.step();
+            }
+        })
+        .unwrap();
+
+        let mut got: Vec<(usize, Valuation)> = Vec::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        got.push((tp, val.clone()));
+                    }
+                }
+            }
+        }
+        let distinct: BTreeSet<(usize, Valuation)> = got.iter().cloned().collect();
+        assert_eq!(got.len(), distinct.len(), "a value was projected twice at one time point");
+        let mut expected: BTreeSet<(usize, Valuation)> = BTreeSet::new();
+        for tp in 1..horizon {
+            for j in 0..4 {
+                expected.insert((tp, vec![Int(fact(tp, j).0)]));
+            }
+        }
+        for (x, _) in straggler {
+            expected.insert((0, vec![Int(x)]));
+        }
+        assert_eq!(distinct, expected);
+    }
 }

@@ -20,10 +20,10 @@ impl DedupSequence {
         self.sats.len()
     }
 
-    /// Last time point of the earliest recorded interval: once the cut reaches
-    /// it, no later input can overlap that interval.
-    pub(crate) fn first_end(&self) -> Option<usize> {
-        self.sats.first().map(|x| x.maximum_of())
+    /// First and last time point of the earliest recorded interval: once
+    /// every time point in it is settled, no later input can overlap it.
+    pub(crate) fn first_range(&self) -> Option<(usize, usize)> {
+        self.sats.first().map(|x| (x.minimum_of(), x.maximum_of()))
     }
 
     /// The highest position recorded as emitted, if any.
@@ -410,18 +410,24 @@ mod tests {
     }
 
     #[test]
-    fn test_first_end_follows_the_earliest_interval() {
+    fn test_first_range_follows_the_earliest_interval() {
         let mut seq = DedupSequence::new();
-        assert_eq!(seq.first_end(), None);
+        assert_eq!(seq.first_range(), None);
         let _ = seq.dedup(vec![TransmissionRange::Multiple(10, 12)]);
-        assert_eq!(seq.first_end(), Some(12));
+        assert_eq!(seq.first_range(), Some((10, 12)));
         // an interval arriving out of order ahead of it ends sooner
         let _ = seq.dedup(vec![TransmissionRange::Single(4)]);
-        assert_eq!(seq.first_end(), Some(4));
-        // a due visit at the cut 4 drops it (the projection cleans at cut + 1)
-        assert_eq!(seq.clean_up(4 + 1), CleanUp::Keep);
-        assert_eq!(seq.first_end(), Some(12));
+        assert_eq!(seq.first_range(), Some((4, 4)));
+        // one merging into it from below starts sooner
+        let _ = seq.dedup(vec![TransmissionRange::Multiple(8, 9)]);
+        assert_eq!(seq.first_range(), Some((4, 4)));
+        let _ = seq.dedup(vec![TransmissionRange::Single(3)]);
+        assert_eq!(seq.first_range(), Some((3, 4)));
+        // a due visit with 3..=7 settled drops it (the projection cleans below
+        // the first live time point from the earliest interval)
+        assert_eq!(seq.clean_up(7 + 1), CleanUp::Keep);
+        assert_eq!(seq.first_range(), Some((8, 12)));
         assert_eq!(seq.clean_up(12 + 1), CleanUp::CleanUp);
-        assert_eq!(seq.first_end(), None);
+        assert_eq!(seq.first_range(), None);
     }
 }
