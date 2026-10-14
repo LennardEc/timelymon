@@ -154,6 +154,83 @@ fn time_domain_ceiling(
     highest_time_tp.into_iter().chain(pending_hi).max()
 }
 
+/// The owed set of an off-cycle two-input relational operator (`anti_join`,
+/// `anti_join_equal_attrs`, `cross_product`): every time-point it may still
+/// emit for, published as the last statement of an activation.
+///
+/// A relational operator has no window, so this is the formal rule
+/// `compl_set (AntiJoin a b) = compl_set a INTER compl_set b` read as live
+/// sets: whatever either input still holds. Below the lowest open tail that is
+/// the gaps between the settled regions of `SettledCut::from_frontiers`, plus
+/// one open element at the tail. It is empty once both inputs have drained.
+///
+/// WITHOUT AN OPEN TAIL (end of input, or at several workers while messages
+/// are still in flight after it) the open element is not a live tail but the
+/// `eos` fallback: the operator's highest delivered stamp (anti-joins) or
+/// emitted time-point (cross product), plus one. Every island at or above it
+/// is folded into it, and `eos` can lie BELOW the open element the capability
+/// set already holds, since it only counts what has been delivered. At the
+/// transition the set is the previous activation's gaps plus
+/// `open(previous tail)`; `downgrade_owed_hulls` clips `open(eos)` to the one
+/// held element that covers its top, the open one, and the islands between
+/// `eos` and that element, held until then under their own bounded elements,
+/// lose their claim although an input still holds them. Example (t11_rand,
+/// `A AND NOT B`, 4 workers): eos 293, rhs islands {293, 294, 297..299}, caps
+/// {[293,294], open(296)} became {open(296)}. A later unpark or arrival at 293
+/// then has no capability; `emit_cover_partitioned` relabels it upward (the
+/// waiver), and a consumer behind an exchange can settle and clean 293 before
+/// the relabelled batch arrives: `EXISTS x0. EXISTS x1. (A(x0,x1) AND NOT
+/// B(x0,x1))` printed a verdict twice.
+///
+/// So without a tail every maximal run of input islands at or above the open
+/// element is claimed as an element of its own; the runs below it already are
+/// the gaps. Each run lies inside one element the set holds, because input
+/// frontiers only shrink and the previous activation claimed every maximal run
+/// of the then live set (or covered it with its open element), so the clip
+/// keeps it whole. With a tail nothing changes: the islands above it are
+/// inside `open(tail)`, which the held open element always hosts, because a
+/// tail never returns once gone and the lowest tail only rises.
+pub(crate) fn relational_owed(
+    lhs: AntichainRef<'_, TDataTime>,
+    rhs: AntichainRef<'_, TDataTime>,
+    eos: usize,
+) -> Vec<TDataTime> {
+    if lhs.is_empty() && rhs.is_empty() {
+        return Vec::new();
+    }
+    let rc = crate::types::SettledCut::from_frontiers(&[lhs, rhs], eos);
+    let mut owed: Vec<TDataTime> = Vec::new();
+    let mut cursor = 0usize;
+    for (lo, hi) in rc.settled_regions() {
+        if lo > cursor {
+            owed.push(TDataTime::covering(cursor, lo - 1));
+        }
+        cursor = cursor.max(hi.saturating_add(1));
+    }
+    owed.push(TDataTime::open(cursor));
+    let bounds = || lhs.iter().chain(rhs.iter()).filter_map(|el| el.bounds());
+    if bounds().any(|(_, hi)| hi == usize::MAX) {
+        return owed;
+    }
+    let mut islands: Vec<(usize, usize)> = bounds().filter(|(lo, _)| *lo >= cursor).collect();
+    islands.sort_unstable();
+    let mut run: Option<(usize, usize)> = None;
+    for (lo, hi) in islands {
+        run = match run {
+            Some((a, b)) if lo <= b.saturating_add(1) => Some((a, b.max(hi))),
+            Some((a, b)) => {
+                owed.push(TDataTime::covering(a, b));
+                Some((lo, hi))
+            }
+            None => Some((lo, hi)),
+        };
+    }
+    if let Some((a, b)) = run {
+        owed.push(TDataTime::covering(a, b));
+    }
+    owed
+}
+
 impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     fn join(
         self,
@@ -702,29 +779,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     // Published as the LAST statement, so every emission above
                     // minted from the pre-downgrade set. With both inputs
-                    // drained the regions cover everything, the complement is
-                    // empty, and the set empties itself -- which is what
-                    // replaces the `cap = None` latch.
-                    let rc = crate::types::SettledCut::from_frontiers(
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                    // drained the owed set is empty and the capability set
+                    // empties itself -- which is what replaces the `cap = None`
+                    // latch.
+                    let owed = relational_owed(
+                        lhs_frontier.frontier(),
+                        rhs_frontier.frontier(),
                         rel_max_tp.map_or(0, |m| m + 1),
                     );
-                    let drained = lhs_frontier.frontier().is_empty()
-                        && rhs_frontier.frontier().is_empty();
-                    let owed = if drained {
-                        Vec::new()
-                    } else {
-                        let mut o: Vec<TDataTime> = Vec::new();
-                        let mut cursor = 0usize;
-                        for (lo, hi) in rc.settled_regions() {
-                            if lo > cursor {
-                                o.push(TDataTime::covering(cursor, lo - 1));
-                            }
-                            cursor = cursor.max(hi.saturating_add(1));
-                        }
-                        o.push(TDataTime::open(cursor));
-                        o
-                    };
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
@@ -935,29 +997,14 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     }
 
-                    // Owed = complement of the settled INTERSECTION; last
-                    // statement, so every emission above minted from the
-                    // pre-downgrade set.
-                    let rc = crate::types::SettledCut::from_frontiers(
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
+                    // Owed = complement of the settled INTERSECTION (see
+                    // `relational_owed`); last statement, so every emission
+                    // above minted from the pre-downgrade set.
+                    let owed = relational_owed(
+                        lhs_frontier.frontier(),
+                        rhs_frontier.frontier(),
                         rel_max_tp.map_or(0, |m| m + 1),
                     );
-                    let drained = lhs_frontier.frontier().is_empty()
-                        && rhs_frontier.frontier().is_empty();
-                    let owed = if drained {
-                        Vec::new()
-                    } else {
-                        let mut o: Vec<TDataTime> = Vec::new();
-                        let mut cursor = 0usize;
-                        for (lo, hi) in rc.settled_regions() {
-                            if lo > cursor {
-                                o.push(TDataTime::covering(cursor, lo - 1));
-                            }
-                            cursor = cursor.max(hi.saturating_add(1));
-                        }
-                        o.push(TDataTime::open(cursor));
-                        o
-                    };
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
@@ -1116,27 +1163,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // Owed = complement of the settled INTERSECTION of both
                     // inputs, the same rule as the anti-joins
                     // (`compl_set (Join a b) = compl_set a INTER compl_set b`;
-                    // a cross product is a join on no shared variables).
-                    let rc = crate::types::SettledCut::from_frontiers(
-                        &[_lhs_frontier.frontier(), _rhs_frontier.frontier()],
+                    // a cross product is a join on no shared variables); see
+                    // `relational_owed`.
+                    let owed = relational_owed(
+                        _lhs_frontier.frontier(),
+                        _rhs_frontier.frontier(),
                         cp_max_tp.map_or(0, |m| m + 1),
                     );
-                    let drained = _lhs_frontier.frontier().is_empty()
-                        && _rhs_frontier.frontier().is_empty();
-                    let owed = if drained {
-                        Vec::new()
-                    } else {
-                        let mut o: Vec<TDataTime> = Vec::new();
-                        let mut cursor = 0usize;
-                        for (lo, hi) in rc.settled_regions() {
-                            if lo > cursor {
-                                o.push(TDataTime::covering(cursor, lo - 1));
-                            }
-                            cursor = cursor.max(hi.saturating_add(1));
-                        }
-                        o.push(TDataTime::open(cursor));
-                        o
-                    };
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
@@ -2509,5 +2542,144 @@ mod settled_set_pilot {
             !o.get_settled_set_release(),
             "a non-covering negated side falls back to the prefix"
         );
+    }
+}
+
+#[cfg(test)]
+mod relational_owed_set {
+    use super::relational_owed;
+    use crate::types::TDataTime::{self, TimePoint};
+    use timely::progress::Antichain;
+    const MAX: usize = usize::MAX;
+
+    /// The pre-fix owed set: gaps between the settled regions plus one open
+    /// element, every island at or above it folded in.
+    fn folded(lhs: &Antichain<TDataTime>, rhs: &Antichain<TDataTime>, eos: usize) -> Vec<TDataTime> {
+        if lhs.is_empty() && rhs.is_empty() {
+            return Vec::new();
+        }
+        let rc = crate::types::SettledCut::from_frontiers(&[lhs.borrow(), rhs.borrow()], eos);
+        let mut o = Vec::new();
+        let mut cursor = 0usize;
+        for (lo, hi) in rc.settled_regions() {
+            if lo > cursor {
+                o.push(TDataTime::covering(cursor, lo - 1));
+            }
+            cursor = cursor.max(hi.saturating_add(1));
+        }
+        o.push(TDataTime::open(cursor));
+        o
+    }
+
+    fn chain(els: &[TDataTime]) -> Antichain<TDataTime> {
+        let mut a = Antichain::new();
+        for el in els {
+            a.insert(el.clone());
+        }
+        a
+    }
+
+    /// The traced t11_rand transition (anti_join_equal_attrs, 4 workers): both
+    /// tails gone, nothing delivered past 292. The fold alone is `open(293)`,
+    /// which the held `{[293,294], open(296)}` can host only as `open(296)`;
+    /// the runs of islands are claimed on their own.
+    #[test]
+    fn the_traced_transition_claims_every_run_of_islands() {
+        let lhs = chain(&[TimePoint(296), TimePoint(297), TimePoint(298), TimePoint(299)]);
+        let rhs = chain(&[
+            TimePoint(293),
+            TimePoint(294),
+            TimePoint(297),
+            TimePoint(298),
+            TimePoint(299),
+        ]);
+        assert_eq!(folded(&lhs, &rhs, 293), vec![TDataTime::open(293)]);
+        assert_eq!(
+            relational_owed(lhs.borrow(), rhs.borrow(), 293),
+            vec![
+                TDataTime::open(293),
+                TDataTime::covering(293, 294),
+                TDataTime::covering(296, 299),
+            ]
+        );
+    }
+
+    /// Runs below the open element are the gaps already; only the ones at or
+    /// above it are added. With `eos` 9 inside nothing, the run [7,8] next to
+    /// it still starts the open element (the last settled region is [4,6]).
+    #[test]
+    fn runs_below_the_open_element_are_not_repeated() {
+        let lhs = chain(&[TimePoint(2), TDataTime::covering(7, 8)]);
+        let rhs = chain(&[TimePoint(3), TimePoint(12)]);
+        assert_eq!(
+            relational_owed(lhs.borrow(), rhs.borrow(), 9),
+            vec![
+                TDataTime::covering(2, 3),
+                TDataTime::open(7),
+                TDataTime::covering(7, 8),
+                TimePoint(12),
+            ]
+        );
+    }
+
+    /// Drained inputs owe nothing, with or without a delivered stamp.
+    #[test]
+    fn drained_inputs_owe_nothing() {
+        let empty = Antichain::new();
+        assert!(relational_owed(empty.borrow(), empty.borrow(), 0).is_empty());
+        assert!(relational_owed(empty.borrow(), empty.borrow(), 40).is_empty());
+    }
+
+    /// Exhaustive over small frontiers: with an open tail on either input the
+    /// owed set is the pre-fix one, element for element; without one it
+    /// extends the pre-fix set, and every time-point an input still holds
+    /// lies in a BOUNDED owed element, which is what survives the clip.
+    #[test]
+    fn a_tail_changes_nothing_and_without_one_every_island_is_bounded_claimed() {
+        // xorshift64*: deterministic, no seed from the environment.
+        let mut s: u64 = 0x6f77_6564_5f69_736c;
+        let mut next = move |n: u64| {
+            s ^= s >> 12;
+            s ^= s << 25;
+            s ^= s >> 27;
+            s.wrapping_mul(0x2545_F491_4F6C_DD1D) % n
+        };
+        for _ in 0..20_000 {
+            let mut sides = [Antichain::new(), Antichain::new()];
+            let mut held: Vec<(usize, usize)> = Vec::new();
+            for side in sides.iter_mut() {
+                for _ in 0..next(4) {
+                    let lo = next(16) as usize;
+                    let hi = lo + if next(3) == 0 { next(3) as usize } else { 0 };
+                    side.insert(TDataTime::covering(lo, hi));
+                }
+                if next(3) == 0 {
+                    side.insert(TDataTime::open(next(20) as usize));
+                }
+            }
+            for side in sides.iter() {
+                held.extend(side.iter().filter_map(|el| el.bounds()));
+            }
+            let [lhs, rhs] = sides;
+            let eos = next(20) as usize;
+            let old = folded(&lhs, &rhs, eos);
+            let new = relational_owed(lhs.borrow(), rhs.borrow(), eos);
+            let ctx = format!("lhs={lhs:?} rhs={rhs:?} eos={eos}");
+            if held.iter().any(|(_, hi)| *hi == MAX) {
+                assert_eq!(new, old, "{ctx}");
+                continue;
+            }
+            assert_eq!(new[..old.len()], old[..], "{ctx}");
+            for (lo, hi) in held {
+                for tp in lo..=hi {
+                    assert!(
+                        new.iter()
+                            .filter_map(|el| el.bounds())
+                            .any(|(a, b)| b != MAX && a <= tp && tp <= b),
+                        "{ctx}: held tp {tp} has no bounded claim in {new:?}"
+                    );
+                }
+            }
+        }
     }
 }
