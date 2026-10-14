@@ -1990,8 +1990,9 @@ let owed: Vec<TDataTime>;
                     // the agenda index follows each visited key's slot (only the
                     // sweep reads it). The index carries no ts-derived values, so
                     // the tp-axis obs_seq truncation cannot orphan it.
-                    if let Some(cut) = due.clean(
-                        &[time_frontier.frontier(), data_frontier.frontier()],
+                    if let Some(cut) = due.clean_with_time(
+                        time_frontier.frontier(),
+                        &[data_frontier.frontier()],
                         &mut betas,
                         sweeps.then_some(&mut key_index),
                         &mut obs_seq,
@@ -2549,8 +2550,9 @@ let owed: Vec<TDataTime>;
                         // Clean-up at the keys whose window the settled set
                         // covers; the agenda index (kept for finite windows, as
                         // here) follows each visited key's slot.
-                        if let Some(cut) = due.clean(
-                            &[time_frontier.frontier(), data_frontier.frontier()],
+                        if let Some(cut) = due.clean_with_time(
+                            time_frontier.frontier(),
+                            &[data_frontier.frontier()],
                             &mut betas,
                             Some(&mut key_index),
                             &mut obs_seq,

@@ -2885,7 +2885,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // agenda index follows each visited key's slot (only the
                     // sweep reads it).
                     due.clean(
-                        &[time_frontier.frontier(), data_frontier.frontier()],
+                        time_frontier.frontier(),
+                        &[data_frontier.frontier()],
                         &mut betas,
                         sweeps.then_some(&mut key_index),
                         &mut obs_seq,
@@ -3462,7 +3463,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // passes and the owed hulls above read (see once_due).
                     if let Some(due) = due.as_mut() {
                         due.clean(
-                            &[time_frontier.frontier(), data_frontier.frontier()],
+                            time_frontier.frontier(),
+                            &[data_frontier.frontier()],
                             &mut betas,
                             None,
                             &mut obs_seq,

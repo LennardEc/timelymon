@@ -31,8 +31,10 @@
 //! time input, so every timestamp in the window is final.
 //!
 //! The filed window only schedules a visit. A run grows: a late beta merging
-//! from below lowers its start, a bridging one raises its death. A visit
-//! therefore measures the settled stretch again from the start of the first
+//! from below lowers its start, a bridging one raises its death. The core
+//! (`DueClean::clean`) computes the key's window again before a visit and
+//! files a key whose current window is not settled under it without a visit.
+//! A visit measures the settled stretch again from the start of the first
 //! run it finds now, never from the filed one, and applies the clean-up rule
 //! at the first time point that can carry a timestamp at least b below every
 //! time point above that stretch: a run whose death lies below it has its
@@ -128,7 +130,8 @@ pub(crate) fn key_window(
 /// What can lower a key's window: the earliest beta of its first run. It
 /// moves only when a beta arrives or is placed ahead of it. A later beta
 /// joining the first run moves the death up, which the filed window, ending
-/// earlier, already covers (its visit files the key again); a parked beta
+/// earlier, already covers (the pass that finds it due files the key again
+/// under its current window, see `DueClean::clean`); a parked beta
 /// changes nothing a visit removes. The run's lowest position moves below
 /// its earliest beta's reach only when a visit cuts the run back, and the
 /// visit files the key again.
@@ -170,7 +173,9 @@ impl DueSeq for dyn OverlapFreeSequencesFuture {
     /// after that stretch. Every run the rule drops lies inside it, and so
     /// does the earliest beta the [a,b] rule cuts back (it reads only time
     /// points from its own window start up to itself). A run cut back before
-    /// is measured from below its lowest position (`reach_positions`).
+    /// is measured from below its lowest position (`reach_positions`). Called
+    /// by the core, `from` already is that start (it computes the window
+    /// again before the visit); the rule measures again for any other caller.
     fn clean_up_at(
         &mut self,
         _from: usize,

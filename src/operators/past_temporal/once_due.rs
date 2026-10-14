@@ -31,8 +31,10 @@
 //! arriving out of order below it, or an update placing a parked beta, can move
 //! its first position down, and the key's window moves down with it
 //! (`OnceDue::touched`); one bridging two runs moves the deciding beta up, and
-//! the rule sees that at the visit. The filed window only schedules the visit:
-//! the visit computes the window of the current state again and applies the
+//! the visit sees that. The filed window only schedules the visit: the core
+//! (`DueClean::clean`) computes the window of the current state again first and
+//! files a key whose current window is not settled under it without a visit,
+//! so a run whose end moved up is not looked at early. The visit applies the
 //! unchanged rule at the last dated time point of the stretch settled from that
 //! window's start. Every run the rule drops then lies in that stretch, both of
 //! its ends included: runs lie above the first, so do their windows' starts,
@@ -150,6 +152,9 @@ impl DueSeq for dyn OnceSeq {
     /// visit: the stretch counts from the start of the current state's window
     /// when that lies lower (a change of the first run that did not lower the
     /// key), so no run goes while a time point below it can still reach it.
+    /// Called by the core, `from` already is that start (`DueClean::clean`
+    /// computes the window again before the visit); the rule measures again
+    /// for any other caller.
     fn clean_up_at(
         &mut self,
         from: usize,
@@ -260,17 +265,18 @@ impl OnceDue {
         self.due.dated(ts, betas, obs_seq);
     }
 
-    /// Visit the keys whose window the settled set of the inputs covers, then
-    /// prune the timestamp history below what any window or live time point
-    /// still reads.
+    /// Visit the keys whose window the settled set of the inputs covers, the
+    /// time input's (`time`) and the data inputs' (`data`), then prune the
+    /// timestamp history below what any window or live time point still reads.
     pub(crate) fn clean(
         &mut self,
-        frontiers: &[AntichainRef<'_, TDataTime>],
+        time: AntichainRef<'_, TDataTime>,
+        data: &[AntichainRef<'_, TDataTime>],
         betas: &mut HashMap<Vec<Constant>, Box<dyn OnceSeq>>,
         key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
         obs_seq: &mut ObservationSequence,
     ) {
-        let Some(cut) = self.due.clean(frontiers, betas, key_index, obs_seq) else {
+        let Some(cut) = self.due.clean_with_time(time, data, betas, key_index, obs_seq) else {
             return;
         };
         if let Some(bound) = self.history_bound(&cut, obs_seq) {
@@ -429,9 +435,10 @@ mod once_due_tests {
             Self::record(&mut self.reference, k, vals);
         }
 
+        /// `live` is live on the time input and the data input alike.
         fn clean(&mut self, live: &[(usize, usize)]) {
             let f = frontier(live);
-            self.due.clean(&[f.borrow()], &mut self.betas, None, &mut self.obs);
+            self.due.clean(f.borrow(), &[f.borrow()], &mut self.betas, None, &mut self.obs);
             assert_eq!(self.due.len(), self.betas.len());
             self.most = self.most.max(self.betas.len());
         }
@@ -564,8 +571,30 @@ mod once_due_tests {
         assert!(op.betas.contains_key(&vec![Int(1)]), "the run went while 18 can reach it");
         op.beta(1, 18);
         op.check_emitted();
-        // the visit paced the key half a window past 60
+        // the run's window, from 7 now, is settled
         op.clean(&[open(81)]);
+        assert!(op.betas.is_empty());
+        op.check_emitted();
+    }
+
+    /// The settled set is the time input's and the data input's together: a
+    /// window the data input has settled is held while a time point in it is
+    /// live on the time input, which can still date it or owe its verdict.
+    #[test]
+    fn the_time_input_holds_a_window() {
+        let b = 5;
+        let mut op = Op::new(0, b);
+        for tp in 0..=30 {
+            op.date(tp, tp);
+        }
+        // positions 10..=15, the window [4, 16]
+        op.beta(1, 10);
+        let data = frontier(&[open(31)]);
+        let time = frontier(&[(12, 12), open(31)]);
+        op.due.clean(time.borrow(), &[data.borrow()], &mut op.betas, None, &mut op.obs);
+        assert!(op.betas.contains_key(&vec![Int(1)]), "the run went while 12 is live on the time input");
+        let time = frontier(&[open(31)]);
+        op.due.clean(time.borrow(), &[data.borrow()], &mut op.betas, None, &mut op.obs);
         assert!(op.betas.is_empty());
         op.check_emitted();
     }
