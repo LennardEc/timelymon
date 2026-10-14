@@ -4,8 +4,9 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::future_temporal::until_due::{
     absence_trim, alpha_window, bounded_trim, bounded_window, first_window_0, first_window_a,
     lowest, min_subscriber_tp, neg_until_item_window, presence_at_or_above, presences,
-    retain_unsettled_0, retain_unsettled_a, waiting,
+    retain_unsettled_0, retain_unsettled_a,
 };
+use crate::operators::due_clean::waiting;
 use crate::types::SettledCut;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
     AntiPartialSequence, AntiSatisfactionDs,

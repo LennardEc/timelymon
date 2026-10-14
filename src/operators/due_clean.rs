@@ -78,8 +78,8 @@
 //! The timestamp history is a prefix structure, so it is pruned at a window
 //! that starts at time point 0: up to `history_bound`, where that window is
 //! settled and below every stored window. The families convert it to their
-//! timestamp bounds; `HistoryPrune` does so for ONCE [a,*), whose keys never
-//! die.
+//! bounds: `HistoryCut` for the future families (by time point), ONCE by
+//! timestamp, and `HistoryPrune` for ONCE [a,*), whose keys never die.
 
 // The family ports file their keys through this module.
 #![allow(dead_code)]
@@ -87,7 +87,7 @@
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueIndex, DueWindow, Finish};
 use crate::operators::data_structures::observation_sequence::{
-    InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq,
+    inside_tp, InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq,
 };
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
@@ -182,6 +182,119 @@ pub(crate) fn start_by_tp(obs_seq: &ObservationSequence, tp: usize) -> usize {
         // below the history kept
         InfinityIntervals::Literal(..) => 0,
         InfinityIntervals::Interval(first, ..) | InfinityIntervals::InfInterval(first, _) => first,
+    }
+}
+
+/// A wake no timestamp reaches (`DueIndex` reserves the two highest values): a
+/// key filed under it waits until a change of its state files it again.
+pub(crate) const UNDATED: usize = usize::MAX / 2;
+
+/// The window of a key that holds state no visit removes yet (and must not be
+/// dropped as empty): it starts nowhere, so it holds back no history.
+pub(crate) fn waiting() -> DueWindow {
+    DueWindow::unfinished(usize::MAX, UNDATED)
+}
+
+/// The timestamp bounds of time point `tp`: its timestamp when dated, the
+/// bounds of its undated stretch otherwise, and no upper bound above the last
+/// dated time point. A time point whose history was pruned answers as
+/// unknown (lowest 0, no upper bound), which only widens a window.
+pub(crate) fn ts_bounds(obs_seq: &ObservationSequence, tp: usize) -> (usize, Option<usize>) {
+    let segment = obs_seq.interval_at(tp);
+    if !inside_tp(&segment, tp) {
+        return (0, None);
+    }
+    match segment {
+        InfinityIntervals::Literal(_, ts) => (ts, Some(ts)),
+        InfinityIntervals::Interval(_, _, low, up) => (low, Some(up)),
+        InfinityIntervals::InfInterval(_, low) => (low, None),
+    }
+}
+
+/// The last dated time point at or below `tp`.
+pub(crate) fn dated_at_or_below(obs_seq: &ObservationSequence, tp: usize) -> Option<usize> {
+    let dated = |tp: usize| matches!(obs_seq.interval_at(tp), InfinityIntervals::Literal(at, _) if at == tp);
+    match obs_seq.interval_at(tp) {
+        segment if !inside_tp(&segment, tp) => None,
+        InfinityIntervals::Literal(_, _) => Some(tp),
+        InfinityIntervals::Interval(first, _, _, _) | InfinityIntervals::InfInterval(first, _) => {
+            first.checked_sub(1).filter(|before| dated(*before))
+        }
+    }
+}
+
+/// Timestamp-history pruning of the future families after a pass: bounded
+/// EVENTUALLY, UNTIL and NOT UNTIL with a bounded window or [0,*), and their
+/// aggregations (an [a,*) window with a > 0 reads a stored beta's timestamp
+/// back without bound and keeps its history, as on development).
+///
+/// The observation sequence can only be cut from below, so this is the
+/// fallback of the due windows' interval check: the history goes below the
+/// lowest stored window (`DueClean::history_bound`: the window from time
+/// point 0 to it is settled and every key's window starts after it, so no
+/// stored state reads a date below it, and the dated time point before each
+/// window start is kept), less what is still read from above: input at a
+/// live time point reads b timestamps back from the first live time point,
+/// and so do the release and erosion bounds of the operator's settled
+/// regions. A live island at the bottom keeps the history above it; dropping
+/// a settled stretch above an island would need the sequence to forget a
+/// hole, which it cannot. The cut lies at a dated time point (the sequence
+/// cuts only there). Pruned once the bound moved by half a window (bounded)
+/// or a stride of time points ([0,*)), as a prune drops the sequence's caches.
+pub(crate) struct HistoryCut {
+    window_end: usize,
+    pace: usize,
+    pruned_to: Option<usize>,
+    /// Every time point below it is gone from the history.
+    pub(crate) pruned_below: usize,
+}
+
+/// Least advance of the pruned history for [0,*), in time points.
+const PRUNE_STRIDE: usize = 64;
+
+impl HistoryCut {
+    /// `None` for an [a,*) window with a > 0, which keeps its history.
+    pub(crate) fn new(interval: TimeInterval) -> Option<Self> {
+        if interval.is_infinite() && interval.get_start() > 0 {
+            return None;
+        }
+        let bounded = !interval.is_infinite();
+        let window_end = if bounded { interval.get_raw_end() } else { 0 };
+        Some(Self {
+            window_end,
+            pace: if bounded { ((window_end + 1) / 2).max(1) } else { 0 },
+            pruned_to: None,
+            pruned_below: 0,
+        })
+    }
+
+    /// After a pass with the settled set `cut`: the time point below which the
+    /// history may go, when it moved.
+    pub(crate) fn bound(
+        &mut self,
+        due: &DueClean,
+        cut: &SettledCut,
+        obs_seq: &mut ObservationSequence,
+    ) -> Option<usize> {
+        let unread = due.history_bound(cut)? + 1;
+        let top = cut.bound_from(0).checked_sub(1)?;
+        let (low, _) = ts_bounds(obs_seq, top);
+        let read = start_by_ts(obs_seq, low.saturating_sub(self.window_end));
+        // The dated time point before both stays (`clean_up_tp` keeps the
+        // segment of its bound, and cuts only at a dated one).
+        let bound = dated_at_or_below(obs_seq, unread.min(read).checked_sub(1)?).filter(|b| *b > 0)?;
+        let (ts, _) = ts_bounds(obs_seq, bound);
+        let moved = match self.pruned_to {
+            None => true,
+            Some(_) if self.pace == 0 => bound >= self.pruned_below + PRUNE_STRIDE,
+            Some(p) => ts >= p + self.pace,
+        };
+        if !moved {
+            return None;
+        }
+        self.pruned_to = Some(ts);
+        self.pruned_below = self.pruned_below.max(bound);
+        Some(bound)
     }
 }
 
@@ -487,11 +600,11 @@ impl DueClean {
 
 #[cfg(test)]
 mod due_clean_tests {
-    use super::{finish_by_tp, finish_by_ts, start_by_tp, start_by_ts, DueClean, DueSeq, HistoryPrune};
+    use super::{finish_by_tp, finish_by_ts, start_by_tp, start_by_ts, DueClean, DueSeq, HistoryCut, HistoryPrune};
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
     use crate::operators::data_structures::observation_sequence::{
-        InfinityIntervalsReturn, ObservationSequence, TimeSeq,
+        InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq,
     };
     use crate::operators::data_structures::types::CleanUp;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
@@ -1279,5 +1392,47 @@ mod due_clean_tests {
         assert_eq!(prune.bound(&cut(&[(0, 0), open(20)]), &mut obs), None);
         assert_eq!(prune.bound(&cut(&[(3, 3), open(20)]), &mut obs), None);
         assert_eq!(prune.bound(&cut(&[(13, 13), open(20)]), &mut obs), Some(118));
+    }
+
+    /// The future families' history cut lies at a dated time point: a window
+    /// starting inside an undated stretch (here a beta at an undated time
+    /// point, as an unbounded window starts at a hole) puts the bound into the
+    /// stretch, and the cut moves down to the dated time point before it,
+    /// which the sequence keeps. [0,*) is pruned by a stride of time points,
+    /// [a,*) not at all.
+    #[test]
+    fn the_history_cut_lies_at_a_dated_time_point() {
+        let b = 10;
+        let interval = TimeInterval::new(0, TS::new(b));
+        let mut due = DueClean::new(interval);
+        let mut store: Store = HashMap::default();
+        let mut obs = ObservationSequence::init();
+        // ts = tp, but 40..=49 are undated (a watermark settled them)
+        for tp in (0..40).chain(50..=200) {
+            obs.insert(tp, tp);
+        }
+        beta(&mut due, &mut store, &mut obs, 1, 45, b);
+        let cut = |live: &[(usize, usize)]| SettledCut::from_frontiers(&[frontier(live).borrow()], 0);
+        let mut history = HistoryCut::new(interval).unwrap();
+        // the window from 45 holds the history; 44 is undated, 39 dated
+        assert_eq!(history.bound(&due, &cut(&[open(151)]), &mut obs), Some(39));
+        obs.clean_up_tp(39);
+        assert!(matches!(obs.interval_at(0), InfinityIntervals::Literal(39, 39)));
+        assert_eq!(start_by_ts(&mut obs, 40), 40);
+        assert_eq!(history.pruned_below, 39);
+        // [0,*): b = 0, a stride of 64 time points between prunes
+        let due = DueClean::new(TimeInterval::new(0, TS::INFINITY));
+        let mut history = HistoryCut::new(TimeInterval::new(0, TS::INFINITY)).unwrap();
+        let mut obs = ObservationSequence::init();
+        for tp in 0..=200 {
+            obs.insert(tp, tp);
+        }
+        assert_eq!(history.bound(&due, &cut(&[open(101)]), &mut obs), Some(99));
+        assert_eq!(history.bound(&due, &cut(&[open(151)]), &mut obs), None);
+        assert_eq!(history.bound(&due, &cut(&[open(171)]), &mut obs), Some(169));
+        // a live island at 0 holds it all
+        let mut history = HistoryCut::new(TimeInterval::new(0, TS::INFINITY)).unwrap();
+        assert_eq!(history.bound(&due, &cut(&[(0, 0), open(171)]), &mut obs), None);
+        assert!(HistoryCut::new(TimeInterval::new(2, TS::INFINITY)).is_none());
     }
 }

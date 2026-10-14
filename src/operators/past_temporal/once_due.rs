@@ -58,26 +58,12 @@ use crate::operators::data_structures::observation_sequence::{
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::OverlapFreeSequencesPast as OnceSeq;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::due_clean::{DueClean, DueSeq};
+use crate::operators::due_clean::{ts_bounds, DueClean, DueSeq};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{SettledCut, TDataTime};
 use std::collections::BTreeSet;
 use timely::progress::frontier::AntichainRef;
-
-/// Bounds of `tp`'s timestamp: exact once dated, its neighbours' dates while
-/// undated, no upper bound above the last date. Nothing is known below the
-/// pruned history.
-fn ts_bounds(obs_seq: &ObservationSequence, tp: usize) -> (usize, Option<usize>) {
-    match obs_seq.interval_at(tp) {
-        InfinityIntervals::Literal(t, ts) if t == tp => (ts, Some(ts)),
-        InfinityIntervals::Interval(lo, hi, ts_lo, ts_hi) if lo <= tp && tp <= hi => {
-            (ts_lo, Some(ts_hi))
-        }
-        InfinityIntervals::InfInterval(lo, ts_lo) if lo <= tp => (ts_lo, None),
-        _ => (0, None),
-    }
-}
 
 /// The last dated time point at or below `tp`.
 fn last_dated(obs_seq: &ObservationSequence, tp: usize) -> Option<usize> {

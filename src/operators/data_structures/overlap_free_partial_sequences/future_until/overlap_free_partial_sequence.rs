@@ -8,8 +8,9 @@ use crate::operators::data_structures::observation_sequence::ObservationSequence
 use crate::operators::future_temporal::until_due::{
     alpha_run_window, alpha_runs_trim, alpha_window, bounded_trim, bounded_window, first_window_0,
     first_window_a, lowest, min_subscriber_tp, parked_resolution, retain_unsettled_0,
-    retain_unsettled_a, until_item_window, waiting,
+    retain_unsettled_a, until_item_window,
 };
+use crate::operators::due_clean::waiting;
 use crate::types::SettledCut;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
     FutureSats0, FutureSatsA,

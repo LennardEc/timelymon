@@ -10,7 +10,7 @@ use timely::progress::{Antichain, Timestamp};
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
-use crate::operators::future_temporal::until_due::{dedup_window, file_or_lower_alpha, file_or_lower_beta, UntilHistoryCut};
+use crate::operators::future_temporal::until_due::{dedup_window, file_or_lower_alpha, file_or_lower_beta};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
@@ -25,8 +25,8 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
-use crate::operators::due_clean::DueClean;
-use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks, HistoryCut};
+use crate::operators::due_clean::{DueClean, HistoryCut};
+use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks};
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, release_cut_off, safe_cut_off};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
@@ -151,7 +151,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // Clean-up agenda: every key of `alphas`, filed under its due window.
         let mut due = DueClean::new(interval);
         // After each pass the history below what is still read is dropped.
-        let mut prune = UntilHistoryCut::new(interval);
+        let mut prune = HistoryCut::new(interval);
         // The sequences still take statistics; nothing reads them.
         let mut stats = RangeStats::init(0.1, 0.025);
         let mut obs_seq = ObservationSequence::init();
@@ -371,12 +371,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     // Clean-up visits only the keys whose due window the settled
                     // set covers and keeps the agenda index in sync per key.
-                    if let Some(cut) = due.clean(
-                        &[
-                            lhs_frontier.frontier(),
-                            rhs_frontier.frontier(),
-                            time_frontier.frontier(),
-                        ],
+                    if let Some(cut) = due.clean_with_time(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
                         &mut alphas,
                         Some(&mut key_index),
                         &mut obs_seq,
@@ -520,7 +517,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut due = DueClean::new(interval);
         // After each pass the history below what is still read is dropped
         // ([0,*) reads no past timestamp; [a,*) keeps its history).
-        let mut prune = UntilHistoryCut::new(interval);
+        let mut prune = HistoryCut::new(interval);
         // The sequences still take statistics; nothing reads them.
         let mut stats = RangeStats::init(0.1, 0.025);
         let mut obs_seq = ObservationSequence::init();
@@ -646,12 +643,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     // Clean-up visits only the keys whose due window the settled
                     // set covers.
-                    if let Some(cut) = due.clean(
-                        &[
-                            lhs_frontier.frontier(),
-                            rhs_frontier.frontier(),
-                            time_frontier.frontier(),
-                        ],
+                    if let Some(cut) = due.clean_with_time(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
                         &mut alphas,
                         None,
                         &mut obs_seq,
@@ -780,7 +774,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // Clean-up agenda: every key of `alphas`, filed under its due window.
         let mut due = DueClean::new(interval);
         // After each pass the history below what is still read is dropped.
-        let mut prune = UntilHistoryCut::new(interval);
+        let mut prune = HistoryCut::new(interval);
         // The sequences still take statistics; nothing reads them.
         let mut stats = RangeStats::init(0.1, 0.025);
         // PO-3: many keys fold into ONE GroupAggregationSeqs, so the hot arm's
@@ -1245,12 +1239,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // sees answers identical to the no-GC baseline.
                     // Clean-up visits only the keys whose due window the settled
                     // set covers (and keeps the agenda index in sync per key).
-                    if let Some(cut) = due.clean(
-                        &[
-                            lhs_frontier.frontier(),
-                            rhs_frontier.frontier(),
-                            time_frontier.frontier(),
-                        ],
+                    if let Some(cut) = due.clean_with_time(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
                         &mut alphas,
                         agenda_on.then_some(&mut key_index),
                         &mut obs_seq,
@@ -1883,7 +1874,7 @@ let owed: Vec<TDataTime>;
                         sweeps.then_some(&mut key_index),
                         &mut obs_seq,
                     ) {
-                        if let Some(bound) = history.bound(&due, &cut, &mut obs_seq) {
+                        if let Some(bound) = history.as_mut().and_then(|h| h.bound(&due, &cut, &mut obs_seq)) {
                             obs_seq.clean_up_tp(bound);
                         }
                     }
@@ -2443,7 +2434,7 @@ let owed: Vec<TDataTime>;
                             Some(&mut key_index),
                             &mut obs_seq,
                         ) {
-                            if let Some(bound) = history.bound(&due, &cut, &mut obs_seq) {
+                            if let Some(bound) = history.as_mut().and_then(|h| h.bound(&due, &cut, &mut obs_seq)) {
                                 obs_seq.clean_up_tp(bound);
                             }
                         }
@@ -2636,7 +2627,7 @@ let owed: Vec<TDataTime>;
         let mut due = DueClean::new(interval).swept();
         // Bounded windows and [0,*) drop the history below what is still read
         // after each pass.
-        let mut prune = UntilHistoryCut::new(interval);
+        let mut prune = HistoryCut::new(interval);
         // The sequences still take statistics; nothing reads them.
         let mut stats = RangeStats::init(0.1, 0.025);
         let mut obs_seq = ObservationSequence::init();
@@ -2906,12 +2897,9 @@ let owed: Vec<TDataTime>;
                     // Clean-up visits only the keys whose due window the settled
                     // set covers, and keeps the agenda (keys with a pending beta,
                     // by the earliest) in sync per visited key.
-                    if let Some(cut) = due.clean(
-                        &[
-                            lhs_frontier.frontier(),
-                            rhs_frontier.frontier(),
-                            time_frontier.frontier(),
-                        ],
+                    if let Some(cut) = due.clean_with_time(
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
                         &mut alphas,
                         Some(&mut key_index),
                         &mut obs_seq,

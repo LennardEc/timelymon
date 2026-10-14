@@ -53,9 +53,8 @@ use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow
 use crate::operators::data_structures::observation_sequence::{InfinityIntervals, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::OverlapFreeSequencesFuture;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::due_clean::{finish_by_ts, start_by_ts, DueClean, DueSeq};
+use crate::operators::due_clean::{finish_by_ts, start_by_ts, waiting, DueClean, DueSeq, UNDATED};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::timeunits::TimeInterval;
 use crate::types::SettledCut;
 
 /// The least timestamp `tp` can carry: its own when dated, otherwise that of
@@ -100,10 +99,6 @@ pub(crate) fn run_window(first: usize, death: usize, b: usize, obs_seq: &mut Obs
     DueWindow { start, finish }
 }
 
-/// A wake no timestamp reaches (`DueIndex` reserves the two highest values):
-/// such a key is filed again only by `file_or_lower`.
-const UNDATED: usize = usize::MAX / 2;
-
 /// The window a key is filed under: its first run's. A key holding only
 /// parked betas has nothing the rule removes and no window until an update
 /// places one: it waits under an unknown window starting nowhere, so it holds
@@ -123,7 +118,7 @@ pub(crate) fn key_window(
             window.start = reach_positions(seq, window.start, obs_seq);
             Some(window)
         }
-        _ => seq.first_parked().map(|_| DueWindow::unfinished(usize::MAX, UNDATED)),
+        _ => seq.first_parked().map(|_| waiting()),
     }
 }
 
@@ -208,46 +203,9 @@ impl DueSeq for dyn OverlapFreeSequencesFuture {
     }
 }
 
-/// Timestamp-history pruning of bounded EVENTUALLY after a pass.
-pub(crate) struct HistoryCut {
-    window_end: usize,
-    pruned_to: Option<usize>,
-}
-
-impl HistoryCut {
-    pub(crate) fn new(interval: TimeInterval) -> Self {
-        Self { window_end: interval.get_raw_end(), pruned_to: None }
-    }
-
-    /// After a pass with the settled set `cut`: the time point below which the
-    /// history may go, when its timestamp moved by half a window since the
-    /// last prune. It keeps the dated time point before every stored window
-    /// (each window's start is found through it) and every date input at a
-    /// live time point reads: b back from the end of the settled stretch at
-    /// 0, the reach of the release and erosion probes there as well.
-    pub(crate) fn bound(
-        &mut self,
-        due: &DueClean,
-        cut: &SettledCut,
-        obs_seq: &mut ObservationSequence,
-    ) -> Option<usize> {
-        let unread = due.history_bound(cut)? + 1;
-        let top = cut.bound_from(0).checked_sub(1)?;
-        let reach = start_by_ts(obs_seq, ts_floor(obs_seq, top).saturating_sub(self.window_end));
-        let bound = unread.min(reach).checked_sub(1).filter(|b| *b > 0)?;
-        let ts = ts_floor(obs_seq, bound);
-        let pace = ((self.window_end + 1) / 2).max(1);
-        if self.pruned_to.is_some_and(|p| ts < p + pace) {
-            return None;
-        }
-        self.pruned_to = Some(ts);
-        Some(bound)
-    }
-}
-
 #[cfg(test)]
 mod eventually_due_tests {
-    use super::{key_window, rule_cut, run_window, HistoryCut};
+    use super::{key_window, rule_cut, run_window};
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
@@ -255,7 +213,7 @@ mod eventually_due_tests {
         init_overlap_free_future_eventually, OverlapFreeSequencesFuture,
     };
     use crate::operators::data_structures::types::CleanUp;
-    use crate::operators::due_clean::{DueClean, DueSeq};
+    use crate::operators::due_clean::{DueClean, DueSeq, HistoryCut};
     use crate::operators::future_temporal::future_shared_functionalities::eventually_relevant_range_a_b;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
     use crate::timeunits::{TimeInterval, TS};
@@ -445,7 +403,7 @@ mod eventually_due_tests {
     /// store stays bounded although time point 0 stays live in an island.
     fn island_run(interval: TimeInterval, b: usize) {
         let mut due = DueClean::new(interval);
-        let mut history = HistoryCut::new(interval);
+        let mut history = HistoryCut::new(interval).expect("a bounded window");
         let mut store: Store = HashMap::default();
         let mut never: Store = HashMap::default();
         let mut obs = ObservationSequence::init();
@@ -589,7 +547,7 @@ mod eventually_due_tests {
     fn the_history_keeps_what_windows_and_input_read() {
         let interval = TimeInterval::new(0, TS::new(10));
         let mut due = DueClean::new(interval);
-        let mut history = HistoryCut::new(interval);
+        let mut history = HistoryCut::new(interval).expect("a bounded window");
         let mut store: Store = HashMap::default();
         let mut obs = ObservationSequence::init();
         for tp in 0..=200 {

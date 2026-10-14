@@ -13,7 +13,9 @@
 //! inside it is frozen. Removing an item earlier would let a late input
 //! re-derive what it already emitted (duplicates) or extend it no more
 //! (losses). A filed window only schedules the visit, so one that is stale
-//! (an item grew since) costs a visit, never a verdict.
+//! (an item grew since) costs a visit, never a verdict: the core computes the
+//! key's window again before it visits (`DueClean::clean`) and files the key
+//! under it instead while that is not settled.
 //!
 //! UNTIL looks forward. With a bounded window [a, b]:
 //! - a stored beta record whose earliest witness is l and whose latest witness
@@ -45,8 +47,8 @@
 //!
 //! A key whose state includes a live island holds everything above it in that
 //! key until the island settles (the visit removes from each subscriber what
-//! is settled, but a key is filed under its earliest item); an island below a
-//! key's state holds nothing back.
+//! is settled, but a key is filed under, and visited at, the window starting
+//! at its earliest item); an island below a key's state holds nothing back.
 //!
 //! What a visit removes is what each variant's clean-up rule removed behind the
 //! settled prefix, restricted to items whose own window is settled: records,
@@ -79,48 +81,9 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_ne
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::OverlapFreePartialSequencesFuture as UntilSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::due_clean::{finish_by_ts, start_by_ts, DueClean, DueSeq};
+use crate::operators::due_clean::{finish_by_ts, start_by_ts, ts_bounds, DueClean, DueSeq, UNDATED};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::timeunits::TimeInterval;
 use crate::types::{SettledCut, Valuation};
-
-/// A wake no timestamp reaches (`DueIndex` reserves the two highest values): a
-/// key filed under it waits until a change of its state lowers it.
-pub(crate) const UNDATED: usize = usize::MAX / 2;
-
-/// The window of a key that holds state no visit removes yet (and must not be
-/// dropped as empty): it starts nowhere, so it holds back no history.
-pub(crate) fn waiting() -> DueWindow {
-    DueWindow::unfinished(usize::MAX, UNDATED)
-}
-
-/// The timestamp bounds of time point `tp`: its timestamp when dated, the
-/// bounds of its undated stretch otherwise, and no upper bound above the last
-/// dated time point. A time point whose history was pruned answers as
-/// unknown (lowest 0, no upper bound), which only widens a window.
-pub(crate) fn ts_bounds(obs_seq: &ObservationSequence, tp: usize) -> (usize, Option<usize>) {
-    let segment = obs_seq.interval_at(tp);
-    if !inside_tp(&segment, tp) {
-        return (0, None);
-    }
-    match segment {
-        InfinityIntervals::Literal(_, ts) => (ts, Some(ts)),
-        InfinityIntervals::Interval(_, _, low, up) => (low, Some(up)),
-        InfinityIntervals::InfInterval(_, low) => (low, None),
-    }
-}
-
-/// The last dated time point at or below `tp`.
-pub(crate) fn dated_at_or_below(obs_seq: &ObservationSequence, tp: usize) -> Option<usize> {
-    let dated = |tp: usize| matches!(obs_seq.interval_at(tp), InfinityIntervals::Literal(at, _) if at == tp);
-    match obs_seq.interval_at(tp) {
-        segment if !inside_tp(&segment, tp) => None,
-        InfinityIntervals::Literal(_, _) => Some(tp),
-        InfinityIntervals::Interval(first, _, _, _) | InfinityIntervals::InfInterval(first, _) => {
-            first.checked_sub(1).filter(|before| dated(*before))
-        }
-    }
-}
 
 /// The first time point that can carry a timestamp at least ts(tp) - b, `tp`
 /// read at its least timestamp: positions below it are out of the reach of
@@ -459,78 +422,6 @@ pub(crate) fn file_or_lower_beta(
     }
 }
 
-/// Timestamp-history prune of the UNTIL family after a pass: bounded windows
-/// and [0,*) (an [a,*) window with a > 0 reads a stored beta's timestamp back
-/// without bound and keeps its history, as on development).
-///
-/// The observation sequence can only be cut from below, so this is the
-/// fallback of the due windows' interval check: the history goes below the
-/// lowest stored window (`DueClean::history_bound`: the window from time
-/// point 0 to it is settled and every key's window starts after it, so no
-/// stored state reads a date below it, and the dated time point before each
-/// window start is kept), less what is still read from above: input at a
-/// live time point reads b timestamps back from the first live time point,
-/// and so do the release bounds of the operator's settled regions. A live
-/// island at the bottom keeps the history above it; dropping a settled
-/// stretch above an island would need the sequence to forget a hole, which
-/// it cannot. Pruned once the bound moved by half a window (bounded) or a
-/// stride of time points, as a prune drops the sequence's caches.
-pub(crate) struct UntilHistoryCut {
-    window_end: usize,
-    pace: usize,
-    pruned_to: Option<usize>,
-    /// Every time point below it is gone from the history.
-    pub(crate) pruned_below: usize,
-}
-
-/// Least advance of the pruned history for [0,*), in time points.
-const PRUNE_STRIDE: usize = 64;
-
-impl UntilHistoryCut {
-    pub(crate) fn new(interval: TimeInterval) -> Option<Self> {
-        if interval.is_infinite() && interval.get_start() > 0 {
-            return None;
-        }
-        let bounded = !interval.is_infinite();
-        let window_end = if bounded { interval.get_raw_end() } else { 0 };
-        Some(Self {
-            window_end,
-            pace: if bounded { ((window_end + 1) / 2).max(1) } else { 0 },
-            pruned_to: None,
-            pruned_below: 0,
-        })
-    }
-
-    /// After a pass with the settled set `cut`: the time point below which the
-    /// history may go, when it moved.
-    pub(crate) fn bound(
-        &mut self,
-        due: &DueClean,
-        cut: &SettledCut,
-        obs_seq: &mut ObservationSequence,
-    ) -> Option<usize> {
-        let unread = due.history_bound(cut)? + 1;
-        let top = cut.bound_from(0).checked_sub(1)?;
-        let (low, _) = ts_bounds(obs_seq, top);
-        let read = start_by_ts(obs_seq, low.saturating_sub(self.window_end));
-        // The dated time point before both stays (`clean_up_tp` keeps the
-        // segment of its bound, and cuts only at a dated one).
-        let bound = dated_at_or_below(obs_seq, unread.min(read).checked_sub(1)?).filter(|b| *b > 0)?;
-        let (ts, _) = ts_bounds(obs_seq, bound);
-        let moved = match self.pruned_to {
-            None => true,
-            Some(_) if self.pace == 0 => bound >= self.pruned_below + PRUNE_STRIDE,
-            Some(p) => ts >= p + self.pace,
-        };
-        if !moved {
-            return None;
-        }
-        self.pruned_to = Some(ts);
-        self.pruned_below = self.pruned_below.max(bound);
-        Some(bound)
-    }
-}
-
 /// The window of a 0-shape subscriber's first record (`window` takes the
 /// record's chain start, earliest witness and highest output). Records are
 /// sorted, and so are their windows: the first is the earliest.
@@ -630,7 +521,6 @@ pub(crate) fn parked_resolution(
 mod until_due_tests {
     use super::{
         bounded_trim, dedup_window, presence_at_or_above, presence_below, reach_finish, reach_start,
-        ts_bounds, UntilHistoryCut,
     };
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
@@ -645,7 +535,7 @@ mod until_due_tests {
     use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
         init_overlap_free_partial_future, OverlapFreePartialSequencesFuture as UntilSeq,
     };
-    use crate::operators::due_clean::DueClean;
+    use crate::operators::due_clean::{ts_bounds, DueClean, HistoryCut};
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
     use crate::timeunits::{TimeInterval, TS};
     use crate::types::TransmissionRange::{Multiple, Single};
@@ -1210,7 +1100,7 @@ mod until_due_tests {
     fn the_history_stays_above_a_live_island() {
         let interval = TimeInterval::new(0, TS::new(10));
         let due = DueClean::new(interval);
-        let mut history = UntilHistoryCut::new(interval).unwrap();
+        let mut history = HistoryCut::new(interval).unwrap();
         let mut obs = ObservationSequence::init();
         for tp in 0..=200 {
             obs.insert(tp, tp);
@@ -1222,6 +1112,6 @@ mod until_due_tests {
         // not moved by half a window yet
         let cut = SettledCut::from_frontiers(&[frontier(&[open(203)]).borrow()], 0);
         assert_eq!(history.bound(&due, &cut, &mut obs), None);
-        assert!(UntilHistoryCut::new(TimeInterval::new(2, TS::INFINITY)).is_none());
+        assert!(HistoryCut::new(TimeInterval::new(2, TS::INFINITY)).is_none());
     }
 }
