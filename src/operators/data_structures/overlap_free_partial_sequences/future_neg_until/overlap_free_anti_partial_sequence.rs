@@ -1,5 +1,12 @@
+use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::future_temporal::until_due::{
+    absence_trim, alpha_window, bounded_trim, bounded_window, first_window_0, first_window_a,
+    lowest, min_subscriber_tp, neg_until_item_window, presence_at_or_above, presences,
+    retain_unsettled_0, retain_unsettled_a, waiting,
+};
+use crate::types::SettledCut;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
     AntiPartialSequence, AntiSatisfactionDs,
 };
@@ -47,6 +54,100 @@ pub trait OverlapFreePartialSequencesFuture {
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
+
+    /// The due window of the state a visit would remove first (see
+    /// `until_due`): the earliest of the windows of each subscriber's first
+    /// record (and first parked beta, where the rule drops those) and, for a
+    /// bounded window, of the earliest stored presence; for an unbounded one
+    /// also the stretch up to the first presence, which a visit trims. `None`
+    /// when a bounded key holds nothing a new key would not hold.
+    fn key_window(self: &mut Self, obs_seq: &mut ObservationSequence) -> Option<DueWindow>;
+    /// The window of subscriber `tuple`'s first item alone (see the UNTIL
+    /// sequences' `subscriber_window`).
+    fn subscriber_window(self: &mut Self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow>;
+    /// The window to lower the key to after an alpha arrived at `tp`: a
+    /// bounded key holds a new presence (read by the betas above it); an
+    /// unbounded one can have records below it whose windows now end there.
+    fn alpha_window(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Option<DueWindow>;
+    /// Earliest pending beta, or the low end of the evidence; it moves when a
+    /// visit removed something.
+    fn oldest_tp(self: &mut Self) -> Option<usize>;
+    /// The clean-up rule at a due-window visit (run after the activation's
+    /// sweep resolved the pending betas): every record and (bounded) parked
+    /// beta whose own window `cut` covers goes, the absence evidence goes from
+    /// below while its windows are covered (it then reads as alpha), and a
+    /// bounded key goes when it holds no subscriber and every presence it
+    /// stores is settled with its window: a new key, which reads absence
+    /// everywhere, answers alike for every beta still to come. Each window is
+    /// computed from the item's current state.
+    fn clean_settled(self: &mut Self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp;
+}
+
+/// Bounded windows: drop the absence evidence from `low` on while its
+/// windows `cut` covers; the new low end.
+fn trim_evidence_bounded(
+    evidence: &mut AntiPartialSequence,
+    low: usize,
+    cut: &SettledCut,
+    b: usize,
+    obs_seq: &mut ObservationSequence,
+) -> usize {
+    match bounded_trim(cut, low, b, obs_seq) {
+        Some(bound) => {
+            evidence.clean_up(bound);
+            bound + 1
+        }
+        None => low,
+    }
+}
+
+/// Unbounded windows: drop the absence evidence from `low` up to the last
+/// presence of the settled stretch; the new low end.
+fn trim_evidence_unbounded(
+    evidence: &mut AntiPartialSequence,
+    low: usize,
+    cut: &SettledCut,
+    boxed: bool,
+    obs_seq: &mut ObservationSequence,
+) -> usize {
+    match absence_trim(cut, evidence, low, boxed, obs_seq) {
+        Some(presence) => {
+            evidence.clean_up(presence);
+            presence + 1
+        }
+        None => low,
+    }
+}
+
+/// Bounded windows: the window of the earliest stretch of stored presences.
+fn first_presence_window(
+    evidence: &AntiPartialSequence,
+    low: usize,
+    b: usize,
+    obs_seq: &mut ObservationSequence,
+) -> Option<DueWindow> {
+    let (first, last) = *presences(evidence, low).first()?;
+    Some(alpha_window(obs_seq, first, last, b))
+}
+
+/// Bounded windows: whether a key without subscribers can go: every stored
+/// presence is settled with its window.
+fn presences_settled(
+    evidence: &AntiPartialSequence,
+    low: usize,
+    cut: &SettledCut,
+    b: usize,
+    obs_seq: &mut ObservationSequence,
+) -> bool {
+    presences(evidence, low)
+        .into_iter()
+        .all(|(first, last)| alpha_window(obs_seq, first, last, b).settled_in(cut))
+}
+
+/// Unbounded windows: the stretch a visit trims, from the evidence's low end
+/// up to its first presence.
+fn evidence_window(evidence: &AntiPartialSequence, low: usize) -> Option<DueWindow> {
+    presence_at_or_above(evidence, low).map(|presence| DueWindow::new(low, presence))
 }
 
 #[derive(Hash, Eq, Clone, Debug, Copy)]
@@ -101,24 +202,33 @@ pub struct NegativeBetaAlphaSequence0Inf {
     /// processed under final alpha data (see compute_beta_neg_0) and are
     /// skipped by the satisfaction scan. Lowered on beta inserts.
     pub(crate) scan_cursor: usize,
+    /// The evidence below this time point was trimmed by a visit (it reads
+    /// as alpha); every stored presence at or above it is a real one.
+    pub(crate) evidence_low: usize,
 }
 
 pub struct NegativeBetaAlphaSequence0A {
     pub(crate) satisfactions: AntiPartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSats0>,
     pub(crate) interval: TimeInterval,
+    /// See `NegativeBetaAlphaSequence0Inf::evidence_low`.
+    pub(crate) evidence_low: usize,
 }
 
 pub struct NegativeBetaAlphaSequenceAB {
     pub(crate) satisfactions: AntiPartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSatsA>,
     pub(crate) interval: TimeInterval,
+    /// See `NegativeBetaAlphaSequence0Inf::evidence_low`.
+    pub(crate) evidence_low: usize,
 }
 
 pub struct NegativeBetaAlphaSequenceAInf {
     pub(crate) satisfactions: AntiPartialSequence,
     pub(crate) subscribers: HashMap<Vec<Constant>, FutureSatsA>,
     pub(crate) interval: TimeInterval,
+    /// See `NegativeBetaAlphaSequence0Inf::evidence_low`.
+    pub(crate) evidence_low: usize,
 }
 
 fn get_info_all_0(subs: &HashMap<Vec<Constant>, FutureSats0>) -> Vec<(usize, usize, usize)> {
@@ -176,6 +286,41 @@ fn get_info_one_a(
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
+    fn key_window(self: &mut Self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let b = self.interval.get_raw_end();
+        let mut window = first_presence_window(&self.satisfactions, self.evidence_low, b, obs_seq);
+        for s in self.subscribers.values() {
+            window = lowest(window, first_window_0(s, |_, first, last| bounded_window(obs_seq, first, last, b)));
+        }
+        window
+    }
+
+    fn subscriber_window(self: &mut Self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let b = self.interval.get_raw_end();
+        first_window_0(self.subscribers.get(tuple)?, |_, first, last| bounded_window(obs_seq, first, last, b))
+    }
+
+    fn alpha_window(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        Some(alpha_window(obs_seq, tp, tp, self.interval.get_raw_end()))
+    }
+
+    fn oldest_tp(self: &mut Self) -> Option<usize> {
+        min_subscriber_tp(&self.subscribers, |s| s.min_tp).or(Some(self.evidence_low))
+    }
+
+    fn clean_settled(self: &mut Self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp {
+        let b = self.interval.get_raw_end();
+        retain_unsettled_0(&mut self.subscribers, |_, first, last| {
+            bounded_window(obs_seq, first, last, b).settled_in(cut)
+        });
+        self.evidence_low = trim_evidence_bounded(&mut self.satisfactions, self.evidence_low, cut, b, obs_seq);
+        if self.subscribers.is_empty() && presences_settled(&self.satisfactions, self.evidence_low, cut, b, obs_seq) {
+            CleanUp::CleanUp
+        } else {
+            CleanUp::Keep
+        }
+    }
+
     fn compute_sats(
         self: &mut Self,
         cut: &crate::types::SettledCut,
@@ -231,6 +376,47 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
+    fn key_window(self: &mut Self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let evidence = &self.satisfactions;
+        let mut window = evidence_window(evidence, self.evidence_low);
+        for s in self.subscribers.values() {
+            window = lowest(
+                window,
+                first_window_0(s, |_, first, last| neg_until_item_window(false, evidence, first, last, obs_seq)),
+            );
+        }
+        // Without a time bound the key is never removed: a beta arbitrarily far
+        // ahead reads back to its last alpha.
+        Some(window.unwrap_or_else(waiting))
+    }
+
+    fn subscriber_window(self: &mut Self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let evidence = &self.satisfactions;
+        first_window_0(self.subscribers.get(tuple)?, |_, first, last| {
+            neg_until_item_window(false, evidence, first, last, obs_seq)
+        })
+    }
+
+    fn alpha_window(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        if self.min_tp().map_or(true, |min| min >= tp) {
+            return None;
+        }
+        self.key_window(obs_seq)
+    }
+
+    fn oldest_tp(self: &mut Self) -> Option<usize> {
+        min_subscriber_tp(&self.subscribers, |s| s.min_tp).or(Some(self.evidence_low))
+    }
+
+    fn clean_settled(self: &mut Self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp {
+        let evidence = &self.satisfactions;
+        retain_unsettled_0(&mut self.subscribers, |_, first, last| {
+            neg_until_item_window(false, evidence, first, last, obs_seq).settled_in(cut)
+        });
+        self.evidence_low = trim_evidence_unbounded(&mut self.satisfactions, self.evidence_low, cut, false, obs_seq);
+        CleanUp::Keep
+    }
+
     fn compute_sats(
         self: &mut Self,
         cut: &crate::types::SettledCut,
@@ -293,6 +479,47 @@ fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, FutureSats0>) -> Option<u
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
+    fn key_window(self: &mut Self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let evidence = &self.satisfactions;
+        let mut window = evidence_window(evidence, self.evidence_low);
+        for s in self.subscribers.values() {
+            window = lowest(
+                window,
+                first_window_a(s, false, |_, first, last| neg_until_item_window(true, evidence, first, last, obs_seq)),
+            );
+        }
+        // Never removed (see the [0,*) variant); parked betas stay until the
+        // end of the stream.
+        Some(window.unwrap_or_else(waiting))
+    }
+
+    fn subscriber_window(self: &mut Self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let evidence = &self.satisfactions;
+        first_window_a(self.subscribers.get(tuple)?, false, |_, first, last| {
+            neg_until_item_window(true, evidence, first, last, obs_seq)
+        })
+    }
+
+    fn alpha_window(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        if self.min_tp().map_or(true, |min| min >= tp) {
+            return None;
+        }
+        self.key_window(obs_seq)
+    }
+
+    fn oldest_tp(self: &mut Self) -> Option<usize> {
+        min_subscriber_tp(&self.subscribers, |s| s.min_tp).or(Some(self.evidence_low))
+    }
+
+    fn clean_settled(self: &mut Self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp {
+        let evidence = &self.satisfactions;
+        retain_unsettled_a(&mut self.subscribers, false, |_, first, last| {
+            neg_until_item_window(true, evidence, first, last, obs_seq).settled_in(cut)
+        });
+        self.evidence_low = trim_evidence_unbounded(&mut self.satisfactions, self.evidence_low, cut, true, obs_seq);
+        CleanUp::Keep
+    }
+
     fn compute_sats(
         self: &mut Self,
         cut: &crate::types::SettledCut,
@@ -348,6 +575,44 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
+    fn key_window(self: &mut Self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let b = self.interval.get_raw_end();
+        let mut window = first_presence_window(&self.satisfactions, self.evidence_low, b, obs_seq);
+        for s in self.subscribers.values() {
+            window = lowest(window, first_window_a(s, true, |_, first, last| bounded_window(obs_seq, first, last, b)));
+        }
+        window
+    }
+
+    fn subscriber_window(self: &mut Self, tuple: &Valuation, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        let b = self.interval.get_raw_end();
+        first_window_a(self.subscribers.get(tuple)?, true, |_, first, last| bounded_window(obs_seq, first, last, b))
+    }
+
+    fn alpha_window(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        Some(alpha_window(obs_seq, tp, tp, self.interval.get_raw_end()))
+    }
+
+    fn oldest_tp(self: &mut Self) -> Option<usize> {
+        min_subscriber_tp(&self.subscribers, |s| s.min_tp).or(Some(self.evidence_low))
+    }
+
+    fn clean_settled(self: &mut Self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp {
+        let b = self.interval.get_raw_end();
+        // A parked beta still unresolved once its window is settled emits
+        // nothing any more (the sweep ran under all of it), as behind the
+        // settled prefix.
+        retain_unsettled_a(&mut self.subscribers, true, |_, first, last| {
+            bounded_window(obs_seq, first, last, b).settled_in(cut)
+        });
+        self.evidence_low = trim_evidence_bounded(&mut self.satisfactions, self.evidence_low, cut, b, obs_seq);
+        if self.subscribers.is_empty() && presences_settled(&self.satisfactions, self.evidence_low, cut, b, obs_seq) {
+            CleanUp::CleanUp
+        } else {
+            CleanUp::Keep
+        }
+    }
+
     fn compute_sats(
         self: &mut Self,
         cut: &crate::types::SettledCut,
@@ -418,12 +683,14 @@ pub fn init_overlap_free_future_neg_until(
                 satisfactions: AntiPartialSequence::empty(),
                 subscribers: HashMap::default(),
                 scan_cursor: 0,
+                evidence_low: 0,
             })
         } else {
             Box::new(NegativeBetaAlphaSequence0A {
                 satisfactions: AntiPartialSequence::empty(),
                 subscribers: HashMap::default(),
                 interval,
+                evidence_low: 0,
             })
         }
     } else {
@@ -432,12 +699,14 @@ pub fn init_overlap_free_future_neg_until(
                 satisfactions: AntiPartialSequence::empty(),
                 subscribers: HashMap::default(),
                 interval,
+                evidence_low: 0,
             })
         } else {
             Box::new(NegativeBetaAlphaSequenceAB {
                 satisfactions: AntiPartialSequence::empty(),
                 subscribers: HashMap::default(),
                 interval,
+                evidence_low: 0,
             })
         }
     }

@@ -1,5 +1,5 @@
-//! Due windows of the UNTIL family: UNTIL and the UNTIL aggregations (see
-//! `DueClean`).
+//! Due windows of the UNTIL family: UNTIL, NOT UNTIL and the UNTIL
+//! aggregations (see `DueClean`).
 //!
 //! A key is filed under the window of the state a visit would remove first, but
 //! a visit trusts no filed window: it computes the window of every stored item
@@ -52,11 +52,30 @@
 //! settled prefix, restricted to items whose own window is settled: records,
 //! (bounded) parked betas, alphas from below, and a key that then holds
 //! nothing.
+//!
+//! NOT UNTIL:
+//! - records and parked betas have the windows of UNTIL's with a bounded
+//!   window (the absence evidence breaks no window there: a window only gets
+//!   narrower by a breaker, so leaving them out is late, never unsafe). With
+//!   an unbounded one a record is closed below by the last presence (stored
+//!   alpha) before its earliest witness and above by the first presence at or
+//!   above its latest one. A presence is insertion-only and final once
+//!   stored, and the window includes it, so it is settled too.
+//! - the absence evidence is trimmed from below; a trimmed time point reads as
+//!   an alpha. A presence is read by the late betas above it: its window is
+//!   that of an alpha. A bounded key without subscribers whose presences are
+//!   all settled with their windows goes: a new key, which reads absence
+//!   everywhere, answers alike for every beta still to come. An unbounded key
+//!   stays, as before.
+//! - the operator's dedup record of an emitted interval goes once the interval's
+//!   own window is settled (`dedup_window`).
 
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
 use crate::operators::data_structures::observation_sequence::{inside_tp, InfinityIntervals, ObservationSequence};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture as NegUntilSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::OverlapFreePartialSequencesFuture as UntilSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::types::CleanUp;
@@ -188,6 +207,62 @@ pub(crate) fn hole_at_or_above(seq: &PartialSequence, tp: usize) -> usize {
     alpha_run(seq, tp).map_or(tp, |(_, hi)| hi + 1)
 }
 
+/// The absence run of `seq` holding `tp`, as (first, last); `None` as last for
+/// the final unbounded run.
+fn absence_run(seq: &AntiPartialSequence, tp: usize) -> Option<(usize, Option<usize>)> {
+    let runs = &seq.satisfactions;
+    let low = |r: &AntiIntervals| match r {
+        AntiIntervals::Literal(a) | AntiIntervals::Interval(a, _) | AntiIntervals::InfInterval(a) => *a,
+    };
+    let i = runs.partition_point(|r| low(r) <= tp).checked_sub(1)?;
+    match runs[i] {
+        AntiIntervals::Literal(a) => (tp == a).then_some((a, Some(a))),
+        AntiIntervals::Interval(a, b) => (tp <= b).then_some((a, Some(b))),
+        AntiIntervals::InfInterval(a) => Some((a, None)),
+    }
+}
+
+/// NOT UNTIL: the last presence (stored or trimmed alpha) before `tp`; `None`
+/// when the absence reaches time point 0.
+pub(crate) fn presence_below(seq: &AntiPartialSequence, tp: usize) -> Option<usize> {
+    let below = tp.checked_sub(1)?;
+    match absence_run(seq, below) {
+        Some((lo, _)) => lo.checked_sub(1),
+        None => Some(below),
+    }
+}
+
+/// NOT UNTIL: the first presence at or above `tp`; `None` when the absence
+/// goes on without bound.
+pub(crate) fn presence_at_or_above(seq: &AntiPartialSequence, tp: usize) -> Option<usize> {
+    match absence_run(seq, tp) {
+        Some((_, hi)) => hi.map(|hi| hi + 1),
+        None => Some(tp),
+    }
+}
+
+/// The stretches of stored presences at or above `low`: the time points
+/// between the absence runs.
+pub(crate) fn presences(seq: &AntiPartialSequence, low: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut next = low;
+    for run in seq.satisfactions.iter() {
+        let (a, b) = match *run {
+            AntiIntervals::Literal(a) => (a, Some(a)),
+            AntiIntervals::Interval(a, b) => (a, Some(b)),
+            AntiIntervals::InfInterval(a) => (a, None),
+        };
+        if a > next {
+            out.push((next, a - 1));
+        }
+        match b {
+            Some(b) => next = next.max(b + 1),
+            None => break,
+        }
+    }
+    out
+}
+
 /// Unbounded windows: the window of an UNTIL record or parked beta whose
 /// chain starts at `seq` and whose latest witness is `last`: between the hole
 /// before the chain (or time point 0) and the first hole at or above `last`.
@@ -200,6 +275,30 @@ pub(crate) fn until_item_window(
     obs_seq: &mut ObservationSequence,
 ) -> DueWindow {
     let window = DueWindow::new(hole_below(alphas, seq).unwrap_or(0), hole_at_or_above(alphas, last));
+    if boxed_ends {
+        boxed(obs_seq, window)
+    } else {
+        window
+    }
+}
+
+/// Unbounded windows: the window of a NOT UNTIL record or parked beta with
+/// earliest witness `first` and latest witness `last`: between the last
+/// presence before `first` (or time point 0) and the first presence at or
+/// above `last`, which is unknown while the absence goes on. `boxed` (a > 0)
+/// takes in the timestamp boxes of both ends.
+pub(crate) fn neg_until_item_window(
+    boxed_ends: bool,
+    evidence: &AntiPartialSequence,
+    first: usize,
+    last: usize,
+    obs_seq: &mut ObservationSequence,
+) -> DueWindow {
+    let start = presence_below(evidence, first).unwrap_or(0);
+    let window = match presence_at_or_above(evidence, last) {
+        Some(finish) => DueWindow::new(start, finish),
+        None => DueWindow::unfinished(start, UNDATED),
+    };
     if boxed_ends {
         boxed(obs_seq, window)
     } else {
@@ -247,6 +346,26 @@ pub(crate) fn alpha_runs_trim(cut: &SettledCut, alphas: &PartialSequence) -> Opt
     hole_below(alphas, high + 1).filter(|g| *g >= first)
 }
 
+/// Unbounded NOT UNTIL: the presence up to which the absence evidence stored
+/// from `low` on can go under `cut`: every absence below it is read only by
+/// pairs inside the settled stretch from `low` up to it. With a > 0 the
+/// stretch also takes in the timestamp boxes of its ends. `None` when nothing
+/// can go.
+pub(crate) fn absence_trim(
+    cut: &SettledCut,
+    evidence: &AntiPartialSequence,
+    low: usize,
+    is_boxed: bool,
+    obs_seq: &mut ObservationSequence,
+) -> Option<usize> {
+    let high = cut.bound_from(low).checked_sub(1).filter(|h| *h >= low)?;
+    let p = presence_below(evidence, high + 1).filter(|p| *p >= low)?;
+    if is_boxed && !boxed(obs_seq, DueWindow::new(low, p)).settled_in(cut) {
+        return None;
+    }
+    Some(p)
+}
+
 /// The earlier-dying of two windows, both covered (`DueWindow::lowered`).
 pub(crate) fn lowest(a: Option<DueWindow>, b: Option<DueWindow>) -> Option<DueWindow> {
     match (a, b) {
@@ -273,6 +392,28 @@ impl DueSeq for dyn UntilSeq {
     }
     fn index_slot(&mut self) -> Option<usize> {
         Some(self.agenda_edge())
+    }
+}
+
+impl DueSeq for dyn NegUntilSeq {
+    fn clean_up_at(
+        &mut self,
+        _from: usize,
+        _high: usize,
+        cut: &SettledCut,
+        obs_seq: &mut ObservationSequence,
+    ) -> CleanUp {
+        self.clean_settled(cut, obs_seq)
+    }
+    fn due_window(&mut self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
+        self.key_window(obs_seq)
+    }
+    fn oldest(&mut self) -> Option<usize> {
+        self.oldest_tp()
+    }
+    /// NOT UNTIL indexes the keys with a pending beta by its earliest one.
+    fn index_slot(&mut self) -> Option<usize> {
+        self.min_tp()
     }
 }
 
@@ -456,6 +597,16 @@ pub(crate) fn min_subscriber_tp<S>(subscribers: &HashMap<Valuation, S>, min_tp: 
     subscribers.values().filter_map(min_tp).min()
 }
 
+/// The window of an interval `[first, last]` that a bounded NOT UNTIL tuple's
+/// dedup record holds as emitted: a beta at or above `first` derives a
+/// position of it again only within b after `last` (`reach_finish`), and
+/// only while `first`'s timestamp box can still move, which the dated time
+/// point before the start rules out.
+pub(crate) fn dedup_window(obs_seq: &mut ObservationSequence, first: usize, last: usize, b: usize) -> DueWindow {
+    let start = boxed(obs_seq, DueWindow::new(first, first)).start;
+    DueWindow { start, finish: reach_finish(obs_seq, last, b) }
+}
+
 /// The time points whose input a parked UNTIL beta at `tp` (chain start
 /// `seq`) converts from: its outputs and the chain down to them (b
 /// timestamps back for a bounded window, down to the hole before the chain
@@ -477,11 +628,20 @@ pub(crate) fn parked_resolution(
 
 #[cfg(test)]
 mod until_due_tests {
-    use super::{bounded_trim, reach_finish, reach_start, ts_bounds, UntilHistoryCut};
+    use super::{
+        bounded_trim, dedup_window, presence_at_or_above, presence_below, reach_finish, reach_start,
+        ts_bounds, UntilHistoryCut,
+    };
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
     use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+    use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
+        AntiPartialSequence, AntiSatisfactionDs,
+    };
+    use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{
+        init_overlap_free_future_neg_until, OverlapFreePartialSequencesFuture as NegUntilSeq,
+    };
     use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
         init_overlap_free_partial_future, OverlapFreePartialSequencesFuture as UntilSeq,
     };
@@ -495,6 +655,7 @@ mod until_due_tests {
     use timely::progress::Antichain;
 
     type Untils = HashMap<Vec<Constant>, Box<dyn UntilSeq>>;
+    type NegUntils = HashMap<Vec<Constant>, Box<dyn NegUntilSeq>>;
 
     /// The settled set of every input (data and time) from its live bounds:
     /// `(lo, usize::MAX)` is the open tail at `lo`, `(t, t)` the single live
@@ -556,11 +717,15 @@ mod until_due_tests {
         assert_eq!(reach_finish(&mut obs, 6, 3), Finish::Unknown { wake: 34 });
         // above the last dated time point: no upper bound yet
         assert_eq!(reach_finish(&mut obs, 9, 3), Finish::Unknown { wake: 34 });
+        // a dedup interval from the undated 6 starts with 6's undated
+        // stretch: the dated 5 before it fixes its box from below
+        assert_eq!(dedup_window(&mut obs, 6, 6, 3).start, 6);
         // boxes: a dated end stays, an undated one reaches to its stretch's
         // dated neighbour, unknown above the last date
         assert_eq!(super::boxed(&mut obs, DueWindow::new(2, 4)), DueWindow::new(2, 4));
         assert_eq!(super::boxed(&mut obs, DueWindow::new(6, 6)), DueWindow::new(6, 6));
         assert_eq!(super::boxed(&mut obs, DueWindow::new(3, 9)).finish, Finish::Unknown { wake: 31 });
+        assert_eq!(dedup_window(&mut obs, 2, 3, 3), DueWindow::new(2, 4));
     }
 
     /// The evidence below a settled stretch goes up to the last time point
@@ -585,6 +750,24 @@ mod until_due_tests {
         assert_eq!(bounded_trim(&cut, 26, b, &mut obs), None);
     }
 
+    /// NOT UNTIL's breakers: a stored alpha, or an evidence time point that a
+    /// visit trimmed (it reads as one).
+    #[test]
+    fn presences_bound_the_absence() {
+        let mut seq = AntiPartialSequence::empty();
+        seq.insert(10);
+        seq.insert(11);
+        seq.insert(20);
+        assert_eq!(presence_below(&seq, 15), Some(11));
+        assert_eq!(presence_below(&seq, 9), None);
+        assert_eq!(presence_below(&seq, 11), Some(10));
+        assert_eq!(presence_at_or_above(&seq, 12), Some(20));
+        assert_eq!(presence_at_or_above(&seq, 10), Some(10));
+        assert_eq!(presence_at_or_above(&seq, 21), None);
+        seq.clean_up(4);
+        assert_eq!(presence_below(&seq, 7), Some(4));
+    }
+
     /// Development's 6e7794e4 in window terms: a beta insert for one tuple
     /// leaves every other subscriber's window as it was, and the key's window
     /// is the earliest of them, so the insert path lowers a key by the
@@ -603,18 +786,25 @@ mod until_due_tests {
             }
             let mut stats = RangeStats::init(0.1, 0.025);
             let mut until = init_overlap_free_partial_future(interval);
+            let mut neg = init_overlap_free_future_neg_until(interval);
             for (tuple, tp) in inserts.iter() {
                 let before: Vec<_> = tuples.iter().map(|u| until.subscriber_window(u, &mut obs)).collect();
+                let neg_before: Vec<_> = tuples.iter().map(|u| neg.subscriber_window(u, &mut obs)).collect();
                 until.insert_beta(tuple, *tp, &mut obs, &mut stats);
+                neg.insert_beta(tuple, *tp, &mut obs, &mut stats);
                 let after: Vec<_> = tuples.iter().map(|u| until.subscriber_window(u, &mut obs)).collect();
+                let neg_after: Vec<_> = tuples.iter().map(|u| neg.subscriber_window(u, &mut obs)).collect();
                 for (i, u) in tuples.iter().enumerate() {
                     if u != tuple {
                         assert_eq!(before[i], after[i], "UNTIL: an insert for {:?} at {} moved {:?}", tuple, tp, u);
+                        assert_eq!(neg_before[i], neg_after[i], "NOT UNTIL: an insert for {:?} at {} moved {:?}", tuple, tp, u);
                     }
                 }
                 assert_eq!(until.key_window(&mut obs), lowest(&after), "UNTIL key after {:?} at {}", tuple, tp);
+                assert_eq!(neg.key_window(&mut obs), lowest(&neg_after), "NOT UNTIL key after {:?} at {}", tuple, tp);
             }
             assert_eq!(until.subscriber_window(&t(9), &mut obs), None);
+            assert_eq!(neg.subscriber_window(&t(9), &mut obs), None);
         }
     }
 
@@ -885,6 +1075,132 @@ mod until_due_tests {
             let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
         }
         assert!(!store.contains_key(&key(1)));
+    }
+
+    /// Feeds time point `tp` (ts = tp) to a NOT UNTIL store and its
+    /// never-cleaned reference, then sweeps both under `swept` (the alpha
+    /// input's settled set). Returns the verdicts both emitted.
+    fn feed_neg(
+        stores: (&mut NegUntils, &mut NegUntils),
+        due: &mut DueClean,
+        obs: (&mut ObservationSequence, &mut ObservationSequence),
+        interval: TimeInterval,
+        tp: usize,
+        alphas: &[i64],
+        betas: &[i64],
+        swept: &SettledCut,
+    ) -> (BTreeSet<(usize, i64)>, BTreeSet<(usize, i64)>) {
+        let (store, never) = stores;
+        let (obs, obs_never) = obs;
+        let mut stats = RangeStats::init(0.1, 0.025);
+        let (mut got, mut want) = (BTreeSet::new(), BTreeSet::new());
+        for &k in alphas {
+            let is_new = !store.contains_key(&key(k));
+            let seq = store.entry(key(k)).or_insert_with(|| init_overlap_free_future_neg_until(interval));
+            seq.insert_alpha(tp, obs);
+            if is_new {
+                due.file(key(k), seq.key_window(obs));
+            } else if let Some(window) = seq.alpha_window(tp, obs) {
+                due.lower(&key(k), window);
+            }
+            never.entry(key(k)).or_insert_with(|| init_overlap_free_future_neg_until(interval)).insert_alpha(tp, obs_never);
+        }
+        for &k in betas {
+            let is_new = !store.contains_key(&key(k));
+            let seq = store.entry(key(k)).or_insert_with(|| init_overlap_free_future_neg_until(interval));
+            got.extend(positions(seq.insert_beta(&tuple(k), tp, obs, &mut stats)).into_iter().map(|p| (p, k)));
+            if is_new {
+                due.file(key(k), seq.key_window(obs));
+            } else if let Some(window) = seq.subscriber_window(&tuple(k), obs) {
+                due.lower(&key(k), window);
+            }
+            let seq = never.entry(key(k)).or_insert_with(|| init_overlap_free_future_neg_until(interval));
+            want.extend(positions(seq.insert_beta(&tuple(k), tp, obs_never, &mut stats)).into_iter().map(|p| (p, k)));
+        }
+        for (k, seq) in store.iter_mut() {
+            for (_, ranges) in seq.compute_sats(swept, obs, &mut stats) {
+                got.extend(positions(ranges).into_iter().map(|p| (p, k[0].clone().as_i64())));
+            }
+        }
+        for (k, seq) in never.iter_mut() {
+            for (_, ranges) in seq.compute_sats(swept, obs_never, &mut stats) {
+                want.extend(positions(ranges).into_iter().map(|p| (p, k[0].clone().as_i64())));
+            }
+        }
+        (got, want)
+    }
+
+    /// NOT UNTIL [0,b] and [a,b], ts = tp, time point 0 (or 5) dated but live
+    /// until the end. A new key at every time point (an alpha there, its beta
+    /// at the next one) and a beta-only key every third. Every key's evidence
+    /// reads absence from time point 0 until a visit trims it, but a key that
+    /// holds no beta and only settled presences answers like a new key: the
+    /// keys above the island leave, and the store stays bounded. Verdicts
+    /// equal a store that never cleans, also after the island's input.
+    #[test]
+    fn neg_until_keys_above_a_live_island_leave() {
+        for interval in [TimeInterval::new(0, TS::new(10)), TimeInterval::new(2, TS::new(10))] {
+            for island in [0usize, 5] {
+                let b = 10;
+                let mut due = DueClean::new(interval).swept();
+                let (mut store, mut never): (NegUntils, NegUntils) = (HashMap::default(), HashMap::default());
+                let (mut obs, mut obs_never) = (ObservationSequence::init(), ObservationSequence::init());
+                let (mut got, mut want) = (BTreeSet::new(), BTreeSet::new());
+                let mut most = 0;
+                for tp in 0..800usize {
+                    obs.insert(tp, tp);
+                    obs_never.insert(tp, tp);
+                    due.register_time(&TDataTime::TimePoint(tp));
+                    due.dated(tp, &mut store, &mut obs);
+                    let swept = SettledCut::from_frontiers(&[frontier(&[(island, island), open(tp + 1)]).borrow()], 0);
+                    if tp == island {
+                        continue;
+                    }
+                    let mut betas = vec![tp as i64 - 1];
+                    if tp % 3 == 0 {
+                        betas.push(-(tp as i64));
+                    }
+                    let (g, w) = feed_neg((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, tp, &[tp as i64], &betas, &swept);
+                    got.extend(g);
+                    want.extend(w);
+                    let f = frontier(&[(island, island), open(tp + 1)]);
+                    let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+                    assert_eq!(due.len(), store.len());
+                    most = most.max(store.len());
+                }
+                assert!(most <= 6 * b, "{:?} island {island}: the store reached {most} keys", interval);
+                let swept = SettledCut::from_frontiers(&[frontier(&[open(800)]).borrow()], 0);
+                let (g, w) = feed_neg((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, island, &[1], &[0, 4, -9], &swept);
+                got.extend(g);
+                want.extend(w);
+                assert_eq!(got, want, "{:?} island {island}", interval);
+            }
+        }
+    }
+
+    /// NOT UNTIL [0,10], ts = tp: a key holding only a presence at 50 stays
+    /// while a time point within its reach is live (55): a late beta there
+    /// must read it, where a new key would read absence down to 45.
+    #[test]
+    fn a_presence_keeps_its_key_while_a_beta_above_can_read_it() {
+        let interval = TimeInterval::new(0, TS::new(10));
+        let mut due = DueClean::new(interval).swept();
+        let (mut store, mut never): (NegUntils, NegUntils) = (HashMap::default(), HashMap::default());
+        let (mut obs, mut obs_never) = (ObservationSequence::init(), ObservationSequence::init());
+        for tp in 0..=100usize {
+            obs.insert(tp, tp);
+            obs_never.insert(tp, tp);
+            due.register_time(&TDataTime::TimePoint(tp));
+        }
+        let swept = SettledCut::from_frontiers(&[frontier(&[(55, 55), open(101)]).borrow()], 0);
+        let _ = feed_neg((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, 50, &[3], &[], &swept);
+        let f = frontier(&[(55, 55), open(101)]);
+        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        assert!(store.contains_key(&key(3)), "a presence a live beta can read went");
+        let swept = SettledCut::from_frontiers(&[frontier(&[open(101)]).borrow()], 0);
+        let (got, want) = feed_neg((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, 55, &[], &[3], &swept);
+        assert_eq!(got, want);
+        assert_eq!(got, (51..=55).map(|p| (p, 3)).collect::<BTreeSet<_>>());
     }
 
     /// The history goes no lower than what a live island at the bottom can

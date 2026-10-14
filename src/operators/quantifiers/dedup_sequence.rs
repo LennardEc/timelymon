@@ -26,9 +26,14 @@ impl DedupSequence {
         self.sats.first().map(|x| (x.minimum_of(), x.maximum_of()))
     }
 
-    /// The highest position recorded as emitted, if any.
-    pub(crate) fn last_position(&self) -> Option<usize> {
-        self.sats.last().map(|interval| interval.maximum_of())
+    /// Keep the recorded intervals `keep(first, last)` holds for, releasing
+    /// the space of a record that shrank to a quarter; whether any is left.
+    pub(crate) fn retain_ranges(&mut self, mut keep: impl FnMut(usize, usize) -> bool) -> bool {
+        self.sats.retain(|x| keep(x.minimum_of(), x.maximum_of()));
+        if self.sats.capacity() > 4 * self.sats.len() + 8 {
+            self.sats.shrink_to(2 * self.sats.len() + 4);
+        }
+        !self.sats.is_empty()
     }
 
     pub(crate) fn dedup(self: &mut Self, ranges: Vec<TransmissionRange>) -> Vec<TransmissionRange> {
@@ -429,5 +434,18 @@ mod tests {
         assert_eq!(seq.first_range(), Some((8, 12)));
         assert_eq!(seq.clean_up(12 + 1), CleanUp::CleanUp);
         assert_eq!(seq.first_range(), None);
+    }
+
+    /// NOT UNTIL drops each recorded interval whose own window is settled,
+    /// wherever it lies: an interval kept below one that goes stays a filter.
+    #[test]
+    fn test_retain_ranges_keeps_the_chosen_intervals() {
+        let mut seq = DedupSequence {
+            sats: vec![Interval(0, 5), Interval(10, 15), Interval(20, 25)],
+        };
+        assert!(seq.retain_ranges(|first, _| first != 10));
+        assert_eq!(seq.sats, vec![Interval(0, 5), Interval(20, 25)]);
+        assert_eq!(seq.dedup(vec![TransmissionRange::Multiple(3, 12)]), vec![TransmissionRange::Multiple(6, 12)]);
+        assert!(!seq.retain_ranges(|_, _| false));
     }
 }

@@ -8,9 +8,9 @@ use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::{Antichain, Timestamp};
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
-use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{TemporalStateCleanerGeneral, TemporalStateCleanerSpecial};
+use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
-use crate::operators::future_temporal::until_due::{file_or_lower_alpha, file_or_lower_beta, UntilHistoryCut};
+use crate::operators::future_temporal::until_due::{dedup_window, file_or_lower_alpha, file_or_lower_beta, UntilHistoryCut};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
@@ -2617,7 +2617,7 @@ let owed: Vec<TDataTime>;
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
-        options: OperatorOptions,
+        _options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -2629,6 +2629,16 @@ let owed: Vec<TDataTime>;
         // pending subscriber (min_tp None) emit nothing and are left out/skipped,
         // verdict-neutrally. Maintained on insert_beta + compute_sats.
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        // Clean-up agenda: every key of `alphas`, filed under its due window.
+        // The operator resolves its pending betas by walking its keys at every
+        // activation, so dead state costs time here: bounded windows pace by
+        // one timestamp, and an arriving alpha moves a key's window to it.
+        let mut due = DueClean::new(interval).swept();
+        // Bounded windows and [0,*) drop the history below what is still read
+        // after each pass.
+        let mut prune = UntilHistoryCut::new(interval);
+        // The sequences still take statistics; nothing reads them.
+        let mut stats = RangeStats::init(0.1, 0.025);
         let mut obs_seq = ObservationSequence::init();
         // Finding 15: for an UNBOUNDED interval a later beta witness re-derives
         // absence positions an earlier witness already certified, so the same
@@ -2636,6 +2646,14 @@ let owed: Vec<TDataTime>;
         // 32-33 then 32-50). Verdicts are a SET per tp and downstream
         // union/joins do not dedup, so filter per tuple at the emission sites.
         let mut emitted_ranges: HashMap<Valuation, DedupSequence> = HashMap::default();
+        // Keys whose agenda slot moved during a visit (see the agenda loop).
+        let mut moved_slots: Vec<(usize, Vec<Constant>, Option<usize>)> = Vec::new();
+        // A bounded window drops the recorded intervals whose readers have all
+        // settled once as many have been added as the last drop kept: each
+        // drop walks all records, so it is paid for by the intervals added
+        // since, and the dead ones kept meanwhile are bounded by the live ones.
+        let mut dedup_added: usize = 0;
+        let mut dedup_drop_at: usize = 1024;
 
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
@@ -2676,11 +2694,6 @@ let owed: Vec<TDataTime>;
                     )
                 };
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
-                let mut state_cleaner = TemporalStateCleanerGeneral::init(
-                    options.get_future_temporal_clean_up(),
-                    options.get_clean_up_step(),
-                    options.get_clean_up_threshold(),
-                );
                 let mut clean_up_notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
 
@@ -2690,15 +2703,18 @@ let owed: Vec<TDataTime>;
                       (rhs_input, rhs_frontier),
                       output| {
                     time_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
-                            obs_seq.insert(tp, data.flat_map(|d| d.drain(..)).next().unwrap());
+                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
+                            obs_seq.insert(tp, ts);
+                            // The date can make the end of a window known.
+                            due.dated(ts, &mut alphas, &mut obs_seq);
                         }
                     });
 
                     lhs_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
                             max_tp = if let Some(curr_max_tp) = max_tp {
                                 Some(max(curr_max_tp, tp))
@@ -2707,8 +2723,8 @@ let owed: Vec<TDataTime>;
                             };
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !alphas.contains_key(&tuple) {
-                                    state_cleaner.register_data(tuple.clone());
+                                let is_new = !alphas.contains_key(&tuple);
+                                if is_new {
                                     alphas.insert(
                                         tuple.clone(),
                                         init_overlap_free_future_neg_until(interval),
@@ -2716,17 +2732,30 @@ let owed: Vec<TDataTime>;
                                 }
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
-                                flatten_transmission_ranges(sats)
+                                let alpha_tps = flatten_transmission_ranges(sats);
+                                let arrived = alpha_tps.first().copied();
+                                alpha_tps
                                     .into_iter()
                                     .for_each(|tp| {
                                         pseq.insert_alpha(tp, &mut obs_seq);
                                     });
+                                if is_new {
+                                    due.file(tuple.clone(), pseq.key_window(&mut obs_seq));
+                                } else if let Some(window) =
+                                    arrived.and_then(|tp| pseq.alpha_window(tp, &mut obs_seq))
+                                {
+                                    // A bounded key now holds a presence that the
+                                    // betas above it read; below an unbounded
+                                    // one's alpha the stored betas' windows end
+                                    // at it.
+                                    due.lower(&tuple, window);
+                                }
                             }
                         }
                     });
 
                     rhs_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
                             max_tp = if let Some(curr_max_tp) = max_tp {
                                 Some(max(curr_max_tp, tp))
@@ -2737,8 +2766,8 @@ let owed: Vec<TDataTime>;
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
-                                if !alphas.contains_key(&key_assignments) {
-                                    state_cleaner.register_data(key_assignments.clone());
+                                let is_new = !alphas.contains_key(&key_assignments);
+                                if is_new {
                                     alphas.insert(
                                         key_assignments.clone(),
                                         init_overlap_free_future_neg_until(interval),
@@ -2747,13 +2776,20 @@ let owed: Vec<TDataTime>;
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let old_min = pseq.min_tp();
-                                let range = state_cleaner.get_mut(&key_assignments);
                                 let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
                                     .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, range)
+                                        pseq.insert_beta(&tuple, tp, &mut obs_seq, &mut stats)
                                     })
                                     .collect::<Vec<Range<usize>>>();
+                                // A new key is filed under its window; an older beta can
+                                // arrive after a key was filed, and a beta serves the
+                                // positions before it: lower by the subscriber's window.
+                                if is_new {
+                                    due.file(key_assignments.clone(), pseq.key_window(&mut obs_seq));
+                                } else if let Some(window) = pseq.subscriber_window(&tuple, &mut obs_seq) {
+                                    due.lower(&key_assignments, window);
+                                }
                                 let new_min = pseq.min_tp();
                                 if old_min != new_min {
                                     if let Some(om) = old_min {
@@ -2764,6 +2800,7 @@ let owed: Vec<TDataTime>;
                                     }
                                 }
                                 let vals = dedup_new_ranges(&mut emitted_ranges, &tuple, vals);
+                                dedup_added += vals.len();
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
@@ -2793,13 +2830,14 @@ let owed: Vec<TDataTime>;
                         // below the collapsed floor, so a key above a straggler
                         // island is considered at all. Keys with min_tp None emit
                         // nothing and stay out of the index, verdict-neutrally.
-                        let hot: Vec<(usize, Vec<Constant>)> = key_index
-                            .range(..(cut.ceiling().saturating_add(1), Vec::new()))
-                            .cloned()
-                            .collect();
-                        for (old_min, tuple) in hot {
-                            let Some(betas) = alphas.get_mut(&tuple) else {
-                                key_index.remove(&(old_min, tuple));
+                        // Most visits leave the key's slot as it was, so the index
+                        // is walked in place and only the keys whose slot moved
+                        // are refiled afterwards.
+                        for (old_min, tuple) in
+                            key_index.range(..(cut.ceiling().saturating_add(1), Vec::new()))
+                        {
+                            let Some(betas) = alphas.get_mut(tuple) else {
+                                moved_slots.push((*old_min, tuple.clone(), None));
                                 continue;
                             };
                             // Take the bound from the key's LIVE minimum, not the
@@ -2811,14 +2849,24 @@ let owed: Vec<TDataTime>;
                             // matches claim granularity. That is the recorded
                             // prerequisite for tightening this operator's
                             // capability, which remains min-stamped for now.
-                            let range = state_cleaner.get_mut(&tuple);
+                            // (A window is measured from a record's witnesses,
+                            // which emitting does not move: unparking keeps the
+                            // parked beta's, and a merge takes the lower of two
+                            // filed ones. Development's lowering after an emit,
+                            // fb633f29, has nothing left to do here.)
                             for (tup, vals) in
-                                betas.compute_sats(&cut, &mut obs_seq, range)
+                                betas.compute_sats(&cut, &mut obs_seq, &mut stats)
                             {
                                 let vals = dedup_new_ranges(&mut emitted_ranges, &tup, vals);
+                                dedup_added += vals.len();
                                 ranges_to_result(tup, vals, &mut results);
                             }
                             let new_min = betas.min_tp();
+                            if new_min != Some(*old_min) {
+                                moved_slots.push((*old_min, tuple.clone(), new_min));
+                            }
+                        }
+                        for (old_min, tuple, new_min) in moved_slots.drain(..) {
                             key_index.remove(&(old_min, tuple.clone()));
                             if let Some(nm) = new_min {
                                 key_index.insert((nm, tuple));
@@ -2855,61 +2903,46 @@ let owed: Vec<TDataTime>;
                         }
                     }
 
-                    if let Some((frontier_tp, to_clean)) = state_cleaner
-                        .highest_tp_to_clean_up_past(vec![
-                            lhs_frontier.frontier().scalar(),
-                            rhs_frontier.frontier().scalar(),
-                            time_frontier.frontier().scalar(),
-                        ])
-                    {
-                        // Bounded window: positions below safe_cut_off at the cut
-                        // can no longer get a verdict (the capability is held
-                        // there too), so what only serves them is dead.
-                        let dead_below = if interval.is_infinite() {
-                            None
-                        } else {
-                            safe_cut_off(frontier_tp, interval.get_raw_end(), &mut obs_seq)
-                        };
-                        let mut to_remove = Vec::new();
-                        for a_key in to_clean.iter() {
-                            if let Some(inner_map) = alphas.get_mut(a_key) {
-                                // clean_up drains subscribers, which moves the key's
-                                // earliest pending tp, and a removed key must leave
-                                // the agenda: the sweep above unwraps every key it
-                                // finds there.
-                                let old_min = inner_map.min_tp();
-                                let verdict = inner_map.clean_up(
-                                    frontier_tp,
-                                    dead_below,
-                                    state_cleaner.get_mut(a_key),
-                                );
-                                let new_min = inner_map.min_tp();
-                                if old_min != new_min {
-                                    if let Some(om) = old_min {
-                                        key_index.remove(&(om, a_key.clone()));
-                                    }
-                                    if let Some(nm) = new_min {
-                                        key_index.insert((nm, a_key.clone()));
-                                    }
-                                }
-                                if CleanUp::CleanUp == verdict {
-                                    debug_assert!(new_min.is_none(), "neg_until removed a key with a pending beta");
-                                    to_remove.push(a_key.clone());
-                                }
-                            }
+                    // Clean-up visits only the keys whose due window the settled
+                    // set covers, and keeps the agenda (keys with a pending beta,
+                    // by the earliest) in sync per visited key.
+                    if let Some(cut) = due.clean(
+                        &[
+                            lhs_frontier.frontier(),
+                            rhs_frontier.frontier(),
+                            time_frontier.frontier(),
+                        ],
+                        &mut alphas,
+                        Some(&mut key_index),
+                        &mut obs_seq,
+                    ) {
+                        if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
+                            obs_seq.clean_up_tp(bound);
                         }
-                        for key in to_remove {
-                            let _ = alphas.remove(&key);
-                            state_cleaner.remove_data(&key);
-                        }
-                        // A tuple whose emitted positions all lie below the bound
-                        // has no run left (the time rule drained them), and a new
-                        // beta for it only emits at or above the bound, so its
-                        // dedup record can never filter anything again.
-                        if let Some(dead_below) = dead_below {
+                        // Each recorded interval is dropped once its own window
+                        // (`dedup_window`) is settled: no beta still to come
+                        // derives a position of it again. Below the pruned
+                        // history every such beta has arrived and no stored one
+                        // reaches down there. The walk over all records runs
+                        // once as many intervals have been added as the last one
+                        // kept, so it is paid for by the additions. (An unbounded
+                        // window re-derives positions back to the key's last
+                        // alpha and keeps its records, as on development.)
+                        if !interval.is_infinite() && dedup_added >= dedup_drop_at {
+                            let b = interval.get_raw_end();
+                            let pruned_below = prune.as_ref().map_or(0, |p| p.pruned_below);
                             emitted_ranges.retain(|_, emitted| {
-                                emitted.last_position().map_or(false, |last| last >= dead_below)
+                                emitted.retain_ranges(|first, last| {
+                                    last >= pruned_below
+                                        && !dedup_window(&mut obs_seq, first, last, b).settled_in(&cut)
+                                })
                             });
+                            dedup_drop_at = emitted_ranges
+                                .values()
+                                .map(DedupSequence::len)
+                                .sum::<usize>()
+                                .max(1024);
+                            dedup_added = 0;
                         }
                     }
 
