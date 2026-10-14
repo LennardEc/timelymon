@@ -1,34 +1,53 @@
 //! Due windows of the bounded ONCE operators (`once_finite` and the ONCE
 //! aggregation), on the shared `DueClean` core.
 //!
-//! A key's first run is what the clean-up rule removes (or cuts back) first:
-//! the rule drops a run once the beta that decides it has left the window,
-//! seen from a dated time point past its reach. The key's due window holds
-//! every time point that can still read or change that run:
-//! - UP to the first time point dated past the deciding beta's reach (its
-//!   timestamp plus b). Every position below it can still read the beta, and
-//!   the rule needs that dated time point to see the beta leave the window.
-//!   Unknown while no time point is dated that far; the key then waits for
-//!   that date (`DueClean::dated`).
-//! - DOWN to the first time point whose beta could still reach the run's first
-//!   position, or the one before it: a late beta there merges into the run,
-//!   and with the run gone it would emit the run's positions a second time.
-//!   The time point below the window is dated before that reach, so nothing
-//!   lower can touch the run.
+//! A key's first run is what the clean-up rule removes (or cuts back) first.
+//! A run is a record: besides its betas it holds the positions it emitted, and
+//! those keep a beta that merges into it from emitting them again. It may go
+//! once no time point outside the settled set can still read or change it, on
+//! either side: an unsettled time point above can still read its beta (a lost
+//! verdict once it is gone), one below can still send a beta that reaches its
+//! positions (the same verdict twice). The key's due window holds every such
+//! time point, and both of its ends are closed by a DATED time point beyond the
+//! run's reach. A time point that is settled without a date (by a WATERMARK, or
+//! a line without a timestamp) closes nothing: its timestamp is still open.
+//! - UP, one hop: to the first time point dated past the reach of the beta that
+//!   decides the run (its timestamp plus b). Every position below it can still
+//!   read the beta, and the rule needs that dated time point to see the beta
+//!   leave the window. Unknown while no time point is dated that far; the key
+//!   then waits for that date (`DueClean::dated`).
+//! - DOWN, two hops: to the run's first position, then to the first time point
+//!   whose beta could still reach that position or the one before it, the one
+//!   after the last time point dated below that timestamp minus b. A late beta
+//!   there merges into the run; with the run gone it would emit the run's
+//!   positions a second time (in ONCE [a,b], a > 0, the first position lies
+//!   above the run's first beta, and the window reaches down from the
+//!   position). The dated time point below the window cannot reach the run, and
+//!   neither can anything below it.
 //!
-//! The key is due when the settled set covers that window, never by the
-//! settled prefix: a live island below the window holds nothing back, one
-//! inside it holds the key. A beta arriving out of order and an update that
-//! places a parked beta can move the first run down; the key's window moves
-//! down with it (`OnceDue::touched`). A visit applies the unchanged rule at
-//! the last dated time point of the settled stretch from the window's start.
+//! The key is due when the settled set covers that window from start to
+//! finish, never by the settled prefix: a live island below the window holds
+//! nothing back, one inside it holds the key. A run grows with its betas: one
+//! arriving out of order below it, or an update placing a parked beta, can move
+//! its first position down, and the key's window moves down with it
+//! (`OnceDue::touched`); one bridging two runs moves the deciding beta up, and
+//! the rule sees that at the visit. The filed window only schedules the visit:
+//! the visit computes the window of the current state again and applies the
+//! unchanged rule at the last dated time point of the stretch settled from that
+//! window's start. Every run the rule drops then lies in that stretch, both of
+//! its ends included: runs lie above the first, so do their windows' starts,
+//! and each one dropped has its deciding beta out of reach of that dated time
+//! point.
 //!
 //! The timestamp history can only be truncated from the bottom: it is pruned
 //! below a settled prefix that every window lies above
 //! (`DueClean::history_bound`), less the window's reach back from there. That
 //! keeps every date a stored run, a live time point, the owed hulls, the
 //! erosion anchors and the region-wise release still read: they all lie at or
-//! above the first live time point or a window's start.
+//! above the first live time point or a window's start. It also keeps the dated
+//! time point below every window start; a start the history no longer reaches
+//! below is its first kept time point, and everything under that is settled for
+//! good on every input, with no stored run reaching into it.
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
@@ -70,7 +89,8 @@ fn last_dated(obs_seq: &ObservationSequence, tp: usize) -> Option<usize> {
 
 /// The first time point that can carry a timestamp of at least `ts`: the one
 /// after the last time point dated below it. The time points below the pruned
-/// history are settled, so the first one kept stands in for them.
+/// history are settled for good on every input and no stored run reaches into
+/// them (`OnceDue::history_bound`), so the first one kept stands in for them.
 fn first_carrying(obs_seq: &mut ObservationSequence, ts: usize) -> usize {
     let kept = match obs_seq.interval_at(0) {
         InfinityIntervals::Literal(t, _)
@@ -126,14 +146,26 @@ fn window_of(seq: &dyn OnceSeq, obs_seq: &mut ObservationSequence) -> Option<Due
 impl DueSeq for dyn OnceSeq {
     /// The rule at the last dated time point of the settled stretch: every run
     /// it drops left the window before that time point, so its window lies in
-    /// the stretch.
+    /// the stretch. The window the key was filed under only scheduled the
+    /// visit: the stretch counts from the start of the current state's window
+    /// when that lies lower (a change of the first run that did not lower the
+    /// key), so no run goes while a time point below it can still reach it.
     fn clean_up_at(
         &mut self,
-        _from: usize,
+        from: usize,
         high: usize,
-        _cut: &SettledCut,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> CleanUp {
+        let high = match window_of(self, obs_seq) {
+            Some(window) if window.start < from => {
+                match cut.bound_from(window.start).checked_sub(1) {
+                    Some(settled) if settled >= window.start => settled.min(high),
+                    _ => return CleanUp::Keep,
+                }
+            }
+            _ => high,
+        };
         match last_dated(obs_seq, high) {
             Some(tp) => self.clean_below(tp, obs_seq),
             None => CleanUp::Keep,
@@ -369,6 +401,16 @@ mod once_due_tests {
 
         /// A beta for key `k` at `tp`.
         fn beta(&mut self, k: i64, tp: usize) {
+            self.insert(k, tp, true);
+        }
+
+        /// A beta for key `k` at `tp` whose key is not told (`touched`): its
+        /// filed window stays as it was.
+        fn beta_untold(&mut self, k: i64, tp: usize) {
+            self.insert(k, tp, false);
+        }
+
+        fn insert(&mut self, k: i64, tp: usize, tell: bool) {
             self.due.register_time(&TDataTime::TimePoint(tp));
             let key = vec![Int(k)];
             let interval = self.interval;
@@ -378,7 +420,7 @@ mod once_due_tests {
             let vals = seq.insert_beta(tp, &mut self.obs);
             if is_new {
                 self.due.file(key.clone(), seq.as_ref(), &mut self.obs);
-            } else {
+            } else if tell {
                 self.due.touched(&key, before, seq.as_ref(), &mut self.obs);
             }
             Self::record(&mut self.emitted, k, vals);
@@ -473,6 +515,141 @@ mod once_due_tests {
         op.beta(1, 20);
         op.check_emitted();
         op.clean(&[open(60)]);
+        assert!(op.betas.is_empty());
+        op.check_emitted();
+    }
+
+    /// A run grows with a beta merging from below, and its window with it: a
+    /// run at 30 emitted 30..40 (ONCE [0,10]) and could be reached from 19 up;
+    /// a late beta at 25 merges and emits 25..29, so now a beta at 15 or above
+    /// can reach it. While 18 is live the run stays, and a late beta there emits
+    /// only what the run lacks; the run goes once 18 settles.
+    #[test]
+    fn a_merge_from_below_lowers_the_window_with_its_run() {
+        let b = 10;
+        let mut op = Op::new(0, b);
+        for tp in 0..=60 {
+            op.date(tp, tp);
+        }
+        op.beta(1, 30);
+        // 18 and 25 live
+        op.clean(&[(18, 18), (25, 25), open(61)]);
+        assert!(op.betas.contains_key(&vec![Int(1)]), "25 can still merge into the run");
+        op.beta(1, 25);
+        op.clean(&[(18, 18), open(61)]);
+        assert_eq!(op.betas[&vec![Int(1)]].first_due(), Some((25, 30)));
+        op.beta(1, 18);
+        op.check_emitted();
+        op.clean(&[open(61)]);
+        assert!(op.betas.is_empty());
+        op.check_emitted();
+    }
+
+    /// The window a key is filed under only schedules its visit: a merge the
+    /// key was not told of leaves the filed window too high, and the visit
+    /// still counts from the start of the current run's window. The run stays
+    /// while 18 can reach it.
+    #[test]
+    fn a_visit_counts_from_the_current_window() {
+        let b = 10;
+        let mut op = Op::new(0, b);
+        for tp in 0..=80 {
+            op.date(tp, tp);
+        }
+        op.beta(1, 30);
+        op.clean(&[(18, 18), (25, 25), open(61)]);
+        op.beta_untold(1, 25);
+        // the filed window, 19 up, is settled now
+        op.clean(&[(18, 18), open(61)]);
+        assert!(op.betas.contains_key(&vec![Int(1)]), "the run went while 18 can reach it");
+        op.beta(1, 18);
+        op.check_emitted();
+        // the visit paced the key half a window past 60
+        op.clean(&[open(81)]);
+        assert!(op.betas.is_empty());
+        op.check_emitted();
+    }
+
+    /// ONCE [a,b], a > 0: the window reaches down b from the run's first
+    /// position, which lies a above its first beta. A beta at 30 emits 35..40
+    /// (ONCE [5,10]); one at 27 would emit 32..37 and merge, one at 22 emits
+    /// 27..32 and does not. A live 27 holds the run, a live 22 does not, until
+    /// the run at 30 has merged with one at 27.
+    #[test]
+    fn a_b_windows_reach_down_from_the_first_position() {
+        let (a, b) = (5, 10);
+        let mut op = Op::new(a, b);
+        for tp in 0..=80 {
+            op.date(tp, tp);
+        }
+        op.beta(1, 30);
+        op.beta(2, 30);
+        op.clean(&[(27, 27), open(81)]);
+        assert_eq!(op.betas.len(), 2, "a run went while 27 can merge into it");
+        op.beta(1, 27);
+        op.check_emitted();
+        op.clean(&[(22, 22), open(81)]);
+        assert!(!op.betas.contains_key(&vec![Int(2)]), "a live 22 held a run it cannot reach");
+        assert!(op.betas.contains_key(&vec![Int(1)]), "the merged run went while 22 can reach it");
+        op.beta(1, 22);
+        op.beta(2, 22);
+        op.check_emitted();
+        op.clean(&[open(81)]);
+        assert!(op.betas.is_empty());
+        op.check_emitted();
+    }
+
+    /// The window's start is closed by a DATED time point: time points that
+    /// are settled but undated (11 to 19 here) can still carry any timestamp
+    /// between their dated neighbours', so the window reaches down past them to
+    /// the last time point dated more than b below the run. A live time point
+    /// among them holds the run; its late beta merges into it.
+    #[test]
+    fn an_undated_stretch_below_leaves_the_start_at_the_last_date() {
+        let b = 5;
+        let mut op = Op::new(0, b);
+        for tp in 0..=10 {
+            op.date(tp, tp);
+        }
+        for tp in 20..=60 {
+            op.date(tp, tp + 10);
+        }
+        // positions 20..=25 (timestamps 30 to 35)
+        op.beta(1, 20);
+        // 12 live; 11 and 13 to 19 settled without a date
+        op.clean(&[(12, 12), open(61)]);
+        assert!(op.betas.contains_key(&vec![Int(1)]), "the run went while 12 can reach it");
+        // 12 dated 26: 13 to 19 lie in [26, 30], reached from 12 with 20 and 21
+        op.date(12, 26);
+        op.beta(1, 12);
+        op.check_emitted();
+        op.clean(&[open(61)]);
+        assert!(op.betas.is_empty());
+        op.check_emitted();
+    }
+
+    /// The window's end is closed by a DATED time point too: time points
+    /// settled without a date above the run (45 to 51, as a WATERMARK settles
+    /// them) can still be followed by one dated within the beta's reach, which
+    /// reads the beta. The key stays until a time point is dated past the reach
+    /// and settled.
+    #[test]
+    fn settled_undated_time_points_above_leave_the_end_unknown() {
+        let b = 5;
+        let mut op = Op::new(0, b);
+        for tp in 0..=44 {
+            op.date(tp, tp);
+        }
+        op.beta(1, 40);
+        op.clean(&[open(52)]);
+        assert!(op.betas.contains_key(&vec![Int(1)]), "nothing is dated past ts 45 yet");
+        // 52 is still within the beta's reach
+        op.date(52, 45);
+        op.check_emitted();
+        op.clean(&[open(53)]);
+        assert!(op.betas.contains_key(&vec![Int(1)]));
+        op.date(53, 50);
+        op.clean(&[open(54)]);
         assert!(op.betas.is_empty());
         op.check_emitted();
     }
