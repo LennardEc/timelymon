@@ -1,5 +1,6 @@
 pub mod lazy_neg_since_join;
 pub mod neg_since_state;
+pub(crate) mod once_due;
 pub mod past_operators;
 pub mod past_shared_functionalities;
 mod past_temporal_test;

@@ -1,4 +1,4 @@
-use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
+use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::CleanUpReport;
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervalsReturn, ObservationSequence, TimeSeq,
 };
@@ -183,7 +183,7 @@ fn unpark_sats(
 pub fn clean_up(
     betas: &mut PrevSatisfactionsGeneral,
     frontier_tp: usize,
-    state: &mut TemporalStateCleanerSpecial,
+    state: &mut impl CleanUpReport,
 ) -> CleanUp {
     let mut running_index = 0usize;
     let mut up_opt: Option<usize> = None;

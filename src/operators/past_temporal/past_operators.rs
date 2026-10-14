@@ -31,6 +31,7 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
+use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::past_shared_functionalities::{
     once_relevant_range_0_a_inf_special, once_relevant_range_0_b,
     once_relevant_range_0_b_special, once_relevant_range_a_b,
@@ -2642,10 +2643,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             summary,
             move |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
-                let mut state_cleaner = TemporalStateCleanerSpecial::init(
-                    options.get_past_temporal_clean_up(),
-                    options.get_clean_up_step(),
-                );
+                // Clean-up through due windows (see once_due).
+                let mut due = OnceDue::new(interval);
                 // The owed-islands capability set, tail-only form: downgraded
                 // after every emission of an activation to the open tail at the
                 // settled floor over BOTH inputs, and emptied once neither input
@@ -2662,12 +2661,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 );
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
                             notifier.register_time_point(tp);
 
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
+                            // A date can make window ends known (tp = ts knows
+                            // them all from the start).
+                            due.dated(ts, &mut betas, &mut obs_seq);
                             if !sweeps && !cfg!(test) {
                                 return;
                             }
@@ -2701,30 +2703,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     return;
                                 }
 
-                                // Seed-repair: the full sweep's FIRST
-                                // update_range after a stats reset SEEDS the
-                                // aggregator with the first-iterated key's
-                                // triple (RangeStats::update_range's
-                                // num_ranges == 0 branch). Reproduce that
-                                // exactly so the GC trajectory stays
-                                // bit-identical even when that key is
-                                // band-rejected and skipped below. Fallback
-                                // if map-iteration determinism is ever lost:
-                                // GC cadence drifts but stays emission-
-                                // neutral (expired windows cannot gain
-                                // reach under ts-monotone input).
-                                let mut seed_front: Option<Vec<Constant>> = None;
-                                if state_cleaner.is_reset() {
-                                    if let Some((k0, s0)) = betas.iter_mut().next() {
-                                        if s0.band_reject(lo, hi) {
-                                            let (m, mx, n) = s0.min_max_len();
-                                            state_cleaner.insert_range(m, mx, n);
-                                        } else {
-                                            seed_front = Some(k0.clone());
-                                        }
-                                    }
-                                }
-
                                 if lo == 0 {
                                     // T11 fallback / a=0 only-lower arm: full
                                     // rescan reproduced by construction, with
@@ -2735,13 +2713,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             return;
                                         }
                                         let old_u = beta_sats.agenda_edge();
-                                        let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                        let before = once_due::mark(beta_sats.as_ref());
                                         let vals = beta_sats
                                             .update(&mut obs_seq, relevant_range.clone());
-                                        let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                        state_cleaner.update_range(
-                                            old_min, old_max, new_min, new_max, old_n, new_n,
-                                        );
+                                        // Placing a parked beta can start a run ahead of the key's first.
+                                        due.touched(tup, before, beta_sats.as_ref(), &mut obs_seq);
                                         let new_u = beta_sats.agenda_edge();
                                         if new_u != old_u {
                                             key_index.remove(&(old_u, tup.clone()));
@@ -2755,23 +2731,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     hot_scratch.clear();
                                     hot_scratch
                                         .extend(key_index.range((lo, Vec::new())..).cloned());
-                                    if let Some(k0) = seed_front {
-                                        // Superset lemma: a non-rejecting key
-                                        // has agenda_edge() >= lo, so k0 was
-                                        // collected; front-move it so its own
-                                        // update_range seeds first, as in the
-                                        // sweep.
-                                        if let Some(pos) =
-                                            hot_scratch.iter().position(|(_, k)| *k == k0)
-                                        {
-                                            hot_scratch.swap(0, pos);
-                                        } else {
-                                            debug_assert!(
-                                                false,
-                                                "seed key not collected (PO-3)"
-                                            );
-                                        }
-                                    }
                                     #[cfg(debug_assertions)]
                                     {
                                         // Exhaustive under-collection audit
@@ -2786,30 +2745,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             );
                                         }
                                     }
-                                    // GC-liveness heartbeat: a stats no-op
-                                    // while seed-repair exists; insurance if
-                                    // seed-repair is ever removed.
-                                    if hot_scratch.is_empty() {
-                                        if let Some((_, tup)) =
-                                            key_index.iter().next().cloned()
-                                        {
-                                            let beta_sats = betas.get_mut(&tup).unwrap();
-                                            let (mn, mx, n) = beta_sats.min_max_len();
-                                            state_cleaner.update_range(mn, mx, mn, mx, n, n);
-                                        }
-                                    }
                                     for (slot_u, tup) in hot_scratch.drain(..) {
                                         let beta_sats = betas.get_mut(&tup).unwrap();
                                         if beta_sats.band_reject(lo, hi) {
                                             continue;
                                         }
-                                        let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                        let before = once_due::mark(beta_sats.as_ref());
                                         let vals = beta_sats
                                             .update(&mut obs_seq, relevant_range.clone());
-                                        let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                        state_cleaner.update_range(
-                                            old_min, old_max, new_min, new_max, old_n, new_n,
-                                        );
+                                        // Placing a parked beta can start a run ahead of the key's first.
+                                        due.touched(&tup, before, beta_sats.as_ref(), &mut obs_seq);
                                         let new_u = beta_sats.agenda_edge();
                                         if new_u != slot_u {
                                             key_index.remove(&(slot_u, tup.clone()));
@@ -2826,7 +2771,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     data_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
                             // Mint-at-arrival: this input can carry the LETPAST
                             // feedback, so it is EXCLUDED from the tail (a tail
@@ -2878,15 +2823,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 };
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
-                                let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                let before = once_due::mark(beta_sats.as_ref());
                                 let vals = flatten_transmission_ranges(sats)
                                     .into_iter()
                                     .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
                                     .collect::<Vec<Range<usize>>>();
-
-                                let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                if old_u.is_none() {
+                                    due.file(tuple.clone(), beta_sats.as_ref(), &mut obs_seq);
+                                } else {
+                                    // An older beta can arrive after the key was filed.
+                                    due.touched(&tuple, before, beta_sats.as_ref(), &mut obs_seq);
+                                }
 
                                 // Index maintenance (I1): new keys enter at
                                 // their current edge; existing keys move only
@@ -2934,34 +2881,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
-                        time_frontier.frontier().scalar(),
-                        data_frontier.frontier().scalar(),
-                    ]) {
-                        betas.retain(|_, beta| {
-                            CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
-                        });
-                        // Index rebuild (I1 restore): clean_up edits mins,
-                        // maxes and whole bands per key; a wholesale rebuild
-                        // from survivors absorbs every such edit and removes
-                        // the deletion-bookkeeping bug class. O(keys log
-                        // keys) inside a block that is already O(keys).
-                        // Only the sweep reads it.
-                        key_index.clear();
-                        if sweeps {
-                            for (tup, beta) in betas.iter() {
-                                key_index.insert((beta.agenda_edge(), tup.clone()));
-                            }
-                        }
-                        if let InfinityIntervalsReturn::Literal(frontier_ts) =
-                            obs_seq.associated_interval_tp(tp)
-                        {
-                            if frontier_ts > interval.get_raw_end() {
-                                obs_seq.clean_up_ts(frontier_ts - (interval.get_raw_end() + 1));
-                            }
-                        }
-                        state_cleaner.dynamic_adapting();
-                    }
+                    // Clean-up at the keys whose due window is settled; the
+                    // agenda index follows each visited key's slot (only the
+                    // sweep reads it).
+                    due.clean(
+                        &[time_frontier.frontier(), data_frontier.frontier()],
+                        &mut betas,
+                        sweeps.then_some(&mut key_index),
+                        &mut obs_seq,
+                    );
 
                     // Downgrade after every emission of this activation. The tail
                     // deliberately EXCLUDES the data input: a `ONCE` whose
@@ -3277,7 +3205,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        options: OperatorOptions,
+        _options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -3331,10 +3259,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             "Once infinite",
             move |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
-                let mut state_cleaner = TemporalStateCleanerSpecial::init(
-                    options.get_past_temporal_clean_up(),
-                    options.get_clean_up_step(),
-                );
+                // Clean-up through due windows, for finite windows only (see
+                // once_due).
+                let mut due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
                 // Owed-islands capability set (aggregation plane, step 3). The
                 // old single `cap` was advanced by `advance_held_tp` to a scalar
                 // and stamped every batch at its MINIMUM, so this operator's
@@ -3347,7 +3274,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        if let Some(due) = due.as_mut() {
+                            due.register_time(time.time());
+                        }
                         if let Some((tp, _)) = time.time().bounds() {
                             notifier.register_time_point(tp);
                             highest_tp = max(highest_tp, tp);
@@ -3358,12 +3287,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp)
                             {
                                 betas.iter_mut().for_each(|(tuple, beta)| {
-                                    let (old_min, old_max, old_n) = beta.min_max_len();
+                                    let before = once_due::mark(beta.as_ref());
                                     let vals = beta.update(&mut obs_seq, relevant_range.clone());
-                                    let (new_min, new_max, new_n) = beta.min_max_len();
-                                    state_cleaner.update_range(
-                                        old_min, old_max, new_min, new_max, old_n, new_n,
-                                    );
+                                    // Placing a parked beta can start a run ahead of the key's first.
+                                    if let Some(due) = due.as_mut() {
+                                        due.touched(tuple, before, beta.as_ref(), &mut obs_seq);
+                                    }
                                     if !vals.is_empty() {
                                         let group = reorder_agg_attributes(tuple, &group_by_indices);
                                         let seqs = aggreg
@@ -3380,14 +3309,21 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     aggreg.get_mut(&group).unwrap().merge_pending();
                                 }
                             }
+                            // A date can make window ends known.
+                            if let Some(due) = due.as_mut() {
+                                due.dated(ts, &mut betas, &mut obs_seq);
+                            }
                         }
                     });
 
                     data_input.for_each_time(|time, data| {
-                        state_cleaner.register_time(time.time().clone());
+                        if let Some(due) = due.as_mut() {
+                            due.register_time(time.time());
+                        }
                         if let Some((_, _)) = time.time().bounds() {
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !betas.contains_key(&tuple) {
+                                let is_new = !betas.contains_key(&tuple);
+                                if is_new {
                                     betas.insert(
                                         tuple.clone(),
                                         init_overlap_free_past_once(interval),
@@ -3396,15 +3332,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let beta = betas.get_mut(&tuple).unwrap();
                                 beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
-                                let (old_min, old_max, old_n) = beta.min_max_len();
+                                let before = once_due::mark(beta.as_ref());
                                 let vals = truncation_fn(sats)
                                     .into_iter()
                                     .flat_map(|tp| beta.insert_beta(tp, &mut obs_seq))
                                     .collect::<Vec<Range<usize>>>();
-
-                                let (new_min, new_max, new_n) = beta.min_max_len();
-                                state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                if let Some(due) = due.as_mut() {
+                                    if is_new {
+                                        due.file(tuple.clone(), beta.as_ref(), &mut obs_seq);
+                                    } else {
+                                        // An older beta can arrive after the key was filed.
+                                        due.touched(&tuple, before, beta.as_ref(), &mut obs_seq);
+                                    }
+                                }
 
 
                                 if !vals.is_empty() {
@@ -3516,24 +3456,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     // GC only for finite intervals: an infinite Once must keep its earliest
                     // satisfactions and their obs_seq entries live forever (mirrors
-                    // once_infinite, which runs no state cleaner).
-                    if !interval.is_infinite() {
-                        if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
-                            time_frontier.frontier().scalar(),
-                            data_frontier.frontier().scalar(),
-                        ]) {
-                            betas.retain(|_, beta| {
-                                CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
-                            });
-                            if let InfinityIntervalsReturn::Literal(frontier_ts) =
-                                obs_seq.associated_interval_tp(tp)
-                            {
-                                if frontier_ts > interval.get_raw_end() {
-                                    obs_seq.clean_up_ts(frontier_ts - (interval.get_raw_end() + 1));
-                                }
-                            }
-                            state_cleaner.dynamic_adapting();
-                        }
+                    // once_infinite, which runs no state cleaner). A key is cleaned
+                    // once its due window is settled, a live island below it holding
+                    // nothing back; the history prune keeps every date the release
+                    // passes and the owed hulls above read (see once_due).
+                    if let Some(due) = due.as_mut() {
+                        due.clean(
+                            &[time_frontier.frontier(), data_frontier.frontier()],
+                            &mut betas,
+                            None,
+                            &mut obs_seq,
+                        );
                     }
 
                     // Publish the owed HULLS as the last statement of the
