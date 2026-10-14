@@ -28,6 +28,7 @@ use crate::types::{
 use std::cmp::min;
 use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
+use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::{Antichain, Timestamp};
@@ -593,7 +594,15 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_relational_clean_up(),
                     option.get_clean_up_step(),
                 );
-                let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
+                // Stamps whose lowest time point feeds `rel_max_tp` once no
+                // input frontier is at or below them, delivered as timely's
+                // notificator delivered them but without a capability per
+                // request (see StampNotifier). The anti-join emits only through
+                // its owed set `caps`, and a pending request lies inside an input
+                // frontier element, which the operator's By(0) summary already
+                // carries to the output. Each held capability was a progress
+                // pointstamp, and every activation re-sorted all of them.
+                let mut notifier = StampNotifier::default();
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
@@ -658,7 +667,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             }
                         }
 
-                        notifier.notify_at(time.delayed(&time, 0));
+                        notifier.notify_at(time.time());
                         lhs_state_cleaner.register_time(time.time().clone());
                     });
 
@@ -673,7 +682,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             );
                         }
 
-                        notifier.notify_at(time.delayed(&time, 0));
+                        notifier.notify_at(time.time());
                         rhs_state_cleaner.register_time(time.time().clone());
                     });
 
@@ -738,10 +747,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         _ => {}
                     }
 
-                    notifier.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
-                        if let Some((lo, _)) = time.time().bounds() {
-                            rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
-                        }
+                    notifier.for_each(&[&lhs_frontier, &rhs_frontier], |lo| {
+                        rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
                     });
 
                     if [&lhs_frontier, &rhs_frontier]
@@ -825,8 +832,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             Pipeline,
             "Anti Join",
             move |capability, _| {
-                let mut notificator: FrontierNotificator<TDataTime> =
-                    FrontierNotificator::default();
+                // See `anti_join`: no capability per request.
+                let mut notificator = StampNotifier::default();
                 let mut lhs_state_cleaner = RelationalStateCleaner::init(
                     option.get_relational_clean_up(),
                     option.get_clean_up_step(),
@@ -883,7 +890,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
 
                         lhs_state_cleaner.register_time(time.time().clone());
-                        notificator.notify_at(time.delayed(&time.time(), 0));
+                        notificator.notify_at(time.time());
                     });
 
                     rhs_input.for_each_time(|time, data| {
@@ -902,7 +909,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
 
                         rhs_state_cleaner.register_time(time.time().clone());
-                        notificator.notify_at(time.delayed(&time.time(), 0));
+                        notificator.notify_at(time.time());
                     });
 
                     let beta_advanced = if set_release {
@@ -965,10 +972,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         _ => {}
                     }
 
-                    notificator.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
-                        if let Some((lo, _)) = time.time().bounds() {
-                            rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
-                        }
+                    notificator.for_each(&[&lhs_frontier, &rhs_frontier], |lo| {
+                        rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
                     });
 
                     if [&lhs_frontier, &rhs_frontier]

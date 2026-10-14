@@ -3,7 +3,7 @@
 use crate::types::TDataTime;
 use crate::types::TDataTime::TimePoint;
 use crate::types::SettledCut;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use timely::progress::frontier::MutableAntichain;
 
 /// Pending notifications at time points, delivered in ascending order once
@@ -80,6 +80,69 @@ impl TpNotifier {
                 self.pending.remove(&tp);
                 logic(tp);
             }
+        }
+    }
+}
+
+/// Pending notifications at message stamps, delivered by their lowest time
+/// point once no input frontier is at or below the stamp: the rule of timely's
+/// `FrontierNotificator`, without a capability per request.
+///
+/// Under the interval order a frontier is at or below a stamp when one of its
+/// elements CONTAINS the stamp. For a covering stamp that is weaker than
+/// covering its lowest time point, which is what `TpNotifier` waits for: a
+/// stamp whose lowest time point lies in a live island ending inside the stamp
+/// is delivered here and held there. A caller that reads only the lowest time
+/// point of a delivered stamp needs the widest stamp per lowest time point:
+/// whenever a narrower one is no longer contained, neither is the widest, so
+/// each lowest time point is delivered at the first activation the notificator
+/// delivered any of its stamps.
+#[derive(Default)]
+pub(crate) struct StampNotifier {
+    /// lowest time point -> highest upper end requested at it
+    pending: BTreeMap<usize, usize>,
+}
+
+impl StampNotifier {
+    /// `Top` is at or below no other stamp and so is delivered only once every
+    /// frontier is empty; it carries no time point to deliver and is not kept.
+    pub(crate) fn notify_at(&mut self, stamp: &TDataTime) {
+        if let Some((lo, hi)) = stamp.bounds() {
+            let widest = self.pending.entry(lo).or_insert(hi);
+            *widest = (*widest).max(hi);
+        }
+    }
+
+    /// Calls `logic` with the lowest time point of every pending stamp that no
+    /// frontier element contains, in ascending order. An open tail at `t`
+    /// contains every stamp starting at or above `t`, and a bounded island the
+    /// stamps inside it; `Top` contains none.
+    pub(crate) fn for_each(&mut self, frontiers: &[&MutableAntichain<TDataTime>], mut logic: impl FnMut(usize)) {
+        if self.pending.is_empty() {
+            return;
+        }
+        let mut tail: Option<usize> = None;
+        let mut islands: Vec<(usize, usize)> = Vec::new();
+        for f in frontiers {
+            for (lo, hi) in f.frontier().iter().filter_map(|t| t.bounds()) {
+                if hi == usize::MAX {
+                    tail = Some(tail.map_or(lo, |t: usize| t.min(lo)));
+                } else {
+                    islands.push((lo, hi));
+                }
+            }
+        }
+        let below_tail = match tail {
+            Some(t) => self.pending.range(..t),
+            None => self.pending.range(..),
+        };
+        let due: Vec<usize> = below_tail
+            .filter(|&(&lo, &hi)| !islands.iter().any(|&(a, b)| a <= lo && hi <= b))
+            .map(|(&lo, _)| lo)
+            .collect();
+        for lo in due {
+            self.pending.remove(&lo);
+            logic(lo);
         }
     }
 }
@@ -185,5 +248,91 @@ mod tests {
         let mut got = Vec::new();
         n.for_each_settled(&[&a, &b], |tp| got.push(tp));
         assert_eq!(got, vec![2]);
+    }
+
+    /// A covering stamp is held while a frontier element contains it, not
+    /// while its lowest time point is live: an island covering only the
+    /// stamp's start lets it through, where `for_each_settled` holds it.
+    #[test]
+    fn stamp_delivery_follows_containment() {
+        let stamp = TDataTime::covering(5, 8);
+        let deliver = |fs: &[&MutableAntichain<TDataTime>]| {
+            let mut n = StampNotifier::default();
+            n.notify_at(&stamp);
+            let mut got = Vec::new();
+            n.for_each(fs, |tp| got.push(tp));
+            got
+        };
+        // live islands at the start of the stamp, none containing it
+        let (a, b) = (antichain(&[(5, 5), open(20)]), antichain(&[(3, 6), open(30)]));
+        assert_eq!(deliver(&[&a, &b]), vec![5]);
+        let mut by_tp = notifier(&[5]);
+        let mut got = Vec::new();
+        by_tp.for_each_settled(&[&a, &b], |tp| got.push(tp));
+        assert!(got.is_empty());
+        // an island or a tail containing it holds it
+        assert!(deliver(&[&antichain(&[(4, 9), open(20)])]).is_empty());
+        assert!(deliver(&[&antichain(&[open(5)])]).is_empty());
+        assert_eq!(deliver(&[&antichain(&[open(6)])]), vec![5]);
+        assert_eq!(deliver(&[&antichain(&[]), &antichain(&[(9, 9)])]), vec![5]);
+    }
+
+    /// Against the notificator's own rule (a pending request is delivered once
+    /// `!f.less_equal(time)` for every frontier `f`), one request per stamp,
+    /// over random stamps and antichains: each lowest time point is first
+    /// delivered at the same activation, so the highest delivered lowest time
+    /// point agrees after every activation.
+    #[test]
+    fn stamp_delivery_matches_the_notificator_rule() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |m: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % m as u64) as usize
+        };
+        for _ in 0..300 {
+            let mut n = StampNotifier::default();
+            let mut requests: Vec<TDataTime> = Vec::new();
+            let (mut first_n, mut first_rule) = (BTreeMap::new(), BTreeMap::new());
+            let (mut max_n, mut max_rule): (Option<usize>, Option<usize>) = (None, None);
+            for step in 0..12 {
+                for _ in 0..next(4) {
+                    let lo = next(16);
+                    let stamp = TDataTime::covering(lo, lo + next(4));
+                    n.notify_at(&stamp);
+                    requests.push(stamp);
+                }
+                let mut fs = Vec::new();
+                for _ in 0..2 {
+                    let mut live = Vec::new();
+                    for _ in 0..next(4) {
+                        let lo = next(18);
+                        live.push((lo, lo + next(5)));
+                    }
+                    if next(3) > 0 {
+                        live.push(open(next(20)));
+                    }
+                    fs.push(antichain(&live));
+                }
+                let fs: Vec<&MutableAntichain<TDataTime>> = fs.iter().collect();
+                n.for_each(&fs, |lo| {
+                    first_n.entry(lo).or_insert(step);
+                    max_n = Some(max_n.map_or(lo, |m: usize| m.max(lo)));
+                });
+                requests.retain(|stamp| {
+                    if fs.iter().all(|f| !f.less_equal(stamp)) {
+                        let lo = stamp.bounds().unwrap().0;
+                        first_rule.entry(lo).or_insert(step);
+                        max_rule = Some(max_rule.map_or(lo, |m: usize| m.max(lo)));
+                        false
+                    } else {
+                        true
+                    }
+                });
+                assert_eq!(max_n, max_rule, "step {step}");
+            }
+            assert_eq!(first_n, first_rule);
+        }
     }
 }
