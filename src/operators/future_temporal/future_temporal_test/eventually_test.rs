@@ -1577,111 +1577,201 @@ mod test {
         assert_eq!(expected, got);
     }
 
-    /// Time point 0 stays live in an island of the data input while the facts
-    /// above it stream through and settle (its timestamp is known), then its
-    /// own facts arrive. Meanwhile the keys whose windows lie above the island
-    /// are cleaned as those settle. Every verdict appears once, at exactly the
-    /// positions a beta within the window satisfies (tp = ts).
-    #[test]
-    fn eventually_verdicts_under_a_persistent_island() {
-        use crate::types::TransmissionRange::Single;
-        use std::collections::BTreeMap;
+    /// Where a time point stays live while everything above it streams
+    /// through and settles: on the data input (its timestamp is known), on the
+    /// time input (its facts arrived, its timestamp comes last) or on both.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Island {
+        Data,
+        Time,
+        Both,
+    }
 
-        for interval in [TimeInterval::new(0, TS::new(5)), TimeInterval::new(2, TS::new(5))] {
-            let horizon = 150usize;
-            // a key per time point, keys that come back every 21, and one that
-            // comes back 5 after its last beta (read from above until then)
-            let facts = |tp: usize| -> Vec<Vec<i64>> {
-                let mut f = vec![vec![1_000 + tp as i64, 0], vec![(tp % 7) as i64, (tp % 3) as i64]];
-                if tp % 5 == 0 {
-                    f.push(vec![2_000 + (tp / 25) as i64, 1]);
-                }
-                f
-            };
-            let straggler: Vec<Vec<i64>> = vec![vec![1_000, 0], vec![0, 0], vec![1_005, 0]];
-            let attrs: Vec<String> = vec!["x".into(), "y".into()];
-            let (send, recv) = std::sync::mpsc::channel();
-            let send = std::sync::Arc::new(std::sync::Mutex::new(send));
-            let straggler_w = straggler.clone();
-            let attrs_w = attrs.clone();
-            timely::execute(timely::Config::process(1), move |worker| {
-                let send = send.lock().unwrap().clone();
-                let ((mut data_in, cap_data), (mut time_in, cap_time)) =
-                    worker.dataflow::<TDataTime, _, _>(|scope| {
-                        let (time_input, time_stream) = scope.new_unordered_input::<usize>();
-                        let (data_input, data_stream) = scope.new_unordered_input::<TransmissionType>();
-                        data_stream
-                            .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs_w, &vec![])
-                            .eventually_finite(time_stream.broadcast(), &attrs_w, interval, default_options())
-                            .1
-                            .sink_costume(default_options())
-                            .capture_into(send);
-                        (data_input, time_input)
-                    });
-                let island = cap_data.delayed(&TimePoint(0));
-                let mut tail = cap_data.delayed(&TDataTime::open(1));
-                drop(cap_data);
-                let mut clock = cap_time;
-                time_in.activate().session(&clock.delayed(&TimePoint(0))).give(0usize);
-                for tp in 1..horizon {
+    /// Runs EVENTUALLY `interval` (or the CNT aggregation over it, grouped by
+    /// the second attribute) with time point `isl` live in an `island` until
+    /// the end (tp = ts), the island's facts last: a key per time point, keys
+    /// that come back every 7 and 21, and keys whose betas lie just above the
+    /// island, within its reach or beyond it. Returns every verdict with the
+    /// number of times it was emitted.
+    fn run_island(
+        interval: TimeInterval,
+        isl: usize,
+        island: Island,
+        agg: bool,
+    ) -> std::collections::BTreeMap<(usize, Vec<Constant>), usize> {
+        use crate::parser::formula_syntax_tree::AggFunc;
+        use crate::types::TransmissionRange::Single;
+
+        let horizon = 150usize;
+        let attrs: Vec<String> = vec!["x".into(), "y".into()];
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let attrs = attrs.clone();
+            let ((mut data_in, cap_data), (mut time_in, cap_time)) = worker.dataflow::<TDataTime, _, _>(|scope| {
+                let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                let (data_input, data_stream) = scope.new_unordered_input::<TransmissionType>();
+                let out = if agg {
+                    data_stream
+                        .distribute_agg(crate::types::DistributeSide::RHS, &vec![], &attrs, &vec!["y".to_string()])
+                        .eventually_agg(
+                            time_stream.broadcast(),
+                            &attrs,
+                            interval,
+                            default_options(),
+                            AggFunc::Cnt,
+                            "z".into(),
+                            "x".into(),
+                            vec!["y".into()],
+                        )
+                        .1
+                } else {
+                    data_stream
+                        .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &vec![])
+                        .eventually_finite(time_stream.broadcast(), &attrs, interval, default_options())
+                        .1
+                };
+                out.sink_costume(default_options()).capture_into(send);
+                (data_input, time_input)
+            });
+            let mut tail = cap_data;
+            let mut clock = cap_time;
+            let mut data_island = None;
+            let mut time_island = None;
+            for tp in 0..horizon {
+                if tp == isl && island != Island::Data {
+                    time_island = Some(clock.delayed(&TimePoint(tp)));
+                } else {
                     time_in.activate().session(&clock.delayed(&TimePoint(tp))).give(tp);
-                    {
-                        let at = tail.delayed(&TimePoint(tp));
-                        let mut session = data_in.activate();
-                        let mut session = session.session(&at);
-                        for f in facts(tp) {
-                            session.give((f.into_iter().map(Int).collect::<Vec<Constant>>(), vec![Single(tp)]));
-                        }
-                    }
-                    clock.downgrade(&TDataTime::open(tp + 1));
-                    tail = tail.delayed(&TDataTime::open(tp + 1));
-                    worker.step();
-                    worker.step();
                 }
+                if tp == isl && island != Island::Time {
+                    data_island = Some(tail.delayed(&TimePoint(tp)));
+                } else {
+                    let at = tail.delayed(&TimePoint(tp));
+                    let mut session = data_in.activate();
+                    let mut session = session.session(&at);
+                    for f in island_facts(isl, tp) {
+                        session.give((f.into_iter().map(Int).collect::<Vec<Constant>>(), vec![Single(tp)]));
+                    }
+                }
+                clock.downgrade(&TDataTime::open(tp + 1));
+                tail = tail.delayed(&TDataTime::open(tp + 1));
+                worker.step();
+                worker.step();
+            }
+            if let Some(at) = data_island.take() {
                 {
                     let mut session = data_in.activate();
-                    let mut session = session.session(&island);
-                    for f in straggler_w.iter() {
-                        session.give((f.iter().copied().map(Int).collect::<Vec<Constant>>(), vec![Single(0)]));
+                    let mut session = session.session(&at);
+                    for f in island_facts(isl, isl) {
+                        session.give((f.into_iter().map(Int).collect::<Vec<Constant>>(), vec![Single(isl)]));
                     }
                 }
+                drop(at);
                 for _ in 0..3 {
                     worker.step();
                 }
-                drop(island);
-                drop(tail);
-                drop(clock);
-                for _ in 0..4 {
+            }
+            if let Some(at) = time_island.take() {
+                time_in.activate().session(&at).give(isl);
+                drop(at);
+                for _ in 0..3 {
                     worker.step();
                 }
-            })
-            .unwrap();
+            }
+            drop(tail);
+            drop(clock);
+            for _ in 0..4 {
+                worker.step();
+            }
+        })
+        .unwrap();
 
-            let mut got: BTreeMap<(usize, Vec<Constant>), usize> = BTreeMap::new();
-            for event in recv {
-                if let Event::Messages(_time, data) = event {
-                    for (val, tps) in data {
-                        for tp in flatten_transmission_ranges(tps) {
-                            *got.entry((tp, val.clone())).or_insert(0) += 1;
+        let mut got = std::collections::BTreeMap::new();
+        for event in recv {
+            if let Event::Messages(_time, data) = event {
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        *got.entry((tp, val.clone())).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        got
+    }
+
+    /// The facts at `tp` of `run_island`'s trace with its island at `isl`.
+    fn island_facts(isl: usize, tp: usize) -> Vec<Vec<i64>> {
+        if tp == isl {
+            let isl = isl as i64;
+            return vec![
+                vec![1_000 + isl, 0],
+                vec![isl % 7, isl % 3],
+                vec![1_000 + isl + 3, 0],
+                vec![1_000 + isl + 5, 0],
+                vec![1_000 + isl + 8, 0],
+            ];
+        }
+        let mut f = vec![vec![1_000 + tp as i64, 0], vec![(tp % 7) as i64, (tp % 3) as i64]];
+        if tp % 5 == 0 {
+            f.push(vec![2_000 + (tp / 25) as i64, 1]);
+        }
+        f
+    }
+
+    /// A time point stays live in an island (data, time or both) while the
+    /// facts above it stream through and settle, then its own facts and date
+    /// arrive. Meanwhile the keys whose windows lie above the island are
+    /// cleaned as those settle, and those within its reach are held. Every
+    /// verdict appears once, at exactly the positions a beta within the window
+    /// satisfies (tp = ts); for the CNT aggregation, with the number of
+    /// tuples of its group there.
+    #[test]
+    fn eventually_verdicts_under_a_persistent_island() {
+        use std::collections::{BTreeMap, BTreeSet};
+        let horizon = 150usize;
+        for interval in [TimeInterval::new(0, TS::new(5)), TimeInterval::new(2, TS::new(5))] {
+            let (a, b) = (interval.get_start(), interval.get_raw_end());
+            for (isl, island) in [(0, Island::Data), (40, Island::Data), (40, Island::Time), (40, Island::Both)] {
+                let mut holds: BTreeMap<usize, BTreeSet<Vec<i64>>> = BTreeMap::new();
+                for j in 0..horizon {
+                    for f in island_facts(isl, j) {
+                        for i in j.saturating_sub(b)..=j.saturating_sub(a) {
+                            if i + a <= j {
+                                holds.entry(i).or_default().insert(f.clone());
+                            }
                         }
                     }
                 }
-            }
-            assert!(got.values().all(|n| *n == 1), "a verdict was emitted twice for {interval:?}");
-            let mut betas: Vec<(usize, Vec<i64>)> = straggler.iter().map(|f| (0, f.clone())).collect();
-            for tp in 1..horizon {
-                betas.extend(facts(tp).into_iter().map(|f| (tp, f)));
-            }
-            let (a, b) = (interval.get_start(), interval.get_raw_end());
-            let mut expected: BTreeMap<(usize, Vec<Constant>), usize> = BTreeMap::new();
-            for (j, f) in betas {
-                for i in j.saturating_sub(b)..horizon {
-                    if i + a <= j && j <= i + b {
-                        expected.insert((i, f.iter().copied().map(Int).collect()), 1);
+                for agg in [false, true] {
+                    let got = run_island(interval, isl, island, agg);
+                    assert!(
+                        got.values().all(|n| *n == 1),
+                        "a verdict was emitted twice: {interval:?}, island {island:?} at {isl}, agg {agg}"
+                    );
+                    let mut expected: BTreeMap<(usize, Vec<Constant>), usize> = BTreeMap::new();
+                    for (i, tuples) in holds.iter() {
+                        if agg {
+                            let mut groups: BTreeMap<i64, i64> = BTreeMap::new();
+                            for f in tuples {
+                                *groups.entry(f[1]).or_insert(0) += 1;
+                            }
+                            for (y, n) in groups {
+                                expected.insert((*i, vec![Int(n), Int(y)]), 1);
+                            }
+                        } else {
+                            for f in tuples {
+                                expected.insert((*i, f.iter().copied().map(Int).collect()), 1);
+                            }
+                        }
                     }
+                    assert_eq!(
+                        got, expected,
+                        "verdicts of EVENTUALLY {interval:?}, island {island:?} at {isl}, agg {agg}"
+                    );
                 }
             }
-            assert_eq!(got, expected, "verdicts of EVENTUALLY {interval:?} under an island");
         }
     }
 }

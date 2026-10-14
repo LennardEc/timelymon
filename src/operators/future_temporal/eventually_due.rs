@@ -1,33 +1,46 @@
 //! Due windows of bounded EVENTUALLY and its aggregations (see `DueClean`).
 //!
-//! A key is filed under the window of the run the clean-up rule cuts first.
-//! The run is read from both sides:
-//! - from below: a time point that can still carry a timestamp at least
-//!   ts(i) - b, i the run's earliest beta, extends the run down once dated;
-//!   the window starts after the last time point dated before that.
-//! - from above: a beta dated at most ts(d) + b, d the run's death
-//!   (`next_death_tp`), overlaps the run's positions, which a removed run
-//!   would emit again; the window ends before the first time point dated past
-//!   that.
+//! A key is filed under the window of the run the clean-up rule cuts first:
+//! every time point that can still read or change the run.
+//! - Below, one hop: a time point that can still carry a timestamp at least
+//!   ts(i) - b, i the run's earliest beta, extends the run down once dated,
+//!   and a late beta there merges into it. The window starts after the last
+//!   time point dated before that (`start_by_ts`), or at 0.
+//! - Above, two hops: a beta that can carry a timestamp at most ts(d) + b, d
+//!   the run's death (`next_death_tp`), re-derives positions of the run up to
+//!   its highest one, and a removed run would emit them again. For [0,b] d is
+//!   the run's last beta, which is also its highest position, so this is the
+//!   reach of the run's highest position. The window ends before the first
+//!   time point dated past that (`finish_by_ts`); an undated death counts with
+//!   the next date above it, and with none the end is not known yet. For
+//!   [a,b], a > 0, the rule first cuts a run back to its last beta, so d is its
+//!   earliest beta; it drops a run only once its last beta's reach is
+//!   settled, which covers the reach of the run's highest position (that lies
+//!   below the last beta).
 //!
-//! Both sides are closed by dated time points beyond the run's reach, and the
-//! key is due once every time point in between is settled. For [a,b], a > 0,
-//! the rule first cuts a run back to its last beta, so d is its earliest.
+//! Both ends are closed by DATED time points beyond the run's reach, and the
+//! key is due once every time point in between is settled on the data and the
+//! time input, so every timestamp in the window is final.
 //!
-//! A visit applies the clean-up rule at the first time point that can carry a
-//! timestamp at least b below every time point above the visit's settled
-//! stretch: a run whose death lies below it is read by no time point that is
-//! still live, from either side. A key holding only parked betas has nothing
-//! the rule removes; it waits until an update places one, which lowers its
-//! window.
+//! The filed window only schedules a visit. A run grows: a late beta merging
+//! from below lowers its start, a bridging one raises its death. A visit
+//! therefore measures the settled stretch again from the start of the first
+//! run it finds now, never from the filed one, and applies the clean-up rule
+//! at the first time point that can carry a timestamp at least b below every
+//! time point above that stretch: a run whose death lies below it has its
+//! whole window, both ends' dated time points included, inside the stretch
+//! (runs are disjoint and ascending, so a later run starts no earlier). A key
+//! holding only parked betas has nothing the rule removes; it waits until an
+//! update places one, which lowers its window.
 //!
 //! The timestamp history is a prefix structure: it is pruned below the
-//! earliest stored window (`DueClean::history_bound`) and below what input
-//! still to come reads, b back from the settled stretch at time point 0. A live
-//! island at the bottom keeps the history above it.
+//! earliest stored window (`DueClean::history_bound`, which keeps the dated
+//! time point before it) and below what input still to come reads, b back
+//! from the settled stretch at time point 0. A live island at the bottom keeps
+//! the history above it (the keys above it are still cleaned).
 
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
-use crate::operators::data_structures::observation_sequence::{InfinityIntervals, ObservationSequence};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervals, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::OverlapFreeSequencesFuture;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::due_clean::{finish_by_ts, start_by_ts, DueClean, DueSeq};
@@ -45,14 +58,22 @@ pub(crate) fn ts_floor(obs_seq: &ObservationSequence, tp: usize) -> usize {
     }
 }
 
+/// The start of the window of a run whose earliest beta is `first`: the first
+/// time point that can carry a timestamp at least ts(first) - b, counted from
+/// the least timestamp `first` can carry.
+fn run_start(first: usize, b: usize, obs_seq: &mut ObservationSequence) -> usize {
+    start_by_ts(obs_seq, ts_floor(obs_seq, first).saturating_sub(b))
+}
+
 /// The window of a run whose earliest beta is `first` and whose death is
-/// `death`. An undated death leaves the end unknown until a timestamp past
-/// its least possible one plus b is dated.
+/// `death`. An undated death counts with the greatest timestamp it can carry,
+/// the next date above it; with none above it the end is not known before a
+/// timestamp past its least possible one plus b is dated.
 pub(crate) fn run_window(first: usize, death: usize, b: usize, obs_seq: &mut ObservationSequence) -> DueWindow {
-    let start = start_by_ts(obs_seq, ts_floor(obs_seq, first).saturating_sub(b));
-    let finish = match obs_seq.interval_at(death) {
-        InfinityIntervals::Literal(_, ts) => finish_by_ts(obs_seq, ts + b),
-        _ => Finish::Unknown { wake: ts_floor(obs_seq, death) + b + 1 },
+    let start = run_start(first, b, obs_seq);
+    let finish = match obs_seq.new_associated_interval_tp(death) {
+        Some((_, ts)) => finish_by_ts(obs_seq, ts + b),
+        None => Finish::Unknown { wake: ts_floor(obs_seq, death) + b + 1 },
     };
     DueWindow { start, finish }
 }
@@ -117,14 +138,27 @@ pub(crate) fn rule_cut(high: usize, b: usize, obs_seq: &mut ObservationSequence)
 }
 
 impl DueSeq for dyn OverlapFreeSequencesFuture {
+    /// The filed window only scheduled the visit: the first run can have grown
+    /// down since it was filed, so the settled stretch is measured from the
+    /// start of the first run found now, not from `from`, and the rule cuts
+    /// after that stretch. Every run the rule drops lies inside it, and so
+    /// does the earliest beta the [a,b] rule cuts back (it reads only time
+    /// points from its own window start up to itself).
     fn clean_up_at(
         &mut self,
         _from: usize,
-        high: usize,
-        _cut: &SettledCut,
+        _high: usize,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> CleanUp {
-        match self.window_end().and_then(|b| rule_cut(high, b, obs_seq)) {
+        let (Some(b), Some(first)) = (self.window_end(), self.first_run_beta()) else {
+            return CleanUp::Keep;
+        };
+        let start = run_start(first, b, obs_seq);
+        let Some(high) = cut.bound_from(start).checked_sub(1).filter(|high| *high >= start) else {
+            return CleanUp::Keep;
+        };
+        match rule_cut(high, b, obs_seq) {
             Some(cut) => self.clean_below(cut),
             None => CleanUp::Keep,
         }
@@ -232,11 +266,76 @@ mod eventually_due_tests {
         assert_eq!(run_window(4, 5, 5, &mut obs), DueWindow::new(3, 5));
         // nothing dated past 40 + 5 yet
         assert_eq!(run_window(7, 7, 5, &mut obs).finish, Finish::Unknown { wake: 46 });
-        // an undated death: known no earlier than its least timestamp allows
-        obs.insert(9, 50);
+        // an undated death above every date: known no earlier than its least
+        // timestamp allows
         assert_eq!(run_window(7, 8, 5, &mut obs).finish, Finish::Unknown { wake: 46 });
+        // with a date above it, it counts with that date, 50 + 5, two hops up
+        obs.insert(9, 50);
+        assert_eq!(run_window(7, 8, 5, &mut obs).finish, Finish::Unknown { wake: 56 });
+        obs.insert(10, 60);
+        assert_eq!(run_window(7, 8, 5, &mut obs), DueWindow::new(7, 9));
         // the run's earliest beta reaches below every date: from 0
         assert_eq!(run_window(1, 1, 5, &mut obs).start, 0);
+    }
+
+    /// The filed window only schedules a visit. EVENTUALLY [0,10], tp = ts: a
+    /// run from a beta at 30 is filed under [20, 40]. A late beta at 25 merges
+    /// into it from below, and the key is not lowered here: the run's window
+    /// starts at 15 now. Time point 18 stays live while [20, 40] settles. The
+    /// visit must measure the run it finds and keep it, or the late beta at 18
+    /// emits 15..18 a second time.
+    #[test]
+    fn a_visit_measures_the_run_it_finds() {
+        let interval = TimeInterval::new(0, TS::new(10));
+        let mut due = DueClean::new(interval);
+        let mut store: Store = HashMap::default();
+        let mut obs = ObservationSequence::init();
+        for tp in 0..=120 {
+            obs.insert(tp, tp);
+        }
+        let k = vec![Int(1)];
+        let seq = store.entry(k.clone()).or_insert_with(|| init_overlap_free_future_eventually(interval));
+        assert_eq!(positions(seq.insert_beta(30, &mut obs)), (20..=30).collect::<Vec<_>>());
+        super::file_or_lower(&mut due, &k, true, seq.as_ref(), &mut obs);
+        assert_eq!(key_window(seq.as_ref(), &mut obs), Some(DueWindow::new(20, 40)));
+        assert_eq!(positions(seq.insert_beta(25, &mut obs)), (15..20).collect::<Vec<_>>());
+        assert_eq!(key_window(seq.as_ref(), &mut obs), Some(DueWindow::new(15, 40)));
+        let f = frontier(&[(18, 18), open(61)]);
+        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        let seq = store.get_mut(&k).expect("the run is read from 18");
+        assert_eq!(positions(seq.insert_beta(18, &mut obs)), (8..15).collect::<Vec<_>>());
+        // 18 settles: the run goes once its window, from 8 now, is settled
+        let f = frontier(&[open(100)]);
+        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        assert!(store.is_empty());
+    }
+
+    /// A live island below a run but within its reach holds the run, however
+    /// much above it settles; one below its reach holds nothing back.
+    /// EVENTUALLY [0,10], tp = ts, betas at 30 (window [20, 40]) and at 60
+    /// (window [50, 70]) under two keys, 25 live.
+    #[test]
+    fn an_island_within_reach_below_holds_the_run() {
+        let interval = TimeInterval::new(0, TS::new(10));
+        let mut due = DueClean::new(interval);
+        let mut store: Store = HashMap::default();
+        let mut obs = ObservationSequence::init();
+        for tp in 0..=200 {
+            obs.insert(tp, tp);
+        }
+        for (key, tp) in [(1, 30), (2, 60)] {
+            let k = vec![Int(key)];
+            let seq = store.entry(k.clone()).or_insert_with(|| init_overlap_free_future_eventually(interval));
+            let _ = seq.insert_beta(tp, &mut obs);
+            super::file_or_lower(&mut due, &k, true, seq.as_ref(), &mut obs);
+        }
+        let f = frontier(&[(25, 25), open(200)]);
+        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        assert!(store.contains_key(&vec![Int(1)]), "25 can still carry a beta that merges into the run at 30");
+        assert!(!store.contains_key(&vec![Int(2)]), "25 cannot reach the run at 60");
+        // a late beta at 25 emits only what the kept run did not
+        let seq = store.get_mut(&vec![Int(1)]).unwrap();
+        assert_eq!(positions(seq.insert_beta(25, &mut obs)), (15..20).collect::<Vec<_>>());
     }
 
     /// The rule's cut after a settled stretch: the first time point that can
