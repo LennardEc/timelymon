@@ -4316,13 +4316,32 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         let mut to_remove = Vec::new();
                         for a_key in to_clean.iter() {
                             if let Some(inner_map) = alphas.get_mut(a_key) {
-                                if CleanUp::CleanUp
-                                    == inner_map.clean_up(
-                                        frontier_tp,
-                                        &mut obs_seq,
-                                        state_cleaner.get_mut(a_key),
-                                    )
-                                {
+                                // I1, per visited key: clean_up drains subscribers
+                                // and parked betas, which moves the key's earliest
+                                // pending tp, and a removed key must leave the
+                                // agenda: the islands-aware hot set selects the
+                                // whole agenda, so a stale entry would be
+                                // dereferenced. Only visited keys change, so
+                                // syncing them replaces the rebuild from every key.
+                                // Keys with no pending subscriber stay OUT of the
+                                // index by design.
+                                let old_min = inner_map.min_tp();
+                                let verdict = inner_map.clean_up(
+                                    frontier_tp,
+                                    &mut obs_seq,
+                                    state_cleaner.get_mut(a_key),
+                                );
+                                let new_min = inner_map.min_tp();
+                                if old_min != new_min {
+                                    if let Some(om) = old_min {
+                                        key_index.remove(&(om, a_key.clone()));
+                                    }
+                                    if let Some(nm) = new_min {
+                                        key_index.insert((nm, a_key.clone()));
+                                    }
+                                }
+                                if CleanUp::CleanUp == verdict {
+                                    debug_assert!(new_min.is_none(), "neg_since removed a key with a pending beta");
                                     to_remove.push(a_key.clone());
                                 }
                             }
@@ -4330,20 +4349,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         for key in to_remove {
                             let _ = alphas.remove(&key);
                             state_cleaner.remove_data(&key);
-                        }
-                        // I1 restore, mirroring since_finite/since_agg: clean_up
-                        // both REMOVES keys and drains prefixes that raise a
-                        // survivor's min_tp, and this operator was the only
-                        // agenda-bearing one not rebuilding afterwards. A stale
-                        // entry used to be harmless because the pinned floor made
-                        // the sweep skip it; the islands-aware hot set selects the
-                        // whole agenda, so it would now be dereferenced. Keys with
-                        // no pending subscriber stay OUT of the index by design.
-                        key_index.clear();
-                        for (tup, betas) in alphas.iter_mut() {
-                            if let Some(m) = betas.min_tp() {
-                                key_index.insert((m, tup.clone()));
-                            }
                         }
                     }
 

@@ -145,6 +145,19 @@ pub struct AntiPartialSequence {
     pub(crate) first_run_orig_low: Option<usize>,
 }
 impl AntiPartialSequence {
+    /// Drops the alpha positions no verdict can still use (the NOT SINCE
+    /// counterpart of past_since trim_dead_alpha). A retained beta at tp j
+    /// reads only the NOT-alpha run after j, and every beta that can still
+    /// arrive lies above the cut, so everything at or below
+    /// min(oldest retained beta - 1, cut) is dead. `oldest_beta` is
+    /// usize::MAX when no beta is retained.
+    pub(crate) fn trim_dead(&mut self, oldest_beta: usize, cut: usize) {
+        if oldest_beta == 0 {
+            return;
+        }
+        self.clean_up((oldest_beta - 1).min(cut));
+    }
+
     /// True when no alpha is known above `cut`: a single unbounded NOT-alpha
     /// run that starts at or below cut + 1. The start matters: an alpha is
     /// stored as the hole before a run, so after trimming, [InfInterval(c)]

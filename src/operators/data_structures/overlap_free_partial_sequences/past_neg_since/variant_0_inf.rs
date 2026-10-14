@@ -83,12 +83,10 @@ pub fn clean_up_0_inf(
         .min()
         .unwrap_or(usize::MAX);
 
-    if min_tps <= frontier_tp && min_tps > 0 {
-        beta_alpha.satisfactions.clean_up(min_tps - 1);
-    }
+    beta_alpha.satisfactions.trim_dead(min_tps, frontier_tp);
     combined_verdict(
         verdict,
-        if beta_alpha.satisfactions.satisfactions.is_empty() {
+        if beta_alpha.satisfactions.holds_no_alpha_above(frontier_tp) {
             CleanUp::CleanUp
         } else {
             Keep

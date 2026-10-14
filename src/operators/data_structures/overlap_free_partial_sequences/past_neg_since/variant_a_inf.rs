@@ -1,7 +1,8 @@
 use std::ops::Range;
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSeqA;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequenceAInf};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{compute_beta_neg_a, insert_beta_neg_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
@@ -73,13 +74,49 @@ fn compute_sats(
     }
 }
 
+/// Whether a parked beta can still produce a verdict. Its run is the NOT-alpha
+/// run right after it; once an alpha at or below the cut ends that run, the
+/// run is final. A parked beta has emitted nothing, so it owes verdicts
+/// exactly when the window opens inside the final run:
+/// ts(reach) >= ts(tp) + a. Timestamps at or below the cut are known; a lookup
+/// that finds none keeps the beta. Mirror of the positive SINCE [a,*) rule.
+fn parked_owes(
+    alpha: &mut AntiPartialSequence,
+    obs_seq: &mut ObservationSequence,
+    a: usize,
+    parked: &PastSeqA,
+    frontier_tp: usize,
+) -> bool {
+    if parked.tp >= frontier_tp {
+        return true;
+    }
+    // The run from tp + 1, clipped to the cut; None: alpha at tp + 1.
+    let reach = match alpha.past_from_to(parked.tp + 1, frontier_tp + 1) {
+        None => parked.tp,
+        Some(AntiIntervals::Literal(end)) | Some(AntiIntervals::Interval(_, end)) => end,
+        Some(AntiIntervals::InfInterval(_)) => return true,
+    };
+    if reach >= frontier_tp {
+        return true;
+    }
+    match (
+        obs_seq.new_associated_interval_tp(parked.tp),
+        obs_seq.new_associated_interval_tp(reach),
+    ) {
+        (Some((beta_ts, _)), Some((_, reach_ts))) => reach_ts >= beta_ts.saturating_add(a),
+        _ => true,
+    }
+}
+
 pub fn clean_up_a_inf(
     beta_alpha: &mut NegativeBetaAlphaSequenceAInf,
     frontier_tp: usize,
-    _obs_seq: &mut ObservationSequence,
+    obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
 ) -> CleanUp {
     let verdict = if let Some(_) = beta_alpha.satisfactions.has_gap(frontier_tp) {
+        let alpha = &mut beta_alpha.satisfactions;
+        let a = beta_alpha.interval.get_start();
         beta_alpha.subscribers.retain(|_, subs| {
             drain_expired_sats_prefix(
                 &mut subs.satisfactions,
@@ -89,6 +126,11 @@ pub fn clean_up_a_inf(
                 |sub| sub.current_tp < frontier_tp && sub.highest_out < frontier_tp,
                 |fs| fs.prev_tp,
             );
+            let parked_before = subs.parked.len();
+            subs.parked.retain(|parked| parked_owes(alpha, obs_seq, a, parked, frontier_tp));
+            if subs.parked.len() != parked_before {
+                subs.min_tp = subs.exact_min_tp();
+            }
             // Fold the parked minimum back into min_tp (see drain core comment;
             // parked is sorted by tp) — keeps the operator's min_tp()
             // quick-reject sound for parked entries below the alpha frontier.
@@ -123,12 +165,10 @@ pub fn clean_up_a_inf(
         .min()
         .unwrap_or(usize::MAX);
 
-    if min_tps <= frontier_tp && min_tps > 0 {
-        beta_alpha.satisfactions.clean_up(min_tps - 1);
-    }
+    beta_alpha.satisfactions.trim_dead(min_tps, frontier_tp);
     combined_verdict(
         verdict,
-        if beta_alpha.satisfactions.satisfactions.is_empty() {
+        if beta_alpha.satisfactions.holds_no_alpha_above(frontier_tp) {
             CleanUp::CleanUp
         } else {
             Keep

@@ -131,6 +131,24 @@ pub fn clean_up_a_b(
             },
             |fs| fs.prev_tp,
         );
+        // A parked beta whose window has closed can no longer produce a
+        // verdict: compute_sats ran for this key before clean-up, with every
+        // alpha and timestamp of the window known, and left it parked. Same
+        // rule as the positive SINCE [a,b]; without it such betas stayed for
+        // good and kept their key hot.
+        let parked_before = subs.parked.len();
+        subs.parked.retain(|p| {
+            if p.tp >= frontier_tp {
+                return true;
+            }
+            match _extract_ts(obs_seq.interval_at_capped(p.tp, frontier_tp)) {
+                Some(p_ts) => p_ts + beta_alpha.interval.get_raw_end() >= frontier_ts,
+                None => true,
+            }
+        });
+        if subs.parked.len() != parked_before {
+            subs.min_tp = subs.exact_min_tp();
+        }
         // Fold the parked minimum back into min_tp (see drain core comment;
         // parked is sorted by tp). Required for the operator's min_tp()
         // quick-reject: a parked entry below the alpha frontier must keep
@@ -159,12 +177,10 @@ pub fn clean_up_a_b(
         .min()
         .unwrap_or(usize::MAX);
 
-    if min_tps <= frontier_tp && min_tps > 0 {
-        beta_alpha.satisfactions.clean_up(min_tps - 1);
-    }
+    beta_alpha.satisfactions.trim_dead(min_tps, frontier_tp);
     combined_verdict(
         verdict,
-        if beta_alpha.satisfactions.satisfactions.is_empty() {
+        if beta_alpha.satisfactions.holds_no_alpha_above(frontier_tp) {
             CleanUp::CleanUp
         } else {
             Keep
