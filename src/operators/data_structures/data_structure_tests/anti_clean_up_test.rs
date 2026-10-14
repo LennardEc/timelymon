@@ -111,4 +111,43 @@ mod anti_clean_up_test {
         assert_eq!(released, vec![Single(100)]);
         assert_eq!(alpha.clean_up_to(120, &mut st), CleanUp::CleanUp);
     }
+    // The equal-attribute anti-join keeps both halves of a key in one entry
+    // and drops it only when both answer CleanUp. A half that never received
+    // anything used to answer Keep, so a key seen on one side only stayed for
+    // good, and every frontier advance walked it again.
+    #[test]
+    fn empty_alpha_half_answers_clean_up() {
+        let mut alpha = init_anti_sats_alpha();
+        let mut st = cleaner();
+        assert_eq!(alpha.clean_up_to(0, &mut st), CleanUp::CleanUp);
+        assert_eq!(alpha.clean_up_to(49, &mut st), CleanUp::CleanUp);
+    }
+
+    #[test]
+    fn empty_beta_half_answers_clean_up() {
+        let mut beta = init_anti_sats_beta();
+        let mut st = cleaner();
+        assert_eq!(beta.clean_up_to(0, &mut st), CleanUp::CleanUp);
+        assert_eq!(beta.clean_up_to(49, &mut st), CleanUp::CleanUp);
+    }
+
+    // An alpha half that has only parked alphas still owes them.
+    #[test]
+    fn alpha_half_with_only_parked_alphas_keeps_entry() {
+        let mut alpha = init_anti_sats_alpha();
+        assert!(alpha.insert_alpha(vec![Single(100)], ElapsedUpTo(6)).is_empty());
+        let mut st = cleaner();
+        assert_eq!(alpha.clean_up_to(49, &mut st), CleanUp::Keep);
+        assert_eq!(alpha.unpark_stashed_alphas(ElapsedUpTo(150)), vec![Single(100)]);
+    }
+
+    // A beta half with a beta above the cut-off still excludes a later alpha.
+    #[test]
+    fn beta_half_above_the_cut_keeps_entry() {
+        let mut beta = init_anti_sats_beta();
+        beta.insert_beta(vec![Single(60)]);
+        let mut st = cleaner();
+        assert_eq!(beta.clean_up_to(49, &mut st), CleanUp::Keep);
+        assert_eq!(beta.anti_join(vec![Multiple(59, 61)]), vec![Single(59), Single(61)]);
+    }
 }

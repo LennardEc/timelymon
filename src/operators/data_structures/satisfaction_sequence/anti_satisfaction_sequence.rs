@@ -133,6 +133,14 @@ impl AntiSatisfactionSequenceAlpha for AntiSatisfactionSequenceAlphaData {
         inclusive_cut_off: usize,
         state: &mut RelationalStateCleaner,
     ) -> CleanUp {
+        // An alpha half with no satisfaction and nothing parked holds nothing a
+        // later query needs: every alpha still to come lies above the cut-off.
+        // It answered Keep before, and the equal-attribute anti-join, which pairs
+        // both halves in one entry, kept every key that only ever saw betas.
+        if self.satisfactions.is_empty() && self.stash.is_empty() {
+            state.register_nothing();
+            return CleanUp::CleanUp;
+        }
         if inclusive_cut_off < self.min {
             state.insert_range(self.min, self.max, self.satisfactions.len());
             return CleanUp::Keep;
@@ -336,6 +344,14 @@ impl AntiSatisfactionSequenceBeta for AntiSatisfactionSequenceBetaData {
         inclusive_cut_off: usize,
         state: &mut RelationalStateCleaner,
     ) -> CleanUp {
+        // An empty beta half excludes nothing, now or later: every alpha still
+        // to come lies above the cut-off, and so does every beta that could
+        // exclude it. It answered Keep before, so the equal-attribute anti-join
+        // kept every key that only ever saw alphas.
+        if self.satisfactions.is_empty() {
+            state.register_nothing();
+            return CleanUp::CleanUp;
+        }
         if inclusive_cut_off < self.min {
             state.insert_range(self.min, self.max, self.satisfactions.len());
             return CleanUp::Keep;
