@@ -1341,13 +1341,14 @@ pub fn assign_d_vars(f_args: &[Arg], d_args: Vec<Constant>) -> Option<Vec<Consta
 
 /// tp = ts: the domain cuts (see `OperatorOptions::domain_cut`) the operands of
 /// `plan` are built under, given the cut on `plan` itself. The identity dates
-/// the time points the input never delivers too, before the first and after
-/// the last, and a bounded ONCE or EVENTUALLY on it holds there where the dated
-/// one does not. A verdict there is harmless only once something meets it with
-/// a side that holds only at delivered time points: a join partner, or the
-/// positive side of an anti-join for its negated side. Projections, extensions,
-/// filters and unions keep their operands' time points, so a cut on them
-/// passes through; every other operator needs exact operands.
+/// the time points the input never delivers too, before the first, after the
+/// last and in a gap, and a bounded ONCE or EVENTUALLY on it holds there where
+/// the dated one does not. A verdict there is harmless only once something
+/// meets it with a side that holds only at delivered time points: a join
+/// partner, or the positive side of an anti-join for its negated side.
+/// Projections, extensions, filters and unions keep their operands' time
+/// points, so a cut on them passes through; every other operator needs exact
+/// operands.
 fn operand_cuts<V>(
     plan: &Expr,
     cut: bool,
@@ -1384,8 +1385,9 @@ fn operand_cuts<V>(
 
 /// tp = ts: does the bounded ONCE or EVENTUALLY `plan` date by the identity?
 /// Only under a cut, and only over an operand that holds at delivered time
-/// points alone: a beta there has, inside the domain, exactly the dated
-/// window. Every other bounded ONCE and EVENTUALLY keeps the dated sequence.
+/// points alone: a beta there has, at every delivered time point, exactly the
+/// dated window. Every other bounded ONCE and EVENTUALLY, among them one over
+/// another window, keeps the dated sequence.
 fn dates_by_identity<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize), V>) -> bool {
     match plan {
         Once(a, interval) | Eventually(a, interval) => {
@@ -1396,11 +1398,12 @@ fn dates_by_identity<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize
 }
 
 /// tp = ts: does every verdict of `e` lie at a time point the input delivers?
-/// Conservative, true only where each verdict sits at an operand's time point
-/// or a dated one: base predicates (a fact dates its own time point), the
-/// relational connectives over such operands, and ONCE and bounded EVENTUALLY
-/// over them. Not, e.g., TRUE or `EVENTUALLY [0,*)`, which also hold at the
-/// undated time points before the first delivered one, nor a let-bound name.
+/// Conservative, true only where each verdict sits at a fact's time point:
+/// base predicates (a fact dates its own time point) and the relational
+/// connectives over them. Not a temporal operator: a dated ONCE or EVENTUALLY
+/// also holds at an undated time point inside the trace (a gap) once the
+/// time point's timestamp interval guarantees the window, and TRUE or
+/// `EVENTUALLY [0,*)` also before the first one. Nor a let-bound name.
 fn delivered_only<V>(e: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
     match e {
         EMPTY => true,
@@ -1412,9 +1415,7 @@ fn delivered_only<V>(e: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
         | ExtendVar(_, _, a)
         | ExtendVal(_, _, a)
         | Filter(_, _, a, _)
-        | NegFilter(_, _, a)
-        | Once(a, _) => delivered_only(a, let_map),
-        Eventually(a, interval) => !interval.is_infinite() && delivered_only(a, let_map),
+        | NegFilter(_, _, a) => delivered_only(a, let_map),
         _ => false,
     }
 }

@@ -149,13 +149,14 @@ pub struct ProgArgs {
     /// knows each time point's timestamp before it arrives and answers window
     /// queries by arithmetic, wherever the formula meets its verdicts with facts
     /// (joined with them, or negated under them). Arithmetic also dates the
-    /// time points before the first and after the last one the input dates,
-    /// and only such a meeting discards the verdicts there; every other window
-    /// and operator stays dated. The verdicts are those without the flag: the
-    /// time domain still ends at the last time point the input dated. A fact
-    /// without a timestamp is dated with its tp; a fact or ELAPSED claim whose
-    /// timestamp differs from its tp breaks the promise: the fact is dropped
-    /// and the claim's timestamp is not used, with a warning
+    /// time points the input does not date, before the first, after the last
+    /// and in a gap, and only such a meeting discards the verdicts there; every
+    /// other window (also one over a window) and operator stays dated. The
+    /// verdicts are those without the flag: the time domain still ends at the
+    /// last time point the input dated. A fact without a timestamp is dated
+    /// with its tp; a fact or ELAPSED claim whose timestamp differs from its tp
+    /// breaks the promise: the fact is dropped and the claim's timestamp is not
+    /// used, with a warning
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
 

@@ -549,12 +549,12 @@ pub struct OperatorOptions {
     /// every other operator keeps the dated observation sequence.
     tp_eq_ts: bool,
     /// Set per operand by the dataflow constructor under tp = ts: the consumer
-    /// of the subformula being built discards every verdict it gives outside
-    /// the delivered time domain (before the first or after the last time point
-    /// the input dates), because it meets the verdicts with a side that holds
-    /// only at delivered time points. Only there may a bounded ONCE or
-    /// EVENTUALLY date by the identity, which also dates the time points
-    /// outside that domain. Read and cleared on entry to every plan node.
+    /// of the subformula being built discards every verdict it gives at a time
+    /// point the input does not date (before the first, after the last or in a
+    /// gap), because it meets the verdicts with a side that holds only at
+    /// delivered time points. Only there may a bounded ONCE or EVENTUALLY date
+    /// by the identity, which also dates those time points. Read and cleared on
+    /// entry to every plan node.
     domain_cut: bool,
 }
 

@@ -4,19 +4,24 @@
 //! arrives (ts = tp), answers window queries by arithmetic and skips the work
 //! that only grows a verdict range as timestamps arrive, wherever the formula
 //! discards its verdicts outside the delivered time domain; every other
-//! operator keeps the dated observation sequence. On a trace whose time points
-//! are dense with ts = tp, the dated run and the tp = ts run must give the same
-//! verdicts, whatever the feed order and the worker count. That includes the
-//! time points outside the trace: the time domain ends at the last time point
-//! the input dates, and before the first one no bounded window holds, so the
-//! traces carry no padding and may start above 0.
+//! operator keeps the dated observation sequence. On a trace with ts = tp, the
+//! dated run and the tp = ts run must give the same verdicts, whatever the feed
+//! order and the worker count. That includes the time points outside the
+//! trace: the time domain ends at the last time point the input dates, and
+//! before the first one no bounded window holds, so the traces carry no padding
+//! and may start above 0. It includes the time points of a gap too, which the
+//! input leaves undated (empty under the promise): a dated window holds there
+//! once the interval of their timestamps guarantees it, so a window over a
+//! window, or next to one, stays dated.
 //!
 //! The same holds under ELAPSED islands: on the straggler fixtures, fed claim by
 //! claim with one time point left pending to the end (in file order, and with
 //! the straggler's facts and date held back until after every other claim),
 //! closed by a WATERMARK above the last time point, and shifted to start at 10
 //! with and without a leading WATERMARK, the tp = ts run agrees with the dated
-//! run in file order.
+//! run in file order; with a gap of ten time points, left pending, closed by a
+//! WATERMARK or without any claim, it agrees with the dated run of the same
+//! lines.
 #[cfg(test)]
 mod tests {
     use crate::dataflow_constructor::dataflow_constructor::identity_windows;
@@ -65,7 +70,10 @@ mod tests {
     }
 
     /// `LEN` time points from `start` on: nothing before `start` is dated.
-    fn trace(seed: u64, start: usize) -> Vec<Round> {
+    /// With `gaps`, the time points `start + 8` and `start + 17 ..= start + 22`
+    /// are left out (neither dated nor holding a fact): under the promise they
+    /// are empty, and the dated run dates them only by an interval.
+    fn trace(seed: u64, start: usize, gaps: bool) -> Vec<Round> {
         let mut rng = XorShift(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         (start..start + LEN)
             .map(|tp| {
@@ -81,6 +89,7 @@ mod tests {
                     .collect();
                 (tp, facts)
             })
+            .filter(|(tp, _)| !gaps || !(tp - start == 8 || (17..=22).contains(&(tp - start))))
             .collect()
     }
 
@@ -192,8 +201,11 @@ mod tests {
     /// joined, negated, projected and united (they date by the identity), also
     /// next to a side that holds before the first time point. The merged
     /// connectives are left out: the flag does not touch them, and their dated
-    /// runs already disagree across feeds.
-    const FORMULAS: [&str; 59] = [
+    /// runs already disagree across feeds. The last ones put a window next to,
+    /// or over, a window wide enough to hold across the traces' gaps (they stay
+    /// dated), and windows over facts across the gaps (they date by the
+    /// identity).
+    const FORMULAS: [&str; 68] = [
         "ONCE [0,3] A(x0,x1)",
         "ONCE [2,5] A(x0,x1)",
         "ONCE [0,0] A(x0,x1)",
@@ -258,23 +270,37 @@ mod tests {
         "(EVENTUALLY [0,*) B(x0,x1)) AND (EVENTUALLY [2,5] A(x0,x1))",
         "NEXT [0,3] (ONCE [2,4] A(x0,x1))",
         "(EVENTUALLY [0,*) B(x0,x1)) AND NOT (EVENTUALLY [2,5] A(x0,x1))",
+        "(ONCE [0,8] A(x0,x1)) AND (ONCE [1,3] B(x0,x1))",
+        "(ONCE [0,*) A(x0,x1)) AND (EVENTUALLY [2,5] B(x0,x1))",
+        "(ONCE [0,*) A(x0,x1)) AND NOT (EVENTUALLY [1,3] B(x0,x1))",
+        "(EVENTUALLY [0,8] A(x0,x1)) AND NOT (EVENTUALLY [2,5] B(x0,x1))",
+        "B(x0,x1) AND ONCE [1,3] (ONCE [0,8] A(x0,x1))",
+        "B(x0,x1) AND EVENTUALLY [1,3] (EVENTUALLY [0,8] A(x0,x1))",
+        "((ONCE [0,8] A(x0,x1)) AND NOT B(x0,x1)) AND (ONCE [1,3] C(x0))",
+        "B(x0,x1) AND ONCE [2,8] A(x0,x1)",
+        "B(x0,x1) AND NOT EVENTUALLY [0,8] A(x0,x1)",
     ];
 
     /// The tp = ts run under every feed and worker count against the dated run
-    /// in order at one worker, on traces starting at 0, 10 and 5. Returns the
-    /// dated runs under other feeds that disagree with that reference
-    /// themselves, which is not this flag's doing.
+    /// in order at one worker, on traces starting at 0, 10 and 5, and on two
+    /// with gaps starting at 0 and 10. Returns the dated runs under other feeds
+    /// that disagree with that reference themselves, which is not this flag's
+    /// doing.
     ///
     /// A formula without a window that dates by the identity builds the same
-    /// dataflow with and without the flag, so it runs at one worker only: at
-    /// two its runs would test the dated operators' multi-worker behaviour,
-    /// which on this line still loses verdicts under load in this harness
-    /// (e.g. `NEXT [1,1] C(x0)`, `ONCE [0,3] (A AND NOT B)`).
+    /// dataflow with and without the flag, so it runs at one worker only, and
+    /// against the dated run under the same feed: at two workers, or against
+    /// the reference, its runs would test the dated operators' own multi-worker
+    /// and feed behaviour, which on this line still loses verdicts in this
+    /// harness (at two workers under load `NEXT [1,1] C(x0)` and `ONCE [0,3]
+    /// (A AND NOT B)`; under a shuffled feed a NEXT at the undated time point
+    /// of a gap).
     fn check(policy: &str, nonempty: &mut usize) -> Vec<String> {
         let mut dated_disagreements = Vec::new();
-        let worker_counts: &[usize] = if identity_windows(policy).is_empty() { &[1] } else { &[1, 2] };
-        for (seed, start) in [(1u64, 0usize), (2, 10), (3, 5)] {
-            let rounds = trace(seed, start);
+        let identity = !identity_windows(policy).is_empty();
+        let worker_counts: &[usize] = if identity { &[1, 2] } else { &[1] };
+        for (seed, start, gaps) in [(1u64, 0usize, false), (2, 10, false), (3, 5, false), (4, 0, true), (5, 10, true)] {
+            let rounds = trace(seed, start, gaps);
             let reference = run(policy, &rounds, 1, Feed::Together, false);
             *nonempty += !reference.is_empty() as usize;
             for &workers in worker_counts {
@@ -291,17 +317,18 @@ mod tests {
                         }
                         tp_eq_ts = run(policy, &rounds, workers, feed, true);
                     }
-                    assert_eq!(
-                        reference, tp_eq_ts,
-                        "`{policy}`, seed {seed}, start {start}, {workers} worker(s), {feed:?}: \
-                         missing under --tp-eq-ts {:?}, extra {:?}",
-                        reference.difference(&tp_eq_ts).collect::<Vec<_>>(),
-                        tp_eq_ts.difference(&reference).collect::<Vec<_>>()
-                    );
                     let dated = run(policy, &rounds, workers, feed, false);
+                    let expected = if identity { &reference } else { &dated };
+                    assert_eq!(
+                        *expected, tp_eq_ts,
+                        "`{policy}`, seed {seed}, start {start}, gaps {gaps}, {workers} worker(s), {feed:?}: \
+                         missing under --tp-eq-ts {:?}, extra {:?}",
+                        expected.difference(&tp_eq_ts).collect::<Vec<_>>(),
+                        tp_eq_ts.difference(expected).collect::<Vec<_>>()
+                    );
                     if dated != reference {
                         dated_disagreements.push(format!(
-                            "`{policy}`, seed {seed}, start {start}, {workers} worker(s), {feed:?}: \
+                            "`{policy}`, seed {seed}, start {start}, gaps {gaps}, {workers} worker(s), {feed:?}: \
                              dated run misses {:?}, adds {:?}",
                             reference.difference(&dated).collect::<Vec<_>>(),
                             dated.difference(&reference).collect::<Vec<_>>()
@@ -329,13 +356,15 @@ mod tests {
 
     /// Where the identity is used: under a join with a partner, or as the
     /// negated side of an anti-join with a positive side, that holds only at
-    /// delivered time points, through projections, filters and unions, and
-    /// only over an operand that holds only there. The Wikimedia shapes (thesis
-    /// R1-R4 and R6) keep it on every window; a window alone, nested in
-    /// another, or next to a side holding before the first time point is dated.
+    /// delivered time points (facts and the relational connectives over them),
+    /// through projections, filters and unions, and only over an operand that
+    /// holds only there. The Wikimedia shapes (thesis R1-R4 and R6) keep it on
+    /// every window, as do windows nested through a join with a fact; a window
+    /// alone, over another window, or next to one or to a side holding before
+    /// the first time point is dated.
     #[test]
     fn tp_eq_ts_dates_by_the_identity_only_where_the_domain_is_cut() {
-        let cases: [(&str, usize); 19] = [
+        let cases: [(&str, usize); 27] = [
             // thesis R1 (artifact R1_bot_like_editing)
             (
                 "edit(w, t, ns, u, \"False\", m, lo, ln, ro, rn) AND (ONCE [1,60] ((EXISTS w2, t2, ns2, m2, lo2, ln2, ro2, rn2 . edit(w2, t2, ns2, u, \"False\", m2, lo2, ln2, ro2, rn2)) AND (ONCE [1,60] (EXISTS w3, t3, ns3, m3, lo3, ln3, ro3, rn3 . edit(w3, t3, ns3, u, \"False\", m3, lo3, ln3, ro3, rn3)))))",
@@ -361,9 +390,18 @@ mod tests {
             ("(ONCE [1,4] A(x0,x1)) AND B(x0,x1)", 1),
             ("C(x0) AND ((ONCE [0,3] A(x0,x1)) AND NOT B(x0,x1))", 1),
             ("B(x0,x1) AND ((ONCE [0,2] A(x0,x1)) OR (EVENTUALLY [1,2] A(x0,x1)))", 2),
-            ("(ONCE [0,3] A(x0,x1)) AND (EVENTUALLY [0,2] B(x0,x1))", 1),
-            ("B(x0,x1) AND NOT (EVENTUALLY [0,2] (ONCE [1,2] A(x0,x1)))", 1),
-            ("(ONCE [0,3] (EVENTUALLY [2,5] A(x0,x1))) AND B(x0,x1)", 1),
+            ("B(x0,x1) AND ONCE [1,4] (C(x0) AND ONCE [1,3] A(x0,x1))", 2),
+            ("B(x0,x1) AND ONCE [2,8] A(x0,x1)", 1),
+            ("B(x0,x1) AND NOT EVENTUALLY [0,8] A(x0,x1)", 1),
+            // A window next to or over a window: the dated one holds in a gap.
+            ("(ONCE [0,3] A(x0,x1)) AND (EVENTUALLY [0,2] B(x0,x1))", 0),
+            ("B(x0,x1) AND NOT (EVENTUALLY [0,2] (ONCE [1,2] A(x0,x1)))", 0),
+            ("(ONCE [0,3] (EVENTUALLY [2,5] A(x0,x1))) AND B(x0,x1)", 0),
+            ("(ONCE [0,8] A(x0,x1)) AND (ONCE [1,3] B(x0,x1))", 0),
+            ("(ONCE [0,*) A(x0,x1)) AND (EVENTUALLY [2,5] B(x0,x1))", 0),
+            ("(EVENTUALLY [0,8] A(x0,x1)) AND NOT (EVENTUALLY [2,5] B(x0,x1))", 0),
+            ("B(x0,x1) AND ONCE [1,3] (ONCE [0,8] A(x0,x1))", 0),
+            ("((ONCE [0,8] A(x0,x1)) AND NOT B(x0,x1)) AND (ONCE [1,3] C(x0))", 0),
             ("ONCE [2,5] A(x0,x1)", 0),
             ("EVENTUALLY [2,5] A(x0,x1)", 0),
             ("(ONCE [0,3] A(x0,x1)) AND NOT B(x0,x1)", 0),
@@ -402,9 +440,28 @@ mod tests {
         /// A WATERMARK ten time points above the last one last: the time points
         /// after the trace elapse undated.
         closing_watermark: bool,
+        /// Every line of the time points `GAP` left out: they stay undated.
+        gap: bool,
+        /// A WATERMARK above the gap right after it: its time points elapse
+        /// undated.
+        gap_watermark: bool,
+        /// Every ELAPSED claim left out: nothing elapses before the end.
+        no_claims: bool,
     }
 
-    const IN_ORDER: Shape = Shape { late: false, shift: 0, leading_watermark: false, closing_watermark: false };
+    const IN_ORDER: Shape = Shape {
+        late: false,
+        shift: 0,
+        leading_watermark: false,
+        closing_watermark: false,
+        gap: false,
+        gap_watermark: false,
+        no_claims: false,
+    };
+
+    /// The time points a gapped fixture leaves out, away from either fixture's
+    /// straggler (0 and 150).
+    const GAP: std::ops::RangeInclusive<usize> = 100..=109;
 
     /// The fixture's lines in `shape`.
     fn fixture(name: &str, shape: Shape) -> Vec<Line> {
@@ -418,7 +475,19 @@ mod tests {
                 ParserReturn::Elapsed(tp, ts) => Some(Line::Elapsed(tp + s, ts + s)),
                 _ => None,
             })
+            .filter(|l| match l {
+                Line::Fact(tp, ..) => !(shape.gap && GAP.contains(&(tp - s))),
+                Line::Elapsed(tp, _) => !shape.no_claims && !(shape.gap && GAP.contains(&(tp - s))),
+                Line::Watermark(_) => true,
+            })
             .collect();
+        if shape.gap_watermark {
+            let after = lines
+                .iter()
+                .position(|l| matches!(l, Line::Fact(tp, ..) | Line::Elapsed(tp, _) if tp - s > *GAP.end()))
+                .unwrap();
+            lines.insert(after, Line::Watermark(GAP.end() + 1 + s));
+        }
         let elapsed: BTreeSet<usize> = lines
             .iter()
             .filter_map(|l| if let Line::Elapsed(tp, _) = l { Some(*tp) } else { None })
@@ -545,8 +614,9 @@ mod tests {
 
     /// Bounded ONCE and EVENTUALLY alone, nested and under the connectives on
     /// the fixtures' binary predicates, with a dated SINCE, a dated aggregation
-    /// and a LETPAST over a bounded ONCE as controls.
-    const ISLAND_FORMULAS: [&str; 27] = [
+    /// and a LETPAST over a bounded ONCE as controls; the last ones with windows
+    /// wide enough to hold across the gap, next to or over another window.
+    const ISLAND_FORMULAS: [&str; 36] = [
         "ONCE [0,3] A(x0,x1)",
         "ONCE [2,5] A(x0,x1)",
         "(ONCE [1,4] A(x0,x1)) AND B(x0,x1)",
@@ -574,16 +644,29 @@ mod tests {
         "(EVENTUALLY [0,*) B(x0,x1)) AND (EVENTUALLY [2,5] A(x0,x1))",
         "NEXT [0,3] (ONCE [2,4] A(x0,x1))",
         "(EVENTUALLY [0,*) B(x0,x1)) AND NOT (EVENTUALLY [2,5] A(x0,x1))",
+        "(ONCE [0,20] A(x0,x1)) AND (ONCE [1,3] B(x0,x1))",
+        "(EVENTUALLY [0,20] A(x0,x1)) AND NOT (EVENTUALLY [2,5] B(x0,x1))",
+        "(ONCE [0,*) A(x0,x1)) AND (EVENTUALLY [2,5] B(x0,x1))",
+        "(ONCE [0,*) A(x0,x1)) AND NOT (EVENTUALLY [1,3] B(x0,x1))",
+        "B(x0,x1) AND ONCE [1,3] (ONCE [0,20] A(x0,x1))",
+        "B(x0,x1) AND EVENTUALLY [1,3] (EVENTUALLY [0,20] A(x0,x1))",
+        "((ONCE [0,20] A(x0,x1)) AND NOT B(x0,x1)) AND (ONCE [1,3] C(x0,x1))",
+        "B(x0,x1) AND ONCE [2,20] A(x0,x1)",
+        "B(x0,x1) AND NOT EVENTUALLY [0,20] A(x0,x1)",
     ];
 
     /// The tp = ts run on the straggler fixtures against the dated run in file
     /// order: in file order and with the straggler held back, closed by a
     /// WATERMARK above the trace, and shifted to start at 10 with and without a
-    /// leading WATERMARK. One worker: the islands' multi-worker runs are covered
-    /// by the regression replays.
+    /// leading WATERMARK; and with a gap (pending, closed by a WATERMARK, without
+    /// claims) against the dated run of the same lines. One worker: the islands'
+    /// multi-worker runs are covered by the regression replays.
     #[test]
     fn tp_eq_ts_keeps_every_verdict_of_the_dated_run_under_elapsed_islands() {
-        let shapes: [(&str, Shape, Shape); 5] = [
+        let gap = Shape { gap: true, ..IN_ORDER };
+        let gap_watermark = Shape { gap: true, gap_watermark: true, ..IN_ORDER };
+        let gap_no_claims = Shape { gap: true, no_claims: true, ..IN_ORDER };
+        let shapes: [(&str, Shape, Shape); 8] = [
             ("in file order", IN_ORDER, IN_ORDER),
             ("straggler held back", Shape { late: true, ..IN_ORDER }, IN_ORDER),
             ("closing watermark", Shape { closing_watermark: true, ..IN_ORDER }, Shape { closing_watermark: true, ..IN_ORDER }),
@@ -593,6 +676,9 @@ mod tests {
                 Shape { shift: 10, leading_watermark: true, ..IN_ORDER },
                 Shape { shift: 10, leading_watermark: true, ..IN_ORDER },
             ),
+            ("gap pending", gap, gap),
+            ("gap closed by a watermark", gap_watermark, gap_watermark),
+            ("gap without claims", gap_no_claims, gap_no_claims),
         ];
         let mut nonempty = 0;
         let mut dated = Vec::new();

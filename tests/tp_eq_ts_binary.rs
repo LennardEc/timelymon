@@ -6,11 +6,12 @@
 //!
 //! Each case feeds a straggler fixture on stdin (`-w 1 -m 1 -S 1`): as it is,
 //! closed by a WATERMARK above the trace, and moved up to start at 10 with and
-//! without a leading WATERMARK; and once without its ELAPSED claims at the
-//! default step. The formulas date by the identity (a window joined with, or
-//! negated under, a fact) or stay dated under the flag (a window alone or
-//! nested in another, whose verdicts outside the time domain would reach the
-//! output).
+//! without a leading WATERMARK; with a gap of ten time points that no line
+//! dates, left pending, closed by a WATERMARK, and without claims; and once
+//! without its ELAPSED claims at the default step. The formulas date by the
+//! identity (a window joined with, or negated under, a fact) or stay dated
+//! under the flag (a window alone, over another window or next to one, whose
+//! verdicts at undated time points would reach the output).
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -19,7 +20,7 @@ use std::process::{Command, Stdio};
 /// (time point, rendered valuation)
 type Verdicts = BTreeSet<(usize, String)>;
 
-const FORMULAS: [&str; 15] = [
+const FORMULAS: [&str; 23] = [
     "(ONCE [1,4] A(x0,x1)) AND B(x0,x1)",
     "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))",
     "B(x0,x1) AND ONCE [1,4] (C(x0,x1) AND ONCE [1,3] A(x0,x1))",
@@ -35,6 +36,14 @@ const FORMULAS: [&str; 15] = [
     "ONCE [0,3] (EVENTUALLY [2,5] A(x0,x1))",
     "z <- SUM x; y (EVENTUALLY [0,3] (ONCE [0,2] A(x,y)))",
     "(NOT A(x0,x1)) UNTIL [0,4] (ONCE [1,2] B(x0,x1))",
+    "(ONCE [0,20] A(x0,x1)) AND (ONCE [1,3] B(x0,x1))",
+    "(EVENTUALLY [0,20] A(x0,x1)) AND NOT (EVENTUALLY [2,5] B(x0,x1))",
+    "(ONCE [0,*) A(x0,x1)) AND (EVENTUALLY [2,5] B(x0,x1))",
+    "B(x0,x1) AND ONCE [1,3] (ONCE [0,20] A(x0,x1))",
+    "B(x0,x1) AND EVENTUALLY [1,3] (EVENTUALLY [0,20] A(x0,x1))",
+    "((ONCE [0,20] A(x0,x1)) AND NOT B(x0,x1)) AND (ONCE [1,3] C(x0,x1))",
+    "B(x0,x1) AND ONCE [2,20] A(x0,x1)",
+    "B(x0,x1) AND NOT EVENTUALLY [0,20] A(x0,x1)",
 ];
 
 fn fixture(name: &str) -> String {
@@ -60,6 +69,32 @@ fn shifted(text: &str, by: usize) -> String {
             })
             .collect();
         out.push_str(&fields.join(", "));
+        out.push('\n');
+    }
+    out
+}
+
+/// The fixture without a line at the time points `lo..=hi`, which no line then
+/// dates; with `watermark`, a WATERMARK above them right after them.
+fn gapped(text: &str, lo: usize, hi: usize, watermark: bool) -> String {
+    let tp_of = |line: &str| -> usize {
+        match line.strip_prefix(">ELAPSED ") {
+            Some(claim) => claim.split_once(" @ ").unwrap().0.trim().parse().unwrap(),
+            None => line.split(", ").find_map(|f| f.strip_prefix("tp=")).unwrap().parse().unwrap(),
+        }
+    };
+    let mut out = String::new();
+    let mut closed = !watermark;
+    for line in text.lines() {
+        let tp = tp_of(line);
+        if (lo..=hi).contains(&tp) {
+            continue;
+        }
+        if tp > hi && !closed {
+            out.push_str(&format!(">WATERMARK {}<\n", hi + 1));
+            closed = true;
+        }
+        out.push_str(line);
         out.push('\n');
     }
     out
@@ -135,6 +170,28 @@ fn tp_eq_ts_binary_from_10() {
     let input = shifted(&fixture("pf_straggler_mid.csv"), 10);
     same_verdicts("pf_straggler_mid from 10", &input, "1");
     same_verdicts("pf_straggler_mid from 10 after WATERMARK 10", &(">WATERMARK 10<\n".to_string() + &input), "1");
+}
+
+/// Time points 100-109 have no line: the dated run dates them by an interval,
+/// on which a dated window can hold, while the identity dates them exactly.
+#[test]
+fn tp_eq_ts_binary_with_a_gap() {
+    let text = fixture("pf_straggler_mid.csv");
+    same_verdicts("pf_straggler_mid, gap pending", &gapped(&text, 100, 109, false), "1");
+    same_verdicts("pf_straggler_mid, gap closed by WATERMARK 110", &gapped(&text, 100, 109, true), "1");
+    let facts: String = text.lines().filter(|l| !l.starts_with('>')).map(|l| format!("{l}\n")).collect();
+    same_verdicts("pf_straggler_mid without claims, gap", &gapped(&facts, 100, 109, false), "1");
+}
+
+/// The smallest gap: tps 2-4 have no line, so their timestamps lie in [1,5].
+/// The dated ONCE [0,20] A holds there, the dated ONCE [1,3] B does not; by
+/// the identity the latter would, and the join would hold at 2-4.
+#[test]
+fn tp_eq_ts_binary_window_next_to_a_window_across_a_gap() {
+    let input = "A, tp=0, ts=0, x0=1, x1=1\nB, tp=1, ts=1, x0=1, x1=1\nA, tp=5, ts=5, x0=9, x1=9\n";
+    let policy = "(ONCE [0,20] A(x0,x1)) AND (ONCE [1,3] B(x0,x1))";
+    assert_eq!(run(policy, input, "1", false), Verdicts::new());
+    assert_eq!(run(policy, input, "1", true), Verdicts::new());
 }
 
 /// Facts alone date every time point; no claim, the default step.
