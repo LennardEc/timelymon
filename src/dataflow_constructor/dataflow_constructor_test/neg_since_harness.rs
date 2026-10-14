@@ -43,6 +43,12 @@ pub(super) enum Feed {
     /// receive something there, or see a frontier beyond it before the inputs
     /// close, which depends on the schedule (in the plain plan as well).
     Undated(u64),
+    /// The time points of `Undated(seed)`, each delayed by up to three places
+    /// (the second seed), each input's frontier at its lowest time point not
+    /// yet delivered: a dated time point can arrive after a later one, so the
+    /// nearest date delivered after an undated time point need not be its
+    /// neighbour yet.
+    UndatedShuffled(u64, u64),
     /// In order, and the time points without facts get no timestamp: gaps.
     /// Under `--tp-eq-ts` the readers date every fact with its time point, so
     /// a time point without a timestamp is one the input never delivers.
@@ -145,6 +151,11 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
             order.swap(i, rng.below(i + 1));
         }
     }
+    if let Feed::UndatedShuffled(_, seed) = feed {
+        let mut rng = XorShift(seed | 1);
+        let delay: Vec<usize> = order.iter().map(|_| rng.below(4)).collect();
+        order.sort_by_key(|&round| (round + delay[round], round));
+    }
     let rounds_owned = rounds.to_vec();
 
     timely::execute(timely::Config::process(workers), move |worker| {
@@ -180,7 +191,12 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
             let mut steps: Vec<(Option<usize>, Option<usize>)> = Vec::new();
             let undated = undated_rounds(feed, rounds);
             match feed {
-                Feed::Together | Feed::Shuffled(_) | Feed::Elapsed(_) | Feed::Undated(_) | Feed::Gaps => {
+                Feed::Together
+                | Feed::Shuffled(_)
+                | Feed::Elapsed(_)
+                | Feed::Undated(_)
+                | Feed::UndatedShuffled(..)
+                | Feed::Gaps => {
                     steps.extend(order.iter().map(|&round| (Some(round), Some(round))));
                 }
                 Feed::DataThenTime => {
@@ -239,7 +255,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
 pub(super) fn undated_rounds(feed: Feed, rounds: &[Round]) -> Vec<bool> {
     let mut undated = vec![false; rounds.len()];
     match feed {
-        Feed::Undated(seed) => {
+        Feed::Undated(seed) | Feed::UndatedShuffled(seed, _) => {
             let mut rng = XorShift(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
             undated.iter_mut().for_each(|u| *u = rng.below(5) == 0);
         }

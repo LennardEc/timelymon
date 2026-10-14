@@ -178,7 +178,6 @@ pub fn lazy_neg_since_join<'scope>(
             let b_floor = frontiers[1].frontier().floor_tp();
             let alpha_floor = frontiers[2].frontier().floor_tp();
             let beta_floor = frontiers[3].frontier().floor_tp();
-            let time_closed = time_floor.is_none();
 
             // Time points below `complete` have all of A, B and C (and their
             // timestamps where the window reads them).
@@ -197,8 +196,11 @@ pub fn lazy_neg_since_join<'scope>(
                 tuples.sort_unstable();
                 tuples.dedup();
                 // An undated time point waits until its greatest possible
-                // timestamp is known (a later dated time point, or the end).
-                if window.dated() && window.b.is_some() && !dates.is_dated(i) && dates.upper(i).is_none() && !time_closed {
+                // timestamp is final (the nearest dated time point after it,
+                // with none still to come in between, or the end): read
+                // earlier, a nearer date still to come would lower it, and
+                // the window would miss a C it reaches.
+                if window.dated() && window.b.is_some() && !dates.upper_is_final(i, time_floor) {
                     waiting.insert(i, tuples);
                     continue;
                 }

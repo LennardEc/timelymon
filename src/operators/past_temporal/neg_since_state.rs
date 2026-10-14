@@ -10,8 +10,10 @@
 //!
 //! A time point that carried no timestamp only lies between its dated
 //! neighbours: the window conditions must hold for every timestamp it can still
-//! have. When each time point is its timestamp (`Window::tp_eq_ts`), the window
-//! conditions and the clean-up bounds are plain arithmetic.
+//! have. Dates arrive in any order, so its upper neighbour is the nearest dated
+//! time point after it only once none in between can still be dated. When each
+//! time point is its timestamp (`Window::tp_eq_ts`), the window conditions and
+//! the clean-up bounds are plain arithmetic.
 //!
 //! Clean-up. Future questions come at time points >= P, the floor. Of the C's
 //! that reach every such question (j <= P, or under a lower bound a > 0, those
@@ -64,8 +66,17 @@ impl Dates {
         self.tp_ts.range(tp..).next().map(|(_, &ts)| ts)
     }
 
-    pub(crate) fn is_dated(&self, tp: usize) -> bool {
-        self.tp_ts.contains_key(&tp)
+    /// Whether `upper(tp)` can no longer come down: `tp` is dated, or the
+    /// nearest dated time point after it lies at or below `time_floor`, so
+    /// every time point in between is complete on the time stream, or time
+    /// is closed (None). Dates arrive in any order: until then a nearer, and
+    /// earlier, timestamp can still come.
+    pub(crate) fn upper_is_final(&self, tp: usize, time_floor: Option<usize>) -> bool {
+        match (time_floor, self.tp_ts.range(tp..).next()) {
+            (None, _) => true,
+            (Some(floor), Some((&next, _))) => next == tp || next <= floor,
+            (Some(_), None) => false,
+        }
     }
 
     /// The highest dated time point with a timestamp of at most `ts`. Every
@@ -172,7 +183,8 @@ impl Window {
 }
 
 /// Whether the SINCE holds at `i` for the valuation `beta` of C, with A, C and
-/// the timestamps up to `i` complete.
+/// the timestamps up to `i` complete, and `i`'s greatest timestamp final
+/// (`Dates::upper_is_final`) where the window has an upper bound.
 pub(crate) fn holds(state: &KeyState, beta: &Valuation, i: usize, window: &Window, dates: &Dates) -> bool {
     let Some(betas) = state.betas.get(beta) else {
         return false;

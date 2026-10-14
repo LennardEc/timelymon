@@ -134,10 +134,11 @@ mod tests {
     /// always, at two on some schedules; and its [a,b] clean-up panics (see
     /// `plain_unless_it_panics`). Development fixed both in the plain operator
     /// (7ac6301d). So the lazy join must give the same verdicts at one and two
-    /// workers, those of the plain SINCE alone (whose verdicts keep their time
-    /// points through the relabelling) joined with B where the formula is a
-    /// plain shape, and every verdict the plain plan keeps where the formula
-    /// is monotone in them (not under CNT).
+    /// workers, and with the time points (dates included) in a random order,
+    /// those of the plain SINCE alone (whose verdicts keep their time points
+    /// through the relabelling) joined with B where the formula is a plain
+    /// shape, and every verdict the plain plan keeps where the formula is
+    /// monotone in them (not under CNT).
     fn check_undated(policy: &str, rounds: &[Round], seed: u64, skipped: &mut usize) {
         let feed = Feed::Undated(seed);
         let worker_counts: &[usize] = if policy == ONE_WORKER_ONLY { &[1] } else { &[1, 2] };
@@ -150,6 +151,21 @@ mod tests {
                 lazy.difference(&lazy2).collect::<Vec<_>>(),
                 lazy2.difference(&lazy).collect::<Vec<_>>()
             );
+        }
+        // Dates out of order: a bounded window at an undated time point is
+        // answered only once no nearer date after it can still come.
+        for order in [seed * 7, seed * 13] {
+            let shuffled = Feed::UndatedShuffled(seed, order);
+            for &workers in worker_counts {
+                let got = run(policy, rounds, workers, shuffled, true, false);
+                assert_eq!(
+                    lazy, got,
+                    "`{policy}`, seed {seed}, {workers} worker(s), {shuffled:?}: against the dates in order, \
+                     lazy misses {:?}, adds {:?}",
+                    lazy.difference(&got).collect::<Vec<_>>(),
+                    got.difference(&lazy).collect::<Vec<_>>()
+                );
+            }
         }
         if let Some((_, since)) = SINCE_ALONE.iter().find(|(f, _)| *f == policy) {
             match plain_unless_it_panics(since, rounds, 1, feed) {
