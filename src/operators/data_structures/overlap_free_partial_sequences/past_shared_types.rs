@@ -48,6 +48,119 @@ impl PastSatsA {
     }
 }
 
+/// What the due window of a SINCE or NOT SINCE key is built from (see
+/// past_temporal::since_due): the earliest stored items of its subscribers and
+/// its first stored alpha. A subscriber's runs are disjoint and ascending, so
+/// its first run holds its lowest output and its earliest witnesses; over
+/// several subscribers every field is the least of theirs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SinceDueState {
+    /// The end of the window (b); `None` for an unbounded window.
+    pub window_end: Option<usize>,
+    /// Whether the clean-up rule reads timestamps: every window but [0,*).
+    pub reads_ts: bool,
+    /// Lowest output of a first run.
+    pub first_out: Option<usize>,
+    /// Earliest last witness of a first run.
+    pub first_top: Option<usize>,
+    /// Earliest end of a first run: its witness, or the end of its alpha run
+    /// (SINCE) or of its outputs (NOT SINCE) when later.
+    pub first_end: Option<usize>,
+    /// Earliest parked beta (a > 0) and the end of its alpha run.
+    pub first_parked: Option<(usize, usize)>,
+    /// The clean-up rule's oldest beta: the alpha below it can go.
+    pub oldest: Option<usize>,
+    /// First stored alpha: SINCE's first alpha, NOT SINCE's first presence.
+    pub first_alpha: Option<usize>,
+    /// The breaker at or below `first_out`: no beta below it reaches the
+    /// output. SINCE: the hole there or right below its alpha run; NOT SINCE:
+    /// the alpha there or right below its NOT-alpha run.
+    pub out_breaker: Option<usize>,
+    /// The breaker right below the first stored alpha's run (SINCE).
+    pub alpha_breaker: Option<usize>,
+}
+
+impl SinceDueState {
+    /// The state of a key holding the items of both.
+    pub fn merged(self, other: SinceDueState) -> SinceDueState {
+        fn least(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+            a.into_iter().chain(b).min()
+        }
+        SinceDueState {
+            window_end: self.window_end,
+            reads_ts: self.reads_ts,
+            first_out: least(self.first_out, other.first_out),
+            first_top: least(self.first_top, other.first_top),
+            first_end: least(self.first_end, other.first_end),
+            first_parked: self.first_parked.into_iter().chain(other.first_parked).min(),
+            oldest: least(self.oldest, other.oldest),
+            first_alpha: least(self.first_alpha, other.first_alpha),
+            // a breaker belongs to its position
+            out_breaker: if other.first_out.is_none() || self.first_out.is_some_and(|o| Some(o) <= other.first_out) {
+                self.out_breaker
+            } else {
+                other.out_breaker
+            },
+            alpha_breaker: if other.first_alpha.is_none() || self.first_alpha.is_some_and(|a| Some(a) <= other.first_alpha) {
+                self.alpha_breaker
+            } else {
+                other.alpha_breaker
+            },
+        }
+    }
+}
+
+/// One [0,b] or [0,*) subscriber's part: its first run, whose last witness is
+/// also the clean-up rule's oldest beta. `end` is the end of a run's reach.
+pub fn due_state_0(s: &PastSats0, end: fn(&PastSat0) -> usize) -> SinceDueState {
+    let Some(first) = s.satisfactions.first() else {
+        return SinceDueState::default();
+    };
+    SinceDueState {
+        first_out: Some(first.lowest_out),
+        first_top: Some(first.tp),
+        first_end: Some(end(first)),
+        oldest: Some(first.tp),
+        ..SinceDueState::default()
+    }
+}
+
+/// One [a,b] or [a,*) subscriber's part: its first run and its first parked
+/// beta; the rule's oldest beta is the first run's earliest witness or any
+/// parked beta's anchor.
+pub fn due_state_a(s: &PastSatsA, end: fn(&PastSatA) -> usize) -> SinceDueState {
+    let first = s.satisfactions.first();
+    let parked = s.parked.first().map(|p| (p.tp, p.tp.max(p.seq)));
+    let oldest = first
+        .map(|f| f.prev_tp)
+        .into_iter()
+        .chain(s.parked.iter().map(|p| p.tp.min(p.seq)).min())
+        .min();
+    SinceDueState {
+        first_out: first.map(|f| f.lowest_out),
+        first_top: first.map(|f| f.current_tp),
+        first_end: first.map(end),
+        first_parked: parked,
+        oldest,
+        ..SinceDueState::default()
+    }
+}
+
+/// The subscribers' part of a key's state, or `tuple`'s alone.
+pub fn due_state_of<T>(
+    subscribers: &HashMap<Vec<Constant>, T>,
+    tuple: Option<&Vec<Constant>>,
+    of: impl Fn(&T) -> SinceDueState,
+) -> SinceDueState {
+    match tuple {
+        Some(t) => subscribers.get(t).map_or_else(SinceDueState::default, of),
+        None => subscribers
+            .values()
+            .map(of)
+            .fold(SinceDueState::default(), SinceDueState::merged),
+    }
+}
+
 impl PastSatBounds for PastSat0 {
     fn lowest(&self) -> usize {
         self.lowest_out

@@ -2,9 +2,10 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{
-    inner_past_a_min_tp, inner_past_min_tp, since_band_edge, since_band_rejects, PastSats0,
-    PastSatsA,
+    due_state_0, due_state_a, due_state_of, inner_past_a_min_tp, inner_past_min_tp,
+    since_band_edge, since_band_rejects, PastSats0, PastSatsA, SinceDueState,
 };
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::AGENDA_EDGE_UNBOUNDED;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{
     variant_0_b, variant_0_inf, variant_a_b, variant_a_inf,
@@ -66,6 +67,48 @@ pub trait OverlapFreePartialSequencesPast {
     /// subscriber). Consumed by the operator's watchlist seeding (PO-S5).
     fn first_stats_triple(&self) -> Option<(usize, usize, usize)> {
         None
+    }
+    /// What the key's due window is built from (past_temporal::since_due): its
+    /// subscribers' earliest items and its first stored alpha, or `tuple`'s
+    /// items alone (a beta insert changes no other subscriber).
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState;
+    /// The first stored alpha position.
+    fn first_alpha(&self) -> Option<usize>;
+}
+
+/// The end of a run's reach, [0,b] and [0,*): its last witness or, when its
+/// alpha run reaches further, the run's end.
+fn run_end_0(s: &PastSat0) -> usize {
+    s.tp.max(s.seq)
+}
+
+/// The same for [a,b] and [a,*).
+fn run_end_a(s: &PastSatA) -> usize {
+    s.current_tp.max(s.seq)
+}
+
+fn first_position(satisfactions: &PartialSequence) -> Option<usize> {
+    satisfactions.satisfactions.first().map(|i| i.minimum_of())
+}
+
+/// The key's state from its subscribers' part `state`: the window, the hole
+/// below the first run's lowest output and, for the whole key, the first
+/// alpha and the hole below its run.
+fn since_state(
+    satisfactions: &PartialSequence,
+    state: SinceDueState,
+    whole_key: bool,
+    window_end: Option<usize>,
+    reads_ts: bool,
+) -> SinceDueState {
+    let first_alpha = if whole_key { first_position(satisfactions) } else { None };
+    SinceDueState {
+        window_end,
+        reads_ts,
+        out_breaker: state.first_out.and_then(|o| satisfactions.hole_at_or_below(o)),
+        first_alpha,
+        alpha_breaker: first_alpha.and_then(|a| a.checked_sub(1)),
+        ..state
     }
 }
 
@@ -255,6 +298,15 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
             .next()
             .map(|(_, s)| (s.min_tp.unwrap_or(0), s.max_tp.unwrap_or(0), s.satisfactions.len()))
     }
+
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
+        let state = due_state_of(&self.subscribers, tuple, |s| due_state_0(s, run_end_0));
+        since_state(&self.satisfactions, state, tuple.is_none(), Some(self.interval.get_raw_end()), true)
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        first_position(&self.satisfactions)
+    }
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
@@ -306,6 +358,15 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
 
     fn min_tp(self: &mut Self) -> Option<usize> {
         inner_past_min_tp(&mut self.subscribers)
+    }
+
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
+        let state = due_state_of(&self.subscribers, tuple, |s| due_state_0(s, run_end_0));
+        since_state(&self.satisfactions, state, tuple.is_none(), None, false)
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        first_position(&self.satisfactions)
     }
 }
 
@@ -405,6 +466,15 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
             .find(|(_, s)| !(s.satisfactions.is_empty() && s.parked.is_empty()))
             .map(|(_, s)| (s.min_tp.unwrap_or(0), s.max_tp.unwrap_or(0), s.satisfactions.len()))
     }
+
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
+        let state = due_state_of(&self.subscribers, tuple, |s| due_state_a(s, run_end_a));
+        since_state(&self.satisfactions, state, tuple.is_none(), Some(self.interval.get_raw_end()), true)
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        first_position(&self.satisfactions)
+    }
 }
 
 impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
@@ -456,5 +526,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
 
     fn min_tp(self: &mut Self) -> Option<usize> {
         inner_past_a_min_tp(&mut self.subscribers)
+    }
+
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
+        let state = due_state_of(&self.subscribers, tuple, |s| due_state_a(s, run_end_a));
+        since_state(&self.satisfactions, state, tuple.is_none(), None, true)
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        first_position(&self.satisfactions)
     }
 }

@@ -7,8 +7,9 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_
     variant_0_b, variant_0_inf, variant_a_b, variant_a_inf,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{
-    PastSats0, PastSatsA,
+    due_state_0, due_state_a, due_state_of, PastSats0, PastSatsA, SinceDueState,
 };
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
@@ -41,8 +42,83 @@ pub trait OverlapFreePartialSequencesPast {
         obs_seq: &mut ObservationSequence,
         state: &mut RangeStats,
     ) -> CleanUp;
+    /// The clean-up rule under a due window (past_temporal::since_due): as
+    /// `clean_up` for the betas, but the alpha at or below the cut is forgotten
+    /// instead of cut off (`alpha_clean_up`).
+    fn clean_up_window(
+        self: &mut Self,
+        frontier_tp: usize,
+        obs_seq: &mut ObservationSequence,
+        state: &mut RangeStats,
+    ) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn min_tp(self: &mut Self) -> Option<usize>;
+    /// What the key's due window is built from (past_temporal::since_due): its
+    /// subscribers' earliest items and its first alpha, or `tuple`'s items
+    /// alone (a beta insert changes no other subscriber).
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState;
+    /// The first alpha the key knows.
+    fn first_alpha(&self) -> Option<usize>;
+}
+
+/// The alpha half of the clean-up rule at `cut`, after the betas were drained:
+/// `oldest` is the earliest beta left (usize::MAX for none), and the alpha
+/// below it serves no stored beta. The prefix rule cuts the sequence there
+/// (`trim_dead`), which suits a cut below which no beta can arrive any more,
+/// and the key can go once no alpha above the cut is known. Under a due window
+/// (`window`) a beta can still arrive at a live time point below the visited
+/// stretch, so the alpha is forgotten instead (`forget_alpha_through`; the
+/// window guarantees that no such beta reads it), and the key can go once it
+/// knows no alpha at all.
+pub(crate) fn alpha_clean_up(
+    alpha: &mut AntiPartialSequence,
+    oldest: usize,
+    cut: usize,
+    window: bool,
+) -> CleanUp {
+    if !window {
+        alpha.trim_dead(oldest, cut);
+        return if alpha.holds_no_alpha_above(cut) { CleanUp::CleanUp } else { CleanUp::Keep };
+    }
+    if oldest > 0 {
+        alpha.forget_alpha_through((oldest - 1).min(cut));
+    }
+    if alpha.holds_no_alpha() {
+        CleanUp::CleanUp
+    } else {
+        CleanUp::Keep
+    }
+}
+
+/// The end of a run's reach, [0,b] and [0,*): its last witness or its last
+/// output, whichever is later.
+fn run_end_0(s: &PastSat0) -> usize {
+    s.tp.max(s.highest_out)
+}
+
+/// The same for [a,b] and [a,*).
+fn run_end_a(s: &PastSatA) -> usize {
+    s.current_tp.max(s.highest_out)
+}
+
+/// The key's state from its subscribers' part `state`: the window, the alpha
+/// at or below the first run's lowest output and, for the whole key, the
+/// first alpha.
+fn neg_since_state(
+    alpha: &AntiPartialSequence,
+    state: SinceDueState,
+    whole_key: bool,
+    window_end: Option<usize>,
+    reads_ts: bool,
+) -> SinceDueState {
+    SinceDueState {
+        window_end,
+        reads_ts,
+        out_breaker: state.first_out.and_then(|o| alpha.alpha_at_or_below(o)),
+        first_alpha: if whole_key { alpha.first_alpha() } else { None },
+        alpha_breaker: None,
+        ..state
+    }
 }
 
 pub struct NegativeBetaAlphaSequence0Inf {
@@ -195,7 +271,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         _obs_seq: &mut ObservationSequence,
         state: &mut RangeStats,
     ) -> CleanUp {
-        variant_0_inf::clean_up_0_inf(self, frontier_tp, state)
+        variant_0_inf::clean_up_0_inf(self, frontier_tp, state, false)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -208,6 +284,24 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
 
     fn min_tp(self: &mut Self) -> Option<usize> {
         inner_past_min_tp(&mut self.subscribers)
+    }
+
+    fn clean_up_window(
+        self: &mut Self,
+        frontier_tp: usize,
+        _obs_seq: &mut ObservationSequence,
+        state: &mut RangeStats,
+    ) -> CleanUp {
+        variant_0_inf::clean_up_0_inf(self, frontier_tp, state, true)
+    }
+
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
+        let state = due_state_of(&self.subscribers, tuple, |s| due_state_0(s, run_end_0));
+        neg_since_state(&self.satisfactions, state, tuple.is_none(), None, false)
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        self.satisfactions.first_alpha()
     }
 }
 
@@ -246,7 +340,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         obs_seq: &mut ObservationSequence,
         state: &mut RangeStats,
     ) -> CleanUp {
-        variant_0_b::clean_up_0_b(self, frontier_tp, obs_seq, state)
+        variant_0_b::clean_up_0_b(self, frontier_tp, obs_seq, state, false)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -259,6 +353,24 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
 
     fn min_tp(self: &mut Self) -> Option<usize> {
         inner_past_min_tp(&mut self.subscribers)
+    }
+
+    fn clean_up_window(
+        self: &mut Self,
+        frontier_tp: usize,
+        obs_seq: &mut ObservationSequence,
+        state: &mut RangeStats,
+    ) -> CleanUp {
+        variant_0_b::clean_up_0_b(self, frontier_tp, obs_seq, state, true)
+    }
+
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
+        let state = due_state_of(&self.subscribers, tuple, |s| due_state_0(s, run_end_0));
+        neg_since_state(&self.satisfactions, state, tuple.is_none(), Some(self.interval.get_raw_end()), true)
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        self.satisfactions.first_alpha()
     }
 }
 
@@ -304,7 +416,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         obs_seq: &mut ObservationSequence,
         state: &mut RangeStats,
     ) -> CleanUp {
-        variant_a_b::clean_up_a_b(self, frontier_tp, obs_seq, state)
+        variant_a_b::clean_up_a_b(self, frontier_tp, obs_seq, state, false)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -317,6 +429,24 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
 
     fn min_tp(self: &mut Self) -> Option<usize> {
         inner_past_a_min_tp(&mut self.subscribers)
+    }
+
+    fn clean_up_window(
+        self: &mut Self,
+        frontier_tp: usize,
+        obs_seq: &mut ObservationSequence,
+        state: &mut RangeStats,
+    ) -> CleanUp {
+        variant_a_b::clean_up_a_b(self, frontier_tp, obs_seq, state, true)
+    }
+
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
+        let state = due_state_of(&self.subscribers, tuple, |s| due_state_a(s, run_end_a));
+        neg_since_state(&self.satisfactions, state, tuple.is_none(), Some(self.interval.get_raw_end()), true)
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        self.satisfactions.first_alpha()
     }
 }
 
@@ -355,7 +485,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         obs_seq: &mut ObservationSequence,
         state: &mut RangeStats,
     ) -> CleanUp {
-        variant_a_inf::clean_up_a_inf(self, frontier_tp, obs_seq, state)
+        variant_a_inf::clean_up_a_inf(self, frontier_tp, obs_seq, state, false)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -368,6 +498,24 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
 
     fn min_tp(self: &mut Self) -> Option<usize> {
         inner_past_a_min_tp(&mut self.subscribers)
+    }
+
+    fn clean_up_window(
+        self: &mut Self,
+        frontier_tp: usize,
+        obs_seq: &mut ObservationSequence,
+        state: &mut RangeStats,
+    ) -> CleanUp {
+        variant_a_inf::clean_up_a_inf(self, frontier_tp, obs_seq, state, true)
+    }
+
+    fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
+        let state = due_state_of(&self.subscribers, tuple, |s| due_state_a(s, run_end_a));
+        neg_since_state(&self.satisfactions, state, tuple.is_none(), None, true)
+    }
+
+    fn first_alpha(&self) -> Option<usize> {
+        self.satisfactions.first_alpha()
     }
 }
 

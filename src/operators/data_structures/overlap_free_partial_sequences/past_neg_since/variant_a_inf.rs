@@ -7,6 +7,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{compute_beta_neg_a, insert_beta_neg_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::alpha_clean_up;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
@@ -113,6 +114,7 @@ pub fn clean_up_a_inf(
     frontier_tp: usize,
     obs_seq: &mut ObservationSequence,
     stats: &mut RangeStats,
+    window: bool,
 ) -> CleanUp {
     let verdict = if let Some(_) = beta_alpha.satisfactions.has_gap(frontier_tp) {
         let alpha = &mut beta_alpha.satisfactions;
@@ -165,13 +167,8 @@ pub fn clean_up_a_inf(
         .min()
         .unwrap_or(usize::MAX);
 
-    beta_alpha.satisfactions.trim_dead(min_tps, frontier_tp);
     combined_verdict(
         verdict,
-        if beta_alpha.satisfactions.holds_no_alpha_above(frontier_tp) {
-            CleanUp::CleanUp
-        } else {
-            Keep
-        },
+        alpha_clean_up(&mut beta_alpha.satisfactions, min_tps, frontier_tp, window),
     )
 }

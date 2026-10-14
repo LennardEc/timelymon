@@ -168,6 +168,80 @@ impl AntiPartialSequence {
     pub(crate) fn holds_no_alpha_above(&self, cut: usize) -> bool {
         matches!(self.satisfactions.as_slice(), [InfInterval(start)] if *start <= cut + 1)
     }
+
+    /// Forgets every alpha at or below `x`: afterwards those positions read as
+    /// NOT-alpha, as in a fresh sequence, instead of being cut off as
+    /// `trim_dead` does. A truncated position reads as unknown, which loses
+    /// the verdicts of a beta that arrives below the cut and reads it; that is
+    /// sound only where no beta can arrive below the cut at all (the settled
+    /// prefix). Forgetting suits a caller that has shown that no beta which
+    /// can still arrive reads any alpha at or below `x` (the due windows of
+    /// NOT SINCE, past_temporal::since_due): a forgotten position is then read
+    /// only where it is NOT-alpha anyway.
+    pub(crate) fn forget_alpha_through(&mut self, x: usize) {
+        if !self.init {
+            return;
+        }
+        let first_kept = self
+            .satisfactions
+            .iter()
+            .position(|run| match run {
+                Literal(a) => *a > x,
+                Interval(_, b) => *b > x,
+                InfInterval(_) => true,
+            })
+            .unwrap_or(self.satisfactions.len());
+        self.satisfactions.drain(..first_kept);
+        // Every position up to the first run kept is NOT-alpha now: the run
+        // reaches down to 0 when it starts at or below x + 1, otherwise the
+        // alpha from x + 1 up to its start stays, below a new run [0, x].
+        match self.satisfactions.first().cloned() {
+            Some(Literal(a)) if a <= x + 1 => self.satisfactions[0] = Interval(0, a),
+            Some(Interval(a, b)) if a <= x + 1 => self.satisfactions[0] = Interval(0, b),
+            Some(InfInterval(a)) if a <= x + 1 => self.satisfactions[0] = InfInterval(0),
+            Some(_) => self.satisfactions.insert(0, if x == 0 { Literal(0) } else { Interval(0, x) }),
+            None => self.satisfactions.push(InfInterval(0)),
+        }
+        self.first_run_orig_low = None;
+    }
+
+    /// True when the sequence knows no alpha at all: it answers like a fresh
+    /// one.
+    pub(crate) fn holds_no_alpha(&self) -> bool {
+        matches!(self.satisfactions.as_slice(), [InfInterval(0)])
+    }
+
+    /// The last alpha the sequence knows at or below `tp`: `tp` itself outside
+    /// every NOT-alpha run, else the one right below its run; `None` when that
+    /// run starts at 0, or when a cut removed what lay below it (`trim_dead`).
+    pub(crate) fn alpha_at_or_below(&self, tp: usize) -> Option<usize> {
+        let index = self.satisfactions.partition_point(|run| match run {
+            Literal(a) => *a < tp,
+            Interval(_, b) => *b < tp,
+            InfInterval(_) => false,
+        });
+        match self.satisfactions.get(index) {
+            Some(Literal(a)) | Some(Interval(a, _)) | Some(InfInterval(a)) if *a <= tp => {
+                if index == 0 && self.first_run_orig_low.is_some() {
+                    return None;
+                }
+                a.checked_sub(1)
+            }
+            _ => Some(tp),
+        }
+    }
+
+    /// The first alpha the sequence knows. Positions below its first run are
+    /// alpha, unless a cut removed them (`trim_dead`): then the lowest one
+    /// they can be.
+    pub(crate) fn first_alpha(&self) -> Option<usize> {
+        match self.satisfactions.first()? {
+            InfInterval(0) => None,
+            Literal(0) => Some(1),
+            Interval(0, b) => Some(b + 1),
+            _ => Some(0),
+        }
+    }
 }
 
 impl AntiSatisfactionDs for AntiPartialSequence {

@@ -312,6 +312,19 @@ impl PartialSequence {
         (val != 0).then(|| val - 1)
     }
 
+    /// The last position at or below `tp` that holds no satisfaction: `tp`
+    /// itself outside every run, else the one right below its run; `None`
+    /// when that run starts at 0. A position `clean_up` dropped also counts:
+    /// callers use it as a breaker only where nothing can reach across it any
+    /// more (past_temporal::since_due).
+    pub(crate) fn hole_at_or_below(&self, tp: usize) -> Option<usize> {
+        let index = self.satisfactions.partition_point(|run| run.maximum_of() < tp);
+        match self.satisfactions.get(index) {
+            Some(run) if run.minimum_of() <= tp => run.minimum_of().checked_sub(1),
+            _ => Some(tp),
+        }
+    }
+
     pub(crate) fn clean_up(&mut self, tp: usize) {
         // Record the evidence watermark BEFORE any early return: everything
         // at or below `tp` is being discarded. Max-merge keeps it monotone
