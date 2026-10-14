@@ -4,6 +4,7 @@ mod until_next_clean_up_rules_test {
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::init_overlap_free_partial_future;
     use crate::operators::data_structures::types::CleanUp;
+    use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::{TimeInterval, TS};
     use crate::types::TransmissionRange;
@@ -60,5 +61,17 @@ mod until_next_clean_up_rules_test {
         ds.insert_beta(&vec![Int(7)], 16, &mut obs, &mut st);
         assert_eq!(Some(9), ds.has_gap(15));
         assert_eq!(CleanUp::Keep, ds.clean_up(15, &mut st));
+    }
+
+    // NEXT's clean-up bound. The operator prunes its observation sequence to
+    // one step behind the frontier. A bound that trails the frontier by the
+    // window looks up a timestamp already pruned and gets None, so a bounded
+    // NEXT never cleaned up. The one-step bound (window 0) resolves.
+    #[test]
+    fn next_bound_resolves_on_the_pruned_observation_sequence() {
+        let mut obs = identity_obs(20);
+        obs.clean_up_tp(18);
+        assert_eq!(None, safe_cut_off(19, 4, &mut obs));
+        assert_eq!(Some(19), safe_cut_off(19, 0, &mut obs));
     }
 }

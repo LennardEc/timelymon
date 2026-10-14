@@ -1656,12 +1656,18 @@ let owed: Vec<TDataTime>;
                         }
                     });
 
+                    // A NEXT verdict at i depends on i + 1 only, so the bound is
+                    // one step behind the frontier whatever the interval. Letting
+                    // it trail the frontier by the window made safe_cut_off look
+                    // up timestamps the notificator below had already pruned (it
+                    // prunes to tp - 1): it answered None, and a bounded NEXT
+                    // never cleaned up.
                     if let Some(tp) = state_cleaner.highest_tp_to_clean_up_future(
                         vec![
                             time_frontier.frontier().scalar(),
                             data_frontier.frontier().scalar(),
                         ],
-                        interval.get_raw_end(),
+                        0,
                         &mut obs_seq,
                     ) {
                         betas.retain(|_, beta| {
