@@ -39,10 +39,12 @@
 //! alpha's included whether or not the visit can remove it yet (the rule may
 //! drain the betas above it first), and ends at the earliest end of an item a
 //! visit can remove: a run, a parked beta, or an alpha below the rule's oldest
-//! beta. It only schedules the visit, which computes the window again from the
-//! key's state and applies the operator's clean-up rule unchanged at the last
-//! dated time point `at` of the settled stretch from that start. Every item the
-//! rule removes then lies in the stretch:
+//! beta. It only schedules the visit. The core computes the window again from
+//! the key's state first and files a key whose current window is not settled
+//! under it without a visit (`DueClean::clean`); the visit computes it once
+//! more and applies the operator's clean-up rule unchanged at the last dated
+//! time point `at` of the settled stretch from that start. Every item the rule
+//! removes then lies in the stretch:
 //! - It drops a run once a time point dated past its reach (`at` or below)
 //!   has passed it, or its alpha run broke at a hole (SINCE) or an alpha (NOT
 //!   SINCE) at or below `at` and above the run's witness, so within the
@@ -78,44 +80,25 @@
 //! live time point, the owed hulls or the aggregations' release still read is
 //! kept. A [0,*) window reads no past timestamp, so its history goes up to the
 //! settled prefix; an [a,*) window reads its betas' timestamps for good and
-//! keeps its history.
+//! keeps its history. The cut is the core's `PastHistoryCut`, which ONCE
+//! shares.
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
 use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervals, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast as NegSinceSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::SinceDueState;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast as SinceSeq;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::due_clean::{finish_by_ts, start_by_ts, DueClean, DueSeq};
+use crate::operators::due_clean::{
+    dated_at_or_below, finish_by_ts, start_by_ts, ts_bounds, DueClean, DueSeq, PastHistoryCut,
+};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{SettledCut, TDataTime};
 use std::collections::BTreeSet;
 use timely::progress::frontier::AntichainRef;
-
-/// Bounds of `tp`'s timestamp: exact once dated, its neighbours' dates while
-/// undated, no upper bound above the last date. Nothing is known below the
-/// pruned history.
-fn ts_bounds(obs_seq: &ObservationSequence, tp: usize) -> (usize, Option<usize>) {
-    match obs_seq.interval_at(tp) {
-        InfinityIntervals::Literal(t, ts) if t == tp => (ts, Some(ts)),
-        InfinityIntervals::Interval(lo, hi, ts_lo, ts_hi) if lo <= tp && tp <= hi => (ts_lo, Some(ts_hi)),
-        InfinityIntervals::InfInterval(lo, ts_lo) if lo <= tp => (ts_lo, None),
-        _ => (0, None),
-    }
-}
-
-/// The last dated time point at or below `tp`.
-fn last_dated(obs_seq: &ObservationSequence, tp: usize) -> Option<usize> {
-    match obs_seq.interval_at(tp) {
-        InfinityIntervals::Literal(t, _) if t == tp => Some(tp),
-        InfinityIntervals::Interval(lo, hi, _, _) if lo <= tp && tp <= hi => lo.checked_sub(1),
-        InfinityIntervals::InfInterval(lo, _) if lo <= tp => lo.checked_sub(1),
-        _ => None,
-    }
-}
 
 /// The first time point whose beta can reach `tp` under a window ending at b:
 /// the one after the last time point dated before `lo(tp) - b`.
@@ -152,7 +135,7 @@ pub(crate) fn window(state: &SinceDueState, obs_seq: &mut ObservationSequence) -
             if !state.reads_ts || h == 0 {
                 return h;
             }
-            let dated = last_dated(obs_seq, h - 1).map_or(0, |d| d + 1);
+            let dated = dated_at_or_below(obs_seq, h - 1).map_or(0, |d| d + 1);
             s.max(dated)
         }
         _ => s,
@@ -224,7 +207,7 @@ fn rule_cut(start: usize, cut: &SettledCut, obs_seq: &ObservationSequence, reads
     if !reads_ts {
         return Some(high);
     }
-    last_dated(obs_seq, high).filter(|&at| at >= start)
+    dated_at_or_below(obs_seq, high).filter(|&at| at >= start)
 }
 
 /// The sequences still take the statistics of the old trigger; a visit hands
@@ -235,7 +218,9 @@ fn scratch_stats() -> RangeStats {
 
 impl DueSeq for dyn SinceSeq {
     /// The window is computed again from the key's state: the one it was filed
-    /// under only scheduled the visit.
+    /// under only scheduled the visit. Called by the core, its start is `from`
+    /// (`DueClean::clean` computes it just before); the rule measures it again
+    /// for any other caller.
     fn clean_up_at(
         &mut self,
         _from: usize,
@@ -292,24 +277,11 @@ impl DueSeq for dyn NegSinceSeq {
     }
 }
 
-/// What the timestamp history may lose (module doc).
-#[derive(Clone, Copy)]
-enum History {
-    /// A bounded window: below every window less a window.
-    Window(usize),
-    /// [0,*): up to the settled prefix.
-    Unread,
-    /// [a,*): nothing.
-    Kept,
-}
-
 /// Clean-up of a SINCE, NOT SINCE or SINCE aggregation operator through due
 /// windows (module doc).
 pub(crate) struct SinceDue {
     due: DueClean,
-    history: History,
-    /// Timestamp bound of the last history prune.
-    pruned_to: Option<usize>,
+    history: PastHistoryCut,
 }
 
 impl SinceDue {
@@ -324,14 +296,7 @@ impl SinceDue {
     }
 
     fn with(due: DueClean, interval: TimeInterval) -> Self {
-        let history = if !interval.is_infinite() {
-            History::Window(interval.get_raw_end())
-        } else if interval.get_start() == 0 {
-            History::Unread
-        } else {
-            History::Kept
-        };
-        Self { due, history, pruned_to: None }
+        Self { due, history: PastHistoryCut::new(interval) }
     }
 
     pub(crate) fn register_time(&mut self, time: &TDataTime) {
@@ -382,47 +347,24 @@ impl SinceDue {
         self.due.dated(ts, alphas, obs_seq);
     }
 
-    /// Visit the keys whose window the settled set of the inputs covers (the
-    /// time input's frontier among them), then prune the timestamp history
-    /// below what any window or live time point still reads.
+    /// Visit the keys whose window the settled set of the inputs covers, the
+    /// time input's (`time`) and the data inputs' (`data`), then prune the
+    /// timestamp history below what any window or live time point still reads
+    /// (`PastHistoryCut`).
     pub(crate) fn clean<S: DueSeq + ?Sized>(
         &mut self,
-        frontiers: &[AntichainRef<'_, TDataTime>],
+        time: AntichainRef<'_, TDataTime>,
+        data: &[AntichainRef<'_, TDataTime>],
         alphas: &mut HashMap<Vec<Constant>, Box<S>>,
         key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
         obs_seq: &mut ObservationSequence,
     ) {
-        let Some(cut) = self.due.clean(frontiers, alphas, key_index, obs_seq) else {
+        let Some(cut) = self.due.clean_with_time(time, data, alphas, key_index, obs_seq) else {
             return;
         };
-        if let Some(bound) = self.history_bound(&cut, obs_seq) {
+        if let Some(bound) = self.history.bound(&self.due, &cut, obs_seq) {
             obs_seq.clean_up_ts(bound);
         }
-    }
-
-    /// The timestamp up to which the history may go, when it moved: below the
-    /// settled prefix `[0, x]` that every window lies above, less a window.
-    /// Every later reader lies above `x`, and its timestamp is at least x's:
-    /// a stored item's window starts above it, a live time point (with it every
-    /// owed hull, erosion anchor and release range) lies above the prefix, and
-    /// none reads further back than a window.
-    fn history_bound(&mut self, cut: &SettledCut, obs_seq: &ObservationSequence) -> Option<usize> {
-        let bound = match self.history {
-            History::Window(b) => {
-                let x = self.due.history_bound(cut)?;
-                ts_bounds(obs_seq, x).0.checked_sub(b + 1)?
-            }
-            History::Unread => {
-                let x = cut.bound_from(0).checked_sub(1)?;
-                ts_bounds(obs_seq, x).0.checked_sub(1)?
-            }
-            History::Kept => return None,
-        };
-        if self.pruned_to.is_some_and(|p| bound <= p) {
-            return None;
-        }
-        self.pruned_to = Some(bound);
-        Some(bound)
     }
 
     /// Number of keys held; equals the operator's key count between cleans.
@@ -614,7 +556,7 @@ mod since_due_tests {
 
         fn clean(&mut self, live: &[(usize, usize)]) {
             let f = frontier(live);
-            self.due.clean(&[f.borrow()], &mut self.keys, None, &mut self.obs);
+            self.due.clean(f.borrow(), &[f.borrow()], &mut self.keys, None, &mut self.obs);
             assert_eq!(self.due.len(), self.keys.len());
             self.most = self.most.max(self.keys.len());
         }
@@ -723,7 +665,7 @@ mod since_due_tests {
                     record(&mut self.reference, &val, &vals);
                 }
             }
-            self.due.clean(&[f.borrow()], &mut self.keys, None, &mut self.obs);
+            self.due.clean(f.borrow(), &[f.borrow()], &mut self.keys, None, &mut self.obs);
             assert_eq!(self.due.len(), self.keys.len());
             self.most = self.most.max(self.keys.len());
         }
@@ -868,6 +810,30 @@ mod since_due_tests {
             assert!(!op.has(1), "[{a},*): the run ended at the hole at 21");
             op.check();
         }
+    }
+
+    /// The settled set is the time input's and the data inputs' together: a
+    /// window the data inputs have settled is held while a time point in it is
+    /// live on the time input, which can still date it or owe its verdict.
+    #[test]
+    fn since_the_time_input_holds_a_window() {
+        let mut op = SinceOp::new(0, Some(5));
+        for tp in 0..=30 {
+            op.date(tp, tp);
+        }
+        for tp in 11..=14 {
+            op.alpha(1, tp);
+        }
+        // outputs 10..=14; no alpha at 10, so the window starts there: [10, 15]
+        op.beta(1, 0, 10);
+        let data = frontier(&[open(31)]);
+        let time = frontier(&[(12, 12), open(31)]);
+        op.due.clean(time.borrow(), &[data.borrow()], &mut op.keys, None, &mut op.obs);
+        assert!(op.has(1), "the run went while 12 is live on the time input");
+        let time = frontier(&[open(31)]);
+        op.due.clean(time.borrow(), &[data.borrow()], &mut op.keys, None, &mut op.obs);
+        assert!(!op.has(1));
+        op.check();
     }
 
     /// The end is closed by a dated time point: time points settled without a

@@ -78,8 +78,9 @@
 //! The timestamp history is a prefix structure, so it is pruned at a window
 //! that starts at time point 0: up to `history_bound`, where that window is
 //! settled and below every stored window. The families convert it to their
-//! bounds: `HistoryCut` for the future families (by time point), ONCE by
-//! timestamp, and `HistoryPrune` for ONCE [a,*), whose keys never die.
+//! bounds: `HistoryCut` for the future families (by time point),
+//! `PastHistoryCut` for ONCE and the SINCE family (by timestamp), and
+//! `HistoryPrune` for ONCE [a,*), whose keys never die.
 
 // The family ports file their keys through this module.
 #![allow(dead_code)]
@@ -294,6 +295,71 @@ impl HistoryCut {
         }
         self.pruned_to = Some(ts);
         self.pruned_below = self.pruned_below.max(bound);
+        Some(bound)
+    }
+}
+
+/// Timestamp-history pruning of the past families after a pass: bounded ONCE
+/// and the ONCE aggregation, SINCE, NOT SINCE and the SINCE aggregations. The
+/// history goes by timestamp below the settled prefix `[0, x]` that every
+/// window lies above (`DueClean::history_bound`), less what is still read back
+/// from there:
+/// - A bounded window reads a window back. Every later reader lies above `x`
+///   and carries at least x's timestamp: a stored item's window starts above
+///   it, and a live time point (with it every owed hull, erosion anchor and
+///   release range) lies above the prefix. None reads further back than a
+///   window, and the dated time point before every window start stays.
+/// - [0,*) reads no past timestamp: the history goes up to the settled prefix.
+/// - [a,*) with a > 0 reads its betas' timestamps for good and keeps its
+///   history, as on development.
+/// Pruned whenever the bound moved.
+pub(crate) struct PastHistoryCut {
+    reads: PastReads,
+    /// Timestamp bound of the last prune.
+    pruned_to: Option<usize>,
+}
+
+/// What a past family reads back from the settled prefix (`PastHistoryCut`).
+#[derive(Clone, Copy)]
+enum PastReads {
+    /// A bounded window ending at b.
+    Window(usize),
+    /// [0,*).
+    Unread,
+    /// [a,*) with a > 0.
+    Kept,
+}
+
+impl PastHistoryCut {
+    pub(crate) fn new(interval: TimeInterval) -> Self {
+        let reads = if !interval.is_infinite() {
+            PastReads::Window(interval.get_raw_end())
+        } else if interval.get_start() == 0 {
+            PastReads::Unread
+        } else {
+            PastReads::Kept
+        };
+        Self { reads, pruned_to: None }
+    }
+
+    /// After a pass with the settled set `cut`: the timestamp up to which the
+    /// history may go (`clean_up_ts`), when it moved.
+    pub(crate) fn bound(&mut self, due: &DueClean, cut: &SettledCut, obs_seq: &ObservationSequence) -> Option<usize> {
+        let bound = match self.reads {
+            PastReads::Window(b) => {
+                let x = due.history_bound(cut)?;
+                ts_bounds(obs_seq, x).0.checked_sub(b + 1)?
+            }
+            PastReads::Unread => {
+                let x = cut.bound_from(0).checked_sub(1)?;
+                ts_bounds(obs_seq, x).0.checked_sub(1)?
+            }
+            PastReads::Kept => return None,
+        };
+        if self.pruned_to.is_some_and(|p| bound <= p) {
+            return None;
+        }
+        self.pruned_to = Some(bound);
         Some(bound)
     }
 }
@@ -600,7 +666,10 @@ impl DueClean {
 
 #[cfg(test)]
 mod due_clean_tests {
-    use super::{finish_by_tp, finish_by_ts, start_by_tp, start_by_ts, DueClean, DueSeq, HistoryCut, HistoryPrune};
+    use super::{
+        finish_by_tp, finish_by_ts, start_by_tp, start_by_ts, DueClean, DueSeq, HistoryCut, HistoryPrune,
+        PastHistoryCut,
+    };
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
     use crate::operators::data_structures::observation_sequence::{
@@ -1434,5 +1503,38 @@ mod due_clean_tests {
         let mut history = HistoryCut::new(TimeInterval::new(0, TS::INFINITY)).unwrap();
         assert_eq!(history.bound(&due, &cut(&[(0, 0), open(171)]), &mut obs), None);
         assert!(HistoryCut::new(TimeInterval::new(2, TS::INFINITY)).is_none());
+    }
+
+    /// The past families' history cut, by timestamp: a bounded window goes
+    /// below the lowest stored window less a window, and only when that bound
+    /// moved; [0,*) up to the settled prefix; [a,*) never; a live island at
+    /// time point 0 holds it all.
+    #[test]
+    fn the_past_history_cut_reads_a_window_back() {
+        let b = 10;
+        let interval = TimeInterval::new(0, TS::new(b));
+        let mut due = DueClean::new(interval);
+        let mut store: Store = HashMap::default();
+        let mut obs = ObservationSequence::init();
+        // ts = 100 + tp
+        for tp in 0..=200 {
+            obs.insert(tp, 100 + tp);
+        }
+        beta(&mut due, &mut store, &mut obs, 1, 60, b);
+        let cut = |live: &[(usize, usize)]| SettledCut::from_frontiers(&[frontier(live).borrow()], 0);
+        let mut history = PastHistoryCut::new(interval);
+        // the window from 60 holds it: 59 carries ts 159, less b + 1
+        assert_eq!(history.bound(&due, &cut(&[open(151)]), &obs), Some(148));
+        assert_eq!(history.bound(&due, &cut(&[open(171)]), &obs), None);
+        // with no stored window, the settled prefix up to 170 bounds it
+        let due = DueClean::new(interval);
+        assert_eq!(history.bound(&due, &cut(&[open(171)]), &obs), Some(259));
+        let mut history = PastHistoryCut::new(interval);
+        assert_eq!(history.bound(&due, &cut(&[(0, 0), open(171)]), &obs), None);
+        // [0,*) reads no past timestamp, [a,*) keeps it all
+        let mut history = PastHistoryCut::new(TimeInterval::new(0, TS::INFINITY));
+        assert_eq!(history.bound(&due, &cut(&[open(171)]), &obs), Some(269));
+        let mut history = PastHistoryCut::new(TimeInterval::new(2, TS::INFINITY));
+        assert_eq!(history.bound(&due, &cut(&[open(171)]), &obs), None);
     }
 }

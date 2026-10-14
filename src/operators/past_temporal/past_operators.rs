@@ -809,7 +809,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // input's included, covers. A visit keeps the visited key's
                     // agenda slot (I1) in step.
                     due.clean(
-                        &[time_frontier.frontier(), lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
                         &mut alphas,
                         Some(&mut key_index),
                         &mut obs_seq,
@@ -1118,7 +1119,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // whose due window the settled set of the inputs, the time
                     // input's included, covers.
                     due.clean(
-                        &[time_frontier.frontier(), lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
                         &mut alphas,
                         None,
                         &mut obs_seq,
@@ -1573,7 +1575,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // covers. A visit keeps the visited key's agenda slot (I1)
                     // in step.
                     due.clean(
-                        &[time_frontier.frontier(), lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
                         &mut alphas,
                         if agenda_on { Some(&mut key_index) } else { None },
                         &mut obs_seq,
@@ -2143,7 +2146,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // covers. A visit keeps the visited key's agenda slot (I1)
                     // in step.
                     due.clean(
-                        &[time_frontier.frontier(), lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
                         &mut alphas,
                         if agenda_on { Some(&mut key_index) } else { None },
                         &mut obs_seq,
@@ -4155,7 +4159,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // Keys with no pending subscriber stay OUT of the index by
                     // design.
                     due.clean(
-                        &[time_frontier.frontier(), lhs_frontier.frontier(), rhs_frontier.frontier()],
+                        time_frontier.frontier(),
+                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
                         &mut alphas,
                         Some(&mut key_index),
                         &mut obs_seq,

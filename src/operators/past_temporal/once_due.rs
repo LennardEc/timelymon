@@ -49,7 +49,8 @@
 //! above the first live time point or a window's start. It also keeps the dated
 //! time point below every window start; a start the history no longer reaches
 //! below is its first kept time point, and everything under that is settled for
-//! good on every input, with no stored run reaching into it.
+//! good on every input, with no stored run reaching into it. The cut is the
+//! core's `PastHistoryCut`, which the SINCE family shares.
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
@@ -58,7 +59,7 @@ use crate::operators::data_structures::observation_sequence::{
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::OverlapFreeSequencesPast as OnceSeq;
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::due_clean::{ts_bounds, DueClean, DueSeq};
+use crate::operators::due_clean::{ts_bounds, DueClean, DueSeq, PastHistoryCut};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{SettledCut, TDataTime};
@@ -78,7 +79,7 @@ fn last_dated(obs_seq: &ObservationSequence, tp: usize) -> Option<usize> {
 /// The first time point that can carry a timestamp of at least `ts`: the one
 /// after the last time point dated below it. The time points below the pruned
 /// history are settled for good on every input and no stored run reaches into
-/// them (`OnceDue::history_bound`), so the first one kept stands in for them.
+/// them (`PastHistoryCut`), so the first one kept stands in for them.
 fn first_carrying(obs_seq: &mut ObservationSequence, ts: usize) -> usize {
     let kept = match obs_seq.interval_at(0) {
         InfinityIntervals::Literal(t, _)
@@ -199,16 +200,14 @@ fn moved_down(before: Mark, after: Mark) -> bool {
 /// Clean-up of a bounded ONCE operator through due windows (module doc).
 pub(crate) struct OnceDue {
     due: DueClean,
-    b: usize,
-    /// Timestamp bound of the last history prune.
-    pruned_to: Option<usize>,
+    history: PastHistoryCut,
 }
 
 impl OnceDue {
     /// For a bounded window.
     pub(crate) fn new(interval: TimeInterval) -> Self {
         debug_assert!(!interval.is_infinite(), "once due: unbounded window");
-        Self { due: DueClean::new(interval), b: interval.get_raw_end(), pruned_to: None }
+        Self { due: DueClean::new(interval), history: PastHistoryCut::new(interval) }
     }
 
     pub(crate) fn register_time(&mut self, time: &TDataTime) {
@@ -265,26 +264,9 @@ impl OnceDue {
         let Some(cut) = self.due.clean_with_time(time, data, betas, key_index, obs_seq) else {
             return;
         };
-        if let Some(bound) = self.history_bound(&cut, obs_seq) {
+        if let Some(bound) = self.history.bound(&self.due, &cut, obs_seq) {
             obs_seq.clean_up_ts(bound);
         }
-    }
-
-    /// The timestamp up to which the history may go, when it moved: below the
-    /// settled prefix `[0, x]` that every window lies above, less a window.
-    /// Every later reader lies above `x`: a stored run's window starts there,
-    /// and a live time point (and with it every owed hull, erosion anchor and
-    /// release range) lies above the prefix. Its timestamp is at least x's, so
-    /// it reads nothing more than a window below it, and a window's start
-    /// reads no further down either.
-    fn history_bound(&mut self, cut: &SettledCut, obs_seq: &ObservationSequence) -> Option<usize> {
-        let x = self.due.history_bound(cut)?;
-        let bound = ts_bounds(obs_seq, x).0.checked_sub(self.b + 1)?;
-        if self.pruned_to.is_some_and(|p| bound <= p) {
-            return None;
-        }
-        self.pruned_to = Some(bound);
-        Some(bound)
     }
 
     /// Number of keys held; equals the operator's key count between cleans.
