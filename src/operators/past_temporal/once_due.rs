@@ -322,6 +322,7 @@ mod once_due_tests {
     use crate::operators::past_temporal::past_shared_functionalities::{
         once_relevant_range_0_b_special, once_relevant_range_a_b_special,
     };
+    use crate::operators::temporal_shared_functions::with_undated_neighbours;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
     use crate::timeunits::{TimeInterval, TS};
     use crate::types::TDataTime;
@@ -382,7 +383,8 @@ mod once_due_tests {
             }
         }
 
-        /// Date `tp` with `ts` and run the time walk over every key.
+        /// Date `tp` with `ts` and run the time walk over every key (with the
+        /// undated time points next to `tp`, as `once_agg` does).
         fn date(&mut self, tp: usize, ts: usize) {
             self.due.register_time(&TDataTime::TimePoint(tp));
             self.obs.insert(tp, ts);
@@ -390,7 +392,8 @@ mod once_due_tests {
                 once_relevant_range_0_b_special(ts, self.interval, &mut self.obs, tp)
             } else {
                 once_relevant_range_a_b_special(ts, self.interval, &mut self.obs, tp)
-            };
+            }
+            .map(|range| with_undated_neighbours(range, tp, &self.obs));
             if let Some(range) = range {
                 for (key, seq) in self.betas.iter_mut() {
                     let before = mark(seq.as_ref());
