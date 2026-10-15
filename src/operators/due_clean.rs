@@ -68,6 +68,28 @@
 //! points only. The tp = ts sequence dates every time point by the promise,
 //! the time model the operators evaluate under.
 //!
+//! A settled window does not mean that the operator has used every witness
+//! in it. The condition assumes eager emission (a visit runs after the
+//! operator's own resolution in the activation), but a parked beta is
+//! resolved lazily: by an update of the time path that covers it (ONCE and
+//! EVENTUALLY [a,b], a > 0) or by an event that reaches it (UNTIL [a,b] and
+//! [a,*)). One at a time point settled without a date can stay parked after
+//! the windows around it have settled, and resolved later it emits again the
+//! outputs of a record a visit removed. The window cannot say so, as the
+//! beta's time point is settled on every input; the rule keeps such a beta
+//! from meeting a removed record, in the shape of each family's rule:
+//! - UNTIL resolves a parked beta in the visit, before the records it can
+//!   merge into, once everything its conversion reads is settled
+//!   (`parked_resolution` in `until_due`).
+//! - EVENTUALLY and its aggregations cut below a time point, no further than
+//!   where the first parked beta at an undated time point can place positions
+//!   (`clean_up_at` in `eventually_due`).
+//! - ONCE and the ONCE aggregation remove run by run: a dead run stays while a
+//!   parked beta can still be placed at one of its positions
+//!   (`parked_reaches` in past_once/overlap_free_sequence.rs).
+//! The windows and the visits stay as they are: a key whose state stays is
+//! paced like any other.
+//!
 //! An item's window grows with it: a late beta merging into a run lowers its
 //! start, a bridging merge or an extension raises its finish. The family
 //! refiles the key (`lower`, `reset`), and a visit computes the key's window
