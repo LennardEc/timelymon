@@ -203,6 +203,50 @@ pub fn apply_signature_to_fact(
     Ok(())
 }
 
+/// The `<name>, tp=<n>[, ts=<n>]` prefix of a data line, parsed with exactly
+/// the grammar `parse_command_extended` uses for those fields, without building
+/// the fact. `None` for watermark and elapse lines, blank lines and anything
+/// the full parser would reject at the prefix. Used by claim_gen
+/// (`tools::claims`) to read a trace's tp/ts columns, so it must agree with the
+/// full parser on the tp and ts of every line the full parser accepts.
+pub fn scan_tp_ts(line: &str) -> Option<(usize, Option<usize>)> {
+    fn prefix(s: &str) -> IResult<&str, (&str, Option<&str>), nom::error::Error<&str>> {
+        let (remaining, _) = multispace0(s)?;
+        let (remaining, _) = opt(digit1).parse(remaining)?;
+        let (remaining, _) = opt(tag("'")).parse(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, _) = take_until(",")(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, _) = char(',')(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, _) = tag("tp")(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, _) = char('=')(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, tp) = digit1(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, ts) = opt(|s| {
+            let (remaining, _) = char(',')(s)?;
+            let (remaining, _) = multispace0(remaining)?;
+            let (remaining, _) = tag("ts")(remaining)?;
+            let (remaining, _) = multispace0(remaining)?;
+            let (remaining, _) = char('=')(remaining)?;
+            let (remaining, _) = multispace0(remaining)?;
+            let (remaining, ts) = digit1(remaining)?;
+            Ok((remaining, ts))
+        })
+        .parse(remaining)?;
+        Ok((remaining, (tp, ts)))
+    }
+    let (_, (tp, ts)) = prefix(line).ok()?;
+    let tp = tp.parse::<usize>().ok()?;
+    let ts = match ts {
+        Some(t) => Some(t.parse::<usize>().ok()?),
+        None => None,
+    };
+    Some((tp, ts))
+}
+
 pub fn parser_extended_wrapper(line: &str) -> ParserReturn {
     if let Ok((_, p)) = parser_extended(line) {
         p
@@ -1295,5 +1339,37 @@ mod tests {
                 )
             )
         );
+    }
+}
+
+#[cfg(test)]
+mod scan_tp_ts_tests {
+    use super::{parser_extended_wrapper, scan_tp_ts, ParserReturn};
+
+    /// The scanner must report exactly the tp/ts the full parser reports for
+    /// every line the full parser accepts, and nothing for lines it rejects at
+    /// the prefix (watermarks, elapses, blanks, garbage).
+    #[test]
+    fn scanner_agrees_with_full_parser() {
+        let lines = [
+            "C, tp=0, ts=0, x0=373321178, x1=1000005",
+            "B, tp=12, ts=15, x0=2, x1=559514290",
+            "select, tp = 859615, ts = 1282813808, u = user2, db = db3, p = [unknown], d = [unknown]",
+            "  A , tp = 7 , ts = 9 , x = 1",
+            "12' P, tp=3, ts=4, x0=1",
+            "P, tp=5, x0=1",
+            ">WATERMARK 4<",
+            ">ELAPSED 4 @ 9<",
+            "",
+            "garbage line",
+            "tp, tp=8, ts=9, y=2",
+        ];
+        for line in lines {
+            let full = match parser_extended_wrapper(line) {
+                ParserReturn::Data(tp, ts, _) => Some((tp, ts)),
+                _ => None,
+            };
+            assert_eq!(scan_tp_ts(line), full, "line `{line}`");
+        }
     }
 }
