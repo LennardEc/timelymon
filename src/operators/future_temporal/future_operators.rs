@@ -27,7 +27,7 @@ use crate::operators::operator_templates::future_operators_template::FutureOpera
 use crate::operators::due_clean::{DueClean, HistoryCut};
 use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks, ParkedReads};
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, release_cut_off, safe_cut_off};
-use crate::operators::temporal_shared_functions::{ranges_to_result};
+use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 
@@ -1710,6 +1710,9 @@ let owed: Vec<TDataTime>;
                                 &mut obs_seq,
                                 tp,
                             ) {
+                                // The date also bounds the undated time points next
+                                // to it: their betas can be placed now.
+                                let relevant_range = with_undated_neighbours(relevant_range, tp, &obs_seq);
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
 
@@ -2175,6 +2178,8 @@ let owed: Vec<TDataTime>;
                                     &mut obs_seq,
                                     tp,
                                 )
+                                // and the undated time points next to the date
+                                .map(|range| with_undated_neighbours(range, tp, &obs_seq))
                             };
                             // [0,inf): BetaSatisfaction0Inf::update is unconditionally
                             // vec![] with zero mutation, so this sweep is pure O(keys)

@@ -44,12 +44,12 @@
 //! update places one, which lowers its window.
 //!
 //! A parked beta at an undated time point holds back the runs of its key that
-//! can hold positions it derives (`clean_up_at`). A watermark can settle its
-//! time point while its timestamp is still open above, and no update looks at
-//! it when the date that bounds it arrives (a date updates the betas whose
-//! window reaches that date); only an update that finds it later places it.
-//! Its pairs are then still undecided after their window has settled, and a
-//! run gone by then would let it emit those positions again.
+//! can hold positions it derives (`clean_up_at`): a run is the dedup memory of
+//! the positions it emitted until the beta is placed. A date updates the betas
+//! whose window reaches it and those at the undated time points next to it,
+//! whose timestamps it bounds (`with_undated_neighbours`), and so places such
+//! a beta once its window is known; a watermark can settle the beta's time
+//! point, and the windows of the runs it reaches, before that date arrives.
 //!
 //! The timestamp history is a prefix structure: it is pruned below what input
 //! still to come reads, b back from the end of the settled stretch from time
@@ -762,11 +762,12 @@ mod eventually_due_tests {
 
     /// EVENTUALLY [2,5]: a beta at 61 arrives before 61 and 62 are dated and
     /// parks. 62's date bounds 61 to [105, 108], which puts position 57 (ts
-    /// 103) in its window, but that date updates only the betas whose window
-    /// reaches 62. A watermark settles 61 undated. An update can still place
-    /// the beta (here a later beta's of the same key does), and it reads 61's
-    /// bounds and 57's date: the history stays from where the parked beta
-    /// reads, not from where input still to come reads (62).
+    /// 103) in its window; here no update runs with that date (the operator's
+    /// sweep of it places the beta, `with_undated_neighbours`). A watermark
+    /// settles 61 undated. An update can still place the beta (here a later
+    /// one), and it reads 61's bounds and 57's date: the history stays from
+    /// where the parked beta reads, not from where input still to come reads
+    /// (62).
     #[test]
     fn an_undated_parked_beta_keeps_what_it_reads() {
         let interval = TimeInterval::new(2, TS::new(5));

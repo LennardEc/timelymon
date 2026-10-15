@@ -1,6 +1,7 @@
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{range_to_transmission_range, TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::operators::data_structures::observation_sequence::{InfinityIntervals, ObservationSequence};
 use std::ops::Range;
 
 pub fn ranges_to_result(
@@ -66,6 +67,25 @@ fn merge_new_ranges(existing: &mut Vec<TransmissionRange>, mut new_ranges: Vec<T
         };
         push_merged(existing, range);
     }
+}
+
+/// The time points a date at `tp` updates: `range`, the betas whose window
+/// reaches the date, widened to the undated time points next to `tp`. The
+/// date bounds their timestamps, from above below `tp` and from below above
+/// it, which can put a position into the window of a beta there or place a
+/// parked one. Undated time points further away keep their bounds (a nearer
+/// date bounds them), and so do those above the last date (no date bounds
+/// them from above, so none of their betas is placed by it).
+pub fn with_undated_neighbours(range: Range<usize>, tp: usize, obs_seq: &ObservationSequence) -> Range<usize> {
+    let below = match tp.checked_sub(1).map(|t| obs_seq.interval_at(t)) {
+        Some(InfinityIntervals::Interval(first, last, ..)) if last + 1 == tp => first,
+        _ => tp,
+    };
+    let above = match obs_seq.interval_at(tp + 1) {
+        InfinityIntervals::Interval(first, last, ..) if first == tp + 1 => last + 1,
+        _ => tp + 1,
+    };
+    range.start.min(below)..range.end.max(above)
 }
 
 pub fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
