@@ -81,6 +81,26 @@
 //! bounds: `HistoryCut` for the future families (by time point),
 //! `PastHistoryCut` for ONCE and the SINCE family (by timestamp), and
 //! `HistoryPrune` for ONCE [a,*), whose keys never die.
+//!
+//! A window start inside the settled stretch from time point 0 holds the
+//! history back only as far as the key's state still reads dates there.
+//! Nothing below the stretch's end can still reach the state, and a due
+//! decision reads such a start only through the stretch
+//! (`SettledCut::bound_from`), the same for every start inside it. Counted
+//! as computed, the start of a run that never breaks (its first position is
+//! the dedup memory of all it emitted) would hold the history from there for
+//! good. What the state still reads differs by family, as their reads below
+//! the kept history do:
+//! - ONCE and the ONCE aggregation file such a start at their first read
+//!   (`DueSeq::first_read`: the deciding beta of the first run, or the first
+//!   parked beta; `filed`): a run whose deciding beta's date is gone reads its
+//!   end as unknown and would never go.
+//! - EVENTUALLY and its aggregations prune without the stored starts
+//!   (`HistoryCut::bound_open`): below the kept history a run reads the first
+//!   kept timestamp, no less than its own, which only widens its window; the
+//!   parked betas at undated time points pin the dates they read
+//!   (`ParkedReads` in `eventually_due`).
+//! - The SINCE and UNTIL families file their starts as computed.
 
 // The family ports file their keys through this module.
 #![allow(dead_code)]
@@ -131,7 +151,8 @@ pub(crate) trait DueSeq {
     /// The first time point whose date the key's state still reads, apart
     /// from the dates its window's start is computed from; `None` files the
     /// start as computed. A start inside the settled prefix is filed no lower
-    /// than it (`DueClean::filed`).
+    /// than it (`DueClean::filed`). A family that prunes without the stored
+    /// starts (`HistoryCut::bound_open`) names none.
     fn first_read(&mut self) -> Option<usize> {
         None
     }
@@ -1023,6 +1044,34 @@ mod due_clean_tests {
         clean(&mut due, &mut store, &mut obs, &[open(60)]);
         assert_eq!(store.len(), 1);
         assert_eq!(due.history_bound(&cut(&[open(90)])), Some(69));
+    }
+
+    /// A start inside the settled prefix of the last pass is filed at the
+    /// key's first read, at most at the prefix's end, and never lower than
+    /// computed; a start above the prefix, or one of a key that names no
+    /// first read, is filed as computed.
+    #[test]
+    fn a_start_inside_the_settled_prefix_is_filed_at_the_first_read() {
+        let b = 10;
+        let mut due = DueClean::new(TimeInterval::new(0, TS::new(b)));
+        let mut store: Store = HashMap::default();
+        let mut obs = ObservationSequence::init_identity();
+        let window = |start| DueWindow { start, finish: Finish::At(200) };
+        // nothing settled yet
+        assert_eq!(due.filed(window(5), Some(20)).start, 5);
+        clean(&mut due, &mut store, &mut obs, &[open(50)]);
+        assert_eq!(due.filed(window(5), Some(20)).start, 20);
+        assert_eq!(due.filed(window(5), Some(80)).start, 50);
+        assert_eq!(due.filed(window(30), Some(10)).start, 30);
+        assert_eq!(due.filed(window(5), None).start, 5);
+        assert_eq!(due.filed(window(60), Some(80)).start, 60);
+        // an island above the prefix ends it; the next pass moves it on
+        clean(&mut due, &mut store, &mut obs, &[(55, 55), open(70)]);
+        assert_eq!(due.filed(window(5), Some(80)).start, 55);
+        assert_eq!(due.filed(window(60), Some(80)).start, 60);
+        clean(&mut due, &mut store, &mut obs, &[open(70)]);
+        assert_eq!(due.filed(window(5), Some(80)).start, 70);
+        assert_eq!(due.filed(window(60), Some(80)).start, 70);
     }
 
     /// Window ends and starts by timestamp, on a dated sequence with an equal
