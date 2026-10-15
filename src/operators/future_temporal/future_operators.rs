@@ -25,7 +25,7 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
 use crate::operators::due_clean::{DueClean, HistoryCut};
-use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks};
+use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks, ParkedReads};
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, release_cut_off, safe_cut_off};
 use crate::operators::temporal_shared_functions::{ranges_to_result};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
@@ -1668,6 +1668,8 @@ let owed: Vec<TDataTime>;
         } else {
             eventually_relevant_range_a_b
         };
+        // Only [a,b] parks betas.
+        let parks = interval.get_start() > 0;
 
         let output_stream = self.future_binary_frontier(
             time_stream,
@@ -1681,6 +1683,9 @@ let owed: Vec<TDataTime>;
                 // Clean-up at due windows (see `eventually_due`).
                 let mut due = DueClean::new(interval);
                 let mut history = HistoryCut::new(interval);
+                // [a,b]: the dates the parked betas at undated time points
+                // read (see `eventually_due`).
+                let mut parked = ParkedReads::default();
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut fin_max_tp: Option<usize> = None;
@@ -1737,6 +1742,9 @@ let owed: Vec<TDataTime>;
                                         if window_marks(beta_sats.as_ref()) != marks {
                                             file_or_lower(&mut due, tup, false, beta_sats.as_ref(), &mut obs_seq);
                                         }
+                                        if parks {
+                                            parked.note(tup, beta_sats.as_ref(), &mut obs_seq);
+                                        }
                                         let new_u = beta_sats.agenda_edge();
                                         if new_u != old_u {
                                             key_index.remove(&(old_u, tup.clone()));
@@ -1774,6 +1782,9 @@ let owed: Vec<TDataTime>;
                                         // key's first run: the key moves to its window.
                                         if window_marks(beta_sats.as_ref()) != marks {
                                             file_or_lower(&mut due, &tup, false, beta_sats.as_ref(), &mut obs_seq);
+                                        }
+                                        if parks {
+                                            parked.note(&tup, beta_sats.as_ref(), &mut obs_seq);
                                         }
                                         let new_u = beta_sats.agenda_edge();
                                         if new_u != slot_u {
@@ -1815,6 +1826,9 @@ let owed: Vec<TDataTime>;
                                 // lowers it.
                                 if old_u.is_none() || window_marks(beta_sats.as_ref()) != marks {
                                     file_or_lower(&mut due, &tuple, old_u.is_none(), beta_sats.as_ref(), &mut obs_seq);
+                                }
+                                if parks {
+                                    parked.note(&tuple, beta_sats.as_ref(), &mut obs_seq);
                                 }
 
                                 // Index maintenance (I1). Only the sweep reads it.
@@ -1862,7 +1876,9 @@ let owed: Vec<TDataTime>;
                         sweeps.then_some(&mut key_index),
                         &mut obs_seq,
                     ) {
-                        if let Some(bound) = history.as_mut().and_then(|h| h.bound(&due, &cut, &mut obs_seq)) {
+                        if let Some(bound) =
+                            history.as_mut().and_then(|h| h.bound_open(parked.lowest(), &cut, &mut obs_seq))
+                        {
                             obs_seq.clean_up_tp(bound);
                         }
                     }
@@ -2083,6 +2099,8 @@ let owed: Vec<TDataTime>;
         } else {
             eventually_relevant_range_a_b
         };
+        // Only bounded [a,b] parks betas whose history the prune keeps.
+        let parks = interval.get_start() > 0 && !interval.is_infinite();
         let truncation_fn = if interval.is_infinite() {
             get_last
         } else {
@@ -2103,6 +2121,9 @@ let owed: Vec<TDataTime>;
                 // `eventually_due`).
                 let mut due = DueClean::new(interval);
                 let mut history = HistoryCut::new(interval);
+                // [a,b]: the dates the parked betas at undated time points
+                // read (see `eventually_due`).
+                let mut parked = ParkedReads::default();
                 // Same gate as neg_until: an infinite window has no bounded
                 // downward reach (`safe_cut_off` is None for every tp), so it
                 // keeps the min-stamped capability. This operator serves both
@@ -2179,6 +2200,9 @@ let owed: Vec<TDataTime>;
                                             if window_marks(beta_sats.as_ref()) != marks {
                                                 file_or_lower(&mut due, tup, false, beta_sats.as_ref(), &mut obs_seq);
                                             }
+                                            if parks {
+                                                parked.note(tup, beta_sats.as_ref(), &mut obs_seq);
+                                            }
                                             let new_u = beta_sats.agenda_edge();
                                             if new_u != old_u {
                                                 key_index.remove(&(old_u, tup.clone()));
@@ -2222,6 +2246,9 @@ let owed: Vec<TDataTime>;
                                         // key's first run: the key moves to its window.
                                         if window_marks(beta_sats.as_ref()) != marks {
                                             file_or_lower(&mut due, &tup, false, beta_sats.as_ref(), &mut obs_seq);
+                                        }
+                                        if parks {
+                                            parked.note(&tup, beta_sats.as_ref(), &mut obs_seq);
                                         }
                                         let new_u = beta_sats.agenda_edge();
                                         if new_u != slot_u {
@@ -2271,6 +2298,9 @@ let owed: Vec<TDataTime>;
                                     && (old_u.is_none() || window_marks(beta_sats.as_ref()) != marks)
                                 {
                                     file_or_lower(&mut due, &tuple, old_u.is_none(), beta_sats.as_ref(), &mut obs_seq);
+                                }
+                                if parks {
+                                    parked.note(&tuple, beta_sats.as_ref(), &mut obs_seq);
                                 }
 
                                 if agenda_on {
@@ -2422,7 +2452,10 @@ let owed: Vec<TDataTime>;
                             Some(&mut key_index),
                             &mut obs_seq,
                         ) {
-                            if let Some(bound) = history.as_mut().and_then(|h| h.bound(&due, &cut, &mut obs_seq)) {
+                            if let Some(bound) = history
+                                .as_mut()
+                                .and_then(|h| h.bound_open(parked.lowest(), &cut, &mut obs_seq))
+                            {
                                 obs_seq.clean_up_tp(bound);
                             }
                         }

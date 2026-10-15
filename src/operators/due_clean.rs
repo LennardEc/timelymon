@@ -242,6 +242,7 @@ pub(crate) fn dated_at_or_below(obs_seq: &ObservationSequence, tp: usize) -> Opt
 /// hole, which it cannot. The cut lies at a dated time point (the sequence
 /// cuts only there). Pruned once the bound moved by half a window (bounded)
 /// or a stride of time points ([0,*)), as a prune drops the sequence's caches.
+/// EVENTUALLY prunes without the stored window starts (`bound_open`).
 pub(crate) struct HistoryCut {
     window_end: usize,
     pace: usize,
@@ -278,6 +279,26 @@ impl HistoryCut {
         obs_seq: &mut ObservationSequence,
     ) -> Option<usize> {
         let unread = due.history_bound(cut)? + 1;
+        self.bound_below(unread, cut, obs_seq)
+    }
+
+    /// `bound` for a family whose stored state, once its window starts in
+    /// the settled stretch from time point 0, reads no date below what input
+    /// still to come reads, except to decide a pair it has not emitted yet
+    /// (EVENTUALLY, see `eventually_due`): such a window start holds nothing
+    /// back here. `pinned` is the lowest time point whose date stored state
+    /// still reads to decide such a pair; the dated time point before it stays.
+    pub(crate) fn bound_open(
+        &mut self,
+        pinned: Option<usize>,
+        cut: &SettledCut,
+        obs_seq: &mut ObservationSequence,
+    ) -> Option<usize> {
+        self.bound_below(pinned.unwrap_or(usize::MAX), cut, obs_seq)
+    }
+
+    /// The bound below `unread` and what input still to come reads, when it moved.
+    fn bound_below(&mut self, unread: usize, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> Option<usize> {
         let top = cut.bound_from(0).checked_sub(1)?;
         let (low, _) = ts_bounds(obs_seq, top);
         let read = start_by_ts(obs_seq, low.saturating_sub(self.window_end));

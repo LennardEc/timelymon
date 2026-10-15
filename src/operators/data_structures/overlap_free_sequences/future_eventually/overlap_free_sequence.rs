@@ -4,7 +4,7 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
     band_edge, band_rejects, AGENDA_EDGE_UNBOUNDED,
 };
-use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::observation_sequence::{inside_tp, InfinityIntervals, ObservationSequence};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::{
     insert_variant_0_b, update_variant_0_b,
 };
@@ -73,6 +73,13 @@ pub trait OverlapFreeSequencesFuture {
     /// The earliest parked beta: one whose window cannot be placed yet. The
     /// rule never removes it; an update that places it starts a run.
     fn first_parked(&self) -> Option<usize> {
+        None
+    }
+    /// The earliest parked beta whose time point is not dated. Dates arriving
+    /// around it narrow its timestamp, and an update can then place it,
+    /// reading its own bounds and the dates of the positions in its window
+    /// (see `eventually_due::ParkedReads`).
+    fn first_parked_undated(&self, _obs_seq: &ObservationSequence) -> Option<usize> {
         None
     }
     /// The window's end b for a bounded window, `None` for an unbounded one.
@@ -413,6 +420,15 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
 
     fn first_parked(&self) -> Option<usize> {
         self.parked.first().map(|beta| beta.lowest_tp)
+    }
+
+    /// Below the kept history the sequence answers with its first segment, a
+    /// dated one: a beta there counts as dated.
+    fn first_parked_undated(&self, obs_seq: &ObservationSequence) -> Option<usize> {
+        self.parked.iter().map(|beta| beta.highest_tp).find(|tp| match obs_seq.interval_at(*tp) {
+            InfinityIntervals::Literal(..) => false,
+            segment => inside_tp(&segment, *tp),
+        })
     }
 
     fn window_end(&self) -> Option<usize> {
