@@ -1,6 +1,8 @@
+use crate::building_blocks::state_cleaner_data_structures::due_index::Finish;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
 };
+use crate::operators::due_clean::{finish_by_ts, start_by_ts, ts_bounds};
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervals, ObservationSequence,
 };
@@ -404,11 +406,14 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         obs_seq: &mut ObservationSequence,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
-        clean_up_a_b(self, frontier_tp, self.interval, obs_seq, state)
+        clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &[], state)
     }
 
+    /// The due-window rule also keeps every run a parked beta can still be
+    /// placed into (`parked_reaches`).
     fn clean_below(&mut self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp {
-        clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &mut NoReport)
+        let reaches = parked_reaches(&self.parked, self.interval, obs_seq);
+        clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &reaches, &mut NoReport)
     }
 
     /// The rule cuts the first run back to its last beta once its first
@@ -602,11 +607,51 @@ fn clean_up_0_b(
     }
 }
 
+/// The positions each parked beta can still be placed at, `(first, last)`.
+///
+/// A parked beta has emitted nothing, but it is a witness of the positions
+/// it reaches, and the time path places it only when an update's relevant
+/// range covers it: a beta at a time point that is never dated can stay
+/// parked long after its time point settled (a WATERMARK settles without
+/// dating), and a later date can place it then. Placed, it merges into the
+/// runs it overlaps and emits only the positions they lack; a run that a visit
+/// removed in the meantime is no longer there to hold back its positions, and
+/// they come a second time. So a run stays while a parked beta can reach it.
+///
+/// Placed with its timestamp bounds then (`handle_once_time_a_b`), a beta
+/// emits only positions whose timestamp lies certainly within its window, and
+/// bounds only narrow: the positions lie above its time point, from the first
+/// time point that can carry its lowest timestamp plus a to the last that can
+/// carry its highest plus b, unbounded while it has no upper bound or nothing
+/// is dated past that.
+fn parked_reaches(
+    parked: &[PastSatA],
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+) -> Vec<(usize, usize)> {
+    parked
+        .iter()
+        .map(|beta| {
+            let (low_ts, up_ts) = ts_bounds(obs_seq, beta.lowest_tp);
+            let first = start_by_ts(obs_seq, low_ts + interval.get_start()).max(beta.lowest_tp + 1);
+            let last = match up_ts.map(|ts| finish_by_ts(obs_seq, ts + interval.get_raw_end())) {
+                Some(Finish::At(tp)) => tp,
+                _ => usize::MAX,
+            };
+            (first, last)
+        })
+        .collect()
+}
+
+/// `reaches`: the positions parked betas can still be placed at
+/// (`parked_reaches`); a run that overlaps them stays however dead its betas
+/// are. Empty for the statistics trigger, which keeps its rule.
 fn clean_up_a_b(
     betas: &mut BetaSatisfactionA,
     frontier_tp: usize,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
+    reaches: &[(usize, usize)],
     state: &mut impl CleanUpReport,
 ) -> CleanUp {
     // tp-based equivalent of observations[find_index_tp(&observations, frontier_tp)]
@@ -676,6 +721,29 @@ fn clean_up_a_b(
     }
 
     if let Some(up) = up_opt {
+        // dead runs that a parked beta can still be placed into stay; the
+        // others among the dead go
+        let held = |run: &PastSatA| {
+            reaches.iter().any(|&(first, last)| first <= run.highest && run.lowest <= last)
+        };
+        if betas.satisfactions[..=up].iter().any(|run| held(run)) {
+            let len = betas.satisfactions.len();
+            let mut index = 0usize;
+            betas.satisfactions.retain(|run| {
+                let gone = index <= up && !held(run);
+                index += 1;
+                !gone
+            });
+            if betas.satisfactions.len() == len {
+                state.register_nothing();
+                return Keep;
+            }
+            betas.min_tp = new_min_tp_a(betas.satisfactions.first(), betas.min_tp);
+            let (n_min, n_max, n_n) = betas.min_max_len();
+            state.insert_range(n_min, n_max, n_n);
+            state.register_modified();
+            return Keep;
+        }
         if up + 1 == betas.satisfactions.len() {
             state.register_remove();
             if betas.parked.is_empty() {

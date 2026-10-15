@@ -302,3 +302,38 @@ fn once_with_a_key_at_every_time_point() {
 fn cnt_once_with_a_key_at_every_time_point() {
     check_traces("z <- CNT x; y (ONCE [0,5] A(x,y))", 0, 5, Agg::Cnt, true);
 }
+
+/// The evaluation's j12 reproduction (round 2, dr-13). A at 0 carries no
+/// timestamp, so its beta stays parked; 2 is dated 3 and emits (2,3) from the
+/// beta at 1; a WATERMARK settles 0 to 6 without dating 0, which settles the
+/// window of the run at 2; the date of 11 then places the beta at 0 into
+/// position 2. The run had been removed, and (2,3) came twice at 2. With the
+/// A facts under an anti-join, as the differential found it, and under CNT.
+#[test]
+fn a_parked_undated_beta_does_not_emit_a_removed_run_again() {
+    let plain = "A, tp=0, x0=2, x1=3\n\
+                 A, tp=1, ts=1, x0=2, x1=3\n\
+                 A, tp=5, ts=7, x0=2, x1=1\n\
+                 B, tp=2, ts=3, x0=2, x1=3\n\
+                 >WATERMARK 7<\n\
+                 B, tp=11, ts=19, x0=2, x1=2\n";
+    let negated = "A, tp=0, x0=2, x1=3\n\
+                   A, tp=1, ts=1, x0=2, x1=3\n\
+                   >WATERMARK 1<\n\
+                   A, tp=5, ts=7, x0=2, x1=1\n\
+                   B, tp=2, ts=3, x0=2, x1=3\n\
+                   >WATERMARK 7<\n\
+                   B, tp=11, ts=19, x0=2, x1=2\n";
+    let cases = [
+        ("ONCE [1,3] A(x,y)", plain, vec![2, 3]),
+        ("ONCE [1,3] (A(x,y) AND NOT B(x,y))", negated, vec![2, 3]),
+        ("z <- CNT x; y (ONCE [1,3] A(x,y))", plain, vec![1, 3]),
+    ];
+    for (formula, input, tuple) in cases {
+        let want: Verdicts = [(2, BTreeSet::from([tuple]))].into_iter().collect();
+        for step in [1, 7] {
+            // `run` fails on a verdict that comes twice
+            assert_eq!(run(formula, input, 1, step), want, "{formula}, -S {step}");
+        }
+    }
+}
