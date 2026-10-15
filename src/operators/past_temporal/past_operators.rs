@@ -36,7 +36,7 @@ use crate::operators::past_temporal::past_shared_functionalities::{
     once_relevant_range_0_b_special, once_relevant_range_a_b,
     once_relevant_range_a_b_special, relevant_range_since_a_b
 };
-use crate::operators::temporal_shared_functions::ranges_to_result;
+use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 
 /// The owed hull of a bounded input island under a past window: everything in
 /// `[a, last_tp_with_ts <= ts(b) + window_end]` is undetermined by it (the
@@ -2531,8 +2531,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 Some(ts - b)
                             };
 
-                            if let Some(relevant_range) =
-                                once_relevant_range(lower, upper, &mut obs_seq, tp)
+                            // The date also bounds the undated time points next to
+                            // it: their betas can be placed now.
+                            if let Some(relevant_range) = once_relevant_range(lower, upper, &mut obs_seq, tp)
+                                .map(|range| with_undated_neighbours(range, tp, &obs_seq))
                             {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
@@ -3133,8 +3135,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
 
-                            if let Some(relevant_range) =
-                                relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp)
+                            // A bounded window: the date also bounds the undated time
+                            // points next to it, and their betas can be placed now.
+                            if let Some(relevant_range) = relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp)
+                                .map(|range| {
+                                    if interval.is_infinite() {
+                                        range
+                                    } else {
+                                        with_undated_neighbours(range, tp, &obs_seq)
+                                    }
+                                })
                             {
                                 betas.iter_mut().for_each(|(tuple, beta)| {
                                     let before = once_due::mark(beta.as_ref());

@@ -1883,6 +1883,38 @@ mod test {
         assert_eq!(expected, got);
     }
 
+    // Combined evaluation round 2, F8 (ONCE [1,2], its first 7 lines): A(0,2)
+    // at 358 and A(2,1) at 357 arrive undated, 359 is dated 610. 357's date
+    // (609) bounds 358 to [609, 610], so 360 (611) lies in its window. That
+    // date updated only the betas reaching 357's outputs; the beta at 358
+    // waited for an update that happened to find its key, and with none
+    // before the end its verdict at 360 was lost (with a later fact of the
+    // key it came after the watermark had settled 360).
+    #[test]
+    fn once_date_below_an_undated_beta_places_it() {
+        use crate::operators::test_infrastructure::{run_unary_scripted, ScriptStep::*, ScriptedOperator};
+        let steps = vec![
+            (Fact(358, vec![0, 2]), 8),
+            (Fact(357, vec![2, 1]), 8),
+            (Time(359, 610), 0),
+            (Fact(359, vec![1, 1]), 8),
+            (Time(360, 611), 8),
+            (Time(357, 609), 8),
+            (Time(361, 613), 8),
+            (Complete(361), 8),
+        ];
+        let op = ScriptedOperator::Once(TimeInterval::new(1, TS::FINITE(2)));
+        let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
+        let got = run_unary_scripted(op, attrs, steps, 1).unwrap();
+        let expected = vec![
+            (359, vec![Int(2), Int(1)]),
+            (360, vec![Int(0), Int(2)]),
+            (360, vec![Int(1), Int(1)]),
+            (360, vec![Int(2), Int(1)]),
+        ];
+        assert_eq!(got, expected);
+    }
+
     /// Time point 0 stays live in an island of the data input while the facts
     /// above it stream through and settle (its timestamp is known), then its
     /// own facts arrive. Meanwhile the keys whose due windows lie above the
