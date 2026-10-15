@@ -19,7 +19,10 @@
 //! while it stays; the late facts below them must merge into the runs they
 //! reach, not emit them again. (Across workers, ELAPSED islands can lose ONCE
 //! aggregation verdicts on this line with or without due windows: an open
-//! defect of the owed hulls.)
+//! defect of the owed hulls.) A variant adds a key with a fact at every time
+//! point, island included: its run never breaks, so its window's start stays
+//! where the run began, and the history must still be pruned under it while
+//! its dates and the late island fact's merge stay exact.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -58,9 +61,12 @@ const FIRST_TP: usize = 1000;
 const WINDOW: usize = 6;
 /// The time point that stays live under the island schedules.
 const ISLAND: usize = FIRST_TP + 50;
+/// The key of the steady variant: `A(STEADY, 0)` at every time point.
+const STEADY: i64 = 1_000_000;
 
 impl Trace {
-    fn generate(seed: u64, n: usize) -> Trace {
+    /// `steady`: `A(STEADY, 0)` at every time point too.
+    fn generate(seed: u64, n: usize, steady: bool) -> Trace {
         let mut rng = Lcg(seed);
         let mut trace = Trace { ts: BTreeMap::new(), a: BTreeMap::new() };
         let mut ts = 4000;
@@ -75,6 +81,9 @@ impl Trace {
             if tp == ISLAND {
                 // keys that recur above the island, so its late facts merge
                 facts.extend([((i / 4) as i64 + 1, 0), ((i / 4) as i64 + 2, 1)]);
+            }
+            if steady {
+                facts.insert((STEADY, 0));
             }
             trace.a.insert(tp, facts);
         }
@@ -212,8 +221,12 @@ fn run(formula: &str, input: &str, workers: usize, step: usize) -> Verdicts {
 }
 
 fn check(formula: &str, a: usize, b: usize, agg: Agg) {
+    check_traces(formula, a, b, agg, false);
+}
+
+fn check_traces(formula: &str, a: usize, b: usize, agg: Agg, steady: bool) {
     for seed in [1, 2] {
-        let trace = Trace::generate(seed, 400);
+        let trace = Trace::generate(seed, 400, steady);
         let want: Verdicts = trace
             .ts
             .keys()
@@ -240,8 +253,8 @@ fn check(formula: &str, a: usize, b: usize, agg: Agg) {
                     .collect();
                 assert!(
                     wrong.is_empty(),
-                    "{formula}, seed {seed}, {claims:?} claims, -w {workers} -S {step}: verdicts \
-                     differ at tps {wrong:?}, e.g. tp {}: expected {:?}, got {:?}",
+                    "{formula}, seed {seed}, steady {steady}, {claims:?} claims, -w {workers} -S {step}: \
+                     verdicts differ at tps {wrong:?}, e.g. tp {}: expected {:?}, got {:?}",
                     wrong[0],
                     want.get(&wrong[0]),
                     got.get(&wrong[0])
@@ -275,4 +288,17 @@ fn sum_once_from_a_positive_lower_bound() {
 #[test]
 fn max_once_over_one_timestamp() {
     check("z <- MAX x; y (ONCE [0,0] A(x,y))", 0, 0, Agg::Max);
+}
+
+/// A run that never breaks (`STEADY`) next to the churning keys: its window's
+/// start stays where it began and is filed from its deciding beta instead.
+#[test]
+fn once_with_a_key_at_every_time_point() {
+    check_traces("ONCE [0,5] A(x,y)", 0, 5, Agg::None, true);
+    check_traces("ONCE [2,9] A(x,y)", 2, 9, Agg::None, true);
+}
+
+#[test]
+fn cnt_once_with_a_key_at_every_time_point() {
+    check_traces("z <- CNT x; y (ONCE [0,5] A(x,y))", 0, 5, Agg::Cnt, true);
 }

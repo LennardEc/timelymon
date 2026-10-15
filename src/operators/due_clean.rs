@@ -128,6 +128,13 @@ pub(crate) trait DueSeq {
     fn oldest(&mut self) -> Option<usize>;
     /// The key's slot in the operator's time-path index; `None` when not indexed.
     fn index_slot(&mut self) -> Option<usize>;
+    /// The first time point whose date the key's state still reads, apart
+    /// from the dates its window's start is computed from; `None` files the
+    /// start as computed. A start inside the settled prefix is filed no lower
+    /// than it (`DueClean::filed`).
+    fn first_read(&mut self) -> Option<usize> {
+        None
+    }
 }
 
 /// The end of a window that reaches timestamp `ts`: the last time point that
@@ -326,10 +333,12 @@ impl HistoryCut {
 /// window lies above (`DueClean::history_bound`), less what is still read back
 /// from there:
 /// - A bounded window reads a window back. Every later reader lies above `x`
-///   and carries at least x's timestamp: a stored item's window starts above
-///   it, and a live time point (with it every owed hull, erosion anchor and
-///   release range) lies above the prefix. None reads further back than a
-///   window, and the dated time point before every window start stays.
+///   and carries at least x's timestamp: a stored item's filed window starts
+///   above it (a start inside the prefix is filed at the item's first read,
+///   `DueClean::filed`), and a live time point (with it every owed hull,
+///   erosion anchor and release range) lies above the prefix. None reads
+///   further back than a window, and the dated time point before every window
+///   start above the prefix stays.
 /// - [0,*) reads no past timestamp: the history goes up to the settled prefix.
 /// - [a,*) with a > 0 reads its betas' timestamps for good and keeps its
 ///   history, as on development.
@@ -432,6 +441,9 @@ pub(crate) struct DueClean {
     /// Key id -> the pacing floor of its window: the end of the stretch it
     /// waits for after its last visit (`Finish::At(0)` before the first).
     floor: Vec<Finish>,
+    /// Every time point below it was settled on every input, the time
+    /// input's included, at the last pass (`filed`).
+    settled_to: usize,
 }
 
 impl DueClean {
@@ -443,7 +455,34 @@ impl DueClean {
             swept: false,
             key_ids: HashMap::default(),
             floor: Vec::new(),
+            settled_to: 0,
         }
+    }
+
+    /// The window a key is filed under, from its due window and the first
+    /// time point whose date its state reads (`DueSeq::first_read`): a start
+    /// below the settled prefix's end rises to that time point, at most to
+    /// the prefix's end. Everything below the raised start is settled for
+    /// good on every input, so the window is settled from it exactly when it
+    /// is settled from its own start, and nothing below it can still touch
+    /// the state; the visit computes the window again anyway. The filed
+    /// start also holds the timestamp history back (`history_bound`), and a
+    /// run that never breaks keeps its own start at its first position, the
+    /// dedup memory of everything it emitted: filed there, it would keep the
+    /// history from there on.
+    pub(crate) fn filed(&self, window: DueWindow, first_read: Option<usize>) -> DueWindow {
+        match first_read {
+            Some(read) if window.start < self.settled_to => {
+                DueWindow { start: window.start.max(read.min(self.settled_to)), ..window }
+            }
+            _ => window,
+        }
+    }
+
+    /// `filed` for the window the key's state gives now.
+    fn filed_now<S: DueSeq + ?Sized>(&self, alpha: &mut S, window: Option<DueWindow>) -> Option<DueWindow> {
+        let window = window?;
+        Some(self.filed(window, alpha.first_read()))
     }
 
     /// For an operator that walks its retained entries at every activation.
@@ -525,6 +564,7 @@ impl DueClean {
             };
             self.floor[id as usize] = floor;
             let window = alpha.due_window(obs_seq);
+            let window = self.filed_now(alpha.as_mut(), window);
             self.index.refile(id, window.map(|w| w.reaching(floor)));
         }
         self.ids = ids;
@@ -597,6 +637,7 @@ impl DueClean {
         obs_seq: &mut ObservationSequence,
     ) -> Option<SettledCut> {
         let cut = self.index.settled(frontiers)?;
+        self.settled_to = self.settled_to.max(cut.bound_from(0));
         let mut ids = std::mem::take(&mut self.ids);
         self.index.take_due(&cut, &mut ids);
         for id in ids.drain(..) {
@@ -609,6 +650,7 @@ impl DueClean {
             let verdict = match self.index.window(id) {
                 Some(filed) => match alpha.due_window(obs_seq) {
                     Some(now) if !now.settled_in(&cut) => {
+                        let now = self.filed(now, alpha.first_read());
                         self.index.refile(id, Some(now.reaching(self.floor[id as usize])));
                         CleanUp::Keep
                     }
@@ -623,6 +665,7 @@ impl DueClean {
                             let floor = self.floor_after(id, high, removed, obs_seq);
                             self.floor[id as usize] = floor;
                             let window = alpha.due_window(obs_seq);
+                            let window = self.filed_now(alpha.as_mut(), window);
                             self.index.refile(id, window.map(|w| w.reaching(floor)));
                         }
                         verdict
@@ -632,6 +675,7 @@ impl DueClean {
                 None => match alpha.due_window(obs_seq) {
                     None => CleanUp::CleanUp,
                     window => {
+                        let window = self.filed_now(alpha.as_mut(), window);
                         self.index.refile(id, window);
                         CleanUp::Keep
                     }
@@ -670,7 +714,11 @@ impl DueClean {
     /// below it, less what later input at a live time point can still read.
     /// When the lowest window starts right after it, it is that window's
     /// dated certificate (`start_by_ts`): a prune keeps it, or `start_by_ts`
-    /// answers 0 from then on.
+    /// answers 0 from then on. A key whose state names its first read
+    /// (`DueSeq::first_read`) counts from its filed start (`filed`): a start
+    /// inside the settled prefix needs no date, as nothing below the prefix's
+    /// end can still touch the state, and a start computed over the pruned
+    /// history is the first time point kept or 0, both settled from there.
     pub(crate) fn history_bound(&self, cut: &SettledCut) -> Option<usize> {
         let below = match self.index.lowest_start() {
             Some(start) => start.min(cut.bound_from(0)),

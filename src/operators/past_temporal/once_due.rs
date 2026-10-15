@@ -42,15 +42,23 @@
 //! point.
 //!
 //! The timestamp history can only be truncated from the bottom: it is pruned
-//! below a settled prefix that every window lies above
-//! (`DueClean::history_bound`), less the window's reach back from there. That
-//! keeps every date a stored run, a live time point, the owed hulls, the
-//! erosion anchors and the region-wise release still read: they all lie at or
-//! above the first live time point or a window's start. It also keeps the dated
-//! time point below every window start; a start the history no longer reaches
-//! below is its first kept time point, and everything under that is settled for
-//! good on every input, with no stored run reaching into it. The cut is the
-//! core's `PastHistoryCut`, which the SINCE family shares.
+//! below a settled prefix that every filed window lies above
+//! (`DueClean::history_bound`), less the window's reach back from there. A key
+//! is filed from its window's start, or, when that start lies inside the
+//! settled prefix, from the first beta whose date its runs and parked betas
+//! read (`first_read`, at most the prefix's end; `DueClean::filed`): a run that
+//! never breaks keeps its first position as the dedup memory of all it
+//! emitted, and its start would hold the history from there for good, while no
+//! time point below the prefix's end can still reach it. That keeps every date
+//! a stored run, a live time point, the owed hulls, the erosion anchors and the
+//! region-wise release still read: they all lie at or above the first live time
+//! point, a key's first read or a window's start above the prefix. It also
+//! keeps the dated time point below every such window start; a start the
+//! history no longer reaches below is its first kept time point, and everything
+//! under that is settled for good on every input, so the window is settled from
+//! there exactly when it is from its own start. The cut is the core's
+//! `PastHistoryCut`, which the SINCE family shares (it files its starts as
+//! computed).
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
@@ -172,6 +180,20 @@ impl DueSeq for dyn OnceSeq {
     fn index_slot(&mut self) -> Option<usize> {
         Some(self.agenda_edge())
     }
+    fn first_read(&mut self) -> Option<usize> {
+        first_read(self)
+    }
+}
+
+/// The first time point whose date the key's runs and parked betas read,
+/// apart from the dates of their window's start: the deciding beta of the
+/// first run (`first_due`) or the first parked beta. A run reads the dates of
+/// the betas it keeps, and the first run keeps none below its deciding one (a
+/// merged run in ONCE [0,b] keeps its last beta only, one in ONCE [a,b] its
+/// first and its last); a parked beta reads its own date to be placed.
+fn first_read(seq: &dyn OnceSeq) -> Option<usize> {
+    let (_, death) = seq.first_due()?;
+    Some(seq.first_parked().map_or(death, |parked| parked.min(death)))
 }
 
 /// What can move a key's window down: its first run and its first parked
@@ -217,7 +239,7 @@ impl OnceDue {
     /// A new key holds its first betas: file it under the window of its first
     /// run.
     pub(crate) fn file(&mut self, key: Vec<Constant>, seq: &dyn OnceSeq, obs_seq: &mut ObservationSequence) {
-        let window = window_of(seq, obs_seq);
+        let window = window_of(seq, obs_seq).map(|w| self.due.filed(w, first_read(seq)));
         self.due.file(key, window);
     }
 
@@ -235,7 +257,7 @@ impl OnceDue {
             return;
         }
         if let Some(window) = window_of(seq, obs_seq) {
-            self.due.lower(key, window);
+            self.due.lower(key, self.due.filed(window, first_read(seq)));
         }
     }
 
@@ -280,6 +302,7 @@ impl OnceDue {
 mod once_due_tests {
     use super::{mark, OnceDue};
     use crate::building_blocks::fast_hash::FastMap as HashMap;
+    use crate::operators::due_clean::ts_bounds;
     use crate::operators::data_structures::observation_sequence::{
         InfinityIntervals, ObservationSequence, TimeSeq,
     };
@@ -757,6 +780,97 @@ mod once_due_tests {
             _ => unreachable!(),
         };
         assert!(first > 250, "history kept from {first}");
+        op.check_emitted();
+    }
+
+    /// The first time point the history keeps.
+    fn first_kept(obs: &ObservationSequence) -> usize {
+        match obs.interval_at(0) {
+            InfinityIntervals::Literal(t, _)
+            | InfinityIntervals::Interval(t, _, _, _)
+            | InfinityIntervals::InfInterval(t, _) => t,
+        }
+    }
+
+    /// A key with a beta at every time point has one run that never breaks:
+    /// its first position, and with it its window's start, stays where the
+    /// run began. Filed there, the key would keep the history from there on
+    /// (the regression of the evaluation's growth test: ~100 bytes per time
+    /// point). Its start lies inside the settled prefix, where nothing can
+    /// reach the run any more, so the key is filed from the run's deciding
+    /// beta and the history follows the prefix, for [0,b] (whose run is never
+    /// visited) as for [a,b] (cut back at every visit). The run stays, and
+    /// every position is emitted once.
+    #[test]
+    fn a_run_that_never_breaks_holds_no_history() {
+        for (a, b) in [(0, 4), (2, 6)] {
+            let mut op = Op::new(a, b);
+            for tp in 0..400 {
+                op.date(tp, tp);
+                op.beta(1, tp);
+                op.clean(&[open(tp + 1)]);
+                if tp >= 100 {
+                    let first = first_kept(&op.obs);
+                    assert!(first + 4 * (b + 1) >= tp, "ONCE [{a},{b}]: history kept from {first} at {tp}");
+                }
+            }
+            assert_eq!(op.betas.len(), 1);
+            assert_eq!(op.betas[&vec![Int(1)]].first_due().map(|(reach, _)| reach), Some(a));
+            op.check_emitted();
+        }
+    }
+
+    /// A run that arrives late from an island below a key whose last visit
+    /// paced it keeps its dates until it goes. Key 2's run at 100..=105 is
+    /// dropped by a visit above an island at 20 that keeps its run at 111 and
+    /// paces the key; a late beta at 20 then gives it a run below, whose window
+    /// settles with the island while the pace holds the key behind a second
+    /// island, at 113. The key's start inside the settled prefix is filed at
+    /// the late run's beta, not at the prefix's end: the history keeps that
+    /// beta's date, and the run goes once 113 settles. (Filed at the prefix's
+    /// end, the date would be pruned, and a run whose deciding beta has no
+    /// date is never seen dead.) Key 1 never breaks; it merges the late beta
+    /// at 20 without emitting anything again.
+    #[test]
+    fn a_late_run_below_a_paced_key_keeps_its_dates() {
+        let b = 4;
+        let mut op = Op::new(0, b);
+        for tp in 0..=111 {
+            if tp != 20 {
+                op.date(tp, tp);
+                op.beta(1, tp);
+            }
+            if (100..=105).contains(&tp) || tp == 111 {
+                op.beta(2, tp);
+            }
+            // no pass at 110: the visit at 111 finds the run at 111 too
+            if tp != 110 {
+                op.clean(&[(20, 20), open(tp + 1)]);
+            }
+        }
+        assert_eq!(op.betas[&vec![Int(2)]].first_due(), Some((111, 111)), "the visit kept the run at 111");
+        // the island's lines arrive
+        op.date(20, 20);
+        op.beta(1, 20);
+        op.beta(2, 20);
+        assert_eq!(op.betas[&vec![Int(2)]].first_due(), Some((20, 20)));
+        op.date(112, 112);
+        op.beta(1, 112);
+        op.clean(&[open(113)]);
+        for tp in 113..=130 {
+            op.date(tp, tp);
+            op.beta(1, tp);
+            op.clean(&[(113, 113), open(tp + 1)]);
+            assert_eq!(ts_bounds(&op.obs, 20), (20, Some(20)), "the late run's date went at {tp}");
+        }
+        assert_eq!(op.betas[&vec![Int(2)]].first_due(), Some((20, 20)), "the run went while 113 holds its key");
+        for tp in 131..=160 {
+            op.date(tp, tp);
+            op.beta(1, tp);
+            op.clean(&[open(tp + 1)]);
+        }
+        assert!(!op.betas.contains_key(&vec![Int(2)]), "key 2 stayed: {:?}", op.betas[&vec![Int(2)]].first_due());
+        assert!(first_kept(&op.obs) > 120, "history kept from {}", first_kept(&op.obs));
         op.check_emitted();
     }
 }
