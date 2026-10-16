@@ -2,7 +2,6 @@ use crate::parser::formula_syntax_tree::Arg;
 use crate::types::Intervals;
 use crate::types::Intervals::{Interval, Literal};
 use crate::types::{TDataTime, Valuation};
-use rand::prelude::SliceRandom;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[allow(unused)]
@@ -14,26 +13,6 @@ pub enum StreamData {
 pub const NUM_WORKERS: usize = 2;
 #[allow(unused)]
 pub const NUMBER_OF_ROUNDS: usize = 100;
-
-#[allow(unused)]
-pub fn new_order_reverse(x: Vec<usize>) -> Vec<usize> {
-    let mut tmp = x.clone();
-    tmp.reverse();
-    tmp
-}
-
-#[allow(unused)]
-pub fn new_order_shuffle(x: Vec<usize>) -> Vec<usize> {
-    let mut t = x.clone();
-    let mut rng = rand::rng();
-    t.shuffle(&mut rng);
-    t
-}
-
-#[allow(unused)]
-pub fn id(x: Vec<usize>) -> Vec<usize> {
-    x
-}
 
 #[allow(unused)]
 pub fn print_output_result(res: Vec<(usize, Vec<Arg>)>) {
@@ -328,6 +307,311 @@ pub fn probe_live_below(
     tp: usize,
 ) -> bool {
     probe.with_frontier(|f| f.iter().any(|t| t.bounds().is_some_and(|(lo, _)| lo < tp)))
+}
+
+#[cfg(test)]
+pub use seeds::{ArrivalOrder, TestSeeds};
+#[cfg(test)]
+pub(crate) use seeds::test_seeds;
+
+/// Seeded arrival orders for the reorder harnesses.
+///
+/// A harness takes an `ArrivalOrder` and asks it for the order of its lhs
+/// (stream 0) and rhs (stream 1) time points. Shuffled orders come from the
+/// test's `TestSeeds`, so every run of `cargo test` feeds the same orders
+/// unless `TIMELYMON_TEST_SEED` names another base, and a failing test prints
+/// the line that replays it.
+#[cfg(test)]
+mod seeds {
+    use crate::tools::seed::DerivedSeed;
+    use rand::seq::SliceRandom;
+    use std::cell::Cell;
+    use std::io::Write as _;
+    use std::sync::OnceLock;
+
+    /// Names the base seed of a test process: a decimal u64, a `0x`-hex u64, or
+    /// `random` (drawn from the clock and printed once to the terminal).
+    pub const TEST_SEED_ENV: &str = "TIMELYMON_TEST_SEED";
+    /// The base when `TIMELYMON_TEST_SEED` is unset, so a plain `cargo test`
+    /// feeds the same orders every time.
+    pub const DEFAULT_TEST_SEED: u64 = 0x7E57_5EED_0000_0001;
+
+    /// The value of `TIMELYMON_TEST_SEED`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum TestSeedBase {
+        Fixed(u64),
+        Random,
+    }
+
+    impl TestSeedBase {
+        pub fn parse(text: &str) -> Result<TestSeedBase, String> {
+            let text = text.trim();
+            if text.eq_ignore_ascii_case("random") {
+                return Ok(TestSeedBase::Random);
+            }
+            let parsed = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+                Some(hex) => u64::from_str_radix(hex, 16),
+                None => text.parse::<u64>(),
+            };
+            parsed.map(TestSeedBase::Fixed).map_err(|e| {
+                format!("{TEST_SEED_ENV}={text:?}: expected a decimal u64, a 0x-hex u64 or `random` ({e})")
+            })
+        }
+
+        /// The base of this test process, resolved once: `TIMELYMON_TEST_SEED`
+        /// if set, else `DEFAULT_TEST_SEED`. An unparsable value fails every
+        /// test that draws a seed.
+        pub fn of_process() -> u64 {
+            static BASE: OnceLock<u64> = OnceLock::new();
+            *BASE.get_or_init(|| {
+                let setting = match std::env::var(TEST_SEED_ENV) {
+                    Ok(text) => TestSeedBase::parse(&text).unwrap_or_else(|e| panic!("{e}")),
+                    Err(std::env::VarError::NotPresent) => TestSeedBase::Fixed(DEFAULT_TEST_SEED),
+                    Err(e) => panic!("{TEST_SEED_ENV}: {e}"),
+                };
+                setting.resolve()
+            })
+        }
+
+        fn resolve(self) -> u64 {
+            match self {
+                TestSeedBase::Fixed(base) => base,
+                TestSeedBase::Random => {
+                    let base = DerivedSeed::from_clock().value();
+                    // Written to the terminal directly: libtest captures
+                    // eprintln! per test and shows it only on failure.
+                    let _ = writeln!(std::io::stderr(), "{TEST_SEED_ENV}=random drew {TEST_SEED_ENV}={base:#018X}");
+                    base
+                }
+            }
+        }
+    }
+
+    /// The order in which a harness delivers its time points.
+    #[derive(Clone, Copy, Debug)]
+    pub enum ArrivalOrder {
+        Identity,
+        Reverse,
+        /// A uniform shuffle drawn from `seed`; tests get one from `TestSeeds::shuffled`.
+        Shuffled { seed: u64 },
+        /// An order written out by the test.
+        Custom(fn(Vec<usize>) -> Vec<usize>),
+    }
+
+    impl ArrivalOrder {
+        /// The arrival order of `len` items, as a permutation of `0..len`
+        /// (asserted, which also checks a `Custom` order against the test's
+        /// data). `stream` separates the independent shuffles of one harness
+        /// call (0 = lhs, 1 = rhs); only `Shuffled` depends on it.
+        pub fn apply(self, stream: u64, len: usize) -> Vec<usize> {
+            let identity: Vec<usize> = (0..len).collect();
+            let order = match self {
+                ArrivalOrder::Identity => identity,
+                ArrivalOrder::Reverse => identity.into_iter().rev().collect(),
+                ArrivalOrder::Shuffled { seed } => {
+                    let mut order = identity;
+                    order.shuffle(&mut DerivedSeed::new(seed).index(stream).rng());
+                    order
+                }
+                ArrivalOrder::Custom(order_of) => order_of(identity),
+            };
+            let mut seen = vec![false; len];
+            let permutation = order.len() == len
+                && order.iter().all(|&i| i < len && !std::mem::replace(&mut seen[i], true));
+            assert!(permutation, "{self:?} (stream {stream}) gave {order:?}, not a permutation of 0..{len}");
+            order
+        }
+    }
+
+    /// The seeds of one test. Call k of `shuffled` draws from (base, the test's
+    /// libtest name, k), so a test's orders depend neither on thread scheduling
+    /// nor on which tests run before it. Build it with `test_seeds!()` in the
+    /// test fn's body; when the test thread panics, dropping it prints the
+    /// command that replays the test (libtest shows it with the failure).
+    pub struct TestSeeds {
+        test: &'static str,
+        base: u64,
+        issued: Cell<u64>,
+    }
+
+    impl TestSeeds {
+        /// `test` is the libtest name, `operators::...::test::name`.
+        pub fn for_test(test: &'static str) -> TestSeeds {
+            TestSeeds::with_base(test, TestSeedBase::of_process())
+        }
+
+        pub fn with_base(test: &'static str, base: u64) -> TestSeeds {
+            assert!(
+                !test.is_empty() && !test.contains("{{"),
+                "TestSeeds: {test:?} is not a test fn; call test_seeds!() in the fn's body, outside closures"
+            );
+            TestSeeds { test, base, issued: Cell::new(0) }
+        }
+
+        /// The libtest name of the fn whose local marker `fn here` has the type
+        /// name `marker`: the path without the crate and without `::here`.
+        pub fn test_name(marker: &'static str) -> &'static str {
+            marker
+                .strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::"))
+                .and_then(|path| path.strip_suffix("::here"))
+                .unwrap_or_else(|| panic!("TestSeeds: {marker:?} is not a test_seeds!() marker"))
+        }
+
+        pub fn test(&self) -> &'static str {
+            self.test
+        }
+
+        pub fn base(&self) -> u64 {
+            self.base
+        }
+
+        /// The next shuffled order of this test.
+        pub fn shuffled(&self) -> ArrivalOrder {
+            let call = self.issued.get() + 1;
+            self.issued.set(call);
+            ArrivalOrder::Shuffled { seed: self.seed_of_call(call) }
+        }
+
+        fn seed_of_call(&self, call: u64) -> u64 {
+            DerivedSeed::new(self.base).label(self.test).index(call).value()
+        }
+
+        /// The command that replays this test, and the last order drawn (the one
+        /// in flight when a harness call fails).
+        pub fn replay_hint(&self) -> String {
+            let replay = format!(
+                "{TEST_SEED_ENV}={:#018X} cargo test --release --lib {} -- --exact",
+                self.base, self.test
+            );
+            match self.issued.get() {
+                0 => format!("{replay} (no shuffled order drawn)"),
+                call => format!("{replay} (call #{call}, seed {:#018X})", self.seed_of_call(call)),
+            }
+        }
+    }
+
+    impl Drop for TestSeeds {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                eprintln!("{}", self.replay_hint());
+            }
+        }
+    }
+
+    /// `let seeds = test_seeds!();` in a test fn's body: the `TestSeeds` of that test.
+    macro_rules! test_seeds {
+        () => {{
+            fn here() {}
+            $crate::operators::test_infrastructure::TestSeeds::for_test(
+                $crate::operators::test_infrastructure::TestSeeds::test_name(std::any::type_name_of_val(&here)),
+            )
+        }};
+    }
+    pub(crate) use test_seeds;
+
+    mod tests {
+        use super::*;
+
+        fn draws(seeds: &TestSeeds, n: usize) -> Vec<u64> {
+            (0..n)
+                .map(|_| match seeds.shuffled() {
+                    ArrivalOrder::Shuffled { seed } => seed,
+                    other => panic!("shuffled() gave {other:?}"),
+                })
+                .collect()
+        }
+
+        #[test]
+        fn same_test_and_base_same_sequence() {
+            let a = draws(&TestSeeds::with_base("m::t", 7), 5);
+            assert_eq!(a, draws(&TestSeeds::with_base("m::t", 7), 5));
+            assert_eq!(a.iter().collect::<std::collections::HashSet<_>>().len(), 5, "calls repeat: {a:?}");
+            assert_ne!(a, draws(&TestSeeds::with_base("m::u", 7), 5));
+            assert_ne!(a, draws(&TestSeeds::with_base("m::t", 8), 5));
+        }
+
+        #[test]
+        fn apply_gives_permutations_and_streams_differ() {
+            let order = TestSeeds::with_base("m::t", 7).shuffled();
+            let lhs = order.apply(0, 20);
+            let rhs = order.apply(1, 20);
+            for o in [&lhs, &rhs] {
+                let mut sorted = o.clone();
+                sorted.sort();
+                assert_eq!(sorted, (0..20).collect::<Vec<_>>());
+            }
+            assert_ne!(lhs, rhs);
+            assert_eq!(lhs, order.apply(0, 20), "a seeded order is the same on every worker");
+            assert_eq!(ArrivalOrder::Identity.apply(5, 4), vec![0, 1, 2, 3]);
+            assert_eq!(ArrivalOrder::Reverse.apply(5, 4), vec![3, 2, 1, 0]);
+            assert_eq!(ArrivalOrder::Reverse.apply(0, 0), Vec::<usize>::new());
+            fn rotate(mut x: Vec<usize>) -> Vec<usize> {
+                x.rotate_left(1);
+                x
+            }
+            assert_eq!(ArrivalOrder::Custom(rotate).apply(0, 3), vec![1, 2, 0]);
+        }
+
+        #[test]
+        #[should_panic(expected = "not a permutation")]
+        fn apply_rejects_a_custom_order_that_is_not_a_permutation() {
+            fn fixed(_: Vec<usize>) -> Vec<usize> {
+                vec![0, 0, 1]
+            }
+            ArrivalOrder::Custom(fixed).apply(0, 3);
+        }
+
+        #[test]
+        fn replay_hint_names_base_test_call_and_seed() {
+            let seeds = TestSeeds::with_base("m::t", 0x2A);
+            assert!(seeds.replay_hint().ends_with("(no shuffled order drawn)"));
+            seeds.shuffled();
+            let seed = match seeds.shuffled() {
+                ArrivalOrder::Shuffled { seed } => seed,
+                other => panic!("{other:?}"),
+            };
+            let hint = seeds.replay_hint();
+            assert!(hint.starts_with("TIMELYMON_TEST_SEED=0x000000000000002A cargo test --release --lib m::t -- --exact"), "{hint}");
+            assert!(hint.contains("call #2"), "{hint}");
+            assert!(hint.contains(&format!("seed {seed:#018X}")), "{hint}");
+            assert_eq!(
+                TestSeedBase::parse(&format!("{seed:#018X}")),
+                Ok(TestSeedBase::Fixed(seed)),
+                "the printed seed parses back"
+            );
+        }
+
+        #[test]
+        fn base_parses_decimal_hex_and_random() {
+            assert_eq!(TestSeedBase::parse("42"), Ok(TestSeedBase::Fixed(42)));
+            assert_eq!(TestSeedBase::parse(" 0x2a "), Ok(TestSeedBase::Fixed(42)));
+            assert_eq!(TestSeedBase::parse("0X7E575EED00000001"), Ok(TestSeedBase::Fixed(DEFAULT_TEST_SEED)));
+            assert_eq!(TestSeedBase::parse("18446744073709551615"), Ok(TestSeedBase::Fixed(u64::MAX)));
+            assert_eq!(TestSeedBase::parse("random"), Ok(TestSeedBase::Random));
+            assert_eq!(TestSeedBase::parse("RANDOM"), Ok(TestSeedBase::Random));
+            for bad in ["", "-1", "0x", "0xg", "12a", "18446744073709551616"] {
+                assert!(TestSeedBase::parse(bad).is_err(), "{bad:?} parsed");
+            }
+        }
+
+        #[test]
+        fn macro_names_the_test_as_libtest_does() {
+            let seeds = test_seeds!();
+            let module = module_path!().split_once("::").unwrap().1;
+            assert_eq!(seeds.test(), format!("{module}::macro_names_the_test_as_libtest_does"));
+            assert_eq!(seeds.base(), TestSeedBase::of_process());
+        }
+
+        #[test]
+        fn a_panicking_test_drops_its_seeds_cleanly() {
+            let result = std::panic::catch_unwind(|| {
+                let seeds = TestSeeds::with_base("m::t", 1);
+                seeds.shuffled();
+                panic!("the test fails");
+            });
+            assert!(result.is_err());
+        }
+    }
 }
 
 #[cfg(test)]

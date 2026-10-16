@@ -78,13 +78,20 @@ impl Hasher for FastHasher {
 
     #[inline]
     fn finish(&self) -> u64 {
-        // splitmix64 finalizer: full avalanche so low bits are usable by
-        // hashbrown's bucket mask and timely's modulo routing.
-        let mut z = self.hash;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-        z ^ (z >> 31)
+        // Full avalanche so low bits are usable by hashbrown's bucket mask
+        // and timely's modulo routing.
+        splitmix64_finalize(self.hash)
     }
+}
+
+/// The splitmix64 finalizer: a bijection on `u64` in which every output bit
+/// depends on every input bit. `FastHasher::finish` and the tooling's
+/// `tools::seed::DerivedSeed` both mix through it.
+#[inline(always)]
+pub fn splitmix64_finalize(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    z ^ (z >> 31)
 }
 
 pub type FastBuild = BuildHasherDefault<FastHasher>;
