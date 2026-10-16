@@ -13,6 +13,7 @@ pub mod building_blocks;
 pub mod dataflow_constructor;
 pub mod operators;
 pub mod parser;
+pub mod progress;
 pub mod timeunits;
 pub mod tools;
 pub mod types;

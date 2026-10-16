@@ -1,0 +1,212 @@
+//! The monitor's input loops after their extraction into `InputFeeder` are
+//! byte-identical to a baseline binary: stdout, stderr and the exit code of
+//! every case in every input mode. Skipped unless `TIMELYMON_BASELINE_BIN`
+//! names the baseline `timelymon` (e.g. a build of 292eba6d).
+//!
+//! Each case runs the baseline twice; a case whose baseline is not
+//! self-identical is reported, not compared. Left out on purpose:
+//! `--eager-steps` (its step points depend on timing), file mode with the
+//! timestamp warm-up (`main.rs` draws it unseeded) and more than one worker.
+
+use std::fs::File;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
+
+use ooomonitor::tools::external_inputs::Root;
+use ooomonitor::tools::prefixed::strip_due_prefix;
+use ooomonitor::tools::verify::process::run_with_deadline_fed;
+
+/// Where a case's input comes from.
+enum Input {
+    /// A repo fixture: stdin is the file, and file mode reads it.
+    File(PathBuf),
+    /// Lines prepared in memory (a prefix, or prefixes stripped): stdin only.
+    Text(Vec<u8>),
+}
+
+struct Case {
+    name: &'static str,
+    formula: String,
+    sig: Option<PathBuf>,
+    input: Input,
+    extra: &'static [&'static str],
+}
+
+/// (label, flags, file mode)
+const MODES: &[(&str, &[&str], bool)] = &[
+    ("stdin -m 1 -S 1", &["-m", "1", "-S", "1"], false),
+    ("stdin -m 1", &["-m", "1"], false),
+    ("stdin -m 0", &["-m", "0"], false),
+    ("stdin -m 1 --progress", &["-m", "1", "--progress"], false),
+    ("-l -m 1", &["-l", "-m", "1"], false),
+    ("file -t 0 -m 1 -S 1", &["-t", "0", "-m", "1", "-S", "1"], true),
+];
+
+fn repo(rel: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel)
+}
+
+fn cases() -> Vec<Case> {
+    let s = || Some(repo("data/Linear/sig.sig"));
+    let mut cases = vec![
+        Case {
+            name: "once-join t11_rand",
+            formula: "(ONCE [1,4] A(x0,x1)) AND B(x0,x1)".into(),
+            sig: s(),
+            input: Input::File(repo("data/OpenBugs/t11_rand.csv")),
+            extra: &[],
+        },
+        Case {
+            name: "neg-since t11_rand",
+            formula: "(NOT A(x0,x1)) SINCE [0,7] B(x0,x1)".into(),
+            sig: s(),
+            input: Input::File(repo("data/OpenBugs/t11_rand.csv")),
+            extra: &[],
+        },
+        Case {
+            name: "until t3_ties",
+            formula: "A(x0,x1) UNTIL [1,7] B(x0,x1)".into(),
+            sig: s(),
+            input: Input::File(repo("data/OpenBugs/t3_ties.csv")),
+            extra: &[],
+        },
+        Case {
+            name: "letpast letpast_cov",
+            formula: "LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT B(x,y)))) IN rec(x,y)".into(),
+            sig: s(),
+            input: Input::File(repo("data/Regression/letpast_cov.csv")),
+            extra: &[],
+        },
+        Case {
+            name: "anti-once pf_straggler (ELAPSED)",
+            formula: "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))".into(),
+            sig: Some(repo("data/Regression/pf_straggler.sig")),
+            input: Input::File(repo("data/Regression/pf_straggler.csv")),
+            extra: &[],
+        },
+        Case {
+            name: "lazy neg-since soak_flake_168 (ELAPSED without facts)",
+            formula: "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))".into(),
+            sig: s(),
+            input: Input::File(repo("data/OpenBugs/soak_flake_168.csv")),
+            extra: &[],
+        },
+        Case {
+            name: "malformed_input (warnings)",
+            formula: "A(x0,x1)".into(),
+            sig: Some(repo("data/Regression/malformed_input.sig")),
+            input: Input::File(repo("data/Regression/malformed_input.csv")),
+            extra: &[],
+        },
+    ];
+    let live = Root::WikimediaLive.dir();
+    let r7 = live.join("open_loop_both_week/formulas/R8_mass_deletion.mfotl");
+    let rca = Root::RcExcerpts.dir().join("rc_a600_1M.log");
+    if r7.exists() && rca.exists() && live.join("recentchange.sig").exists() {
+        use std::io::BufRead;
+        let mut prefix = String::new();
+        for line in std::io::BufReader::new(File::open(&rca).unwrap()).lines().take(40_000) {
+            prefix.push_str(&line.unwrap());
+            prefix.push('\n');
+        }
+        cases.push(Case {
+            name: "R7 --tp-eq-ts rc_a600 first 40,000 lines",
+            formula: r7.to_string_lossy().into_owned(),
+            sig: Some(live.join("recentchange.sig")),
+            input: Input::Text(prefix.into_bytes()),
+            extra: &["--tp-eq-ts"],
+        });
+    } else {
+        eprintln!("note: R7 case skipped (Wikimedia inputs not present)");
+    }
+    let nokia = Root::NokiaSynthetic.dir();
+    let n4 = nokia.join("policies/N4_no_recopy.mfotl");
+    if n4.exists() && nokia.join("stream.prefixed").exists() {
+        let text = std::fs::read_to_string(nokia.join("stream.prefixed")).unwrap();
+        let stripped: String = text.lines().flat_map(|l| [strip_due_prefix(l), "\n"]).collect();
+        cases.push(Case {
+            name: "N4 stream.prefixed (prefix stripped)",
+            formula: n4.to_string_lossy().into_owned(),
+            sig: Some(nokia.join("nokia.sig")),
+            input: Input::Text(stripped.into_bytes()),
+            extra: &[],
+        });
+    } else {
+        eprintln!("note: N4 case skipped (Nokia inputs not present)");
+    }
+    cases
+}
+
+fn run(bin: &str, case: &Case, flags: &[&str], file_mode: bool) -> Output {
+    let mut cmd = Command::new(bin);
+    cmd.arg(&case.formula);
+    let mut fed = None;
+    match (&case.input, file_mode) {
+        (Input::File(p), true) => {
+            cmd.arg(p).stdin(Stdio::null());
+        }
+        (Input::File(p), false) => {
+            cmd.stdin(File::open(p).unwrap());
+        }
+        (Input::Text(bytes), false) => fed = Some(bytes.clone()),
+        (Input::Text(_), true) => unreachable!("file mode needs a file"),
+    }
+    cmd.args(["-w", "1"]).args(flags).args(case.extra);
+    if let Some(sig) = &case.sig {
+        cmd.arg("-s").arg(sig);
+    }
+    run_with_deadline_fed(cmd, fed, Some(Duration::from_secs(300)))
+        .unwrap_or_else(|e| panic!("{} ({bin}): {e}", case.name))
+}
+
+fn same(a: &Output, b: &Output) -> bool {
+    a.status.code() == b.status.code() && a.stdout == b.stdout && a.stderr == b.stderr
+}
+
+#[test]
+fn main_input_loops_are_byte_identical_to_the_baseline() {
+    let Ok(baseline) = std::env::var("TIMELYMON_BASELINE_BIN") else {
+        eprintln!("skipped: set TIMELYMON_BASELINE_BIN to a baseline timelymon binary");
+        return;
+    };
+    let candidate = env!("CARGO_BIN_EXE_timelymon");
+    let mut compared = 0;
+    let mut unstable = Vec::new();
+    let mut differ = Vec::new();
+    for case in cases() {
+        for (label, flags, file_mode) in MODES {
+            if *file_mode && matches!(case.input, Input::Text(_)) {
+                continue;
+            }
+            let b1 = run(&baseline, &case, flags, *file_mode);
+            let b2 = run(&baseline, &case, flags, *file_mode);
+            if !same(&b1, &b2) {
+                unstable.push(format!("{} / {label}", case.name));
+                continue;
+            }
+            let c = run(candidate, &case, flags, *file_mode);
+            compared += 1;
+            if !same(&b1, &c) {
+                differ.push(format!(
+                    "{} / {label}: exit {:?} vs {:?}, stdout {} vs {} bytes ({}), stderr {} vs {} bytes ({})",
+                    case.name,
+                    b1.status.code(),
+                    c.status.code(),
+                    b1.stdout.len(),
+                    c.stdout.len(),
+                    if b1.stdout == c.stdout { "equal" } else { "differ" },
+                    b1.stderr.len(),
+                    c.stderr.len(),
+                    if b1.stderr == c.stderr { "equal" } else { "differ" },
+                ));
+            }
+        }
+    }
+    eprintln!("compared {compared} case/mode pairs; baseline not self-identical: {}", unstable.len());
+    for u in &unstable {
+        eprintln!("  not compared (baseline unstable): {u}");
+    }
+    assert!(differ.is_empty(), "candidate differs from the baseline:\n{}", differ.join("\n"));
+    assert!(compared > 0, "nothing compared");
+}

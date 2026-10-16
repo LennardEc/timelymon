@@ -243,6 +243,17 @@ pub enum ClaimLine {
     Elapsed { tp: usize, ts: usize },
 }
 
+/// The decorated spelling every monitor reads (MonitoringFace's):
+/// `>WATERMARK w<` and `>ELAPSED tp @ ts<`.
+impl std::fmt::Display for ClaimLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ClaimLine::Watermark(w) => write!(f, ">WATERMARK {w}<"),
+            ClaimLine::Elapsed { tp, ts } => write!(f, ">ELAPSED {tp} @ {ts}<"),
+        }
+    }
+}
+
 /// One trace line as the claim tools see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Line<'a> {
@@ -476,7 +487,7 @@ where
 }
 
 /// Minimal JSON string escaping for the reports.
-pub(crate) fn json_str(s: &str) -> String {
+pub fn json_str(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {

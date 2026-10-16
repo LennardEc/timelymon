@@ -6,7 +6,6 @@ extern crate rand;
 extern crate structopt;
 extern crate timely;
 
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
@@ -18,7 +17,6 @@ use ooomonitor::dataflow_constructor::evaluation_plan_generator::{
     optimize_evaluation_plan, route_merged, variable_ordering,
 };
 use ooomonitor::operators::support::support_operators::format_record_ref;
-use ooomonitor::types::TDataTime::TimePoint;
 use ooomonitor::types::{flatten_transmission_ranges, OperatorOptions, TDataTime, Valuation};
 use ooomonitor::{check_monitorable, create_dataflow, generate_evaluation_plan, parse_formula, Formula};
 use ooomonitor::dataflow_constructor::type_system::TypeSystem;
@@ -34,10 +32,11 @@ use timely::dataflow::operators::Probe;
 use timely::worker::Worker;
 
 use ooomonitor::parser::csv_parser::{
-    apply_signature_to_fact, apply_signature_to_segments, parse_file_to_segments,
-    parser_extended_wrapper, ParserReturn, Segment,
+    apply_signature_to_segments, parse_file_to_segments, parser_extended_wrapper, ParserReturn,
+    Segment,
 };
 use ooomonitor::parser::signature_parser::parse_signature;
+use ooomonitor::progress::{release_drain, InputFeeder};
 
 #[derive(Debug, StructOpt)]
 #[structopt(
@@ -451,10 +450,9 @@ fn execute_with_latency_markers(
         timely::Config::process(options.get_workers()),
         move |worker| {
             let mut event_count = 0usize;
-            let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
             let send = send.lock().unwrap().clone();
             let tp_send = tp_send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, time_cap, _probe) = worker
+            let (input, cap, time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
                     let ((input, input_cap), stream) = scope.new_unordered_input();
@@ -473,102 +471,38 @@ fn execute_with_latency_markers(
                 });
 
             if worker.index() == 0 {
-                let mut guard = SourceGuard::new(tp_eq_ts);
-                let mut islands = IslandInputs::new(cap, time_cap);
+                let mut feeder =
+                    InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, sig_preds.clone());
                 for line_res in io::stdin().lines() {
                     if let Ok(lines) = line_res {
-                        // A fact that dates a new time-point can close future
-                        // windows on its own (the next time-point's timestamp
-                        // is all a window needs), so such a line is drained
-                        // like a claim.
-                        let mut dated = false;
+                        // A fact that gives a new time point its timestamp can
+                        // close future windows on its own (the next time
+                        // point's timestamp is all a window needs), so such a
+                        // line is drained like a claim.
+                        let mut new_ts = false;
                         // split lines separated by # here and then call a step after
                         for line in lines.split(&batch_delimiter) {
                             match parser_extended_wrapper(line) {
-                                ParserReturn::Data(tp, ts, mut val) => {
-                                    if guard.admit_fact(tp) && guard.admit_tp_eq_ts(tp, ts) {
-                                        let ts = if tp_eq_ts { Some(tp) } else { ts };
-                                        if ts.is_some() {
-                                            // ts-monotonicity check (see SourceGuard). Idempotent
-                                            // per tp; driven by this ordered loop so it also covers any
-                                            // tps the file-mode warm-up pre-fed. The ts belongs to the
-                                            // tp, so it is fed even if this record is later dropped.
-                                            guard.check_ts(tp, ts.unwrap());
-                                            if !tp_to_ts.contains_key(&tp) {
-                                                if let Some(tc) = islands.mint_time(tp) {
-                                                    time_input
-                                                        .activate()
-                                                        .session(&tc)
-                                                        .give(ts.unwrap());
-                                                    tp_to_ts.entry(tp).or_insert(ts.unwrap());
-                                                    dated = true;
-                                                }
-                                            }
-                                        }
-                                        match apply_signature_to_fact(&mut val, &sig_preds, tp) {
-                                            Ok(()) => {
-                                                if let Some(dc) = islands.mint_data(tp) {
-                                                    input.activate().session(&dc).give(val);
-                                                } else {
-                                                    guard.reject_elapsed(tp);
-                                                }
-                                            }
-                                            Err(reason) => guard.warn_malformed(&reason),
-                                        }
+                                ParserReturn::Data(tp, ts, val) => {
+                                    if feeder.fact(tp, ts, val).gave_ts {
+                                        new_ts = true;
                                     }
                                     event_count += 1;
                                 }
                                 ParserReturn::Watermark(wm) => {
-                                    let t = if wm < 0 { 0 } else { wm as usize };
-                                    if guard.admit_watermark(t) {
-                                        islands.watermark(t);
-                                        // Propagate to RELEASE on this line, not
-                                        // the next: one step is one hop, and a
-                                        // momentarily idle scheduler can still
-                                        // have a progress update in flight, so
-                                        // tolerate brief idles instead of
-                                        // breaking on the first. Bounded: a
-                                        // cyclic dataflow cannot spin here.
-                                        let mut idle = 0;
-                                        for _ in 0..64 {
-                                            if worker.step() {
-                                                idle = 0;
-                                            } else {
-                                                idle += 1;
-                                                if idle >= 2 {
-                                                    break;
-                                                }
-                                            }
-                                        }
+                                    // Propagate to RELEASE on this line, not
+                                    // the next (see release_drain).
+                                    if feeder.watermark(wm) {
+                                        release_drain(worker);
                                     }
                                     event_count += 1;
                                 }
                                 ParserReturn::Elapsed(tp, ts) => {
-                                    // Date the tp first: the elapse may be the
-                                    // only line carrying its timestamp, and the
-                                    // mint must happen BEFORE the island retires.
-                                    if !tp_to_ts.contains_key(&tp) && guard.admit_claim_tp_eq_ts(tp, ts) {
-                                        guard.check_ts(tp, ts);
-                                        if let Some(tc) = islands.mint_time(tp) {
-                                            time_input.activate().session(&tc).give(ts);
-                                            tp_to_ts.insert(tp, ts);
-                                        }
-                                    }
-                                    islands.elapse(tp, tp);
+                                    feeder.elapsed(tp, ts);
                                     // Same release drain as the watermark arm:
                                     // an elapse settles this point now, and its
                                     // verdicts must not wait for later input.
-                                    let mut idle = 0;
-                                    for _ in 0..64 {
-                                        if worker.step() {
-                                            idle = 0;
-                                        } else {
-                                            idle += 1;
-                                            if idle >= 2 {
-                                                break;
-                                            }
-                                        }
-                                    }
+                                    release_drain(worker);
                                     event_count += 1;
                                 }
                                 ParserReturn::Error(_s) => {
@@ -581,25 +515,15 @@ fn execute_with_latency_markers(
                             }
                         }
 
-                        if dated {
+                        if new_ts {
                             // Same bounded drain as the claim arms.
-                            let mut idle = 0;
-                            for _ in 0..64 {
-                                if worker.step() {
-                                    idle = 0;
-                                } else {
-                                    idle += 1;
-                                    if idle >= 2 {
-                                        break;
-                                    }
-                                }
-                            }
+                            release_drain(worker);
                         }
                         worker.step();
                         println!("Event count {event_count}");
                     }
                 }
-                guard.report();
+                let (tp_to_ts, _) = feeder.finish();
 
                 if output_mode == 0 {
                     for tp_ts in tp_to_ts {
@@ -700,10 +624,9 @@ fn execute_from_stdin(
         timely::Config::process(options.get_workers()),
         move |worker| {
             let mut threshold = 0;
-            let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
             let send = send.lock().unwrap().clone();
             let tp_send = tp_send.lock().unwrap().clone();
-            let (mut input, cap, mut time_input, time_cap, _probe) = worker
+            let (input, cap, time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let ((time_input, time_cap), time_stream) =
                         scope.new_unordered_input::<usize>();
@@ -723,8 +646,8 @@ fn execute_from_stdin(
                 });
 
             if worker.index() == 0 {
-                let mut guard = SourceGuard::new(tp_eq_ts);
-                let mut islands = IslandInputs::new(cap, time_cap);
+                let mut feeder =
+                    InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, sig_preds.clone());
                 let mut reader = BufReader::with_capacity(STDIN_READ_BUFFER, io::stdin());
                 let mut raw = Vec::new();
                 // --eager-steps: facts were given since the last release drain.
@@ -762,17 +685,7 @@ fn execute_from_stdin(
                         if progress {
                             report!();
                         } else {
-                            let mut idle = 0;
-                            for _ in 0..64 {
-                                if worker.step() {
-                                    idle = 0;
-                                } else {
-                                    idle += 1;
-                                    if idle >= 2 {
-                                        break;
-                                    }
-                                }
-                            }
+                            release_drain(worker);
                         }
                     };
                 }
@@ -792,36 +705,8 @@ fn execute_from_stdin(
                     }
                     if let Ok(line) = std::str::from_utf8(&raw) {
                         match parser_extended_wrapper(line) {
-                            ParserReturn::Data(tp, ts, mut val) => {
-                                if guard.admit_fact(tp) && guard.admit_tp_eq_ts(tp, ts) {
-                                    let ts = if tp_eq_ts { Some(tp) } else { ts };
-                                    if ts.is_some() {
-                                        // ts-monotonicity check (see SourceGuard). Idempotent
-                                        // per tp; driven by this ordered loop so it also covers any
-                                        // tps the file-mode warm-up pre-fed. The ts belongs to the
-                                        // tp, so it is fed even if this record is later dropped.
-                                        guard.check_ts(tp, ts.unwrap());
-                                        if !tp_to_ts.contains_key(&tp) {
-                                            if let Some(tc) = islands.mint_time(tp) {
-                                                time_input
-                                                    .activate()
-                                                    .session(&tc)
-                                                    .give(ts.unwrap());
-                                                tp_to_ts.entry(tp).or_insert(ts.unwrap());
-                                            }
-                                        }
-                                    }
-                                    match apply_signature_to_fact(&mut val, &sig_preds, tp) {
-                                        Ok(()) => {
-                                            if let Some(dc) = islands.mint_data(tp) {
-                                                input.activate().session(&dc).give(val);
-                                            } else {
-                                                guard.reject_elapsed(tp);
-                                            }
-                                        }
-                                        Err(reason) => guard.warn_malformed(&reason),
-                                    }
-                                }
+                            ParserReturn::Data(tp, ts, val) => {
+                                feeder.fact(tp, ts, val);
                                 if options.get_step() == 1 {
                                     step!();
                                 } else {
@@ -830,10 +715,7 @@ fn execute_from_stdin(
                                 }
                             }
                             ParserReturn::Watermark(wm) => {
-                                let t = if wm < 0 { 0 } else { wm as usize };
-                                if guard.admit_watermark(t) {
-                                    islands.watermark(t);
-                                }
+                                feeder.watermark(wm);
                                 // Same as the elapse below: propagate to release.
                                 drain!();
                                 if eager {
@@ -842,17 +724,7 @@ fn execute_from_stdin(
                                 }
                             }
                             ParserReturn::Elapsed(tp, ts) => {
-                                // Date the tp first: the elapse may be the only
-                                // line carrying its timestamp, and the mint must
-                                // happen BEFORE the island retires.
-                                if !tp_to_ts.contains_key(&tp) && guard.admit_claim_tp_eq_ts(tp, ts) {
-                                    guard.check_ts(tp, ts);
-                                    if let Some(tc) = islands.mint_time(tp) {
-                                        time_input.activate().session(&tc).give(ts);
-                                        tp_to_ts.insert(tp, ts);
-                                    }
-                                }
-                                islands.elapse(tp, tp);
+                                feeder.elapsed(tp, ts);
                                 // Propagate the completeness signal far enough
                                 // to actually RELEASE, not just one hop: a lone
                                 // elapse otherwise sits until a higher point or
@@ -901,7 +773,7 @@ fn execute_from_stdin(
                 } else {
                     worker.step();
                 }
-                guard.report();
+                let (tp_to_ts, _) = feeder.finish();
 
                 if output_mode == 0 {
                     for tp_ts in tp_to_ts {
@@ -957,11 +829,10 @@ fn execute_from_file(
         timely::Config::process(options.get_workers()),
         move |worker| {
             let mut threshold = 0;
-            let mut tp_to_ts: HashMap<usize, usize> = HashMap::with_capacity(8);
             let send = send.lock().unwrap().clone();
             let tp_send = tp_send.lock().unwrap().clone();
 
-            let (mut input, cap, mut time_input, time_cap, _probe) = worker
+            let (input, cap, time_input, time_cap, _probe) = worker
                 .dataflow::<TDataTime, _, _>(|scope| {
                     let ((time_input, time_cap), time_stream) = scope.new_unordered_input();
                     let ((input, input_cap), stream) = scope.new_unordered_input();
@@ -997,30 +868,19 @@ fn execute_from_file(
                     (0..n).map(|_| rng.random_range(0..total_length)).collect()
                 };
 
+                // The signature is applied to the segments above.
+                let mut feeder =
+                    InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, Vec::new());
                 for ind in random_indices {
-                    match segments[ind] {
-                        Segment::Seg(tp, Some(ts), _) => {
-                            if !tp_to_ts.contains_key(&tp) {
-                                time_input
-                                    .activate()
-                                    .session(&time_cap.delayed(&TimePoint(tp)))
-                                    .give(ts);
-                                tp_to_ts.entry(tp).or_insert(ts);
-                            }
-                        }
-                        _ => {}
+                    if let Segment::Seg(tp, Some(ts), _) = segments[ind] {
+                        feeder.prefeed_timestamp(tp, ts);
                     }
                 }
 
-                let mut guard = SourceGuard::new(tp_eq_ts);
-                let mut islands = IslandInputs::new(cap, time_cap);
                 for segs in segments {
                     match segs {
                         Segment::Epoch(wm) => {
-                            let t = if wm < 0 { 0 } else { wm as usize };
-                            if guard.admit_watermark(t) {
-                                islands.watermark(t);
-                            }
+                            feeder.watermark(wm);
                             worker.step();
                         }
                         Segment::Seg(tp, ts, val) => {
@@ -1033,31 +893,9 @@ fn execute_from_file(
                             if val.is_empty() {
                                 continue;
                             }
-                            if guard.admit_fact(tp) && guard.admit_tp_eq_ts(tp, ts) {
-                                let ts = if tp_eq_ts { Some(tp) } else { ts };
-                                if ts.is_some() {
-                                    // ts-monotonicity check (see SourceGuard). Idempotent
-                                    // per tp; driven by this ordered loop so it also covers any
-                                    // tps the file-mode warm-up pre-fed.
-                                    guard.check_ts(tp, ts.unwrap());
-                                }
-                                if ts.is_some() {
-                                    if !tp_to_ts.contains_key(&tp) {
-                                        if let Some(tc) = islands.mint_time(tp) {
-                                            time_input
-                                                .activate()
-                                                .session(&tc)
-                                                .give(ts.unwrap());
-                                            tp_to_ts.entry(tp).or_insert(ts.unwrap());
-                                        }
-                                    }
-                                }
-                                threshold += val.len();
-                                if let Some(dc) = islands.mint_data(tp) {
-                                    input.activate().session(&dc).give_iterator(val.into_iter());
-                                } else {
-                                    guard.reject_elapsed(tp);
-                                }
+                            let n = val.len();
+                            if feeder.segment(tp, ts, val).admitted {
+                                threshold += n;
                             }
                         }
                     }
@@ -1069,7 +907,7 @@ fn execute_from_file(
                 }
 
                 worker.step();
-                guard.report();
+                let (tp_to_ts, _) = feeder.finish();
 
                 if output_mode == 0 {
                     for tp_ts in tp_to_ts {
@@ -1106,537 +944,4 @@ fn execute_from_file(
     }
 
     (vec![], HashMap::new())
-}
-
-/// C1: input-side monotonicity guard. A timely capability can neither be
-/// downgraded backward nor open a session below its time, so a regressing
-/// `>WATERMARK n<` line or a fact at a tp below the last watermark would
-/// panic the whole monitor from inside the source loop. The stream contract
-/// leaves exactly one lossless-impossible choice: monotonize regressing
-/// watermarks and drop late facts, each with a stderr warning.
-///
-/// It also CHECKS (but does not enforce) timestamp-monotonicity: ts
-/// non-decreasing in tp. Unlike a regressing watermark this cannot panic, so
-/// the guard warns and counts rather than dropping — dropping or clamping
-/// would fabricate a missing or wrong verdict on input the monitor might
-/// otherwise handle. The check matters because the expiry-agenda GC lemmas
-/// (frozen-window emission-neutrality, `clean_up_ts` safety) assume ts
-/// monotone in tp; this converts that silent precondition into a loud signal
-/// when a producer violates it. The comparison is out-of-order-aware: a tp
-/// is checked against the ts of its nearest committed tp on each side, so a
-/// legitimately reordered feed (tp 5 before tp 3, both monotone in the tp/ts
-/// relation) is not flagged.
-use timely::order::PartialOrder as _;
-
-/// The gap-carrying input protocol: both input handles' capabilities held as an
-/// ISLAND LIST, the antichain complement of the elapsed set.
-///
-/// A watermark settles a prefix; an `>ELAPSED tp @ ts<` line settles one
-/// time-point. The held islands are what PUBLISH gaps: every downstream
-/// operator sees an input frontier with holes exactly where the trace has
-/// elapsed, which is what a settled-set reader (--settled-set-antijoin)
-/// releases through. On a watermark-only trace the list is always the single
-/// open tail and behaviour is identical to the previous single capability.
-struct IslandInputs {
-    data: Vec<timely::dataflow::operators::ActivateCapability<TDataTime>>,
-    time: Vec<timely::dataflow::operators::ActivateCapability<TDataTime>>,
-    /// sorted, merged, disjoint elapsed runs
-    elapsed: Vec<(usize, usize)>,
-}
-
-/// The live antichain: the complement of the elapsed runs, interior gaps as
-/// bounded covers plus the open tail above the last run. Pure for testability.
-fn live_islands(elapsed: &[(usize, usize)]) -> Vec<TDataTime> {
-    let mut live = Vec::with_capacity(elapsed.len() + 1);
-    let mut next = 0usize;
-    for &(lo, hi) in elapsed {
-        if lo > next {
-            live.push(TDataTime::covering(next, lo - 1));
-        }
-        next = next.max(hi + 1);
-    }
-    live.push(TDataTime::open(next));
-    live
-}
-
-/// Standard disjoint-interval merge, coalescing adjacent runs.
-fn merge_elapsed(elapsed: &mut Vec<(usize, usize)>, lo: usize, hi: usize) {
-    elapsed.push((lo, hi));
-    elapsed.sort_unstable();
-    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(elapsed.len());
-    for &(a, b) in elapsed.iter() {
-        match merged.last_mut() {
-            Some((_, mb)) if a <= mb.saturating_add(1) => *mb = (*mb).max(b),
-            _ => merged.push((a, b)),
-        }
-    }
-    *elapsed = merged;
-}
-
-impl IslandInputs {
-    fn new(
-        data: timely::dataflow::operators::ActivateCapability<TDataTime>,
-        time: timely::dataflow::operators::ActivateCapability<TDataTime>,
-    ) -> Self {
-        IslandInputs {
-            data: vec![data],
-            time: vec![time],
-            elapsed: Vec::new(),
-        }
-    }
-
-    fn mint(
-        held: &[timely::dataflow::operators::ActivateCapability<TDataTime>],
-        tp: usize,
-    ) -> Option<timely::dataflow::operators::ActivateCapability<TDataTime>> {
-        held.iter()
-            .find(|c| c.time().less_equal(&TimePoint(tp)))
-            .map(|c| c.delayed(&TimePoint(tp)))
-    }
-
-    fn mint_data(
-        &self,
-        tp: usize,
-    ) -> Option<timely::dataflow::operators::ActivateCapability<TDataTime>> {
-        Self::mint(&self.data, tp)
-    }
-
-    fn mint_time(
-        &self,
-        tp: usize,
-    ) -> Option<timely::dataflow::operators::ActivateCapability<TDataTime>> {
-        Self::mint(&self.time, tp)
-    }
-
-    /// Retire the held lists to the new live antichain. Every new island is
-    /// contained in exactly one old island (the elapsed set only grows), so the
-    /// `delayed` mints are always legal.
-    fn elapse(&mut self, lo: usize, hi: usize) {
-        merge_elapsed(&mut self.elapsed, lo, hi);
-        let live = live_islands(&self.elapsed);
-        for held in [&mut self.data, &mut self.time] {
-            let old = std::mem::take(held);
-            for isl in &live {
-                let src = old.iter().find(|c| c.time().less_equal(isl));
-                debug_assert!(src.is_some(), "live island {isl:?} lost its parent");
-                if let Some(c) = src {
-                    held.push(c.delayed(isl));
-                }
-            }
-        }
-    }
-
-    /// The legacy prefix form: a watermark at `t` elapses `[0, t-1]`.
-    fn watermark(&mut self, t: usize) {
-        if t > 0 {
-            self.elapse(0, t - 1);
-        }
-    }
-}
-
-#[cfg(test)]
-mod island_inputs {
-    use super::{live_islands, merge_elapsed};
-    use crate::TDataTime::{self, TimePoint};
-
-    /// Interior gaps become bounded covers; the tail stays open; a
-    /// watermark-only history is the single open tail.
-    #[test]
-    fn complement_shapes() {
-        assert_eq!(live_islands(&[]), vec![TDataTime::open(0)]);
-        assert_eq!(live_islands(&[(0, 4)]), vec![TDataTime::open(5)]);
-        assert_eq!(
-            live_islands(&[(1, 3), (7, 9)]),
-            vec![TimePoint(0), TDataTime::covering(4, 6), TDataTime::open(10)]
-        );
-    }
-
-    /// The straggler shape the whole design targets: everything elapsed except
-    /// one point pins a bounded island there plus the open tail.
-    #[test]
-    fn straggler_pins_one_island() {
-        let mut e = Vec::new();
-        for tp in 1..=299usize {
-            merge_elapsed(&mut e, tp, tp);
-        }
-        assert_eq!(e, vec![(1, 299)]);
-        assert_eq!(
-            live_islands(&e),
-            vec![TimePoint(0), TDataTime::open(300)]
-        );
-    }
-
-    #[test]
-    fn merge_coalesces_adjacent_runs() {
-        let mut e = Vec::new();
-        merge_elapsed(&mut e, 5, 5);
-        merge_elapsed(&mut e, 3, 3);
-        merge_elapsed(&mut e, 4, 4);
-        assert_eq!(e, vec![(3, 5)]);
-    }
-}
-
-struct SourceGuard {
-    watermark: usize,
-    ignored_watermarks: usize,
-    dropped_facts: usize,
-    malformed_facts: usize,
-    ts_violations: usize,
-    /// --tp-eq-ts: facts and ELAPSED claims are checked for ts = tp, and these
-    /// many facts and claims were not.
-    tp_eq_ts: bool,
-    tp_ts_mismatches: usize,
-    tp_ts_claim_mismatches: usize,
-    /// tp -> ts for the still-open region (tp >= watermark). Pruned below the
-    /// watermark on advance so the map stays bounded to the live window,
-    /// mirroring obs_seq's own GC; the finalized prefix is summarized by a
-    /// single `committed_max_ts` lower bound.
-    open_ts: BTreeMap<usize, usize>,
-    committed_max_ts: Option<usize>,
-}
-
-/// Per-kind cap on individual warnings; violations keep being counted and the
-/// end-of-source summary reports totals (a broken producer can emit millions
-/// of bad lines — one unbuffered stderr write per line is a DoS on ourselves).
-const SOURCE_GUARD_WARN_CAP: usize = 20;
-
-impl SourceGuard {
-    fn new(tp_eq_ts: bool) -> Self {
-        SourceGuard {
-            watermark: 0,
-            ignored_watermarks: 0,
-            dropped_facts: 0,
-            malformed_facts: 0,
-            ts_violations: 0,
-            tp_eq_ts,
-            tp_ts_mismatches: 0,
-            tp_ts_claim_mismatches: 0,
-            open_ts: BTreeMap::new(),
-            committed_max_ts: None,
-        }
-    }
-
-    /// Watermark line (already clamped to usize): true = safe to downgrade to.
-    fn admit_watermark(&mut self, t: usize) -> bool {
-        if t < self.watermark {
-            self.ignored_watermarks += 1;
-            if self.ignored_watermarks <= SOURCE_GUARD_WARN_CAP {
-                eprintln!(
-                    "warning: regressing watermark {t} (current watermark {}) — ignored",
-                    self.watermark
-                );
-                if self.ignored_watermarks == SOURCE_GUARD_WARN_CAP {
-                    eprintln!(
-                        "warning: further regressing watermarks will be counted silently"
-                    );
-                }
-            }
-            false
-        } else {
-            self.watermark = t;
-            // Finalize every tp now below the watermark: fold its ts into the
-            // committed lower bound and drop the per-tp entry, keeping open_ts
-            // bounded to the live region.
-            while let Some((&tp0, _)) = self.open_ts.iter().next() {
-                if tp0 < t {
-                    let (_, ts0) = self.open_ts.pop_first().unwrap();
-                    self.committed_max_ts =
-                        Some(self.committed_max_ts.map_or(ts0, |m| m.max(ts0)));
-                } else {
-                    break;
-                }
-            }
-            true
-        }
-    }
-
-    /// Record `tp -> ts` and check ts is monotone in tp against the nearest
-    /// committed tp on each side. Idempotent per tp (first-seen wins, matching
-    /// the tp_to_ts feed) and a no-op below the watermark. Warns + counts on a
-    /// violation but never alters the value fed downstream (see the type doc).
-    fn check_ts(&mut self, tp: usize, ts: usize) {
-        if tp < self.watermark || self.open_ts.contains_key(&tp) {
-            return;
-        }
-        // Largest ts among committed tps with a SMALLER tp (open region plus
-        // the finalized-prefix summary), and smallest ts with a LARGER tp.
-        let lower = self
-            .open_ts
-            .range(..tp)
-            .next_back()
-            .map(|(_, &t)| t)
-            .into_iter()
-            .chain(self.committed_max_ts)
-            .max();
-        let upper = self.open_ts.range(tp + 1..).next().map(|(_, &t)| t);
-
-        let below = lower.is_some_and(|lb| ts < lb);
-        let above = upper.is_some_and(|ub| ts > ub);
-        if below || above {
-            self.ts_violations += 1;
-            if self.ts_violations <= SOURCE_GUARD_WARN_CAP {
-                let mut expected = String::new();
-                if let Some(lb) = lower {
-                    expected.push_str(&format!(">= {lb}"));
-                }
-                if let Some(ub) = upper {
-                    if !expected.is_empty() {
-                        expected.push_str(" and ");
-                    }
-                    expected.push_str(&format!("<= {ub}"));
-                }
-                eprintln!(
-                    "warning: non-monotone timestamp at tp {tp}: ts {ts} (expected \
-                     {expected}) — ts is not monotone in tp; the expiry-agenda GC \
-                     preconditions may not hold for this input"
-                );
-                if self.ts_violations == SOURCE_GUARD_WARN_CAP {
-                    eprintln!(
-                        "warning: further non-monotone timestamps will be counted silently"
-                    );
-                }
-            }
-        }
-        self.open_ts.insert(tp, ts);
-    }
-
-    /// A fact whose arity/type is incompatible with the signature: warn (capped)
-    /// and count. The caller drops it rather than feeding it downstream, so one
-    /// malformed record cannot abort the monitor (crash-robustness; mirrors the
-    /// late-fact and regressing-watermark handling).
-    fn warn_malformed(&mut self, reason: &str) {
-        self.malformed_facts += 1;
-        if self.malformed_facts <= SOURCE_GUARD_WARN_CAP {
-            eprintln!("warning: {reason} — dropped");
-            if self.malformed_facts == SOURCE_GUARD_WARN_CAP {
-                eprintln!("warning: further signature-incompatible records will be counted silently");
-            }
-        }
-    }
-
-    /// A fact at a tp an elapse already settled (its claim's grace was too
-    /// short): late, like a fact below the watermark, so it is counted with
-    /// those. The caller drops it.
-    fn reject_elapsed(&mut self, tp: usize) {
-        self.dropped_facts += 1;
-        if self.dropped_facts <= SOURCE_GUARD_WARN_CAP {
-            eprintln!("warning: fact at already-elapsed tp {tp} — dropped");
-            if self.dropped_facts == SOURCE_GUARD_WARN_CAP {
-                eprintln!("warning: further late facts will be counted silently");
-            }
-        }
-    }
-
-    /// Fact at `tp`: true = safe to feed; false = below the watermark, drop.
-    fn admit_fact(&mut self, tp: usize) -> bool {
-        if tp < self.watermark {
-            self.dropped_facts += 1;
-            if self.dropped_facts <= SOURCE_GUARD_WARN_CAP {
-                eprintln!(
-                    "warning: fact at tp {tp} arrived below watermark {} — dropped",
-                    self.watermark
-                );
-                if self.dropped_facts == SOURCE_GUARD_WARN_CAP {
-                    eprintln!("warning: further late facts will be counted silently");
-                }
-            }
-            false
-        } else {
-            true
-        }
-    }
-
-    /// --tp-eq-ts: true = the fact keeps the promise (its timestamp is its tp,
-    /// or it has none). A fact that breaks it is dropped: its tp would be dated
-    /// with the wrong timestamp, so no verdict could be trusted.
-    fn admit_tp_eq_ts(&mut self, tp: usize, ts: Option<usize>) -> bool {
-        match ts {
-            Some(ts) if self.tp_eq_ts && ts != tp => {
-                self.tp_ts_mismatches += 1;
-                if self.tp_ts_mismatches <= SOURCE_GUARD_WARN_CAP {
-                    eprintln!("warning: fact at tp {tp} has ts {ts}, but --tp-eq-ts promises ts = tp — dropped");
-                    if self.tp_ts_mismatches == SOURCE_GUARD_WARN_CAP {
-                        eprintln!("warning: further facts with ts != tp will be counted silently");
-                    }
-                }
-                false
-            }
-            _ => true,
-        }
-    }
-
-    /// --tp-eq-ts: true = the timestamp of an `>ELAPSED tp @ ts<` claim keeps
-    /// the promise and may date its tp. A claim that breaks it still elapses
-    /// its tp (the elapse says nothing about timestamps), but its timestamp is
-    /// not used, as for a fact that breaks it.
-    fn admit_claim_tp_eq_ts(&mut self, tp: usize, ts: usize) -> bool {
-        if self.tp_eq_ts && ts != tp {
-            self.tp_ts_claim_mismatches += 1;
-            if self.tp_ts_claim_mismatches <= SOURCE_GUARD_WARN_CAP {
-                eprintln!(
-                    "warning: ELAPSED claim for tp {tp} has ts {ts}, but --tp-eq-ts promises ts = tp \
-                     — its timestamp is not used"
-                );
-                if self.tp_ts_claim_mismatches == SOURCE_GUARD_WARN_CAP {
-                    eprintln!("warning: further claims with ts != tp will be counted silently");
-                }
-            }
-            false
-        } else {
-            true
-        }
-    }
-
-    /// End-of-source summary; silent when nothing was refused.
-    fn report(&self) {
-        if self.tp_ts_mismatches > 0 {
-            eprintln!(
-                "source guard: {} fact(s) with ts != tp dropped (--tp-eq-ts)",
-                self.tp_ts_mismatches
-            );
-        }
-        if self.tp_ts_claim_mismatches > 0 {
-            eprintln!(
-                "source guard: {} ELAPSED claim(s) with ts != tp, their timestamps not used (--tp-eq-ts)",
-                self.tp_ts_claim_mismatches
-            );
-        }
-        if self.ignored_watermarks > 0
-            || self.dropped_facts > 0
-            || self.malformed_facts > 0
-            || self.ts_violations > 0
-        {
-            eprintln!(
-                "source guard: {} regressing watermark(s) ignored, {} late fact(s) dropped, \
-                 {} signature-incompatible record(s) dropped, {} non-monotone timestamp(s)",
-                self.ignored_watermarks,
-                self.dropped_facts,
-                self.malformed_facts,
-                self.ts_violations
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod source_guard_tests {
-    use super::SourceGuard;
-
-    #[test]
-    fn regressing_watermark_is_ignored_and_state_keeps_max() {
-        let mut g = SourceGuard::new(false);
-        assert!(g.admit_watermark(5));
-        assert!(!g.admit_watermark(3), "regression must be refused");
-        assert!(g.admit_watermark(5), "equal watermark is a legal no-op downgrade");
-        assert!(g.admit_watermark(8));
-        assert_eq!(g.ignored_watermarks, 1);
-        // the refused 3 must not have lowered the guard
-        assert!(!g.admit_fact(7));
-    }
-
-    #[test]
-    fn facts_below_watermark_drop_at_or_above_pass() {
-        let mut g = SourceGuard::new(false);
-        assert!(g.admit_fact(0), "no watermark yet: everything passes");
-        assert!(g.admit_watermark(4));
-        assert!(!g.admit_fact(3), "below the watermark would panic delayed()");
-        assert!(g.admit_fact(4), "equal to the watermark is legal");
-        assert!(g.admit_fact(9));
-        assert_eq!(g.dropped_facts, 1);
-    }
-
-    #[test]
-    fn facts_at_elapsed_tps_count_as_late_not_malformed() {
-        let mut g = SourceGuard::new(false);
-        assert!(g.admit_watermark(2));
-        assert!(!g.admit_fact(1));
-        g.reject_elapsed(7);
-        assert_eq!((g.dropped_facts, g.malformed_facts), (2, 0));
-    }
-
-    #[test]
-    fn monotone_ts_in_tp_order_is_clean() {
-        let mut g = SourceGuard::new(false);
-        for (tp, ts) in [(0, 0), (1, 5), (2, 5), (3, 9)] {
-            g.check_ts(tp, ts);
-        }
-        assert_eq!(g.ts_violations, 0);
-    }
-
-    #[test]
-    fn out_of_order_arrival_of_monotone_relation_is_not_flagged() {
-        // The relation (tp -> ts) is monotone; only the ARRIVAL order is
-        // shuffled. An OOO-aware check must not flag this.
-        let mut g = SourceGuard::new(false);
-        for (tp, ts) in [(5, 50), (3, 30), (4, 40), (1, 10), (2, 20)] {
-            g.check_ts(tp, ts);
-        }
-        assert_eq!(g.ts_violations, 0, "reordered feed of a monotone relation");
-    }
-
-    #[test]
-    fn later_tp_with_earlier_ts_is_flagged() {
-        let mut g = SourceGuard::new(false);
-        g.check_ts(1, 10);
-        g.check_ts(2, 5); // tp 2 > tp 1 but ts 5 < 10: a genuine violation
-        assert_eq!(g.ts_violations, 1);
-    }
-
-    #[test]
-    fn earlier_tp_exceeding_a_later_committed_ts_is_flagged() {
-        // tp 4 already committed at ts 40; a late tp 2 must have ts <= 40.
-        let mut g = SourceGuard::new(false);
-        g.check_ts(4, 40);
-        g.check_ts(2, 99); // between nothing-below and tp4=40, 99 > 40
-        assert_eq!(g.ts_violations, 1);
-    }
-
-    #[test]
-    fn check_ts_is_idempotent_per_tp() {
-        let mut g = SourceGuard::new(false);
-        g.check_ts(2, 20);
-        g.check_ts(2, 20); // re-fed (file-mode warm-up + guarded loop)
-        g.check_ts(1, 10); // legitimately earlier tp, earlier ts
-        assert_eq!(g.ts_violations, 0);
-    }
-
-    #[test]
-    fn watermark_prunes_open_map_but_keeps_the_lower_bound() {
-        let mut g = SourceGuard::new(false);
-        g.check_ts(0, 0);
-        g.check_ts(1, 10);
-        assert!(g.admit_watermark(2)); // finalizes tp 0 and 1
-        assert!(g.open_ts.is_empty(), "finalized tps pruned from the open map");
-        assert_eq!(g.committed_max_ts, Some(10));
-        // a new tp above the watermark must still respect the committed max
-        g.check_ts(3, 5); // 5 < committed_max_ts 10: violation
-        assert_eq!(g.ts_violations, 1);
-        g.check_ts(4, 12); // fine
-        assert_eq!(g.ts_violations, 1);
-    }
-
-    #[test]
-    fn tp_eq_ts_drops_facts_whose_ts_is_not_their_tp() {
-        let mut g = SourceGuard::new(true);
-        assert!(g.admit_tp_eq_ts(4, Some(4)));
-        assert!(g.admit_tp_eq_ts(5, None), "no timestamp: dated with the tp");
-        assert!(!g.admit_tp_eq_ts(6, Some(7)));
-        assert_eq!(g.tp_ts_mismatches, 1);
-        assert!(g.admit_claim_tp_eq_ts(8, 8));
-        assert!(!g.admit_claim_tp_eq_ts(9, 10), "the claim's timestamp is not used");
-        assert_eq!((g.tp_ts_mismatches, g.tp_ts_claim_mismatches), (1, 1));
-        let mut off = SourceGuard::new(false);
-        assert!(off.admit_tp_eq_ts(6, Some(7)), "without the flag nothing is checked");
-        assert!(off.admit_claim_tp_eq_ts(9, 10));
-        assert_eq!((off.tp_ts_mismatches, off.tp_ts_claim_mismatches), (0, 0));
-    }
-
-    #[test]
-    fn violations_below_watermark_are_ignored() {
-        let mut g = SourceGuard::new(false);
-        assert!(g.admit_watermark(5));
-        g.check_ts(3, 999); // tp < watermark: admit_fact already dropped it
-        assert_eq!(g.ts_violations, 0);
-        assert!(g.open_ts.is_empty());
-    }
 }

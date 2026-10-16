@@ -1,0 +1,10 @@
+//! The monitor's input side: the island capabilities, the source guard and
+//! the feeder that holds both, shared by `src/bin/main.rs` and `verify`.
+
+pub mod input;
+pub mod island_inputs;
+pub mod source_guard;
+
+pub use input::{release_drain, DataHandle, FactFed, InputFeeder, TimeHandle};
+pub use island_inputs::IslandInputs;
+pub use source_guard::{SourceCounters, SourceGuard, SOURCE_GUARD_WARN_CAP};

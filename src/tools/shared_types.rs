@@ -8,6 +8,8 @@ pub enum InputMode {
     OooEpoch,
     Delay,
     Reverse,
+    /// The file's own order (an arrival-order trace as it was recorded).
+    AsIs,
 }
 
 pub fn output_mode_to_file_suffix(mode: InputMode) -> String {
@@ -17,6 +19,7 @@ pub fn output_mode_to_file_suffix(mode: InputMode) -> String {
         InputMode::OooEpoch => format!("_ooo_epoch"),
         InputMode::Delay => format!("_delay"),
         InputMode::Reverse => format!("_reverse"),
+        InputMode::AsIs => format!("_as_is"),
     }
 }
 
@@ -28,6 +31,7 @@ impl fmt::Display for InputMode {
             InputMode::OooEpoch => write!(f, "OooEpoch"),
             InputMode::Delay => write!(f, "Delay"),
             InputMode::Reverse => write!(f, "Reverse"),
+            InputMode::AsIs => write!(f, "AsIs"),
         }
     }
 }

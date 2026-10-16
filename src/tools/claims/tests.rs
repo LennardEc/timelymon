@@ -88,6 +88,30 @@ fn classifies_facts_and_claims() {
     }
 }
 
+/// The decorated spelling round-trips through the claim parser and through
+/// the monitor's own line parser.
+#[test]
+fn claim_line_display_round_trips() {
+    use crate::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
+    for c in [
+        ClaimLine::Watermark(0),
+        ClaimLine::Watermark(-3),
+        ClaimLine::Watermark(1_789_000_000),
+        ClaimLine::Elapsed { tp: 0, ts: 0 },
+        ClaimLine::Elapsed { tp: 41, ts: 1_282_924_021 },
+    ] {
+        let text = c.to_string();
+        assert_eq!(parse_claim_line(&text), Some(c), "{text}");
+        let monitor = match c {
+            ClaimLine::Watermark(w) => ParserReturn::Watermark(w),
+            ClaimLine::Elapsed { tp, ts } => ParserReturn::Elapsed(tp, ts),
+        };
+        assert_eq!(parser_extended_wrapper(&text), monitor, "{text}");
+    }
+    assert_eq!(ClaimLine::Watermark(7).to_string(), ">WATERMARK 7<");
+    assert_eq!(ClaimLine::Elapsed { tp: 4, ts: 9 }.to_string(), ">ELAPSED 4 @ 9<");
+}
+
 #[test]
 fn arrival_claims_follow_receipt_order() {
     // tp 102 is received before tp 100, so it settles first: out of order in tp

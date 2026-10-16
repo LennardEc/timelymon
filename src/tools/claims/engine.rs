@@ -9,7 +9,7 @@
 //! deadline is processed before the claim, so a rule with grace g is sound
 //! for every fact whose lateness is at most g.
 
-use super::{classify, json_quantiles, json_str, rx_regression, Line, Rule, Universe};
+use super::{classify, json_quantiles, json_str, rx_regression, ClaimLine, Line, Rule, Universe};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::io;
@@ -329,7 +329,7 @@ impl Engine {
                 self.out.push(Claim {
                     pos,
                     utter_ms: utter,
-                    text: format!(">ELAPSED {} @ {}<", self.u.tp(idx), self.u.ts(idx)),
+                    text: ClaimLine::Elapsed { tp: self.u.tp(idx), ts: self.u.ts(idx) }.to_string(),
                 });
             }
         }
@@ -346,7 +346,9 @@ impl Engine {
                 } else {
                     self.u.tp(self.u.len() - 1) + 1
                 };
-                self.out.push(Claim { pos, utter_ms: utter, text: format!(">WATERMARK {value}<") });
+                let w = i64::try_from(value).expect("watermark beyond i64");
+                let text = ClaimLine::Watermark(w).to_string();
+                self.out.push(Claim { pos, utter_ms: utter, text });
                 self.report.watermarks += 1;
                 self.report.last_watermark = Some(value);
             }
