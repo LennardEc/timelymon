@@ -49,3 +49,7 @@ path = "src/bin/compare_results.rs"
 [[bin]]
 name = "claim_gen"
 path = "src/bin/claim_gen.rs"
+
+[[bin]]
+name = "scale"
+path = "src/bin/scale.rs"

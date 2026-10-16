@@ -33,10 +33,11 @@ use ooomonitor::parser::csv_parser::{
     apply_signature_to_segments, parse_file_to_segments, parse_verimon_results, Segment,
 };
 use ooomonitor::parser::signature_parser::{parse_signature, PredSig};
-use ooomonitor::parser::formula_syntax_tree::{Arg, Constant, Decimal, DecimalOrInf, Formula};
+use ooomonitor::parser::formula_syntax_tree::{Arg, Constant, Formula};
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
 use ooomonitor::tools::shared_functions::write_data_file;
 use ooomonitor::tools::shared_types::InputMode;
+use ooomonitor::tools::verdicts::normalize_constant;
 use ooomonitor::tools::shared_types::InputMode::{Delay, InOrder, OooEpoch, OooTuple, Reverse};
 use ooomonitor::types::TDataTime::TimePoint;
 use ooomonitor::types::{default_options, flatten_transmission_ranges, TDataTime};
@@ -1129,7 +1130,7 @@ fn run_once(
         .map(|vals| {
             let mut seen: HashMap<Vec<Constant>, ()> = HashMap::default();
             vals.iter()
-                .filter(|v| seen.insert(v.iter().map(norm_cst).collect(), ()).is_some())
+                .filter(|v| seen.insert(v.iter().map(normalize_constant).collect(), ()).is_some())
                 .count()
         })
         .sum();
@@ -1174,46 +1175,16 @@ struct RunReport {
     diffs: Vec<TpDiff>,
 }
 
-/// MonPoly's printer is lossy on floats: it renders 7.0 as the bare token `7`,
-/// textually indistinguishable from the integer 7. A single oracle line can
-/// even carry both renderings in the SAME column (e.g. "(4,2) (4.5,1)"), which
-/// proves the column is float-typed and that integral floats print without a
-/// point. The oracle text therefore cannot carry the Int/Flt distinction, so
-/// verdicts must be compared by numeric value, not by constructor.
-fn norm_cst(c: &Constant) -> Constant {
-    match c {
-        Constant::Flt(DecimalOrInf::Decimal(d)) => {
-            let f = d.clone().reverse();
-            if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
-                Constant::Int(f as i64)
-            } else {
-                // MonPoly's printer rounds floats to ~5-6 significant digits
-                // (e.g. 10/3 -> "3.33333"), while TimelyMon carries full f64
-                // precision (3.3333333333333335); a raw string/value compare then
-                // reads every non-integral AVG/MED verdict as both missing AND
-                // spurious. Canonicalize both sides to a common rounded value so
-                // they compare by numeric value. 4 decimals is coarser than
-                // MonPoly's output, so its already-rounded token and TimelyMon's
-                // exact value agree, while genuinely distinct small-rational
-                // aggregates (which differ by >= 0.5 here) stay apart.
-                let r = (f * 10_000.0).round() / 10_000.0;
-                Constant::Flt(DecimalOrInf::Decimal(Decimal::new(r)))
-            }
-        }
-        _ => c.clone(),
-    }
-}
-
 fn counts(vals: &[Vec<Constant>]) -> HashMap<Vec<Constant>, &Vec<Constant>> {
     // Set semantics: MFOTL relations are sets. TimelyMon may emit the same
     // verdict valuation more than once at a tp when the input carries
     // duplicate fact lines (soak traces do so deliberately); MonPoly dedupes
     // on input. Keep one entry per valuation so only genuine set differences
     // count as missing or spurious. The KEY is numerically normalized
-    // (norm_cst); the value keeps the original rendering for diff samples.
+    // (normalize_constant); the value keeps the original rendering for diff samples.
     let mut m: HashMap<Vec<Constant>, &Vec<Constant>> = HashMap::default();
     for v in vals {
-        m.entry(v.iter().map(norm_cst).collect()).or_insert(v);
+        m.entry(v.iter().map(normalize_constant).collect()).or_insert(v);
     }
     m
 }

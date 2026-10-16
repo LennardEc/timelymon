@@ -29,6 +29,25 @@ impl TransmissionRange {
     }
 }
 
+/// The inverse of `stringify`: `a` or `a-b`, ASCII digits only (the time
+/// points of a `-m 1` verdict line).
+impl std::str::FromStr for TransmissionRange {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let number = |part: &str| -> Result<usize, String> {
+            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(format!("not a time point range: `{s}`"));
+            }
+            part.parse().map_err(|e| format!("`{s}`: {e}"))
+        };
+        match s.split_once('-') {
+            None => Ok(Single(number(s)?)),
+            Some((lo, hi)) => Ok(Multiple(number(lo)?, number(hi)?)),
+        }
+    }
+}
+
 pub fn merge_and_sort_ranges(ranges: &mut Vec<TransmissionRange>) -> Vec<TransmissionRange> {
     // Step 1: Sort the ranges by their start value
     ranges.sort_unstable_by(|a, b| a.start().cmp(&b.start()));
