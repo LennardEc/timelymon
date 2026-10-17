@@ -31,8 +31,8 @@ use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
 use crate::core::run::Run;
-use crate::progress::cycle::CycleInputs;
-use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet};
+use crate::progress::cycle::{CycleInputs, CycleOperator};
+use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
 use crate::progress::settled::{SettledView, TopRule};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -1164,7 +1164,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             Pipeline,
             Pipeline,
             "Cartesian Product",
-            crate::types::TpOffset::By(0),
+            [crate::types::TpOffset::By(0); 3],
             |capability, _| {
                 // The owed-islands capability set, tail-only form: the set IS the
                 // declaration of what this operator still owes. It starts as the
@@ -1383,7 +1383,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             Pipeline,
             Pipeline,
             "Anti Join",
-            crate::types::TpOffset::By(0),
+            [crate::types::TpOffset::By(0); 3],
             move |capability, _| {
                 let mut lhs_state_cleaner = RelationalStateCleaner::init(
                     option.get_relational_clean_up(),
@@ -1397,12 +1397,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
                 // The deadlock-safe operands and those the plan puts on the cycle.
-                let mut cycle = CycleInputs::new(
-                    InputSet::DATA,
-                    InputSet::ALPHA
-                        .when(option.get_lhs_on_cycle())
-                        .union(InputSet::BETA.when(option.get_rhs_on_cycle())),
-                );
+                let mut cycle = CycleInputs::new(CycleOperator::Pointwise, InputSet::DATA, option.cycle_ports());
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
@@ -1636,7 +1631,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // operands on the cycle the safe set is empty so it
                     // cannot fire at all. Those two shapes are closed instead by the
                     // domain bound below, which needs no input to be drained.
-                    let quiescent = !option.get_lhs_on_cycle()
+                    let quiescent = !cycle.reads_feedback(Port::Alpha)
                         && !cycle.safe_inputs().is_empty()
                         && cycle.safe().floor().is_none()
                         && !cycle.round_in_flight()
@@ -1720,7 +1715,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             Pipeline,
             Pipeline,
             "Anti Join",
-            crate::types::TpOffset::By(0),
+            [crate::types::TpOffset::By(0); 3],
             move |capability, _| {
                 let mut notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
@@ -1743,12 +1738,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
                 // The deadlock-safe operands and those the plan puts on the cycle.
-                let mut cycle = CycleInputs::new(
-                    InputSet::DATA,
-                    InputSet::ALPHA
-                        .when(option.get_lhs_on_cycle())
-                        .union(InputSet::BETA.when(option.get_rhs_on_cycle())),
-                );
+                let mut cycle = CycleInputs::new(CycleOperator::Pointwise, InputSet::DATA, option.cycle_ports());
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -1950,7 +1940,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // operands on the cycle the safe set is empty so it
                     // cannot fire at all. Those two shapes are closed instead by the
                     // domain bound below, which needs no input to be drained.
-                    let quiescent = !option.get_lhs_on_cycle()
+                    let quiescent = !cycle.reads_feedback(Port::Alpha)
                         && !cycle.safe_inputs().is_empty()
                         && cycle.safe().floor().is_none()
                         && !cycle.round_in_flight()

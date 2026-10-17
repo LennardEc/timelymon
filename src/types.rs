@@ -1,5 +1,6 @@
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::parser::formula_syntax_tree::Constant;
+use crate::progress::cycle::CyclePorts;
 use crate::types::Intervals::{Interval, Literal};
 use crate::types::TDataTime::TimePoint;
 use crate::types::TransmissionRange::{Multiple, Single};
@@ -412,8 +413,18 @@ impl Default for TDataTime {
 /// after a single step, but under the interval order distinct time-points are
 /// INCOMPARABLE, so nothing is ever dominated and both the summary antichain and
 /// the runtime worklist grow without bound. Offsets keep their own total order.
+///
+/// The variants are declared lowest first: the derived order puts `Onward`
+/// below every shift, so where timely keeps the smaller of two summaries it
+/// keeps the more cautious one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum TpOffset {
+    /// The output may lie at the input's lowest time point or anywhere above
+    /// it: a message at `[lo, hi]` reaches `open(lo)`. The summary of a
+    /// LETPAST feedback port that is read at the output time point itself
+    /// (the left operand of SINCE, a window starting at 0), where an arrival
+    /// can cause output from `lo` on.
+    Onward,
     /// Shift by `k` time-points. `By(0)` is the identity.
     By(usize),
     /// The path gives up: whatever comes out is beyond every time-point.
@@ -447,26 +458,95 @@ impl PathSummary<TDataTime> for TpOffset {
     /// dominated by `open(t+1)`, so the closure stops after one step exactly as it
     /// did under the total order.
     fn results_in(&self, src: &TDataTime) -> Option<TDataTime> {
-        let k = match self {
-            TpOffset::Never => return Some(TDataTime::Top),
-            TpOffset::By(k) => *k,
+        let lo = match (self, src.bounds()) {
+            (TpOffset::Never, _) | (_, None) => return Some(TDataTime::Top),
+            (_, Some((lo, _))) => lo,
         };
-        let (lo, hi) = match src.bounds() {
-            None => return Some(TDataTime::Top),
-            Some(b) => b,
-        };
-        if k == 0 {
-            return Some(src.clone());
+        match self {
+            TpOffset::Onward => Some(TDataTime::open(lo)),
+            TpOffset::By(0) => Some(src.clone()),
+            TpOffset::By(k) => lo.checked_add(*k).map(TDataTime::open),
+            TpOffset::Never => unreachable!("handled above"),
         }
-        let new_lo = lo.checked_add(k)?;
-        let _ = hi;
-        Some(TDataTime::open(new_lo))
     }
 
+    /// Each arm is what applying `self` and then `other` does to every
+    /// time: `Onward` widens to `open(lo)`, which `By(0)` and `Onward` keep
+    /// and `By(k)` with `k >= 1` turns into `open(lo + k)`, as it does any
+    /// time starting at `lo`. Anything followed by or following `Never` is
+    /// `Never`.
     fn followed_by(&self, other: &Self) -> Option<Self> {
         match (self, other) {
+            (TpOffset::Never, _) | (_, TpOffset::Never) => Some(TpOffset::Never),
             (TpOffset::By(a), TpOffset::By(b)) => a.checked_add(*b).map(TpOffset::By),
-            _ => Some(TpOffset::Never),
+            (TpOffset::Onward, TpOffset::By(0))
+            | (TpOffset::By(0), TpOffset::Onward)
+            | (TpOffset::Onward, TpOffset::Onward) => Some(TpOffset::Onward),
+            (TpOffset::Onward, TpOffset::By(k)) | (TpOffset::By(k), TpOffset::Onward) => {
+                Some(TpOffset::By(*k))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod path_summary {
+    use super::{TDataTime, TpOffset};
+    use timely::order::PartialOrder;
+    use timely::progress::PathSummary;
+
+    fn summaries() -> Vec<TpOffset> {
+        let mut s = vec![TpOffset::Onward, TpOffset::Never];
+        s.extend((0..4).map(TpOffset::By));
+        s
+    }
+
+    fn times() -> Vec<TDataTime> {
+        let mut t = vec![TDataTime::Top];
+        for lo in 0..6 {
+            t.push(TDataTime::open(lo));
+            for hi in lo..6 {
+                t.push(TDataTime::covering(lo, hi));
+            }
+        }
+        t
+    }
+
+    /// `Onward` widens every bounded time to the open time from its lowest
+    /// time point, and leaves `Top` alone.
+    #[test]
+    fn onward_reaches_everything_from_the_lowest_time_point() {
+        for t in times() {
+            let want = t.bounds().map_or(TDataTime::Top, |(lo, _)| TDataTime::open(lo));
+            assert_eq!(TpOffset::Onward.results_in(&t), Some(want), "{t:?}");
+        }
+    }
+
+    /// Composing two summaries is applying one after the other, for every
+    /// pair and every time on 0..=5.
+    #[test]
+    fn followed_by_is_applying_one_after_the_other() {
+        for a in summaries() {
+            for b in summaries() {
+                let ab = a.followed_by(&b).unwrap();
+                for t in times() {
+                    let stepwise = a.results_in(&t).and_then(|u| b.results_in(&u));
+                    assert_eq!(ab.results_in(&t), stepwise, "{a:?} then {b:?} on {t:?}");
+                }
+            }
+        }
+    }
+
+    /// `Onward` is below every other summary in the order timely keeps the
+    /// smaller of two summaries by, and its results are below theirs.
+    #[test]
+    fn onward_is_the_most_cautious_summary() {
+        for s in summaries() {
+            assert!(TpOffset::Onward.less_equal(&s), "{s:?}");
+            for t in times() {
+                let (low, high) = (TpOffset::Onward.results_in(&t).unwrap(), s.results_in(&t).unwrap());
+                assert!(low.less_equal(&high), "{t:?}: Onward gives {low:?}, {s:?} gives {high:?}");
+            }
         }
     }
 }
@@ -543,17 +623,17 @@ pub struct OperatorOptions {
     /// LETPAST binding) against the prefix, both automatically. Recursive
     /// check; see `subtree_is_covering`.
     rhs_is_covering: bool,
-    /// Set per operator by the dataflow constructor: this operand's subtree
-    /// reads the LETPAST feedback stream, i.e. that input edge IS the cycle.
+    /// Set by the dataflow constructor for the one operator it is building:
+    /// the data ports whose operand reads the LETPAST feedback, each with the
+    /// fewest strict-past guards between a read of the feedback and the port.
+    /// Cleared on entry to every plan node.
     ///
-    /// `is_in_let_past` cannot answer this. It is one bool for the whole alpha
-    /// subtree and so is identical for both operands of every binary operator,
-    /// whereas the rule that matters is per INPUT: a feedback-capable input
-    /// contributes no open floor and must not be waited on, because its floor
-    /// is this operator's own held capability reflected back around
-    /// `connect_loop`.
-    lhs_on_cycle: bool,
-    rhs_on_cycle: bool,
+    /// `is_in_let_past` cannot answer this. It is one bool for the whole
+    /// definition, identical for both operands of every binary operator,
+    /// whereas the rule that matters is per port: a port on the cycle must not
+    /// be waited on, because its floor holds this operator's own capability
+    /// coming back round the loop.
+    cycle_ports: CyclePorts,
     future_temporal_clean_up: f64,
     past_temporal_clean_up: f64,
     relational_clean_up: f64,
@@ -600,8 +680,7 @@ impl OperatorOptions {
             min_max_depth: (1, 5),
             merged_connectives: false,
             rhs_is_covering: false,
-            lhs_on_cycle: false,
-            rhs_on_cycle: false,
+            cycle_ports: CyclePorts::NONE,
             future_temporal_clean_up: 0.1,
             past_temporal_clean_up: 0.001,
             relational_clean_up: 0.1,
@@ -628,8 +707,7 @@ impl OperatorOptions {
             min_max_depth: self.min_max_depth.clone(),
             merged_connectives: self.merged_connectives,
             rhs_is_covering: self.rhs_is_covering,
-            lhs_on_cycle: self.lhs_on_cycle,
-            rhs_on_cycle: self.rhs_on_cycle,
+            cycle_ports: self.cycle_ports,
             future_temporal_clean_up: self.future_temporal_clean_up.clone(),
             past_temporal_clean_up: self.past_temporal_clean_up.clone(),
             relational_clean_up: self.relational_clean_up.clone(),
@@ -667,20 +745,12 @@ impl OperatorOptions {
         self.rhs_is_covering
     }
 
-    pub fn set_lhs_on_cycle(&mut self, v: bool) {
-        self.lhs_on_cycle = v;
+    pub fn set_cycle_ports(&mut self, ports: CyclePorts) {
+        self.cycle_ports = ports;
     }
 
-    pub fn get_lhs_on_cycle(&self) -> bool {
-        self.lhs_on_cycle
-    }
-
-    pub fn set_rhs_on_cycle(&mut self, v: bool) {
-        self.rhs_on_cycle = v;
-    }
-
-    pub fn get_rhs_on_cycle(&self) -> bool {
-        self.rhs_on_cycle
+    pub fn cycle_ports(&self) -> CyclePorts {
+        self.cycle_ports
     }
     pub fn set_rhs_is_covering(&mut self, v: bool) {
         self.rhs_is_covering = v

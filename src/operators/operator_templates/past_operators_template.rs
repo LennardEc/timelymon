@@ -42,6 +42,8 @@ where
         TimePuller: ParallelizationContract<T, Time>,
         DataPuller: ParallelizationContract<T, D>;
 
+    /// `summaries` are the summaries from the time input, the lhs and the rhs
+    /// to the output, in that order.
     fn past_ternary_frontier<Time, CB, Constructor, Logic, TimePuller, DataPuller>(
         self,
         data_stream: Stream<'scope, T, D>,
@@ -50,7 +52,7 @@ where
         lhs_pact: DataPuller,
         rhs_pact: DataPuller,
         name: &str,
-        summary_data: <T as Timestamp>::Summary,
+        summaries: [<T as Timestamp>::Summary; 3],
         constructor: Constructor,
     ) -> Stream<'scope, T, CB::Container>
     where
@@ -142,7 +144,7 @@ impl<'scope, T: Timestamp, D: Container> PastOperatorsTemplate<'scope, T, D>
         lhs_pact: DataPuller,
         rhs_pact: DataPuller,
         name: &str,
-        summary_data: <T as Timestamp>::Summary,
+        summaries: [<T as Timestamp>::Summary; 3],
         constructor: Constructor,
     ) -> Stream<'scope, T, CB::Container>
     where
@@ -173,20 +175,21 @@ impl<'scope, T: Timestamp, D: Container> PastOperatorsTemplate<'scope, T, D>
 
         let (output, output_stream) = builder.new_output();
         let mut output = OutputBuilder::from(output);
+        let [time_summary, lhs_summary, rhs_summary] = summaries;
         let mut time_input = builder.new_input_connection(
             time_stream,
             time_pact,
-            [(0usize, Antichain::from_elem(summary_data.clone()))],
+            [(0usize, Antichain::from_elem(time_summary))],
         );
         let mut lhs_input = builder.new_input_connection(
             self,
             lhs_pact,
-            [(0usize, Antichain::from_elem(summary_data.clone()))],
+            [(0usize, Antichain::from_elem(lhs_summary))],
         );
         let mut rhs_input = builder.new_input_connection(
             rhs_stream,
             rhs_pact,
-            [(0usize, Antichain::from_elem(summary_data.clone()))],
+            [(0usize, Antichain::from_elem(rhs_summary))],
         );
         builder.set_notify_for(0, FrontierInterest::IfCapability);
 

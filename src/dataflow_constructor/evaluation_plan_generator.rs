@@ -300,6 +300,42 @@ mod covering_subtree {
 }
 
 impl Expr {
+    /// The direct sub-plans of a node, in operand order (a binary node's
+    /// left operand first).
+    pub fn children(&self) -> Vec<&Expr> {
+        match self {
+            Expr::FULL | Expr::EMPTY | Expr::Fact(..) | Expr::Equals(..) | Expr::VarEquals(..) | Expr::Error(_) => Vec::new(),
+            Expr::Not(a)
+            | Expr::Once(a, _)
+            | Expr::Eventually(a, _)
+            | Expr::Next(a, _)
+            | Expr::Prev(a, _)
+            | Expr::Project(_, a)
+            | Expr::ExtendVar(_, _, a)
+            | Expr::ExtendVal(_, _, a)
+            | Expr::Filter(_, _, a, _)
+            | Expr::NegFilter(_, _, a)
+            | Expr::Aggregation(_, _, _, _, a)
+            | Expr::OnceAgg(_, _, _, _, a, _)
+            | Expr::EventuallyAgg(_, _, _, _, a, _)
+            | Expr::MultiTemporal(_, a) => vec![a],
+            Expr::Join(a, b)
+            | Expr::UnionJoin(a, b)
+            | Expr::Antijoin(a, b)
+            | Expr::Since(a, b, _)
+            | Expr::Until(a, b, _)
+            | Expr::NegSince(a, b, _)
+            | Expr::NegUntil(a, b, _)
+            | Expr::SinceAgg(_, _, _, _, a, b, _)
+            | Expr::UntilAgg(_, _, _, _, a, b, _)
+            | Expr::LetSimple(_, _, a, b)
+            | Expr::LetPast(_, _, a, b)
+            | Expr::TemporalConnectiveJoin(_, _, a, b)
+            | Expr::TemporalConnectiveUnion(_, _, a, b)
+            | Expr::TemporalConnectiveAntiJoin(_, _, a, b) => vec![a, b],
+        }
+    }
+
     pub fn is_fact(&self) -> bool {
         if let Expr::Fact(_, _) = self {
             true

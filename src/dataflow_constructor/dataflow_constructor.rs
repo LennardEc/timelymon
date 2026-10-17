@@ -12,6 +12,8 @@ use crate::dataflow_constructor::evaluation_plan_generator::{
     generate_evaluation_plan, optimize_evaluation_plan,
 };
 use crate::parse_formula;
+use crate::progress::cycle::{port_lag, CycleOperator, CyclePorts};
+use crate::progress::frontiers::Port;
 use crate::types::{
     extract_base_blue_prints, DistributeOperatorType, OperatorOptions, TDataTime,
     TransmissionRange, TransmissionType,
@@ -77,24 +79,128 @@ struct DataflowConstructor<'scope> {
     /// resolves ENCLOSING bindings through this (bindings inside the checked
     /// subtree are tracked by its own walk).
     covering_map: HashMap<(String, usize), bool>,
-    /// The LETPAST binding keys whose FEEDBACK stream is currently in scope,
-    /// i.e. live only while the alpha of a `LetPast` is being built. A subtree
+    /// The names whose stream carries the LETPAST feedback while the
+    /// definition being built is in scope, each with the fewest strict-past
+    /// guards between a read of the feedback and that stream: 0 for a LETPAST
+    /// binding inside its own definition; for a LET or nested LETPAST name
+    /// whose definition reads the feedback, its definition's count. A subtree
     /// reads the cycle exactly when it mentions one of these, which is the
-    /// per-input fact `is_in_let_past` cannot express. Same install / shadow /
+    /// per-port fact `is_in_let_past` cannot express. Same install / shadow /
     /// restore discipline as `covering_map`.
-    letpast_keys: HashSet<(String, usize)>,
+    letpast_guards: HashMap<(String, usize), usize>,
 }
 
 impl<'scope> DataflowConstructor<'scope> {
-    /// Does this operand's subtree read the LETPAST feedback stream?
-    fn operand_on_cycle(&self, e: &Expr) -> bool {
-        if self.letpast_keys.is_empty() {
-            return false;
+    /// The fewest strict-past guards between a read of the LETPAST feedback
+    /// and the output of `e`, `None` when `e` does not read the feedback.
+    fn fewest_guards(&self, e: &Expr) -> Option<usize> {
+        if self.letpast_guards.is_empty() {
+            return None;
         }
-        extract_base_blue_prints(e.clone()).iter().any(|f| {
-            matches!(f, Expr::Fact(n, vs)
-                if self.letpast_keys.contains(&(n.clone(), vs.len())))
-        })
+        fewest_guards(e, &self.letpast_guards)
+    }
+
+    /// The data ports of the operator `plan` builds that read the LETPAST
+    /// feedback.
+    fn cycle_ports(&self, plan: &Expr) -> CyclePorts {
+        if self.letpast_guards.is_empty() {
+            return CyclePorts::NONE;
+        }
+        cycle_ports(plan, &self.letpast_guards)
+    }
+
+    /// Sets the guard count of `key` (`None` shadows the name: it does not
+    /// carry the feedback) and returns the one it replaces, which a second
+    /// call puts back once the scope ends.
+    fn set_letpast_guards(&mut self, key: &(String, usize), guards: Option<usize>) -> Option<usize> {
+        match guards {
+            Some(g) => self.letpast_guards.insert(key.clone(), g),
+            None => self.letpast_guards.remove(key),
+        }
+    }
+}
+
+/// The data ports of the operator `plan` builds that read a name in
+/// `guards`, each with its fewest guards.
+fn cycle_ports(plan: &Expr, guards: &HashMap<(String, usize), usize>) -> CyclePorts {
+    let (_, operands) = cycle_reading(plan);
+    Port::ALL.into_iter().zip(operands).fold(CyclePorts::NONE, |ports, (port, operand)| {
+        match fewest_guards(operand, guards) {
+            Some(g) => ports.with(port, g),
+            None => ports,
+        }
+    })
+}
+
+/// The operator a plan node builds, as the LETPAST loop sees it, and its data
+/// operands in port order. A LET or LETPAST node builds no operator of its
+/// own and is walked by [`fewest_guards`] instead.
+fn cycle_reading(e: &Expr) -> (CycleOperator, Vec<&Expr>) {
+    let starts_at_zero = |interval: &TimeInterval| interval.get_start() == 0;
+    let op = match e {
+        Prev(..) => CycleOperator::Previous,
+        Once(_, i) => CycleOperator::Once { starts_at_zero: starts_at_zero(i) },
+        OnceAgg(_, _, _, _, _, i) => CycleOperator::OnceAggregation { starts_at_zero: starts_at_zero(i) },
+        Since(_, _, i) => CycleOperator::Since { starts_at_zero: starts_at_zero(i) },
+        NegSince(_, _, i) => CycleOperator::NegSince { starts_at_zero: starts_at_zero(i) },
+        SinceAgg(_, _, _, _, _, _, i) => CycleOperator::SinceAggregation { starts_at_zero: starts_at_zero(i) },
+        LetSimple(..) | LetPast(..) => return (CycleOperator::Pointwise, Vec::new()),
+        _ => CycleOperator::Pointwise,
+    };
+    (op, e.children())
+}
+
+/// The fewest strict-past guards between a read of a name in `guards` (other
+/// than `key`) and the output of the LETPAST definition `alpha` of `key`:
+/// inside its own definition `key` is that definition's own feedback, another
+/// loop.
+fn letpast_definition_guards(
+    key: &(String, usize),
+    alpha: &Expr,
+    guards: &HashMap<(String, usize), usize>,
+) -> Option<usize> {
+    if guards.is_empty() || (guards.len() == 1 && guards.contains_key(key)) {
+        return None;
+    }
+    let mut enclosing = guards.clone();
+    enclosing.remove(key);
+    fewest_guards(alpha, &enclosing)
+}
+
+/// The fewest strict-past guards between a read of a name in `guards` and the
+/// output of `e`, `None` when `e` reads none of them: the minimum over `e`'s
+/// operands of their count plus the guard the operand's port adds
+/// ([`port_lag`]). LET and LETPAST bind and shadow names exactly as VeriMon's
+/// `safe_letpast` reads them: a LET name stands for its definition's count
+/// inside the body; a LETPAST name is its own feedback inside its definition
+/// (another loop, not one of `guards`) and its definition's count inside the
+/// body.
+fn fewest_guards(e: &Expr, guards: &HashMap<(String, usize), usize>) -> Option<usize> {
+    let with_name = |name: &String, arity: usize, definition: Option<usize>| {
+        let mut inner = guards.clone();
+        match definition {
+            Some(g) => inner.insert((name.clone(), arity), g),
+            None => inner.remove(&(name.clone(), arity)),
+        };
+        inner
+    };
+    match e {
+        Fact(name, args) => guards.get(&(name.clone(), args.len())).copied(),
+        LetSimple(name, args, alpha, beta) => {
+            fewest_guards(beta, &with_name(name, args.len(), fewest_guards(alpha, guards)))
+        }
+        LetPast(name, args, alpha, beta) => {
+            let definition = letpast_definition_guards(&(name.clone(), args.len()), alpha, guards);
+            fewest_guards(beta, &with_name(name, args.len(), definition))
+        }
+        _ => {
+            let (op, operands) = cycle_reading(e);
+            Port::ALL
+                .into_iter()
+                .zip(operands)
+                .filter_map(|(port, operand)| fewest_guards(operand, guards).map(|g| g + port_lag(op, port)))
+                .min()
+        }
     }
 }
 
@@ -139,7 +245,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
         expr_to_base: mapping,
         type_system,
         covering_map: HashMap::default(),
-        letpast_keys: HashSet::default(),
+        letpast_guards: HashMap::default(),
     };
     dataflow_constructor.create_stream(optimized_plan.clone(), options.clone());
 
@@ -311,6 +417,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let (cut1, cut2) = operand_cuts(&plan, cut, options.tp_eq_ts(), let_map);
         let mut options = options;
         options.set_domain_cut(false);
+        // The ports of this node's operator that read the LETPAST feedback,
+        // set afresh at every node, so that an operand never sees its
+        // parent's.
+        options.set_cycle_ports(self.cycle_ports(&plan));
         let out = match plan.clone() {
             FULL => self.create_true_stream(),
             EMPTY => self.create_false_stream(),
@@ -347,11 +457,18 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // may be CLAMP-covered (the terminal-emission waiver). In scope
                 // for alpha AND beta, like the stream binding above.
                 let shadowed_covering = self.covering_map.insert(let_key.clone(), false);
-                // Live for ALPHA ONLY: beta reads `ordered_alpha`, not the
-                // feedback stream, so a beta operand is never on the cycle.
-                // `was_present` restores correctly for a nested binder reusing
-                // the same name and arity.
-                let key_was_present = self.letpast_keys.insert(let_key.clone());
+                // Inside ALPHA the name is the feedback stream itself, read
+                // through no guard. VeriMon's condition puts a strict-past
+                // guard on every path from a read of it to the definition's
+                // output, and those guards are what make the loop's summary
+                // advance (timely only warns about a loop that does not), so a
+                // plan without one must not be built.
+                let own_loop = std::iter::once((let_key.clone(), 0)).collect();
+                assert!(
+                    fewest_guards(&alpha, &own_loop).map_or(true, |g| g >= 1),
+                    "LETPAST {pred}: a read of the recursion reaches its definition through no strict-past guard"
+                );
+                let shadowed_guards = self.set_letpast_guards(&let_key, Some(0));
                 let mut new_options = options.clone();
                 new_options.set_is_in_let_past(true);
                 // The recursion unfolds one feedback round per time point the
@@ -361,10 +478,14 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 new_options.set_tp_eq_ts(false);
 
                 let (alpha_sig, alpha_attrs, alpha_stream) =
-                    self.create_stream_from_evaluation_plan(*alpha, new_options.clone(), let_map);
-                if key_was_present {
-                    self.letpast_keys.remove(&let_key);
-                }
+                    self.create_stream_from_evaluation_plan(*alpha.clone(), new_options.clone(), let_map);
+                // In BETA the name reads `ordered_alpha`, the definition's
+                // output, not the feedback stream: it is on no loop of its own,
+                // but on an enclosing definition's loop when this definition
+                // reads that one's feedback, through as many guards as it does.
+                self.set_letpast_guards(&let_key, shadowed_guards);
+                let definition_guards = letpast_definition_guards(&let_key, &alpha, &self.letpast_guards);
+                let shadowed_in_beta = self.set_letpast_guards(&let_key, definition_guards);
                 let reorder_alpha_to_pred =
                     get_reordered_indices(&mut pred_args.clone(), &alpha_attrs);
                 let reorder_alpha_sig =
@@ -382,6 +503,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     options.clone(),
                     let_map,
                 );
+                self.set_letpast_guards(&let_key, shadowed_in_beta);
                 match shadowed {
                     Some(outer) => {
                         let_map.insert(let_key.clone(), outer);
@@ -430,41 +552,28 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     )
                 };
                 // A LET name whose alpha reads the LETPAST feedback IS a cycle
-                // operand, even though its own blueprint is the bare alias.
-                // `operand_on_cycle` asks `extract_base_blue_prints` for an
-                // operand's base predicates and matches them against
-                // `letpast_keys`; at an anti-join or cross product sitting
-                // inside THIS body the operand is just `Fact(q, n)`, no LETPAST
-                // name is in sight, the flags come out false, and the off-cycle
+                // operand, through as many guards as its alpha: at an anti-join
+                // or cross product sitting inside THIS body the operand is just
+                // `Fact(q, n)`, and without the name's count the off-cycle
                 // operator is installed on the feedback edge -- where it has
                 // neither the quiescent teardown nor the domain ceiling, and its
                 // owed tail chases its own reflected capability for ever
                 // (measured: exit 134 on a formula whose alias-free twin
-                // finishes in 3ms with an identical oracle).
+                // finishes in 3ms with an identical oracle). A non-recursive
+                // alias SHADOWS an outer name of the same name and arity:
+                // inside this body that name is no longer the cycle.
                 //
                 // Judged in the OUTER scope and scoped to the body, exactly like
-                // `alpha_covering` above. Taint is transitive by construction:
-                // the next `LET` up asks the same question against a
-                // `letpast_keys` that already carries this alias.
-                let alpha_on_cycle = self.operand_on_cycle(&alpha);
-                let key_was_on_cycle = self.letpast_keys.contains(&let_key);
-                if alpha_on_cycle {
-                    self.letpast_keys.insert(let_key.clone());
-                } else {
-                    // A non-recursive alias SHADOWS an outer name of the same
-                    // name and arity: inside this body that name is no longer
-                    // the cycle, so the key must go even if it was there.
-                    self.letpast_keys.remove(&let_key);
-                }
+                // `alpha_covering` above. The count is transitive by
+                // construction: the next `LET` up asks the same question
+                // against guard counts that already carry this alias.
+                let alpha_guards = self.fewest_guards(&alpha);
+                let shadowed_guards = self.set_letpast_guards(&let_key, alpha_guards);
                 let shadowed = let_map.insert(let_key.clone(), (reorder_alpha_sig, ordered_alpha));
                 let shadowed_covering = self.covering_map.insert(let_key.clone(), alpha_covering);
                 let result =
                     self.create_stream_from_evaluation_plan(*beta.clone(), options.clone(), let_map);
-                if key_was_on_cycle {
-                    self.letpast_keys.insert(let_key.clone());
-                } else {
-                    self.letpast_keys.remove(&let_key);
-                }
+                self.set_letpast_guards(&let_key, shadowed_guards);
                 match shadowed {
                     Some(outer) => {
                         let_map.insert(let_key.clone(), outer);
@@ -516,7 +625,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // feedback. A cross product inside the cycle needs the domain
                 // bound for the same reason the anti-joins do -- its owed tail
                 // is otherwise pinned by its own reflected capability.
-                let cp_in_cycle = self.operand_on_cycle(&e1) || self.operand_on_cycle(&e2);
+                let cp_in_cycle = !options.cycle_ports().on_cycle().is_empty();
                 let (sig, at, lhs) = self.create_stream_from_evaluation_plan(
                     *e1.clone(),
                     options.with_domain_cut(cut1),
@@ -656,9 +765,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // Per INPUT, not per side: either operand can carry the LETPAST
                 // feedback. Routes to the `_let_past` twin so the off-cycle
                 // operators keep their hot path free of cycle bookkeeping.
-                aj_options.set_lhs_on_cycle(self.operand_on_cycle(&e1));
-                aj_options.set_rhs_on_cycle(self.operand_on_cycle(&e2));
-                let aj_in_cycle = aj_options.get_lhs_on_cycle() || aj_options.get_rhs_on_cycle();
+                let aj_in_cycle = !aj_options.cycle_ports().on_cycle().is_empty();
 
                 let (sig, at, lhs) = self.create_stream_from_evaluation_plan(
                     *e1.clone(),
@@ -924,9 +1031,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         // The caller's options, matching every sibling arm. This
                         // was `default_options()`, the only such call site in the
                         // file: it withheld the GC flags from this operator and,
-                        // more importantly, pinned `is_in_let_past` to false, so
-                        // neg_since could not tell whether it sat inside a
-                        // LETPAST cycle.
+                        // more importantly, everything that tells neg_since
+                        // whether it sits on a LETPAST cycle (now its cycle
+                        // ports).
                         options.clone(),
                     );
                 (sig, attrs, stream)
@@ -1047,9 +1154,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let group_by_indices = get_group_by_indices(&attrs, &group_by);
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
                 new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
-                if options.get_is_in_let_past() {
-                    let mut options = options.clone();
-                    options.set_rhs_on_cycle(self.operand_on_cycle(&lhs));
+                // The LETPAST twin exactly when the operand reads the feedback;
+                // off the loop the operator is the one outside LETPAST.
+                if !options.cycle_ports().on_cycle().is_empty() {
                     let (new_attrs, new_stream) = stream
                         .distribute_agg(RHS, &vec![], &attrs, &group_by)
                         .once_agg_let_past(
@@ -1111,10 +1218,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let mut new_sig = split_keys(sig.clone(), &group_by_indices).0;
                 new_sig.insert(0, aggregation_result_type(sig[term_index].clone(), &agg_f));
 
-                if options.get_is_in_let_past() {
-                    let mut options = options.clone();
-                    options.set_lhs_on_cycle(self.operand_on_cycle(&lhs));
-                    options.set_rhs_on_cycle(self.operand_on_cycle(&rhs));
+                // The LETPAST twin exactly when an operand reads the feedback;
+                // off the loop the operator is the one outside LETPAST.
+                if !options.cycle_ports().on_cycle().is_empty() {
                     let (new_attrs, new_stream) = lhs_stream
                         .distribute_agg(LHS, &lhs_attrs, &rhs_attrs, &group_by)
                         .since_agg_let_past(
@@ -1654,5 +1760,204 @@ pub fn decide_default_type(default: SigType, agg_fn: AggFunc) -> Constant {
             AggFunc::Max => Flt(MinusInf),
             AggFunc::Min => Flt(PlusInf),
         },
+    }
+}
+
+/// The cycle ports the constructor's walk sets for each operator of
+/// `policy`'s plan that has a port on a LETPAST loop, in walk order, decided
+/// by the same rules as that walk: a LETPAST name is its own feedback (no
+/// guards) inside its definition and its definition's count in its body, a
+/// LET name its definition's count in its body.
+#[cfg(test)]
+pub(crate) fn letpast_cycle_ports(policy: &str) -> Vec<(Expr, CyclePorts)> {
+    fn set(guards: &mut HashMap<(String, usize), usize>, key: &(String, usize), g: Option<usize>) -> Option<usize> {
+        match g {
+            Some(g) => guards.insert(key.clone(), g),
+            None => guards.remove(key),
+        }
+    }
+    fn walk(e: &Expr, guards: &mut HashMap<(String, usize), usize>, out: &mut Vec<(Expr, CyclePorts)>) {
+        match e {
+            LetPast(name, args, alpha, beta) => {
+                let key = (name.clone(), args.len());
+                let shadowed = set(guards, &key, Some(0));
+                walk(alpha, guards, out);
+                set(guards, &key, shadowed);
+                let definition = letpast_definition_guards(&key, alpha, guards);
+                let shadowed = set(guards, &key, definition);
+                walk(beta, guards, out);
+                set(guards, &key, shadowed);
+            }
+            LetSimple(name, args, alpha, beta) => {
+                walk(alpha, guards, out);
+                let key = (name.clone(), args.len());
+                let definition = if guards.is_empty() { None } else { fewest_guards(alpha, guards) };
+                let shadowed = set(guards, &key, definition);
+                walk(beta, guards, out);
+                set(guards, &key, shadowed);
+            }
+            _ => {
+                let ports = if guards.is_empty() { CyclePorts::NONE } else { cycle_ports(e, guards) };
+                if ports != CyclePorts::NONE {
+                    out.push((e.clone(), ports));
+                }
+                for child in e.children() {
+                    walk(child, guards, out);
+                }
+            }
+        }
+    }
+    let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)));
+    let mut out = Vec::new();
+    walk(&plan, &mut HashMap::default(), &mut out);
+    out
+}
+
+#[cfg(test)]
+mod letpast_cycle_ports_tests {
+    use super::{fewest_guards, letpast_cycle_ports};
+    use crate::dataflow_constructor::evaluation_plan_generator::{
+        generate_evaluation_plan, monitorable, optimize_evaluation_plan, Expr,
+    };
+    use crate::parse_formula;
+    use crate::progress::frontiers::Port;
+
+    /// The LETPAST formulas of the repository's sources the gate accepts:
+    /// the verify matrix, `tools/regression_replays.sh`, the LETPAST tests.
+    const ACCEPTED: &[&str] = &[
+        // verify_matrix.rs: lp-1, lp-2, lp-3, lp-4, lp-5, oaggl-2
+        "LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT B(x,y)))) IN rec(x,y)",
+        "LETPAST rec(x,y) = (ONCE[1,5] (EXISTS u. (EXISTS v. ((rec(x,y) OR A(x,y)) AND B(u,v))))) IN rec(x,y)",
+        "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,5] rec(x,y))) IN rec(x,y)",
+        "LETPAST rec(x,y) = (B(x,y)) OR (LET q(x,y) = ((PREVIOUS [1,5] rec(x,y)) OR (BB(x,y))) IN ((A(x,y)) AND (NOT q(x,y)))) IN rec(x,y)",
+        "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,*) rec(x,y))) IN rec(x,y)",
+        "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT rec(x,y))))) IN rec(z,y)",
+        // regression_replays.sh
+        "LETPAST rec(x,y) = (ONCE[1,5] (A(x,y) AND (NOT rec(x,y)))) IN rec(x,y)",
+        "LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT (rec(x,y) OR B(x,y))))) IN rec(x,y)",
+        "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] ((A(x,y) OR rec(x,y)) AND (NOT C(x,y))))) IN rec(z,y)",
+        "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT (PREVIOUS [1,5] rec(x,y)))))) IN rec(z,y)",
+        "LETPAST rec(x,y) = ((NOT A(x,y)) SINCE [1,5] ((B(x,y)) OR (rec(x,y)))) IN rec(x,y)",
+        "LETPAST rec(z,y) = (z <- CNT x; y ((NOT B(x,y)) SINCE [1,5] (A(x,y) OR rec(x,y)))) IN rec(z,y)",
+        "LETPAST rec(x,y) = (B(x,y)) OR (LET q(x,y) = ((PREVIOUS [1,5] rec(x,y)) OR (BB(x,y))) IN ((q(x,y)) AND (NOT A(x,y)))) IN rec(x,y)",
+        "LETPAST rec(x,y) = (B(x,y)) OR (LET q(x,y) = ((PREVIOUS [1,5] rec(x,y)) OR (BB(x,y))) IN (EXISTS u. (EXISTS v. ((q(x,y)) AND (A(u,v)))))) IN rec(x,y)",
+        "LETPAST rec(x,y) = (ONCE[1,5] (A(x,y) AND (NOT (rec(x,y) OR B(x,y))))) IN rec(x,y)",
+        "LETPAST rec(x,y) = (ONCE[1,5] (A(x,y) AND (NOT (B(x,y) OR rec(x,y))))) IN rec(x,y)",
+        // dataflow_constructor_test.rs, tp_eq_ts_equivalence_test.rs, monitorability_gate.rs
+        "LETPAST rec(x) = (a(x) OR ONCE [1,10) rec(x)) IN rec(x) AND b(x)",
+        "LETPAST rec(x) = a(x) OR PREVIOUS [0,*) rec(x) IN rec(x) AND b(x)",
+        "LETPAST rec(x) = PREVIOUS [1,1] (a(x) OR rec(x)) IN rec(x)",
+        "LETPAST rec(x0) = ONCE [1,2] (C(x0) OR rec(x0)) IN rec(x0)",
+        "LETPAST P(x) = (ONCE [0,5] A(x)) OR (PREVIOUS [0,5] P(x)) IN P(y)",
+    ];
+
+    fn plan(policy: &str) -> Expr {
+        optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)))
+    }
+
+    /// The fewest guards between a read of the recursion and the output of
+    /// the outermost LETPAST definition of `policy`.
+    fn definition_guards(policy: &str) -> Option<usize> {
+        let Expr::LetPast(name, args, alpha, _) = plan(policy) else {
+            panic!("`{policy}` is not planned as a LETPAST");
+        };
+        fewest_guards(&alpha, &std::iter::once(((name, args.len()), 0)).collect())
+    }
+
+    /// Every accepted definition has a strict-past guard on every path from
+    /// a read of the recursion, which is what VeriMon's condition requires
+    /// and the constructor asserts; the ONCE aggregation over `NOT PREVIOUS
+    /// rec` has two on its only path.
+    #[test]
+    fn every_accepted_definition_has_a_guard_on_every_path() {
+        for (i, policy) in ACCEPTED.iter().enumerate() {
+            assert!(monitorable(&generate_evaluation_plan(&parse_formula(policy))).is_ok(), "`{policy}`");
+            assert_eq!(definition_guards(policy), Some(if i == 9 { 2 } else { 1 }), "`{policy}`");
+        }
+        // monitorability_gate.rs: the recursion at the current time point.
+        let unguarded = "LETPAST P(x) = A(x) OR P(x) IN P(y)";
+        assert!(monitorable(&generate_evaluation_plan(&parse_formula(unguarded))).is_err());
+        assert_eq!(definition_guards(unguarded), Some(0));
+    }
+
+    /// A compact spelling of an operator's cycle ports: its kind and the
+    /// guards below each port on the loop.
+    fn spelled(policy: &str) -> Vec<(&'static str, Option<usize>, Option<usize>)> {
+        letpast_cycle_ports(policy)
+            .into_iter()
+            .map(|(e, ports)| {
+                let kind = match e {
+                    Expr::Once(..) => "ONCE",
+                    Expr::OnceAgg(..) => "ONCE agg",
+                    Expr::NegSince(..) => "NOT SINCE",
+                    Expr::Prev(..) => "PREVIOUS",
+                    Expr::Antijoin(..) => "anti-join",
+                    Expr::Join(..) => "join",
+                    Expr::UnionJoin(..) => "union",
+                    Expr::Project(..) => "projection",
+                    Expr::Aggregation(..) => "aggregation",
+                    other => panic!("unexpected operator on the loop: {other:?}"),
+                };
+                (kind, ports.guards_below(Port::Alpha), ports.guards_below(Port::Beta))
+            })
+            .collect()
+    }
+
+    /// The ports on the loop are exactly those whose operand reads the
+    /// recursion, through LET names, with the guards below them; an operator
+    /// of the definition that reads no recursion, and every operator of the
+    /// body, has none.
+    #[test]
+    fn the_ports_on_the_loop_read_the_recursion() {
+        let rows: &[(&str, &[(&str, Option<usize>, Option<usize>)])] = &[
+            // lp-1: the ONCE and the anti-join's positive side read rec
+            // directly.
+            (ACCEPTED[0], &[("ONCE", Some(0), None), ("anti-join", Some(0), None), ("union", Some(0), None)]),
+            // lp-3: the right operand of the NOT SINCE, one guard below the
+            // union above it.
+            (ACCEPTED[2], &[("union", None, Some(1)), ("NOT SINCE", None, Some(0))]),
+            // lp-4: the negated side of the anti-join reads q, one PREVIOUS
+            // above the recursion.
+            (
+                ACCEPTED[3],
+                &[("union", None, Some(1)), ("union", Some(1), None), ("PREVIOUS", Some(0), None), ("anti-join", None, Some(1))],
+            ),
+            // oaggl-2: the fused aggregation's operand, negated below it.
+            (ACCEPTED[5], &[("ONCE agg", Some(0), None), ("anti-join", None, Some(0))]),
+            // both sides of the anti-join on the loop.
+            (
+                ACCEPTED[7],
+                &[("ONCE", Some(0), None), ("anti-join", Some(0), Some(0)), ("union", Some(0), None), ("union", Some(0), None)],
+            ),
+            // the ONCE aggregation over NOT PREVIOUS rec.
+            (ACCEPTED[9], &[("ONCE agg", Some(1), None), ("anti-join", None, Some(1)), ("PREVIOUS", Some(0), None)]),
+            // the non-temporal aggregation over a NOT SINCE.
+            (ACCEPTED[11], &[("aggregation", Some(1), None), ("NOT SINCE", None, Some(0)), ("union", None, Some(0))]),
+            // the alias on the anti-join's positive side.
+            (
+                ACCEPTED[12],
+                &[("union", None, Some(1)), ("union", Some(1), None), ("PREVIOUS", Some(0), None), ("anti-join", Some(1), None)],
+            ),
+            // the alias under a cross product.
+            (
+                ACCEPTED[13],
+                &[
+                    ("union", None, Some(1)),
+                    ("union", Some(1), None),
+                    ("PREVIOUS", Some(0), None),
+                    ("projection", Some(1), None),
+                    ("projection", Some(1), None),
+                    ("join", Some(1), None),
+                ],
+            ),
+            // the body `rec(x) AND b(x)` reads the definition's output, on no
+            // loop.
+            (ACCEPTED[16], &[("union", None, Some(1)), ("ONCE", Some(0), None)]),
+            // monitorability_gate.rs: `ONCE [0,5] A(x)` reads no recursion.
+            (ACCEPTED[20], &[("union", None, Some(1)), ("PREVIOUS", Some(0), None)]),
+        ];
+        for (policy, want) in rows {
+            assert_eq!(spelled(policy), *want, "`{policy}`");
+        }
     }
 }

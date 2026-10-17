@@ -15,6 +15,7 @@ use crate::types::{
 };
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
+use timely::progress::frontier::AntichainRef;
 use timely::progress::Timestamp;
 
 use crate::operators;
@@ -37,8 +38,8 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 };
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
-use crate::progress::cycle::CycleInputs;
-use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet};
+use crate::progress::cycle::{CycleInputs, CycleOperator};
+use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
 use crate::progress::settled::{Prefix, SettledView, TimedView, TopRule, EOS_UNBOUNDED};
 
 /// The owed hull of a bounded input island under a past window: everything in
@@ -111,10 +112,10 @@ fn erosion_anchor_ts(obs_seq: &mut ObservationSequence, region_lo: usize) -> Opt
 /// first resolved date ABOVE the island: a claim then ends strictly above its
 /// island, no capability parents the claim of its own reflection, and nothing
 /// pins teardown.
-fn owed_hulls(
-    time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
-    tail_frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
-    island_frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
+fn owed_hulls<'a, 'f: 'a>(
+    time_frontier: AntichainRef<'f, TDataTime>,
+    tail_frontiers: impl Iterator<Item = &'a AntichainRef<'f, TDataTime>> + Clone,
+    island_frontiers: impl Iterator<Item = &'a AntichainRef<'f, TDataTime>>,
     obs_seq: &mut ObservationSequence,
     interval: &TimeInterval,
 ) -> (Vec<TDataTime>, Vec<TDataTime>) {
@@ -138,10 +139,10 @@ fn owed_hulls(
     // pending region has no reach bound, exactly the pre-hull tail role.
     // Feedback-capable inputs (`island_frontiers`) contribute NO open floor:
     // waiting on the loop's own output deadlocks the loop.
-    let tail = std::iter::once(&time_frontier)
-        .chain(tail_frontiers.iter())
-        .flat_map(|f| f.iter())
+    let tail = time_frontier
+        .iter()
         .filter_map(|el| el.bounds())
+        .chain(tail_frontiers.clone().flat_map(|f| f.iter()).filter_map(|el| el.bounds()))
         .filter(|(_, hi)| *hi == usize::MAX)
         .map(|(lo, _)| lo.max(out_floor))
         .min();
@@ -207,7 +208,6 @@ fn owed_hulls(
         .collect();
     islands.extend(
         tail_frontiers
-            .iter()
             .flat_map(|f| f.iter())
             .filter_map(|el| el.bounds())
             .filter(|(_, hi)| *hi != usize::MAX)
@@ -215,7 +215,6 @@ fn owed_hulls(
     );
     islands.extend(
         island_frontiers
-            .iter()
             .flat_map(|f| f.iter())
             .filter_map(|el| el.bounds())
             .filter(|(_, hi)| *hi != usize::MAX)
@@ -475,28 +474,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
-        let off_set = if interval.get_start() == 0 {
-            0usize
-        } else {
-            1usize
-        };
-        // PER-EDGE SUMMARY (OPEN ISSUE 2); see the long note on `once_finite`.
-        // `By(1)` is the tightest SOUND static summary for a `[a>=1, b]` window
-        // and is exactly what collapses gaps (`TimePoint(p)` -> `open(p+1)`).
-        // Outside a cycle it is redundant, because the owed set already covers
-        // every message that can still arrive, so `Never` hands the job to the
-        // capability set. Inside a LETPAST cycle it is load-bearing: the tail
-        // excludes the feedback input there, so the arrival mints must carry it
-        // and the cycle needs a strictly advancing summary.
-        let in_cycle = options.get_is_in_let_past();
-        let covering_summary = interval.get_start() != 0 && !in_cycle;
-        let summary = if interval.get_start() == 0 {
-            crate::types::TpOffset::By(0)
-        } else if in_cycle {
-            crate::types::TpOffset::By(1)
-        } else {
-            crate::types::TpOffset::Never
-        };
+        // The summary of each input and the role of each port, from where the
+        // plan puts the LETPAST feedback; see the note on `once_finite`. Either
+        // operand can read the feedback.
+        let cycle = CycleInputs::new(
+            CycleOperator::Since { starts_at_zero: interval.get_start() == 0 },
+            InputSet::ALL,
+            options.cycle_ports(),
+        );
 
         let output_stream = self.past_ternary_frontier(
             rhs_stream,
@@ -505,7 +490,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             Pipeline,
             Pipeline,
             "Since finite",
-            summary,
+            cycle.summaries(),
             move |capability, _| {
                 // Clean-up: every key filed under its due window (since_due).
                 let mut due = SinceDue::new(interval);
@@ -625,6 +610,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((_tp, _)) = time.time().bounds() {
+                            // The left operand can read the feedback too; its
+                            // arrivals then mint like the right operand's.
+                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
+                                caps.insert(cap);
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
                                     alphas.insert(
@@ -670,43 +660,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     rhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            // Mint-at-arrival: this input can carry the LETPAST
-                            // feedback, so it is EXCLUDED from the tail (a tail
-                            // waiting on the loop's own output deadlocks the
-                            // loop). The message's capability still reaches its
-                            // own time-points, so park an exact island for this
-                            // activation's emissions; the end-of-activation
-                            // downgrade drops it, exactly the envelope the old
-                            // per-activation retainer provided.
-                            // Under a `Never` summary nothing is mintable from
-                            // a message capability, and nothing needs to be: this
-                            // input joins the tail below, so the owed set already
-                            // covers this arrival's reach.
-                            if !covering_summary {
-                            caps.insert(if off_set == 0 {
-                                // By(0) connection: only the exact point is
-                                // mintable. Safe: off_set = 0 cannot occur inside
-                                // a LETPAST cycle (the recursion needs a
-                                // strict-past guard), so this input's tail never
-                                // drains mid-run and the island is belt-and-braces.
-                                time.delayed(&TimePoint(tp), 0)
-                            } else {
-                                // Through By(off_set >= 1) the message legally
-                                // mints an OPEN island, which is also the honest
-                                // reach declaration: this message may cause output
-                                // at tp+off_set and BEYOND (window reach). An
-                                // exact island cannot carry a span: a batch
-                                // covered by the UNION of exact islands but by no
-                                // single one is honestly uncoverable and was
-                                // silently DROPPED (the let_past_prev_almost_same_1
-                                // verdict loss: batch [1,2] against islands
-                                // {TimePoint(1), TimePoint(2)}). Open islands
-                                // collapse to their minimum and cover any span.
-                                // Same per-activation lifetime: dropped at the
-                                // downgrade, so teardown is unaffected.
-                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
-                            });
+                        if let Some((_tp, _)) = time.time().bounds() {
+                            // An arrival on a port kept out of the owed set mints
+                            // what it can cause for this activation's emissions
+                            // (see `CycleInputs::mint`); the downgrade at the end
+                            // of the activation drops the mint again.
+                            if let Some(cap) = cycle.mint(Port::Beta, &time) {
+                                caps.insert(cap);
                             }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
@@ -786,40 +746,26 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     due.clean(&all, &mut alphas, Some(&mut key_index), &mut obs_seq);
 
-                    // Downgrade after every emission of this activation. The
-                    // open tail deliberately EXCLUDES the rhs: with
-                    // `SINCE [a,b]`, a >= 1, the rhs is a strict-past guard and
-                    // may carry the LETPAST feedback, and a tail waiting on the
-                    // loop's own output deadlocks the loop (observed:
-                    // let_past_prev_almost_same_1 spinning). Rhs bounded
-                    // islands ARE claimed (they mirror in-flight messages and
-                    // retire with them); rhs same-activation emissions are
-                    // covered by the mint-at-arrival islands parked in the rhs
-                    // input block. Publish the owed HULLS so gaps in any input
-                    // pass THROUGH instead of collapsing at the tail; with no
-                    // bounded islands this is exactly the old time+lhs tail.
+                    // Downgrade after every emission of this activation to the
+                    // owed HULLS, so gaps in any input pass THROUGH instead of
+                    // collapsing at the tail. The open tail leaves out every
+                    // port the owed set does not cover (`CycleInputs`): a tail
+                    // waiting on the loop's own output deadlocks the loop. Their
+                    // bounded elements are still claimed, and their
+                    // same-activation emissions are covered by the arrival
+                    // mints. Off the cycle, with a window starting at 1 or
+                    // later, every input joins the open tail, so the owed set
+                    // covers each arrival and no mint is needed: that is what
+                    // makes the `Never` summary safe.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        if covering_summary {
-                            // No cycle: every data input joins the OPEN TAIL, so
-                            // the owed set covers each arrival and no mint is
-                            // needed. That is what makes `Never` safe here.
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                                &[],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        } else {
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[lhs_frontier.frontier()],
-                                &[rhs_frontier.frontier()],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        },
+                        owed_hulls(
+                            time_frontier.frontier(),
+                            cycle.tail_ports(&ports),
+                            cycle.claim_ports(&ports),
+                            &mut obs_seq,
+                            &interval,
+                        ),
                     );
 
                     #[cfg(debug_assertions)]
@@ -867,28 +813,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         } else {
             once_relevant_range_a_b
         };
-        let off_set = if interval.get_start() == 0 {
-            0usize
-        } else {
-            1usize
-        };
-        // PER-EDGE SUMMARY (OPEN ISSUE 2); see the long note on `once_finite`.
-        // `By(1)` is the tightest SOUND static summary for a `[a>=1, b]` window
-        // and is exactly what collapses gaps (`TimePoint(p)` -> `open(p+1)`).
-        // Outside a cycle it is redundant, because the owed set already covers
-        // every message that can still arrive, so `Never` hands the job to the
-        // capability set. Inside a LETPAST cycle it is load-bearing: the tail
-        // excludes the feedback input there, so the arrival mints must carry it
-        // and the cycle needs a strictly advancing summary.
-        let in_cycle = options.get_is_in_let_past();
-        let covering_summary = interval.get_start() != 0 && !in_cycle;
-        let summary = if interval.get_start() == 0 {
-            crate::types::TpOffset::By(0)
-        } else if in_cycle {
-            crate::types::TpOffset::By(1)
-        } else {
-            crate::types::TpOffset::Never
-        };
+        // The summary of each input and the role of each port, from where the
+        // plan puts the LETPAST feedback; see the note on `once_finite`. Either
+        // operand can read the feedback.
+        let cycle = CycleInputs::new(
+            CycleOperator::Since { starts_at_zero: interval.get_start() == 0 },
+            InputSet::ALL,
+            options.cycle_ports(),
+        );
 
         let output_stream = self.past_ternary_frontier(
             rhs_stream,
@@ -897,7 +829,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             Pipeline,
             Pipeline,
             "Since infinite",
-            summary,
+            cycle.summaries(),
             move |capability, _| {
                 // Clean-up: every key filed under its due window (since_due).
                 let mut due = SinceDue::new(interval);
@@ -960,6 +892,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((_tp, _)) = time.time().bounds() {
+                            // The left operand can read the feedback too; its
+                            // arrivals then mint like the right operand's.
+                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
+                                caps.insert(cap);
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let is_new = !alphas.contains_key(&tuple);
                                 if is_new {
@@ -990,43 +927,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     rhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            // Mint-at-arrival: this input can carry the LETPAST
-                            // feedback, so it is EXCLUDED from the tail (a tail
-                            // waiting on the loop's own output deadlocks the
-                            // loop). The message's capability still reaches its
-                            // own time-points, so park an exact island for this
-                            // activation's emissions; the end-of-activation
-                            // downgrade drops it, exactly the envelope the old
-                            // per-activation retainer provided.
-                            // Under a `Never` summary nothing is mintable from
-                            // a message capability, and nothing needs to be: this
-                            // input joins the tail below, so the owed set already
-                            // covers this arrival's reach.
-                            if !covering_summary {
-                            caps.insert(if off_set == 0 {
-                                // By(0) connection: only the exact point is
-                                // mintable. Safe: off_set = 0 cannot occur inside
-                                // a LETPAST cycle (the recursion needs a
-                                // strict-past guard), so this input's tail never
-                                // drains mid-run and the island is belt-and-braces.
-                                time.delayed(&TimePoint(tp), 0)
-                            } else {
-                                // Through By(off_set >= 1) the message legally
-                                // mints an OPEN island, which is also the honest
-                                // reach declaration: this message may cause output
-                                // at tp+off_set and BEYOND (window reach). An
-                                // exact island cannot carry a span: a batch
-                                // covered by the UNION of exact islands but by no
-                                // single one is honestly uncoverable and was
-                                // silently DROPPED (the let_past_prev_almost_same_1
-                                // verdict loss: batch [1,2] against islands
-                                // {TimePoint(1), TimePoint(2)}). Open islands
-                                // collapse to their minimum and cover any span.
-                                // Same per-activation lifetime: dropped at the
-                                // downgrade, so teardown is unaffected.
-                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
-                            });
+                        if let Some((_tp, _)) = time.time().bounds() {
+                            // An arrival on a port kept out of the owed set mints
+                            // what it can cause for this activation's emissions
+                            // (see `CycleInputs::mint`); the downgrade at the end
+                            // of the activation drops the mint again.
+                            if let Some(cap) = cycle.mint(Port::Beta, &time) {
+                                caps.insert(cap);
                             }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
@@ -1089,40 +996,26 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     due.clean(&all, &mut alphas, None, &mut obs_seq);
 
-                    // Downgrade after every emission of this activation. The
-                    // open tail deliberately EXCLUDES the rhs: with
-                    // `SINCE [a,b]`, a >= 1, the rhs is a strict-past guard and
-                    // may carry the LETPAST feedback, and a tail waiting on the
-                    // loop's own output deadlocks the loop (observed:
-                    // let_past_prev_almost_same_1 spinning). Rhs bounded
-                    // islands ARE claimed (they mirror in-flight messages and
-                    // retire with them); rhs same-activation emissions are
-                    // covered by the mint-at-arrival islands parked in the rhs
-                    // input block. Publish the owed HULLS so gaps in any input
-                    // pass THROUGH instead of collapsing at the tail; with no
-                    // bounded islands this is exactly the old time+lhs tail.
+                    // Downgrade after every emission of this activation to the
+                    // owed HULLS, so gaps in any input pass THROUGH instead of
+                    // collapsing at the tail. The open tail leaves out every
+                    // port the owed set does not cover (`CycleInputs`): a tail
+                    // waiting on the loop's own output deadlocks the loop. Their
+                    // bounded elements are still claimed, and their
+                    // same-activation emissions are covered by the arrival
+                    // mints. Off the cycle, with a window starting at 1 or
+                    // later, every input joins the open tail, so the owed set
+                    // covers each arrival and no mint is needed: that is what
+                    // makes the `Never` summary safe.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        if covering_summary {
-                            // No cycle: every data input joins the OPEN TAIL, so
-                            // the owed set covers each arrival and no mint is
-                            // needed. That is what makes `Never` safe here.
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                                &[],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        } else {
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[lhs_frontier.frontier()],
-                                &[rhs_frontier.frontier()],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        },
+                        owed_hulls(
+                            time_frontier.frontier(),
+                            cycle.tail_ports(&ports),
+                            cycle.claim_ports(&ports),
+                            &mut obs_seq,
+                            &interval,
+                        ),
                     );
                 }
             },
@@ -1206,7 +1099,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             Pipeline,
             Pipeline,
             "Since Aggregation",
-            summary,
+            [summary; 3],
             move |capability, _| {
                 let mut notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
@@ -1548,8 +1441,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // separate operator.
                     let owed = owed_hulls(
                         time_frontier.frontier(),
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        &[],
+                        [lhs_frontier.frontier(), rhs_frontier.frontier()].iter(),
+                        std::iter::empty(),
                         &mut obs_seq,
                         &interval,
                     );
@@ -1634,16 +1527,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
 
-        let summary = if interval.get_start() == 0 {
-            crate::types::TpOffset::By(0)
-        } else {
-            crate::types::TpOffset::By(1)
-        };
-        let off_set = if interval.get_start() == 0 {
-            0usize
-        } else {
-            1usize
-        };
+        // The deadlock-safe inputs and those on the cycle, the summary of each
+        // input and the role of each port: either operand can read the
+        // feedback.
+        let mut cycle = CycleInputs::new(
+            CycleOperator::SinceAggregation { starts_at_zero: interval.get_start() == 0 },
+            InputSet::ALL,
+            options.cycle_ports(),
+        );
 
         let output_stream = self.past_ternary_frontier(
             rhs_stream,
@@ -1652,7 +1543,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             Pipeline,
             Pipeline,
             "Since Aggregation",
-            summary,
+            cycle.summaries(),
             move |capability, _| {
                 let mut notifier = NotificatorWithMemory::init();
                 // Clean-up of the SINCE state: every key filed under its due
@@ -1661,14 +1552,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // apart.
                 let mut due = SinceDue::new(interval);
                 let mut all = TimedView::new();
-                // The deadlock-safe inputs and those on the cycle: either
-                // operand can carry the feedback.
-                let mut cycle = CycleInputs::new(
-                    InputSet::ALL,
-                    InputSet::ALPHA
-                        .when(options.get_lhs_on_cycle())
-                        .union(InputSet::BETA.when(options.get_rhs_on_cycle())),
-                );
                 // The owed-islands capability set: per-activation islands
                 // minted at arrival on the feedback-capable input, plus an open
                 // tail over the deadlock-safe inputs that FREEZES (never
@@ -1798,6 +1681,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((_tp, _)) = time.time().bounds() {
+                            // The left operand can read the feedback too; its
+                            // arrivals then mint like the right operand's.
+                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
+                                caps.insert(cap);
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
                                         alphas.insert(
@@ -1861,40 +1749,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     rhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            // Mint-at-arrival island for the feedback-capable
-                            // input, from the message itself (this input's
-                            // connection summary is By(off_set), so the mint is
-                            // always legal; a below-tail island is INCOMPARABLE
-                            // with the tail, so the set keeps it for THIS
-                            // activation's emissions). Dropped at the downgrade:
-                            // a persisted island pins the loop edge, which pins
-                            // the release floor, which is the only thing that
-                            // would retire the island -- the traced ~50% w4
-                            // teardown deadlock of an earlier attempt.
-                            caps.insert(if off_set == 0 {
-                                // By(0) connection: only the exact point is
-                                // mintable. Safe: off_set = 0 cannot occur inside
-                                // a LETPAST cycle (the recursion needs a
-                                // strict-past guard), so this input's tail never
-                                // drains mid-run and the island is belt-and-braces.
-                                time.delayed(&TimePoint(tp), 0)
-                            } else {
-                                // Through By(off_set >= 1) the message legally
-                                // mints an OPEN island, which is also the honest
-                                // reach declaration: this message may cause output
-                                // at tp+off_set and BEYOND (window reach). An
-                                // exact island cannot carry a span: a batch
-                                // covered by the UNION of exact islands but by no
-                                // single one is honestly uncoverable and was
-                                // silently DROPPED (the let_past_prev_almost_same_1
-                                // verdict loss: batch [1,2] against islands
-                                // {TimePoint(1), TimePoint(2)}). Open islands
-                                // collapse to their minimum and cover any span.
-                                // Same per-activation lifetime: dropped at the
-                                // downgrade, so teardown is unaffected.
-                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
-                            });
+                        if let Some((_tp, _)) = time.time().bounds() {
+                            // An arrival on a feedback port mints what it can
+                            // cause for this activation's emissions (see
+                            // `CycleInputs::mint`). Dropped at the downgrade: a
+                            // mint kept beyond its activation holds the loop's
+                            // floor, which holds the release floor, which is the
+                            // only thing that would retire it.
+                            if let Some(cap) = cycle.mint(Port::Beta, &time) {
+                                caps.insert(cap);
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
@@ -2128,13 +1992,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
+        // Whether the operand reads the LETPAST feedback; PREVIOUS shifts by
+        // one either way.
+        let cycle = CycleInputs::new(CycleOperator::Previous, InputSet::TIME.union(InputSet::ALPHA), options.cycle_ports());
 
         let output = self.past_binary_frontier(
             time_stream,
             Pipeline,
             Pipeline,
             "Prev",
-            crate::types::TpOffset::By(1),
+            cycle.summary(Input::Data(Port::Alpha)),
             |capability, _| {
                 let mut notifier = NotificatorWithMemory::init();
                 let mut time_notifier: FrontierNotificator<TDataTime> =
@@ -2148,12 +2015,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // output emitted under the INPUT capability): the CapabilitySet
                 // / owed-set machinery diverges the cycle's progress worklist
                 // even publishing a single open-tail capability, so the shape is
-                // not the issue, the mechanism is. Off the cycle -- the only
-                // cycle in the monitor is LETPAST, so is_in_let_past=false means
-                // acyclic -- prev publishes gapped islands like every other
-                // operator, because its output at t is the input at t-1, a pure
-                // +1 shift with the input's gaps preserved.
-                let in_cycle = options.get_is_in_let_past();
+                // not the issue, the mechanism is. Off the cycle (the operand
+                // does not read the feedback, so this operator is on no loop)
+                // prev publishes gapped islands like every other operator,
+                // because its output at t is the input at t-1, a pure +1 shift
+                // with the input's gaps preserved.
+                let in_cycle = cycle.reads_feedback(Port::Alpha);
                 let (mut cap, mut caps) = if in_cycle {
                     (Some(capability), timely::dataflow::operators::CapabilitySet::new())
                 } else {
@@ -2355,44 +2222,30 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
 
-        let off_set = if interval.get_start() == 0 {
-            0usize
-        } else {
-            1usize
-        };
-        // PER-EDGE SUMMARY (OPEN ISSUE 2). `By(1)` is the tightest SOUND static
-        // summary for a `[a>=1, b]` window: an input at tp t can cause output at
-        // t+1 and, for a large enough window, arbitrarily far above it, so a
-        // bound-preserving shift would be a lie. It is also what collapses gaps,
-        // mapping a pending island `TimePoint(p)` to `open(p+1)`, which covers
-        // everything above p and leaves nothing settled downstream. No tighter
-        // STATIC summary exists, so the fix is not to choose a better one.
+        // The summary of each input, and how the data port is covered.
         //
-        // Outside a cycle the summary is REDUNDANT and can be dropped entirely.
-        // A message only ever arrives on a time that was LIVE at the previous
-        // downgrade, and the owed set is computed from the input frontier, so it
-        // already covers every message that can still arrive: the capability set
-        // alone is a complete declaration of what this operator may emit. That is
-        // the owed-set discipline, and `Never` (resolving to `Top`, which
-        // constrains no frontier) hands the whole job to it.
-        //
-        // Inside a LETPAST cycle it is NOT redundant: there the tail excludes the
-        // feedback-capable input, so that input's pending region is not covered
-        // by the owed set and the arrival mints must carry it, which needs a
-        // `By(k>=1)` summary to mint an open island through. The cycle also needs
-        // a strictly advancing summary to terminate, and the feedback edge itself
-        // is `By(0)` (dataflow_constructor.rs:251, an identity wire whose
-        // timestamps must not be rewritten), so that advance has to live here.
-        // Hence per EDGE: widen only where a cycle needs it.
-        let in_cycle = options.get_is_in_let_past();
-        let covering_summary = interval.get_start() != 0 && !in_cycle;
-        let summary = if interval.get_start() == 0 {
-            crate::types::TpOffset::By(0)
-        } else if in_cycle {
-            crate::types::TpOffset::By(1)
-        } else {
-            crate::types::TpOffset::Never
-        };
+        // A window starting at 1 or later: an input at time point t can cause
+        // output at t+1 and, for a large enough window, arbitrarily far above
+        // it, so `By(1)` is the tightest sound static summary, and it maps a
+        // pending `TimePoint(p)` to `open(p+1)`, which leaves nothing settled
+        // downstream. Off the LETPAST cycle the summary is not needed at all:
+        // a message only ever arrives at a time that was live at the previous
+        // downgrade and the owed set is computed from the input frontiers, so
+        // the capability set alone declares what this operator may emit, and
+        // `Never` (resolving to `Top`, which constrains no frontier) leaves the
+        // whole job to it. On the cycle the owed tail leaves out a port that
+        // reads the feedback, so that port's pending region is not covered by
+        // the owed set and its arrival mints must carry it, through `By(1)`.
+        // The cycle also needs a strictly advancing summary to terminate, and
+        // the feedback edge itself is the identity (`By(0)`, whose timestamps
+        // must not be rewritten), so the advance lives at the strict-past
+        // guards. A port on the cycle that is read at the output time point
+        // itself takes `Onward` instead. See `CycleInputs`.
+        let cycle = CycleInputs::new(
+            CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
+            InputSet::TIME.union(InputSet::ALPHA),
+            options.cycle_ports(),
+        );
 
         let once_relevant_range = if interval.get_start() == 0 {
             once_relevant_range_0_b
@@ -2405,7 +2258,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             Pipeline,
             Pipeline,
             "Once finite",
-            summary,
+            cycle.summary(Input::Data(Port::Alpha)),
             move |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
                 // Clean-up through due windows (see once_due).
@@ -2541,42 +2394,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     data_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            // Mint-at-arrival: this input can carry the LETPAST
-                            // feedback, so it is EXCLUDED from the tail (a tail
-                            // waiting on the loop's own output deadlocks the
-                            // loop). The message's capability still reaches its
-                            // own time-points, so park an exact island for this
-                            // activation's emissions; the end-of-activation
-                            // downgrade drops it, exactly the envelope the old
-                            // per-activation retainer provided.
-                            // Under a `Never` summary nothing is mintable from
-                            // a message capability, and nothing needs to be: the
-                            // data input joins the tail below, so the owed set
-                            // already covers this arrival's reach.
-                            if !covering_summary {
-                            caps.insert(if off_set == 0 {
-                                // By(0) connection: only the exact point is
-                                // mintable. Safe: off_set = 0 cannot occur inside
-                                // a LETPAST cycle (the recursion needs a
-                                // strict-past guard), so this input's tail never
-                                // drains mid-run and the island is belt-and-braces.
-                                time.delayed(&TimePoint(tp), 0)
-                            } else {
-                                // Through By(off_set >= 1) the message legally
-                                // mints an OPEN island, which is also the honest
-                                // reach declaration: this message may cause output
-                                // at tp+off_set and BEYOND (window reach). An
-                                // exact island cannot carry a span: a batch
-                                // covered by the UNION of exact islands but by no
-                                // single one is honestly uncoverable and was
-                                // silently DROPPED (the let_past_prev_almost_same_1
-                                // verdict loss: batch [1,2] against islands
-                                // {TimePoint(1), TimePoint(2)}). Open islands
-                                // collapse to their minimum and cover any span.
-                                // Same per-activation lifetime: dropped at the
-                                // downgrade, so teardown is unaffected.
-                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
-                            });
+                            // An arrival on a port kept out of the owed set mints
+                            // what it can cause for this activation's emissions
+                            // (see `CycleInputs::mint`); the downgrade at the end
+                            // of the activation drops the mint again.
+                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
+                                caps.insert(cap);
                             }
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
@@ -2656,40 +2479,26 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     due.clean(&all, &mut betas, sweeps.then_some(&mut key_index), &mut obs_seq);
 
-                    // Downgrade after every emission of this activation. The tail
-                    // deliberately EXCLUDES the data input: a `ONCE` whose
-                    // interval start is >= 1 is a strict-past guard, so the data
-                    // input may carry the LETPAST feedback, and a tail waiting
-                    // on the loop's own output deadlocks the loop (observed:
-                    // let_past_prev_almost_same_1 spinning). Data-driven
-                    // emissions are covered by the mint-at-arrival islands
-                    // parked in the data input block.
-                    // Publish the owed HULLS: dilated bounded input islands
-                    // plus the time tail, so gaps pass THROUGH this operator
-                    // instead of collapsing at its tail. With no bounded input
-                    // islands this is exactly the old single tail.
+                    // Downgrade after every emission of this activation to the
+                    // owed HULLS: dilated bounded input islands plus the open
+                    // tail, so gaps pass THROUGH this operator instead of
+                    // collapsing at its tail. The tail leaves out a data port
+                    // the owed set does not cover (`CycleInputs`): on the
+                    // LETPAST cycle a tail waiting on the loop's own output
+                    // deadlocks the loop. Its arrivals are covered by the
+                    // mints in the data input block. Off the cycle, with a
+                    // window starting at 1 or later, the data port joins the
+                    // tail, so the owed set covers every arrival and no mint is
+                    // needed: that is what makes the `Never` summary safe.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        if covering_summary {
-                            // No cycle: the data input joins the OPEN TAIL, so the
-                            // owed set covers every arrival and no mint is needed.
-                            // This is what makes the `Never` summary safe.
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[data_frontier.frontier()],
-                                &[],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        } else {
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[],
-                                &[data_frontier.frontier()],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        },
+                        owed_hulls(
+                            time_frontier.frontier(),
+                            cycle.tail_ports(&ports),
+                            cycle.claim_ports(&ports),
+                            &mut obs_seq,
+                            &interval,
+                        ),
                     );
 
                     #[cfg(debug_assertions)]
@@ -2765,28 +2574,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
-        let off_set = if interval.get_start() == 0 {
-            0usize
-        } else {
-            1usize
-        };
-        // PER-EDGE SUMMARY (OPEN ISSUE 2); see the long note on `once_finite`.
-        // `By(1)` is the tightest SOUND static summary for a `[a>=1, b]` window
-        // and is exactly what collapses gaps (`TimePoint(p)` -> `open(p+1)`).
-        // Outside a cycle it is redundant, because the owed set already covers
-        // every message that can still arrive, so `Never` hands the job to the
-        // capability set. Inside a LETPAST cycle it is load-bearing: the tail
-        // excludes the feedback input there, so the arrival mints must carry it
-        // and the cycle needs a strictly advancing summary.
-        let in_cycle = options.get_is_in_let_past();
-        let covering_summary = interval.get_start() != 0 && !in_cycle;
-        let summary = if interval.get_start() == 0 {
-            crate::types::TpOffset::By(0)
-        } else if in_cycle {
-            crate::types::TpOffset::By(1)
-        } else {
-            crate::types::TpOffset::Never
-        };
+        // The summary of each input and the role of the data port, from where
+        // the plan puts the LETPAST feedback; see the note on `once_finite`.
+        let cycle = CycleInputs::new(
+            CycleOperator::Once { starts_at_zero: interval.get_start() == 0 },
+            InputSet::TIME.union(InputSet::ALPHA),
+            options.cycle_ports(),
+        );
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
@@ -2797,7 +2591,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             Pipeline,
             Pipeline,
             "Once infinite",
-            summary,
+            cycle.summary(Input::Data(Port::Alpha)),
             move |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
                 // The owed-islands capability set, tail-only form: downgraded as
@@ -2815,7 +2609,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     },
                 );
                 let mut highest_tp = 0;
-                move |(time_input, time_frontier), (data_input, _data_frontier), output| {
+                move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         if let Some((tp, _)) = time.time().bounds() {
                             notifier.register_time_point(tp);
@@ -2839,42 +2633,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     data_input.for_each_time(|time, data| {
                         if let Some((tp, _)) = time.time().bounds() {
-                            // Mint-at-arrival: this input can carry the LETPAST
-                            // feedback, so it is EXCLUDED from the tail (a tail
-                            // waiting on the loop's own output deadlocks the
-                            // loop). The message's capability still reaches its
-                            // own time-points, so park an exact island for this
-                            // activation's emissions; the end-of-activation
-                            // downgrade drops it, exactly the envelope the old
-                            // per-activation retainer provided.
-                            // Under a `Never` summary nothing is mintable from
-                            // a message capability, and nothing needs to be: this
-                            // input joins the tail below, so the owed set already
-                            // covers this arrival's reach.
-                            if !covering_summary {
-                            caps.insert(if off_set == 0 {
-                                // By(0) connection: only the exact point is
-                                // mintable. Safe: off_set = 0 cannot occur inside
-                                // a LETPAST cycle (the recursion needs a
-                                // strict-past guard), so this input's tail never
-                                // drains mid-run and the island is belt-and-braces.
-                                time.delayed(&TimePoint(tp), 0)
-                            } else {
-                                // Through By(off_set >= 1) the message legally
-                                // mints an OPEN island, which is also the honest
-                                // reach declaration: this message may cause output
-                                // at tp+off_set and BEYOND (window reach). An
-                                // exact island cannot carry a span: a batch
-                                // covered by the UNION of exact islands but by no
-                                // single one is honestly uncoverable and was
-                                // silently DROPPED (the let_past_prev_almost_same_1
-                                // verdict loss: batch [1,2] against islands
-                                // {TimePoint(1), TimePoint(2)}). Open islands
-                                // collapse to their minimum and cover any span.
-                                // Same per-activation lifetime: dropped at the
-                                // downgrade, so teardown is unaffected.
-                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
-                            });
+                            // An arrival on a port kept out of the owed set mints
+                            // what it can cause for this activation's emissions
+                            // (see `CycleInputs::mint`); the downgrade at the end
+                            // of the activation drops the mint again.
+                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
+                                caps.insert(cap);
                             }
                             notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
@@ -2923,40 +2687,27 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    // Downgrade after every emission of this activation. The tail
-                    // deliberately EXCLUDES the data input: a `ONCE` whose
-                    // interval start is >= 1 is a strict-past guard, so the data
-                    // input may carry the LETPAST feedback, and a tail waiting
-                    // on the loop's own output deadlocks the loop (observed:
-                    // let_past_prev_almost_same_1 spinning). Data-driven
-                    // emissions are covered by the mint-at-arrival islands
-                    // parked in the data input block.
-                    // Publish the owed HULLS: dilated bounded input islands
-                    // plus the time tail, so gaps pass THROUGH this operator
-                    // instead of collapsing at its tail. With no bounded input
-                    // islands this is exactly the old single tail.
+                    // Downgrade after every emission of this activation to the
+                    // owed HULLS: dilated bounded input islands plus the open
+                    // tail, so gaps pass THROUGH this operator instead of
+                    // collapsing at its tail. The tail leaves out a data port
+                    // the owed set does not cover (`CycleInputs`): on the
+                    // LETPAST cycle a tail waiting on the loop's own output
+                    // deadlocks the loop. Its arrivals are covered by the
+                    // mints in the data input block. Off the cycle, with a
+                    // window starting at 1 or later, the data port joins the
+                    // tail, so the owed set covers every arrival and no mint is
+                    // needed: that is what makes the `Never` summary safe.
+                    let ports = [data_frontier.frontier()];
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        if covering_summary {
-                            // No cycle: every data input joins the OPEN TAIL, so
-                            // the owed set covers each arrival and no mint is
-                            // needed. That is what makes `Never` safe here.
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[_data_frontier.frontier()],
-                                &[],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        } else {
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[],
-                                &[_data_frontier.frontier()],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        },
+                        owed_hulls(
+                            time_frontier.frontier(),
+                            cycle.tail_ports(&ports),
+                            cycle.claim_ports(&ports),
+                            &mut obs_seq,
+                            &interval,
+                        ),
                     );
                 }
             },
@@ -3257,8 +3008,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // claim.
                     let owed = owed_hulls(
                         time_frontier.frontier(),
-                        &[data_frontier.frontier()],
-                        &[],
+                        [data_frontier.frontier()].iter(),
+                        std::iter::empty(),
                         &mut obs_seq,
                         &interval,
                     );
@@ -3349,16 +3100,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         } else {
             flatten_transmission_ranges
         };
-        let summary = if interval.get_start() == 0 {
-            crate::types::TpOffset::By(0)
-        } else {
-            crate::types::TpOffset::By(1)
-        };
-        let off_set = if interval.get_start() == 0 {
-            0usize
-        } else {
-            1usize
-        };
+        // The time input is safe; the data port carries the feedback (the
+        // constructor builds this operator only then). Its summary and role
+        // follow from where the window starts.
+        let mut cycle = CycleInputs::new(
+            CycleOperator::OnceAggregation { starts_at_zero: interval.get_start() == 0 },
+            InputSet::TIME.union(InputSet::ALPHA),
+            options.cycle_ports(),
+        );
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -3368,7 +3117,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             Pipeline,
             Pipeline,
             "Once infinite",
-            summary,
+            cycle.summary(Input::Data(Port::Alpha)),
             |capability, _info| {
                 let mut notifier = NotificatorWithMemory::init();
                 let mut state_cleaner = TemporalStateCleanerSpecial::init(
@@ -3391,12 +3140,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut highest_tp = 0;
                 // The time and data frontiers, read once per activation.
                 let mut all = TimedView::new();
-                // The time input is safe; the data input carries the
-                // feedback when it is on the cycle.
-                let mut cycle = CycleInputs::new(
-                    InputSet::TIME.union(InputSet::ALPHA),
-                    InputSet::ALPHA.when(options.get_rhs_on_cycle()),
-                );
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -3433,40 +3176,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     data_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            // Mint-at-arrival island for the feedback-capable
-                            // input, from the message itself (this input's
-                            // connection summary is By(off_set), so the mint is
-                            // always legal; a below-tail island is INCOMPARABLE
-                            // with the tail, so the set keeps it for THIS
-                            // activation's emissions). Dropped at the downgrade:
-                            // a persisted island pins the loop edge, which pins
-                            // the release floor, which is the only thing that
-                            // would retire the island -- the traced ~50% w4
-                            // teardown deadlock of an earlier attempt.
-                            caps.insert(if off_set == 0 {
-                                // By(0) connection: only the exact point is
-                                // mintable. Safe: off_set = 0 cannot occur inside
-                                // a LETPAST cycle (the recursion needs a
-                                // strict-past guard), so this input's tail never
-                                // drains mid-run and the island is belt-and-braces.
-                                time.delayed(&TimePoint(tp), 0)
-                            } else {
-                                // Through By(off_set >= 1) the message legally
-                                // mints an OPEN island, which is also the honest
-                                // reach declaration: this message may cause output
-                                // at tp+off_set and BEYOND (window reach). An
-                                // exact island cannot carry a span: a batch
-                                // covered by the UNION of exact islands but by no
-                                // single one is honestly uncoverable and was
-                                // silently DROPPED (the let_past_prev_almost_same_1
-                                // verdict loss: batch [1,2] against islands
-                                // {TimePoint(1), TimePoint(2)}). Open islands
-                                // collapse to their minimum and cover any span.
-                                // Same per-activation lifetime: dropped at the
-                                // downgrade, so teardown is unaffected.
-                                time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
-                            });
+                        if let Some((_tp, _)) = time.time().bounds() {
+                            // An arrival on a feedback port mints what it can
+                            // cause for this activation's emissions (see
+                            // `CycleInputs::mint`). Dropped at the downgrade: a
+                            // mint kept beyond its activation holds the loop's
+                            // floor, which holds the release floor, which is the
+                            // only thing that would retire it.
+                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
+                                caps.insert(cap);
+                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 if !betas.contains_key(&tuple) {
                                     betas.insert(
@@ -3521,7 +3240,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // operator's own held capability reflected back, which is
                     // why the old all-inputs-drained test could never fire.
                     let ceiling = time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp());
-                    let on_cycle = options.get_rhs_on_cycle();
+                    let on_cycle = cycle.reads_feedback(Port::Alpha);
                     let ports = [data_frontier.frontier()];
                     let fr = Frontiers { time: time_frontier.frontier(), data: &ports };
                     cycle.reread(fr);
@@ -3710,38 +3429,22 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut max_tp: Option<usize> = None;
 
-        // PER-EDGE SUMMARY (OPEN ISSUE 2); see the note on `once_finite`. Outside
-        // a cycle the summary is redundant, because the owed set is computed from
-        // the input frontiers and so already covers every message that can still
-        // arrive; `Never` resolves to `Top` and constrains no frontier, handing
-        // the job to the capability set. This operator needs no other change for
-        // it: unlike the since pair it parks NO arrival mints and every input
-        // already joins the open tail, which is exactly the precondition that
-        // makes dropping the summary safe.
-        //
-        // Reachable only now that this operator receives the caller's options
-        // (dataflow_constructor.rs, the NegSince arm): under `default_options()`
-        // `is_in_let_past` was pinned false, so it could not tell a cycle from a
-        // straight line and had to keep the widening unconditionally.
-        let in_cycle = options.get_is_in_let_past();
-        let summary = if interval.get_start() == 0 {
-            crate::types::TpOffset::By(0)
-        } else if in_cycle {
-            crate::types::TpOffset::By(1)
-        } else {
-            crate::types::TpOffset::Never
-        };
-        // Same pair `since_finite` carries, and for the same reason. OUTSIDE a
-        // cycle every input joins the owed open tail, which covers each arrival
-        // and makes the `Never` summary safe. INSIDE one the rhs is the feedback
-        // edge, and a tail waiting on the loop's own output is a deadlock: the
-        // owed floor becomes min(time, lhs, our-own-output-raised-by-`By(1)`)
-        // and can never advance. `neg_since` had no such branch and folded all
-        // THREE inputs into the tail unconditionally, so every LETPAST that put
-        // the recursion on its right operand hung (measured: exit 134, no
-        // verdicts, at 1 and 4 workers, on a 24-timepoint trace).
-        let covering_summary = interval.get_start() != 0 && !in_cycle;
-        let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
+        // The summary of each input and the role of each port, from where the
+        // plan puts the LETPAST feedback; see the note on `once_finite`. Off
+        // the cycle, with a window starting at 1 or later, every input joins
+        // the owed open tail, which covers each arrival and makes the `Never`
+        // summary safe. On it, a right operand that reads the feedback is kept
+        // out of the tail, since a tail waiting on the loop's own output is a
+        // deadlock (the owed floor becomes the minimum of the time input, the
+        // left operand and this operator's own output raised by `By(1)`, and
+        // can never advance); its arrivals mint instead. A left operand on the
+        // cycle is read negated and stays in the tail: its settledness decides
+        // which verdicts can be given.
+        let cycle = CycleInputs::new(
+            CycleOperator::NegSince { starts_at_zero: interval.get_start() == 0 },
+            InputSet::ALL,
+            options.cycle_ports(),
+        );
 
         let output_stream = self.past_ternary_frontier(
             rhs_stream,
@@ -3750,7 +3453,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             Pipeline,
             Pipeline,
             "Negative Since",
-            summary,
+            cycle.summaries(),
             move |capability, _| {
                 // The owed-islands capability set, hulls form: downgraded as
                 // the LAST statement of every activation to the owed antichain of
@@ -3837,32 +3540,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             } else {
                                 Some(tp)
                             };
-                            // Mint-at-arrival, the other half of excluding this
-                            // input from the tail: the owed set no longer covers
-                            // what this message can cause, so the message's own
-                            // capability must. Park an exact-or-open island for
-                            // this activation; the end-of-activation downgrade
-                            // drops it again. Without the mint, dropping the rhs
-                            // from the tail would trade a deadlock for silent
-                            // verdict loss. Outside a cycle nothing is mintable
-                            // under `Never` and nothing needs to be.
-                            if !covering_summary {
-                                caps.insert(if off_set == 0 {
-                                    // A `By(0)` connection makes only the exact
-                                    // point mintable. Unreachable inside a cycle
-                                    // anyway: the gate requires the recursion to
-                                    // be strictly past-guarded, so a window
-                                    // starting at 0 cannot host one.
-                                    time.delayed(&TimePoint(tp), 0)
-                                } else {
-                                    // Through `By(1)` the message legally mints an
-                                    // OPEN island, which is also the honest reach:
-                                    // it may cause output at tp+1 and beyond. An
-                                    // exact island cannot carry a span, and a
-                                    // batch covered by the UNION of exact islands
-                                    // but by no single one is silently dropped.
-                                    time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
-                                });
+                            // An arrival on a port kept out of the owed set mints
+                            // what it can cause for this activation's emissions
+                            // (see `CycleInputs::mint`); without the mint, keeping
+                            // the port out of the tail would trade a deadlock for
+                            // silent verdict loss. The downgrade at the end of the
+                            // activation drops it again.
+                            if let Some(cap) = cycle.mint(Port::Beta, &time) {
+                                caps.insert(cap);
                             }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
@@ -4034,16 +3719,18 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     due.clean(&all, &mut alphas, Some(&mut key_index), &mut obs_seq);
 
                     // Last statement on purpose: every emission above minted
-                    // from the pre-downgrade set. The tail spans all THREE
-                    // inputs; None (no floors anywhere) empties the set and
-                    // closes the output frontier.
-                    // Publish the owed HULLS. Unlike the since pair, NO input
-                    // is excluded from the open tail: this operator parks no
-                    // mint-at-arrival islands, and its immediate beta emissions
-                    // are covered precisely BY keeping the rhs floor in the tail.
-                    // Every input therefore contributes guaranteed claims, and
-                    // with no bounded islands anywhere this is exactly the old
-                    // three-input settled floor.
+                    // from the pre-downgrade set. None (no floors anywhere)
+                    // empties the set and closes the output frontier.
+                    // Publish the owed HULLS. Off the cycle, with a window
+                    // starting at 1 or later, NO input is left out of the open
+                    // tail: this operator then parks no arrival mints, and its
+                    // immediate beta emissions are covered precisely BY keeping
+                    // the rhs floor in the tail. Every input therefore
+                    // contributes guaranteed claims, and with no bounded islands
+                    // anywhere this is exactly the three-input settled floor. A
+                    // port the owed set does not cover (`CycleInputs`)
+                    // contributes bounded claims and no open floor; the arrival
+                    // mints above carry what the tail no longer covers.
                     //
                     // Sound only because the sweep above defers PER RECORD: an
                     // emission held back by island [p,q] comes from an entry
@@ -4053,29 +3740,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // verdicts at the emission.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
-                        if covering_summary {
-                            // No cycle: every input joins the OPEN TAIL, so the
-                            // owed set covers each arrival and no mint is needed.
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                                &[],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        } else {
-                            // On the cycle the rhs is feedback-capable, so it
-                            // contributes bounded ISLANDS and no open floor; the
-                            // arrival mints above carry what the tail no longer
-                            // covers.
-                            owed_hulls(
-                                time_frontier.frontier(),
-                                &[lhs_frontier.frontier()],
-                                &[rhs_frontier.frontier()],
-                                &mut obs_seq,
-                                &interval,
-                            )
-                        },
+                        owed_hulls(
+                            time_frontier.frontier(),
+                            cycle.tail_ports(&ports),
+                            cycle.claim_ports(&ports),
+                            &mut obs_seq,
+                            &interval,
+                        ),
                     );
                 }
             },

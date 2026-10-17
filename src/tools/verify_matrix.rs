@@ -589,7 +589,7 @@ pub fn plan_builders(plan: &Expr, flags: &MonitorFlags) -> BTreeSet<Builder> {
                 walk(beta, lazy, in_let_past, out);
             }
             _ => {
-                for child in children(e) {
+                for child in e.children() {
                     walk(child, lazy, in_let_past, out);
                 }
             }
@@ -598,41 +598,6 @@ pub fn plan_builders(plan: &Expr, flags: &MonitorFlags) -> BTreeSet<Builder> {
     let mut out = BTreeSet::new();
     walk(plan, !flags.eager_neg_since, false, &mut out);
     out
-}
-
-/// The direct sub-plans of a node.
-fn children(e: &Expr) -> Vec<&Expr> {
-    match e {
-        Expr::FULL | Expr::EMPTY | Expr::Fact(..) | Expr::Equals(..) | Expr::VarEquals(..) | Expr::Error(_) => Vec::new(),
-        Expr::Not(a)
-        | Expr::Once(a, _)
-        | Expr::Eventually(a, _)
-        | Expr::Next(a, _)
-        | Expr::Prev(a, _)
-        | Expr::Project(_, a)
-        | Expr::ExtendVar(_, _, a)
-        | Expr::ExtendVal(_, _, a)
-        | Expr::Filter(_, _, a, _)
-        | Expr::NegFilter(_, _, a)
-        | Expr::Aggregation(_, _, _, _, a)
-        | Expr::OnceAgg(_, _, _, _, a, _)
-        | Expr::EventuallyAgg(_, _, _, _, a, _)
-        | Expr::MultiTemporal(_, a) => vec![a],
-        Expr::Join(a, b)
-        | Expr::UnionJoin(a, b)
-        | Expr::Antijoin(a, b)
-        | Expr::Since(a, b, _)
-        | Expr::Until(a, b, _)
-        | Expr::NegSince(a, b, _)
-        | Expr::NegUntil(a, b, _)
-        | Expr::SinceAgg(_, _, _, _, a, b, _)
-        | Expr::UntilAgg(_, _, _, _, a, b, _)
-        | Expr::LetSimple(_, _, a, b)
-        | Expr::LetPast(_, _, a, b)
-        | Expr::TemporalConnectiveJoin(_, _, a, b)
-        | Expr::TemporalConnectiveUnion(_, _, a, b)
-        | Expr::TemporalConnectiveAntiJoin(_, _, a, b) => vec![a, b],
-    }
 }
 
 /// The routed plan the constructor builds for `formula` under `flags`.

@@ -1,5 +1,12 @@
-//! A LETPAST operator's inputs: which are deadlock-safe evidence and which
-//! carry the loop's feedback, and their reading in one activation.
+//! A LETPAST operator's inputs: which data ports read the loop's feedback,
+//! how the operator treats each port, and their reading in one activation.
+//!
+//! Which ports read the feedback is a fact of the plan ([`CyclePorts`], set by
+//! the dataflow constructor). How the operator treats a port follows from that
+//! fact and from the time points at which the operator reads the port
+//! ([`port_lag`]): [`CycleInputs`] fixes both once, when the operator is
+//! built, and every summary, arrival mint and owed-set split of the operator
+//! reads them from there.
 //!
 //! On a feedback input an OPEN element is the operator's own published
 //! capability coming back through `connect_loop` (raised by the guard's
@@ -9,14 +16,132 @@
 //! floor) and whether a round is in flight are what the quiescence tests of
 //! the LETPAST operators read; each operator keeps its own quiescence rule.
 
-use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::frontiers::{Frontiers, Input, InputSet, Port};
 use crate::progress::settled::SettledView;
+use crate::types::{TDataTime, TpOffset};
+use timely::dataflow::operators::{Capability, InputCapability};
+use timely::progress::frontier::AntichainRef;
 
-/// The split of a LETPAST operator's inputs into safe and feedback inputs,
-/// which each operator fixes when it is built, and the activation's view of
-/// each side.
+/// An operator as the LETPAST loop sees it: at which time points it reads
+/// each data port, and how it owes the output a port can cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CycleOperator {
+    /// PREVIOUS: reads its operand only at the time point before its output.
+    Previous,
+    /// ONCE: reads its operand over its window, which includes the output
+    /// time point itself only when it starts at 0.
+    Once { starts_at_zero: bool },
+    /// SINCE: reads its left operand at the output time point and at every
+    /// time point back to the witness, and its right operand over its window.
+    Since { starts_at_zero: bool },
+    /// NOT SINCE: reads like SINCE, its left operand negated.
+    NegSince { starts_at_zero: bool },
+    /// The fused ONCE aggregation: reads like ONCE. It owes its output
+    /// through its parked aggregates, so a port off the cycle never mints.
+    OnceAggregation { starts_at_zero: bool },
+    /// The fused SINCE aggregation: reads like SINCE, and owes like the ONCE
+    /// aggregation.
+    SinceAggregation { starts_at_zero: bool },
+    /// Every other operator (anti-join, cross product, join, union,
+    /// projection, the non-temporal aggregation): reads its operands at its
+    /// output time point and owes everything its operands have not settled.
+    /// A future operator is never on the loop: VeriMon's condition rejects
+    /// it there.
+    Pointwise,
+}
+
+/// The strict-past guards a read through `port` of `op` adds: 1 when `op`
+/// reads that port only strictly before its output time point, 0 when it
+/// reads it at the output time point itself.
+///
+/// A 1 is exactly a strict-past guard of VeriMon's LETPAST condition:
+/// PREVIOUS with any interval, ONCE whose window starts at 1 or later, and the
+/// right operand of SINCE (and NOT SINCE) whose window starts at 1 or later.
+/// The dataflow constructor counts guards with it, and the operators take
+/// their summaries from it.
+pub fn port_lag(op: CycleOperator, port: Port) -> usize {
+    use CycleOperator::*;
+    match (op, port) {
+        (Previous, Port::Alpha) => 1,
+        (Once { starts_at_zero } | OnceAggregation { starts_at_zero }, Port::Alpha)
+        | (
+            Since { starts_at_zero } | NegSince { starts_at_zero } | SinceAggregation { starts_at_zero },
+            Port::Beta,
+        ) => usize::from(!starts_at_zero),
+        _ => 0,
+    }
+}
+
+/// The data ports of one operator that read the LETPAST feedback, and for
+/// each the fewest strict-past guards between a read of the feedback and the
+/// port. Set by the dataflow constructor for the operator it is building.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CyclePorts {
+    on_cycle: InputSet,
+    guards_below: [usize; 2],
+}
+
+impl CyclePorts {
+    /// No port reads the feedback.
+    pub const NONE: CyclePorts = CyclePorts { on_cycle: InputSet::NONE, guards_below: [0; 2] };
+
+    /// `self` with `port` reading the feedback through `guards` guards.
+    pub fn with(self, port: Port, guards: usize) -> CyclePorts {
+        let mut ports = self;
+        ports.on_cycle = ports.on_cycle.union(InputSet::port(port));
+        ports.guards_below[port.index()] = guards;
+        ports
+    }
+
+    /// The ports that read the feedback.
+    pub fn on_cycle(self) -> InputSet {
+        self.on_cycle
+    }
+
+    /// Does `port` read the feedback?
+    pub fn reads_feedback(self, port: Port) -> bool {
+        self.on_cycle.has(Input::Data(port))
+    }
+
+    /// The fewest guards between a read of the feedback and `port`, `None`
+    /// when the port does not read it.
+    pub fn guards_below(self, port: Port) -> Option<usize> {
+        self.reads_feedback(port).then_some(self.guards_below[port.index()])
+    }
+}
+
+impl Default for CyclePorts {
+    fn default() -> CyclePorts {
+        CyclePorts::NONE
+    }
+}
+
+/// How an operator treats one data port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortRole {
+    /// Joins the owed open tail; its bounded elements are claims bounded by
+    /// their own timestamps.
+    Tail,
+    /// Off the cycle, the anchor port of a window starting at 0: its frontier
+    /// passes through `By(0)`, an arrival mints its own time point, and its
+    /// bounded elements are best-effort claims.
+    PassThrough,
+    /// On the cycle and read positively: kept out of the owed open tail (its
+    /// floor holds this operator's own capability coming back round the
+    /// loop), an arrival mints `open(lo + lag)`, and its bounded elements are
+    /// best-effort claims, never bounded by their own timestamp (bounded so,
+    /// a reflected capability of this operator would parent its own claim and
+    /// hold itself for ever).
+    Feedback { lag: usize },
+}
+
+/// A LETPAST operator's inputs: the role of each data port, the summary of
+/// everything that is not a feedback port, the split into deadlock-safe and
+/// feedback inputs, and the activation's view of each side.
 #[derive(Clone, Debug)]
 pub struct CycleInputs {
+    roles: [PortRole; 2],
+    base: TpOffset,
     safe_inputs: InputSet,
     feedback_inputs: InputSet,
     safe: SettledView,
@@ -24,21 +149,97 @@ pub struct CycleInputs {
 }
 
 impl CycleInputs {
-    /// `inputs` split by `on_cycle`, the data ports that lie on the cycle.
-    /// The time input is never on it.
-    pub fn new(inputs: InputSet, on_cycle: InputSet) -> CycleInputs {
+    /// The inputs `inputs` of `op`, of which `ports` read the feedback. The
+    /// time input is never on the cycle.
+    ///
+    /// A port on the cycle is a feedback port when `op` reads it positively.
+    /// Read negated (the left operand of NOT SINCE), or by an operator that
+    /// owes everything its operands have not settled, it stays in the owed
+    /// set: its settledness decides which verdicts can be given. A port off
+    /// the cycle keeps the role it has outside LETPAST.
+    pub fn new(op: CycleOperator, inputs: InputSet, ports: CyclePorts) -> CycleInputs {
+        let on_cycle = ports.on_cycle();
         #[cfg(any(test, debug_assertions, feature = "checks"))]
         {
-            use crate::progress::frontiers::Input;
             assert!(!on_cycle.has(Input::Time), "the time input is never on the LETPAST cycle");
             assert_eq!(on_cycle.minus(inputs), InputSet::NONE, "{on_cycle:?} is not among {inputs:?}");
         }
         CycleInputs {
+            roles: Port::ALL.map(|port| role(op, port, ports.reads_feedback(port))),
+            base: base_summary(op, on_cycle),
             safe_inputs: inputs.minus(on_cycle),
             feedback_inputs: on_cycle,
             safe: SettledView::new(),
             feedback: SettledView::new(),
         }
+    }
+
+    /// The summary from `input` to the output: `By(1)` for a feedback port
+    /// read only before the output time point, `Onward` for one read at it,
+    /// and for the time input and every other port the operator's own
+    /// summary (`By(0)` for a window starting at 0, `By(1)` on the cycle,
+    /// `Never` off it, where the owed set covers every arrival).
+    pub fn summary(&self, input: Input) -> TpOffset {
+        match input {
+            Input::Data(port) => match self.roles[port.index()] {
+                PortRole::Feedback { lag: 0 } => TpOffset::Onward,
+                PortRole::Feedback { lag } => TpOffset::By(lag),
+                PortRole::Tail | PortRole::PassThrough => self.base,
+            },
+            Input::Time => self.base,
+        }
+    }
+
+    /// The summaries of a binary operator's time input, lhs and rhs, in the
+    /// order its template takes them.
+    pub fn summaries(&self) -> [TpOffset; 3] {
+        [Input::Time, Input::Data(Port::Alpha), Input::Data(Port::Beta)].map(|input| self.summary(input))
+    }
+
+    /// The capability an arrival on `port` mints for this activation's
+    /// emissions, `None` when the owed set already covers what it can cause.
+    /// Every time point a feedback arrival at `lo` can reach lies at or above
+    /// `lo + lag`, so one open capability covers any batch it causes; an
+    /// exact one could not carry a span (a batch covered by the union of
+    /// exact capabilities but by no single one is dropped).
+    pub fn mint(&self, port: Port, message: &InputCapability<TDataTime>) -> Option<Capability<TDataTime>> {
+        let (lo, _) = message.time().bounds()?;
+        let at = match self.roles[port.index()] {
+            PortRole::Tail => return None,
+            PortRole::PassThrough => TDataTime::TimePoint(lo),
+            PortRole::Feedback { lag } => TDataTime::open(lo + lag),
+        };
+        Some(message.delayed(&at, 0))
+    }
+
+    /// Of `ports` (the data ports' frontiers in port order), the ones that
+    /// join the owed open tail.
+    pub fn tail_ports<'a, 'f>(
+        &self,
+        ports: &'a [AntichainRef<'f, TDataTime>],
+    ) -> impl Iterator<Item = &'a AntichainRef<'f, TDataTime>> + Clone {
+        self.ports_where(ports, |role| role == PortRole::Tail)
+    }
+
+    /// Of `ports`, the ones whose bounded elements are best-effort claims.
+    pub fn claim_ports<'a, 'f>(
+        &self,
+        ports: &'a [AntichainRef<'f, TDataTime>],
+    ) -> impl Iterator<Item = &'a AntichainRef<'f, TDataTime>> + Clone {
+        self.ports_where(ports, |role| role != PortRole::Tail)
+    }
+
+    fn ports_where<'a, 'f>(
+        &self,
+        ports: &'a [AntichainRef<'f, TDataTime>],
+        keep: fn(PortRole) -> bool,
+    ) -> impl Iterator<Item = &'a AntichainRef<'f, TDataTime>> + Clone {
+        ports.iter().zip(self.roles).filter(move |(_, role)| keep(*role)).map(|(f, _)| f)
+    }
+
+    /// Does `port` read the feedback?
+    pub fn reads_feedback(&self, port: Port) -> bool {
+        self.feedback_inputs.has(Input::Data(port))
     }
 
     /// Reads both sides of `fr` afresh.
@@ -74,13 +275,56 @@ impl CycleInputs {
     }
 }
 
+/// The role of `port` of `op`; see [`CycleInputs::new`].
+fn role(op: CycleOperator, port: Port, on_cycle: bool) -> PortRole {
+    use CycleOperator::*;
+    match (op, port, on_cycle) {
+        (NegSince { .. }, Port::Alpha, true) | (Pointwise, _, true) => PortRole::Tail,
+        (_, _, true) => PortRole::Feedback { lag: port_lag(op, port) },
+        (Once { starts_at_zero: true }, Port::Alpha, false)
+        | (Since { starts_at_zero: true } | NegSince { starts_at_zero: true }, Port::Beta, false) => {
+            PortRole::PassThrough
+        }
+        (_, _, false) => PortRole::Tail,
+    }
+}
+
+/// The summary of the time input and of every port that is not a feedback
+/// port. A window starting at 0 reaches its output time point from every
+/// input, `By(0)`. A window starting at 1 or later: on the cycle `By(1)`,
+/// which also gives the loop its strictly advancing summary; off it `Never`,
+/// because there every input joins the owed set and the capability set alone
+/// declares what the operator may emit. PREVIOUS shifts by one wherever it
+/// is; an operator that owes everything its operands have not settled is the
+/// identity.
+fn base_summary(op: CycleOperator, on_cycle: InputSet) -> TpOffset {
+    use CycleOperator::*;
+    match op {
+        Previous => TpOffset::By(1),
+        Pointwise => TpOffset::By(0),
+        Once { starts_at_zero }
+        | Since { starts_at_zero }
+        | NegSince { starts_at_zero }
+        | OnceAggregation { starts_at_zero }
+        | SinceAggregation { starts_at_zero } => {
+            if starts_at_zero {
+                TpOffset::By(0)
+            } else if !on_cycle.is_empty() {
+                TpOffset::By(1)
+            } else {
+                TpOffset::Never
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::CycleInputs;
+    use super::{port_lag, CycleInputs, CycleOperator, CyclePorts, PortRole};
     use crate::progress::frontier_domain::antichains;
-    use crate::progress::frontiers::{Frontiers, InputSet};
+    use crate::progress::frontiers::{Frontiers, Input, InputSet, Port};
     use crate::types::legacy::settled_floor;
-    use crate::types::TDataTime;
+    use crate::types::{TDataTime, TpOffset};
     use timely::progress::frontier::AntichainRef;
     use timely::progress::Antichain;
 
@@ -129,6 +373,18 @@ mod tests {
         assert_eq!(cycle.feedback_inputs().is_empty(), want.feedback_empty, "feedback set empty, {at}");
     }
 
+    /// `ports` with the ports given by `alpha` / `beta` on the cycle.
+    fn ports(alpha: bool, beta: bool) -> CyclePorts {
+        let mut ports = CyclePorts::NONE;
+        if alpha {
+            ports = ports.with(Port::Alpha, 1);
+        }
+        if beta {
+            ports = ports.with(Port::Beta, 1);
+        }
+        ports
+    }
+
     /// Every on-cycle combination of the binary operators (time safe, as in
     /// since_agg_let_past, and time in neither set, as in the relational
     /// twins) over every triple of frontiers of at most one element on 0..=5,
@@ -138,24 +394,26 @@ mod tests {
     /// the cycle) over every pair of at most two elements on 0..=4.
     #[test]
     fn cycle_inputs_read_like_the_four_frozen_splits() {
+        let since_agg = CycleOperator::SinceAggregation { starts_at_zero: false };
+        let once_agg = CycleOperator::OnceAggregation { starts_at_zero: false };
         let mut check = |time: &Antichain<TDataTime>, lhs: &Antichain<TDataTime>, rhs: &Antichain<TDataTime>| {
-            let ports = [lhs.borrow(), rhs.borrow()];
-            let fr = Frontiers { time: time.borrow(), data: &ports };
+            let data_ports = [lhs.borrow(), rhs.borrow()];
+            let fr = Frontiers { time: time.borrow(), data: &data_ports };
             for (lhs_cyc, rhs_cyc) in [(false, false), (true, false), (false, true), (true, true)] {
-                let on_cycle = InputSet::ALPHA.when(lhs_cyc).union(InputSet::BETA.when(rhs_cyc));
                 let data = [(lhs.borrow(), lhs_cyc), (rhs.borrow(), rhs_cyc)];
                 let at = format!("{time:?} {lhs:?} {rhs:?} on cycle {lhs_cyc}/{rhs_cyc}");
-                let mut past = CycleInputs::new(InputSet::ALL, on_cycle);
+                let mut past = CycleInputs::new(since_agg, InputSet::ALL, ports(lhs_cyc, rhs_cyc));
                 past.reread(fr);
                 assert_reads_like(&past, frozen(Some(time.borrow()), &data), &format!("past {at}"));
-                let mut relational = CycleInputs::new(InputSet::DATA, on_cycle);
+                let mut relational =
+                    CycleInputs::new(CycleOperator::Pointwise, InputSet::DATA, ports(lhs_cyc, rhs_cyc));
                 relational.reread(fr);
                 assert_reads_like(&relational, frozen(None, &data), &format!("relational {at}"));
             }
             let unary = [lhs.borrow()];
             let fr = Frontiers { time: time.borrow(), data: &unary };
             for on_cycle in [false, true] {
-                let mut once = CycleInputs::new(InputSet::TIME.union(InputSet::ALPHA), InputSet::ALPHA.when(on_cycle));
+                let mut once = CycleInputs::new(once_agg, InputSet::TIME.union(InputSet::ALPHA), ports(on_cycle, false));
                 once.reread(fr);
                 let at = format!("unary {time:?} {lhs:?} on cycle {on_cycle}");
                 assert_reads_like(&once, frozen(Some(time.borrow()), &[(lhs.borrow(), on_cycle)]), &at);
@@ -180,8 +438,112 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "is not among")]
+    fn a_port_the_operator_lacks_is_never_on_the_cycle() {
+        let _ = CycleInputs::new(
+            CycleOperator::Once { starts_at_zero: false },
+            InputSet::TIME.union(InputSet::ALPHA),
+            CyclePorts::NONE.with(Port::Beta, 1),
+        );
+    }
+
+    /// The guards are VeriMon's strict-past factors, port by port.
+    #[test]
+    fn port_lags_are_the_strict_past_guards() {
+        use CycleOperator::*;
+        for z in [false, true] {
+            let guard = usize::from(!z);
+            for op in [Once { starts_at_zero: z }, OnceAggregation { starts_at_zero: z }] {
+                assert_eq!((port_lag(op, Port::Alpha), port_lag(op, Port::Beta)), (guard, 0), "{op:?}");
+            }
+            for op in [Since { starts_at_zero: z }, NegSince { starts_at_zero: z }, SinceAggregation { starts_at_zero: z }] {
+                assert_eq!((port_lag(op, Port::Alpha), port_lag(op, Port::Beta)), (0, guard), "{op:?}");
+            }
+        }
+        assert_eq!(port_lag(Previous, Port::Alpha), 1);
+        assert_eq!((port_lag(Pointwise, Port::Alpha), port_lag(Pointwise, Port::Beta)), (0, 0));
+    }
+
+    /// The ports reading the feedback are recorded with their guards.
+    #[test]
+    fn cycle_ports_record_their_guards() {
+        let ports = CyclePorts::NONE.with(Port::Beta, 2);
+        assert_eq!(ports.on_cycle(), InputSet::BETA);
+        assert_eq!((ports.guards_below(Port::Alpha), ports.guards_below(Port::Beta)), (None, Some(2)));
+        assert!(!ports.reads_feedback(Port::Alpha) && ports.reads_feedback(Port::Beta));
+        assert_eq!(CyclePorts::default(), CyclePorts::NONE);
+    }
+
+    /// Off the cycle every operator keeps the summaries and roles it has
+    /// outside LETPAST (the three-way choice the past operators made from
+    /// `is_in_let_past` before, with it false); on the cycle a positively
+    /// read port is a feedback port with its own summary, and every other
+    /// input takes `By(1)` once the window starts at 1 or later.
+    #[test]
+    fn roles_and_summaries() {
+        use CycleOperator::*;
+        use PortRole::*;
+        use TpOffset::{By, Never, Onward};
+        let ternary = InputSet::ALL;
+        let unary = InputSet::TIME.union(InputSet::ALPHA);
+        // (operator, inputs, alpha on cycle, beta on cycle,
+        //  summaries of time, alpha, beta, roles of alpha, beta)
+        let rows: &[(CycleOperator, InputSet, bool, bool, [TpOffset; 3], [PortRole; 2])] = &[
+            // off the cycle
+            (Since { starts_at_zero: false }, ternary, false, false, [Never; 3], [Tail, Tail]),
+            (Since { starts_at_zero: true }, ternary, false, false, [By(0); 3], [Tail, PassThrough]),
+            (NegSince { starts_at_zero: false }, ternary, false, false, [Never; 3], [Tail, Tail]),
+            (NegSince { starts_at_zero: true }, ternary, false, false, [By(0); 3], [Tail, PassThrough]),
+            (Once { starts_at_zero: false }, unary, false, false, [Never; 3], [Tail, Tail]),
+            (Once { starts_at_zero: true }, unary, false, false, [By(0); 3], [PassThrough, Tail]),
+            (Previous, unary, false, false, [By(1); 3], [Tail, Tail]),
+            (Pointwise, InputSet::DATA, false, false, [By(0); 3], [Tail, Tail]),
+            // the right operand on the cycle
+            (Since { starts_at_zero: false }, ternary, false, true, [By(1); 3], [Tail, Feedback { lag: 1 }]),
+            (Since { starts_at_zero: true }, ternary, false, true, [By(0), By(0), Onward], [Tail, Feedback { lag: 0 }]),
+            (NegSince { starts_at_zero: false }, ternary, false, true, [By(1); 3], [Tail, Feedback { lag: 1 }]),
+            (SinceAggregation { starts_at_zero: false }, ternary, false, true, [By(1); 3], [Tail, Feedback { lag: 1 }]),
+            (SinceAggregation { starts_at_zero: true }, ternary, false, true, [By(0), By(0), Onward], [Tail, Feedback { lag: 0 }]),
+            // the left operand on the cycle
+            (Since { starts_at_zero: false }, ternary, true, false, [By(1), Onward, By(1)], [Feedback { lag: 0 }, Tail]),
+            (Since { starts_at_zero: true }, ternary, true, false, [By(0), Onward, By(0)], [Feedback { lag: 0 }, PassThrough]),
+            (NegSince { starts_at_zero: false }, ternary, true, false, [By(1); 3], [Tail, Tail]),
+            (SinceAggregation { starts_at_zero: true }, ternary, true, false, [By(0), Onward, By(0)], [Feedback { lag: 0 }, Tail]),
+            // both
+            (Since { starts_at_zero: false }, ternary, true, true, [By(1), Onward, By(1)], [Feedback { lag: 0 }, Feedback { lag: 1 }]),
+            (Pointwise, InputSet::DATA, true, true, [By(0); 3], [Tail, Tail]),
+            // the one data port on the cycle
+            (Once { starts_at_zero: false }, unary, true, false, [By(1); 3], [Feedback { lag: 1 }, Tail]),
+            (Once { starts_at_zero: true }, unary, true, false, [By(0), Onward, By(0)], [Feedback { lag: 0 }, Tail]),
+            (OnceAggregation { starts_at_zero: false }, unary, true, false, [By(1); 3], [Feedback { lag: 1 }, Tail]),
+            (OnceAggregation { starts_at_zero: true }, unary, true, false, [By(0), Onward, By(0)], [Feedback { lag: 0 }, Tail]),
+            (Previous, unary, true, false, [By(1); 3], [Feedback { lag: 1 }, Tail]),
+        ];
+        let inputs = [Input::Time, Input::Data(Port::Alpha), Input::Data(Port::Beta)];
+        for &(op, set, alpha, beta, summaries, roles) in rows {
+            let cycle = CycleInputs::new(op, set, ports(alpha, beta));
+            let at = format!("{op:?} on cycle {alpha}/{beta}");
+            assert_eq!(inputs.map(|i| cycle.summary(i)), summaries, "summaries, {at}");
+            assert_eq!(cycle.roles, roles, "roles, {at}");
+            assert_eq!(cycle.reads_feedback(Port::Alpha), alpha, "{at}");
+            // The owed split takes every port exactly once, tail ports first.
+            let (a, b) = (Antichain::from_elem(TDataTime::open(1)), Antichain::from_elem(TDataTime::open(2)));
+            let fs = [a.borrow(), b.borrow()];
+            let tail: Vec<_> = cycle.tail_ports(&fs).map(|f| f.to_vec()).collect();
+            let claims: Vec<_> = cycle.claim_ports(&fs).map(|f| f.to_vec()).collect();
+            let want = |keep: fn(PortRole) -> bool| {
+                fs.iter().zip(roles).filter(|(_, r)| keep(*r)).map(|(f, _)| f.to_vec()).collect::<Vec<_>>()
+            };
+            assert_eq!(tail, want(|r| r == Tail), "tail ports, {at}");
+            assert_eq!(claims, want(|r| r != Tail), "claim ports, {at}");
+        }
+    }
+
+    #[test]
     #[should_panic(expected = "never on the LETPAST cycle")]
     fn the_time_input_is_never_on_the_cycle() {
-        let _ = CycleInputs::new(InputSet::ALL, InputSet::TIME);
+        let mut ports = CyclePorts::NONE;
+        ports.on_cycle = InputSet::TIME;
+        let _ = CycleInputs::new(CycleOperator::Pointwise, InputSet::ALL, ports);
     }
 }

@@ -20,10 +20,11 @@ pub enum Port {
 }
 
 impl Port {
-    const ALL: [Port; 2] = [Port::Alpha, Port::Beta];
+    /// Both ports, in [`Frontiers::data`] order.
+    pub const ALL: [Port; 2] = [Port::Alpha, Port::Beta];
 
     /// Its place in [`Frontiers::data`].
-    const fn index(self) -> usize {
+    pub const fn index(self) -> usize {
         match self {
             Port::Alpha => 0,
             Port::Beta => 1,
@@ -60,6 +61,11 @@ impl InputSet {
     /// Both data ports of a binary operator.
     pub const DATA: InputSet = InputSet::ALPHA.union(InputSet::BETA);
     pub const ALL: InputSet = InputSet::TIME.union(InputSet::DATA);
+
+    /// The one data port `port`.
+    pub const fn port(port: Port) -> InputSet {
+        InputSet(Input::Data(port).bit())
+    }
 
     pub const fn union(self, other: InputSet) -> InputSet {
         InputSet(self.0 | other.0)

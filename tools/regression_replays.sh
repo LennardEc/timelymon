@@ -252,8 +252,8 @@ for w in 1 4; do
 done
 
 # NEGATED SINCE on the cycle (2026-08-25). neg_since folded ALL THREE inputs
-# into the owed open tail, with no `covering_summary` branch and no
-# mint-at-arrival, unlike the since pair it is otherwise a copy of. On a LETPAST
+# into the owed open tail, with no branch that kept a feedback port out of it
+# and no mint-at-arrival, unlike the since pair it is otherwise a copy of. On a LETPAST
 # cycle the rhs IS the feedback edge, so the owed floor became
 # min(time, lhs, our-own-output-raised-by-By(1)) and could never advance: a
 # deadlock, not a ratchet. Every shape below aborted at exit 134 with no verdicts
@@ -279,8 +279,8 @@ for w in 1 4; do
     --modes in-order,reverse --step-batch 1 --worker $w --run-timeout 40
 done
 
-# LET-ALIASED feedback (2026-08-25). `operand_on_cycle` classifies an operand
-# by its base predicates, so binding the recursion to a plain LET name and using
+# LET-ALIASED feedback (2026-08-25). The router classified an operand by its
+# base predicates, so binding the recursion to a plain LET name and using
 # the alias hides the cycle from the router: the off-cycle anti-join or cross
 # product is installed on the feedback edge, where it has neither the quiescent
 # teardown nor the domain ceiling, and its owed tail chases its own reflected
