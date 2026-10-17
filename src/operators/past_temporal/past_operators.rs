@@ -3468,8 +3468,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 time.delayed(&crate::types::TDataTime::open(tp + off_set), 0)
                             });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                // Old edge sampled BEFORE set_max_tp, which
-                                // can move it to another slot.
                                 if !betas.contains_key(&tuple) {
                                     betas.insert(
                                         tuple.clone(),
