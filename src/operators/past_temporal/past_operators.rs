@@ -40,7 +40,7 @@ use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated
 use crate::core::run::Run;
 use crate::progress::cycle::{CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
-use crate::progress::settled::{Prefix, SettledView, TimedView, TopRule, EOS_UNBOUNDED};
+use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
 
 /// The owed hull of a bounded input island under a past window: everything in
 /// `[a, last_tp_with_ts <= ts(b) + window_end]` is undetermined by it (the
@@ -1835,7 +1835,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         .values()
                         .filter_map(|a| a.lowest_pending_tp())
                         .min();
-                    let loop_floor = cycle.feedback().floor();
 
                     // `all`, read once for this erosion and the due pass below;
                     // the erosion's cut has no end of stream.
@@ -1868,15 +1867,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    // One position per quiescent round; see once_agg_let_past.
-                    let gate = match (quiescent, parked_before, loop_floor) {
-                        (true, Some(p), Some(f)) if f >= p => Prefix::Below(p + 1),
-                        // ON THE CYCLE, release ONLY at quiescence; see
-                        // once_agg_let_past. An aggregate is final once
-                        // emitted, but a recursive operand converges only
-                        // after every contributing feedback round lands.
-                        _ if !cycle.feedback_inputs().is_empty() => Prefix::Blocked,
-                        _ => all.prefix(TopRule::Block),
+                    // RELEASE ON THE CYCLE, the rule of once_agg_let_past
+                    // (`CycleInputs::release_gate`). The left operand is read
+                    // at the output position itself, the right one strictly
+                    // before it once the window starts at 1 or later.
+                    let gate = if cycle.feedback_inputs().is_empty() {
+                        all.prefix(TopRule::Block)
+                    } else {
+                        cycle.release_gate(safe_floor.is_none(), parked_before)
                     };
                     if let Some(tp) = notifier.highest_tp(gate) {
                         aggreg.retain(|tup, agg| {
@@ -1930,11 +1928,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // position only when the time side had already drained,
                         // so while `safe_floor` was Some the published floor
                         // walked straight past positions this operator had not
-                        // released yet -- release on the cycle is deferred to
-                        // quiescence, so almost everything is unreleased for
-                        // almost the whole run. `cover_target` then found no
-                        // element covering the emission and fell back to its
-                        // clamp, relabelling a tp-2 verdict as tp 23. That
+                        // released yet -- release on the cycle waits for the
+                        // safe inputs to drain, so almost everything is
+                        // unreleased for almost the whole run. `cover_target`
+                        // then found no element covering the emission and fell
+                        // back to its clamp, relabelling a tp-2 verdict as tp
+                        // 23. That
                         // waiver is sound only "when the stream's consumers are
                         // terminal", and on a LETPAST cycle they are not: the
                         // relabelled batch reached a `prev` with a `By(1)`
@@ -3227,11 +3226,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // still goes through the single covering `emit_cover_from_set`
                     // whose owed set keeps an open tail, so the extra releases are
                     // covered by the existing clamp waiver.
-                    // QUIESCENCE: which inputs are real evidence, and whether
-                    // the cycle has gone quiet. On a feedback edge a BOUNDED
-                    // element is a round in flight; an OPEN one is this
-                    // operator's own held capability reflected back, which is
-                    // why the old all-inputs-drained test could never fire.
+                    // The deadlock-safe inputs' floor (a floor above the time
+                    // domain's ceiling counts as drained), and QUIESCENCE,
+                    // which only the end of input below reads: the safe inputs
+                    // drained and no round in flight
+                    // (`CycleInputs::round_in_flight`). The feedback input's
+                    // floor alone is no evidence that anything is settled (it
+                    // holds this operator's own capability coming back), which
+                    // is why the old all-inputs-drained test could never fire.
                     let ceiling = time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp());
                     let on_cycle = cycle.reads_feedback(Port::Alpha);
                     let ports = [data_frontier.frontier()];
@@ -3243,7 +3245,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         .values()
                         .filter_map(|a| a.lowest_pending_tp())
                         .min();
-                    let loop_floor = cycle.feedback().floor();
 
                     // the erosion's cut has no end of stream
                     all.reread(fr, InputSet::ALPHA);
@@ -3275,25 +3276,21 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    // At quiescence the scalar gate is pinned by our own
-                    // reflected capability, so drive it from the parked state:
-                    // retire EXACTLY ONE position, the lowest still owed.
-                    // `release` drains a PREFIX, so `p + 1` releases p alone --
-                    // required, because a verdict emitted at p travels the
-                    // cycle and lands at >= p + 1, so p is final at quiescence
-                    // and p + 1 is not. `f >= p` acts only while we hold the
-                    // cycle's global minimum, so two deferred operators on one
-                    // cycle cannot retire past each other.
-                    let gate = match (quiescent, parked_before, loop_floor) {
-                        (true, Some(p), Some(f)) if f >= p => Prefix::Below(p + 1),
-                        // ON THE CYCLE, release ONLY at quiescence. An
-                        // aggregate is FINAL once emitted, but rec(q)
-                        // converges only after every feedback round that
-                        // contributes to q has landed, and no input
-                        // frontier reports that. The eager paths therefore
-                        // publish a partially-converged count.
-                        _ if on_cycle => Prefix::Blocked,
-                        _ => all.prefix(TopRule::Block),
+                    // RELEASE ON THE CYCLE. An aggregate is final once
+                    // emitted, and rec converges at p only after every round
+                    // that contributes to p has landed, which the scalar
+                    // prefix of the inputs does not report (it is pinned by
+                    // this operator's own capability coming back), so the
+                    // eager paths would publish a partly converged count. The
+                    // gate releases the lowest parked position alone, once
+                    // the safe inputs are drained and nothing still to come
+                    // on the cycle lies at a time point it reads; a window
+                    // starting at 0 reads its operand at that position
+                    // itself (`CycleInputs::release_gate`).
+                    let gate = if on_cycle {
+                        cycle.release_gate(safe_floor.is_none(), parked_before)
+                    } else {
+                        all.prefix(TopRule::Block)
                     };
                     if let Some(tp) = notifier.highest_tp(gate) {
                         aggreg.retain(|tup, agg| {
@@ -3357,16 +3354,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         &mut caps,
                         // The honest lowest unreleased position replaces the
                         // freeze: publishing it raises the cycle's floor, which
-                        // lets the next quiescent round retire the next one.
+                        // lets the release gate retire the next one.
                         // MINIMUM, not `or`. `or` consulted the parked
                         // position only when the time side had already drained,
                         // so while `safe_floor` was Some the published floor
                         // walked straight past positions this operator had not
-                        // released yet -- release on the cycle is deferred to
-                        // quiescence, so almost everything is unreleased for
-                        // almost the whole run. `cover_target` then found no
-                        // element covering the emission and fell back to its
-                        // clamp, relabelling a tp-2 verdict as tp 23. That
+                        // released yet -- release on the cycle waits for the
+                        // safe inputs to drain, so almost everything is
+                        // unreleased for almost the whole run. `cover_target`
+                        // then found no element covering the emission and fell
+                        // back to its clamp, relabelling a tp-2 verdict as tp
+                        // 23. That
                         // waiver is sound only "when the stream's consumers are
                         // terminal", and on a LETPAST cycle they are not: the
                         // relabelled batch reached a `prev` with a `By(1)`

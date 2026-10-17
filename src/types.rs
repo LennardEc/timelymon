@@ -1445,6 +1445,13 @@ pub fn downgrade_owed(
 ///   verdicts (the letpast-*-diff replays diverged from VeriMon). The frozen
 ///   floor is what the old code's capability did in the same state, and
 ///   sub-floor emissions clamp to it, the terminal-emission waiver.
+///
+/// Every capability in the set is OPEN: the initial one, every tail, and every
+/// arrival mint of a feedback port (`CycleInputs::mint`). The tail never
+/// moves below the lowest of them, which is its parent. A capability at an
+/// exact time point would be no parent of an open tail (no open time lies at
+/// or above an exact time point), and taking its time point as the lowest
+/// would make the downgrade panic, so the set is checked to hold none.
 pub fn downgrade_owed_letpast(
     caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
     safe_tail: Option<usize>,
@@ -1454,9 +1461,17 @@ pub fn downgrade_owed_letpast(
         caps.downgrade(&[] as &[TDataTime]);
         return;
     }
+    let is_open = |(_, hi): &(usize, usize)| *hi == usize::MAX;
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    assert!(
+        caps.iter().filter_map(|c| c.time().bounds()).all(|b| is_open(&b)),
+        "a LETPAST operator's owed set holds a bounded capability: {:?}",
+        caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
+    );
     let cur = caps
         .iter()
         .filter_map(|c| c.time().bounds())
+        .filter(is_open)
         .map(|(lo, _)| lo)
         .min();
     match (safe_tail, cur) {
