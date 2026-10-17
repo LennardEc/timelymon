@@ -1,17 +1,17 @@
 //! Bounded EVENTUALLY at a beta whose time point has no timestamp, through the
-//! binary: the dates of the time points next to it bound its timestamp, and
-//! the date that makes its window known places it (extends its run down to
-//! the positions now inside the window), in that date's step. Before, a date
-//! updated only the betas whose window reaches it, and such a beta waited for
-//! an update that happened to find its key: a later date whose range reached
-//! the key's band, as long as an older run of the key kept that band low.
-//! Once due windows removed the older run, the verdict came later or never
-//! (cases found by differential testing).
+//! binary: the timestamps of the time points next to it bound its timestamp,
+//! and the timestamp that makes its window known places it (extends its run
+//! down to the positions now inside the window), in that timestamp's step.
+//! Before, a new timestamp updated only the betas whose window reaches it, and
+//! such a beta waited for an update that happened to find its key: a later
+//! timestamp whose range reached the key's band, as long as an older run of
+//! the key kept that band low. Once due windows removed the older run, the
+//! verdict came later or never (found by differential testing).
 //!
-//! Each input is such a case, fed line by line
-//! (`-S 1 --progress`); every verdict must come once, before the `SETTLED`
-//! line that covers its time point, and no later than the step of the line
-//! whose date places it. The batch run (`-S 1000`) must give the same set.
+//! The input is such a case, fed line by line (`-S 1 --progress`); every
+//! verdict must come once, before the `SETTLED` line that covers its time
+//! point, and no later than the step of the line whose timestamp places it.
+//! The batch run (`-S 1000`) must give the same set.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -89,83 +89,10 @@ fn check(formula: &str, input: &str, want: &[(usize, &str)], by: &[(usize, &str,
     assert_eq!(run(formula, input, "1000").verdicts, want, "{formula} -S 1000");
 }
 
-/// A(1,0) at 48 and 73, undated; the watermark settles 0..=54, and the
-/// run at 48 with it. 72's and 74's dates (line 7) bound 73 to [127, 129]: 72
-/// lies in its window. 70's date (line 8) is incidental; without it, the
-/// verdict at 72 came on no binary.
-const F7: &str = "A, tp=48, x0=1, x1=0
->ELAPSED 50<
->ELAPSED 54<
->WATERMARK 55<
-A, tp=73, x0=1, x1=0
->ELAPSED 72<
-B, tp=74, ts=129, x0=2, x1=2
->ELAPSED 70<
-";
-
-#[test]
-#[ignore = "its ELAPSED claims gave tps 50, 54, 70 and 72 their only timestamps; a claim carries none now, so the verdict at 72 cannot be decided"]
-fn a_date_above_an_undated_beta_places_it() {
-    let want = [(48, "(1,0)"), (72, "(1,0)"), (73, "(1,0)")];
-    check("EVENTUALLY [0,3] A(x0,x1)", F7, &want, &[(72, "(1,0)", 7)]);
-    let without_70: String = F7.lines().take(7).map(|l| format!("{l}\n")).collect();
-    check("EVENTUALLY [0,3] A(x0,x1)", &without_70, &want, &[(72, "(1,0)", 7)]);
-}
-
-#[test]
-#[ignore = "its ELAPSED claims gave tps 50, 54, 70 and 72 their only timestamps; a claim carries none now, so the verdict at 72 cannot be decided"]
-fn the_aggregation_counts_a_placed_undated_beta() {
-    let want = [(48, "(1,0)"), (72, "(1,0)"), (73, "(1,0)")];
-    check("z <- CNT x0; x1 (EVENTUALLY [0,3] A(x0,x1))", F7, &want, &[]);
-}
-
-/// A(2,0) at 30 arrives undated after 29 is dated (63); 31's date (line 6)
-/// bounds it to [63, 64]: 29 lies in its window. The verdict came with 26's
-/// date (line 7) while the run at 12 kept the key's band low, else with 30's
-/// own (line 8).
-#[test]
-#[ignore = "its ELAPSED claims gave tps 22, 26, 29, 30 and 31 their only timestamps; a claim carries none now, so the verdict at 29 cannot be decided"]
-fn a_date_above_an_undated_beta_emits_with_it() {
-    let input = "A, tp=12, ts=21, x0=2, x1=0
->ELAPSED 22<
->WATERMARK 26<
->ELAPSED 29<
-A, tp=30, x0=2, x1=0
->ELAPSED 31<
->ELAPSED 26<
->ELAPSED 30<
-";
-    let want = [(12, "(2,0)"), (29, "(2,0)"), (30, "(2,0)")];
-    check("EVENTUALLY [0,2] A(x0,x1)", input, &want, &[(29, "(2,0)", 6)]);
-}
-
-/// A(1,0) at 24 arrives undated after 22 is dated (30); 25's date (line
-/// 11) bounds it to [30, 32]: 22 and the undated 23 lie in its window.
-#[test]
-#[ignore = "its ELAPSED claims gave tps 11-14, 16, 17, 22, 24 and 25 their only timestamps; a claim carries none now, so the verdicts at 12-14, 22 and 23 cannot be decided"]
-fn a_date_above_an_undated_beta_reaches_undated_positions() {
-    let input = "C, tp=10, ts=11, x0=1, x1=0
->ELAPSED 13<
->ELAPSED 14<
->ELAPSED 12<
->ELAPSED 16<
-A, tp=15, ts=19, x0=1, x1=0
->ELAPSED 15<
->ELAPSED 11<
->ELAPSED 22<
-A, tp=24, x0=1, x1=0
->ELAPSED 25<
->ELAPSED 17<
->ELAPSED 24<
-";
-    let want = [(12, "(1,0)"), (13, "(1,0)"), (14, "(1,0)"), (15, "(1,0)"), (22, "(1,0)"), (23, "(1,0)"), (24, "(1,0)")];
-    check("EVENTUALLY [0,3] A(x0,x1)", input, &want, &[(22, "(1,0)", 11), (23, "(1,0)", 11)]);
-}
-
-/// B(1,3) at 72 arrives undated after 71 is dated (103); 73's date
-/// (line 7) bounds it to [103, 104]: 70 (102) and 71 lie in its window. 66's
-/// date (line 8) reached it only through the run at 60, which the watermark's
-/// due windows remove.
+/// B(1,3) at 72 arrives without a timestamp after 71 has one (103); 73's
+/// timestamp (line 7) bounds it to [103, 104]: 70 (102) and 71 lie in its
+/// window. 66's timestamp (line 8) reached it only through the run at 60,
+/// which the watermark's due windows remove.
 #[test]
 fn a_date_above_an_undated_beta_extends_its_run() {
     let input = "C, tp=65, ts=96, x0=2, x1=1
