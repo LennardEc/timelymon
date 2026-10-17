@@ -30,7 +30,7 @@ use crate::operators::future_temporal::future_shared_functionalities::{eventuall
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
-use crate::progress::settled::TimedView;
+use crate::progress::settled::{TimedView, EOS_UNBOUNDED};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 
@@ -425,18 +425,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // flush of parked betas runs before this downgrade in the same
                     // activation, under the previous promise, same as the aggregations.
                     {
-                        let rc = crate::types::SettledCut::from_frontiers(
-                            &[
-                                time_frontier.frontier(),
-                                lhs_frontier.frontier(),
-                                rhs_frontier.frontier(),
-                            ],
-                            fin_max_tp.map_or(0, |m| m + 1),
-                        );
-                        let rdrained = time_frontier.frontier().is_empty()
-                            && lhs_frontier.frontier().is_empty()
-                            && rhs_frontier.frontier().is_empty();
-                        for (lo, hi) in rc.settled_regions() {
+                        // `all` as the due pass read it; eos time-fed (D5).
+                        let rdrained = all.drained();
+                        for Run { lo, hi } in all.cut(fin_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                             let Some(a) =
                                 release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                             else {
@@ -1063,24 +1054,24 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // Purely ADDITIVE: it reaches only regions ABOVE the
                     // straggler that the scalar floor can never see. Skipped for
                     // infinite windows (no window top to erode against).
+                    //
+                    // `all` (time + lhs + rhs) is read once here, for this
+                    // erosion, the due pass and the rule floor below; the
+                    // erosion's cut has no end of stream (D5).
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     if !interval.is_infinite() {
-                        let cut = crate::types::SettledCut::from_frontiers(
-                            &[time_frontier.frontier(),
-                                lhs_frontier.frontier(),
-                                rhs_frontier.frontier()],
-                            usize::MAX,
-                        );
-                        for (region_lo, region_hi) in cut.settled_regions() {
+                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
                             let Some(a) =
-                                release_cut_off(region_hi, interval.get_raw_end(), &mut obs_seq)
+                                release_cut_off(stretch_hi, interval.get_raw_end(), &mut obs_seq)
                             else {
                                 continue;
                             };
-                            if a > region_lo {
+                            if a > stretch_lo {
                                 aggreg.retain(|tup, agg| {
                                     CleanUp::Keep
                                         == agg.release_range(
-                                            region_lo,
+                                            stretch_lo,
                                             a - 1,
                                             tup.clone(),
                                             &mut results,
@@ -1224,9 +1215,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // every later release query is >= the watermark and the release
                     // sees answers identical to the no-GC baseline.
                     // Clean-up visits only the keys whose due window the settled
-                    // set covers (and keeps the agenda index in sync per key).
-                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
-                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    // set covers (and keeps the agenda index in sync per key);
+                    // `all` was read before the erosion.
                     if let Some(cut) = due.clean(&all, &mut alphas, agenda_on.then_some(&mut key_index), &mut obs_seq) {
                         if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
                             obs_seq.clean_up_tp(bound);
@@ -1357,18 +1347,9 @@ let owed: Vec<TDataTime>;
                         // three-plane cut; the computation above is overwritten
                         // and dies at the teardown step.
                         {
-                            let rc = crate::types::SettledCut::from_frontiers(
-                                &[
-                                    time_frontier.frontier(),
-                                    lhs_frontier.frontier(),
-                                    rhs_frontier.frontier(),
-                                ],
-                                ua_max_tp.map_or(0, |m| m + 1),
-                            );
-                            let rdrained = time_frontier.frontier().is_empty()
-                                && lhs_frontier.frontier().is_empty()
-                                && rhs_frontier.frontier().is_empty();
-                            for (lo, hi) in rc.settled_regions() {
+                            // eos time-fed (D5)
+                            let rdrained = all.drained();
+                            for Run { lo, hi } in all.cut(ua_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                                 let Some(a) =
                                     release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
@@ -2336,22 +2317,27 @@ let owed: Vec<TDataTime>;
                     // Purely ADDITIVE: it reaches only regions ABOVE the
                     // straggler that the scalar floor can never see. Skipped for
                     // infinite windows (no window top to erode against).
+                    //
+                    // `all` (time + data) is read once here, for this erosion,
+                    // the due pass and the rule floor below, which all run
+                    // exactly for a finite window. This erosion's cut ends at
+                    // the time-fed eos, the only future erosion that does (D5).
                     if !interval.is_infinite() {
-                        let cut = crate::types::SettledCut::from_frontiers(
-                            &[time_frontier.frontier(), data_frontier.frontier()],
-                            agg_max_tp.map_or(0, |m| m + 1),
-                        );
-                        for (region_lo, region_hi) in cut.settled_regions() {
+                        let ports = [data_frontier.frontier()];
+                        all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
+                        for Run { lo: stretch_lo, hi: stretch_hi } in
+                            all.cut(agg_max_tp.map_or(0, |m| m + 1)).settled_stretches()
+                        {
                             let Some(a) =
-                                release_cut_off(region_hi, interval.get_raw_end(), &mut obs_seq)
+                                release_cut_off(stretch_hi, interval.get_raw_end(), &mut obs_seq)
                             else {
                                 continue;
                             };
-                            if a > region_lo {
+                            if a > stretch_lo {
                                 aggreg.retain(|tup, agg| {
                                     CleanUp::Keep
                                         == agg.release_range(
-                                            region_lo,
+                                            stretch_lo,
                                             a - 1,
                                             tup.clone(),
                                             &mut results,
@@ -2436,10 +2422,9 @@ let owed: Vec<TDataTime>;
                     // observation sequence must be kept in full.
                     if !interval.is_infinite() {
                         // Clean-up at the keys whose window the settled set
-                        // covers; the agenda index (kept for finite windows, as
-                        // here) follows each visited key's slot.
-                        let ports = [data_frontier.frontier()];
-                        all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
+                        // covers (`all`, read before the erosion); the agenda
+                        // index (kept for finite windows, as here) follows each
+                        // visited key's slot.
                         if let Some(cut) = due.clean(&all, &mut betas, Some(&mut key_index), &mut obs_seq) {
                             if let Some(bound) = history
                                 .as_mut()
@@ -2532,13 +2517,10 @@ let owed: Vec<TDataTime>;
                         // above, which are left in place until the teardown
                         // step and are overwritten here.
                         {
-                            let rc = crate::types::SettledCut::from_frontiers(
-                                &[time_frontier.frontier(), data_frontier.frontier()],
-                                agg_max_tp.map_or(0, |m| m + 1),
-                            );
-                            let rdrained = time_frontier.frontier().is_empty()
-                                && data_frontier.frontier().is_empty();
-                            for (lo, hi) in rc.settled_regions() {
+                            // `all` as the erosion read it (`gapped` is a finite
+                            // window); eos time-fed (D5).
+                            let rdrained = all.drained();
+                            for Run { lo, hi } in all.cut(agg_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                                 let Some(a) =
                                     release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
@@ -3022,18 +3004,10 @@ let owed: Vec<TDataTime>;
                         // emitted in this activation or earlier -- the drain is
                         // synchronous with the promise by the sweep's own gate.
                         {
-                            let rc = crate::types::SettledCut::from_frontiers(
-                                &[
-                                    time_frontier.frontier(),
-                                    lhs_frontier.frontier(),
-                                    rhs_frontier.frontier(),
-                                ],
-                                max_tp.map_or(0, |m| m + 1),
-                            );
-                            let rdrained = time_frontier.frontier().is_empty()
-                                && lhs_frontier.frontier().is_empty()
-                                && rhs_frontier.frontier().is_empty();
-                            for (lo, hi) in rc.settled_regions() {
+                            // `all` as the due pass read it; eos fed by the data
+                            // inputs only (D5).
+                            let rdrained = all.drained();
+                            for Run { lo, hi } in all.cut(max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                                 let Some(a) =
                                     release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
