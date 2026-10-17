@@ -23,6 +23,8 @@ use crate::{create_dataflow, parse_formula};
 /// `tp_eq_ts` where every time point the input names, and every one between
 /// them, has a timestamp from its facts (under the flag a gap and a time point
 /// only a claim names have their numbers as timestamps, without it none).
+/// verify refuses a `tp_eq_ts` flag set on any other trace
+/// ([`Trace::why_no_tp_eq_ts_oracle`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MonitorFlags {
     pub tp_eq_ts: bool,

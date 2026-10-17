@@ -318,6 +318,47 @@ impl Trace {
         self.tp_eq_ts
     }
 
+    /// Why a `--tp-eq-ts` run on this trace has no oracle; `None` when every
+    /// time point from `origin` (the oracle's first) to the largest tp has a
+    /// fact line with ts = tp and no WATERMARK of the file names a time point
+    /// outside them. Under the flag the monitor gives every time point the
+    /// input names, and every one between them, its number as timestamp
+    /// (a WATERMARK w names w - 1), while VeriMon's completions and the
+    /// reference run without the flag give a time point without such a fact
+    /// line other timestamps or none: which verdicts the flag owes there is
+    /// not settled.
+    pub fn why_no_tp_eq_ts_oracle(&self, origin: usize) -> Option<String> {
+        let max_tp = self.max_tp()?;
+        let mut expected = origin;
+        for p in &self.points {
+            if p.tp > expected {
+                return Some(format!("no line names tp {expected}"));
+            }
+            if p.facts.is_empty() {
+                return Some(format!("only a claim names tp {}", p.tp));
+            }
+            match p.ts {
+                None => return Some(format!("the fact lines of tp {} carry no timestamp", p.tp)),
+                Some(ts) if ts != p.tp => return Some(format!("tp {} has timestamp {ts}", p.tp)),
+                Some(_) => {}
+            }
+            expected = p.tp + 1;
+        }
+        let mut watermark = 0i64;
+        for claim in &self.claims {
+            let ClaimLine::Watermark(w) = claim.claim else { continue };
+            if w <= watermark {
+                continue;
+            }
+            watermark = w;
+            let named = (w - 1) as usize;
+            if named < origin || named > max_tp {
+                return Some(format!("the file's >WATERMARK {w}< names tp {named}, outside tps {origin}..={max_tp}"));
+            }
+        }
+        None
+    }
+
     pub fn source(&self) -> &TraceSource {
         &self.source
     }
@@ -465,6 +506,39 @@ mod tests {
         assert!(!t.is_tp_eq_ts());
         assert_eq!(t.fact_count(), 3);
         assert_eq!(t.ts_span(), Some((3, 5)));
+    }
+
+    /// A `--tp-eq-ts` run has an oracle only when every time point from the
+    /// origin to the last has a fact line with ts = tp and no WATERMARK names
+    /// a time point outside them.
+    #[test]
+    fn a_tp_eq_ts_oracle_needs_a_fact_line_with_ts_eq_tp_everywhere() {
+        let why = |name: &str, text: &str, origin: usize| {
+            Trace::read(&TraceSource::new(write_tmp(name, text)), &[]).unwrap().why_no_tp_eq_ts_oracle(origin)
+        };
+        let full = "A, tp=3, ts=3, x0=1\n>WATERMARK 4<\nA, tp=4, ts=4, x0=1\n>ELAPSED 4<\nA, tp=5, ts=5, x0=2\n>WATERMARK 6<\n";
+        assert_eq!(why("full.csv", full, 3), None);
+        assert_eq!(why("full_zero.csv", full, 0), Some("no line names tp 0".into()), "the origin 0 lies below the trace");
+        assert_eq!(why("gap.csv", "A, tp=3, ts=3, x0=1\nA, tp=5, ts=5, x0=1\n", 3), Some("no line names tp 4".into()));
+        assert_eq!(
+            why("claimed.csv", "A, tp=3, ts=3, x0=1\n>ELAPSED 4<\nA, tp=5, ts=5, x0=1\n", 3),
+            Some("only a claim names tp 4".into())
+        );
+        assert_eq!(
+            why("no_ts.csv", "A, tp=3, ts=3, x0=1\nA, tp=4, x0=1\n", 3),
+            Some("the fact lines of tp 4 carry no timestamp".into())
+        );
+        assert_eq!(why("shifted.csv", "A, tp=3, ts=4, x0=1\n", 3), Some("tp 3 has timestamp 4".into()));
+        assert_eq!(
+            why("above.csv", "A, tp=3, ts=3, x0=1\n>WATERMARK 6<\n", 3),
+            Some("the file's >WATERMARK 6< names tp 5, outside tps 3..=3".into())
+        );
+        assert_eq!(
+            why("below.csv", ">WATERMARK 3<\nA, tp=3, ts=3, x0=1\n", 3),
+            Some("the file's >WATERMARK 3< names tp 2, outside tps 3..=3".into())
+        );
+        let regressing = "A, tp=3, ts=3, x0=1\n>WATERMARK 4<\n>WATERMARK 2<\nA, tp=4, ts=4, x0=1\n";
+        assert_eq!(why("regressing.csv", regressing, 3), None, "a WATERMARK that does not advance names nothing");
     }
 
     #[test]

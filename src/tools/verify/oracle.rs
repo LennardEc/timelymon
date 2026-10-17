@@ -48,7 +48,7 @@ impl OracleTpBase {
     }
 
     /// The trace tp of MonPoly line 0.
-    fn origin(self, trace: &Trace) -> usize {
+    pub fn origin(self, trace: &Trace) -> usize {
         match self {
             OracleTpBase::Zero => 0,
             OracleTpBase::Min => trace.min_tp().unwrap_or(0),

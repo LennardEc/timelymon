@@ -329,7 +329,8 @@ pub struct ProgArgs {
     #[structopt(long = "merged-connectives")]
     merged_connectives: bool,
 
-    /// Run the monitor with --tp-eq-ts (the log must have ts = tp).
+    /// Run the monitor with --tp-eq-ts (every time point from the oracle's
+    /// first to the last must have a fact line with ts = tp).
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
 
@@ -722,12 +723,18 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
     let sig_preds = parse_signature(subject.sig.to_string_lossy().to_string())
         .unwrap_or_else(|| die(&format!("cannot read signature {}", subject.sig.display())));
     let trace = Arc::new(Trace::read(&subject.source, &sig_preds).unwrap_or_else(|e| die(&e)));
-    if subject.flag_sets.iter().any(|f| f.tp_eq_ts) && !trace.is_tp_eq_ts() {
-        die(&format!(
-            "{}: --tp-eq-ts needs a log whose every timestamp equals its tp, which {} is not",
-            subject.id,
-            subject.source.describe()
-        ));
+    if subject.flag_sets.iter().any(|f| f.tp_eq_ts) {
+        let origin = subject.tp_base.origin(&trace);
+        if let Some(why) = trace.why_no_tp_eq_ts_oracle(origin) {
+            die(&format!(
+                "{}: --tp-eq-ts is verified only on a log where every time point from the oracle's first ({origin}) \
+                 to the last has a fact line with ts = tp: under the flag the others have their numbers as \
+                 timestamps, and which verdicts it owes there is not settled, so there is no oracle for it. \
+                 In {}, {why}",
+                subject.id,
+                subject.source.describe()
+            ));
+        }
     }
     // P6 gate: reject an unmonitorable formula here (exit 2) instead of in
     // every child.
