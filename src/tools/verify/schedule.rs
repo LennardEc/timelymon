@@ -512,17 +512,18 @@ fn epoch_claims(trace: &Trace, order: &FactOrder, placed: &Placed, ends: &[usize
         .collect()
 }
 
-/// Step 4, `elapsed`: `>ELAPSED tp<` once the point is complete (after its
-/// last delivery, its timestamp included), plus `U{0..=claim_lag_max}`
-/// deliveries. Points without a timestamp get no claim, so the schedules of
-/// traces with such points stay the recorded ones.
+/// Step 4, `elapsed`: `>ELAPSED tp<` for every point of the trace once it is
+/// complete (after its last delivery, its timestamp included when it has
+/// one), plus `U{0..=claim_lag_max}` deliveries. A claim gives no timestamp,
+/// so a point without one is claimed like any other: it is complete once its
+/// facts are delivered, and a point with neither facts nor a timestamp is
+/// complete from the start.
 fn elapsed_claims(trace: &Trace, ends: &[usize], len: usize, knobs: &ScheduleKnobs, seed: u64) -> Vec<PlacedClaim> {
     let mut rng = sub_stream(seed, "claim-lag");
     trace
         .points()
         .iter()
         .enumerate()
-        .filter(|(_, point)| point.ts.is_some())
         .map(|(p, point)| {
             let lag = rng.random_range(0..=knobs.claim_lag_max);
             PlacedClaim { pos: (ends[p] + lag).min(len), rank: 0, claim: ClaimLine::Elapsed(point.tp) }
@@ -957,6 +958,47 @@ mod tests {
             ["F1", "F0", "F1", ">ELAPSED 1<", "F2", ">ELAPSED 2<", "F0", ">ELAPSED 0<"]
         );
         assert_eq!(s.stats().island_claims, 2);
+    }
+
+    /// Every point gets its ELAPSED claim, those without a timestamp too: a
+    /// point whose fact line carries no `ts=` once its fact is delivered, and
+    /// soak_flake_168's tp 37, which has neither facts nor a timestamp, from
+    /// the start.
+    #[test]
+    fn points_without_a_timestamp_are_claimed() {
+        let path = std::env::temp_dir().join(format!("verify_sched_{}_no_ts.csv", std::process::id()));
+        std::fs::write(&path, "A, tp=0, ts=0, x0=1\nA, tp=1, x0=2\nA, tp=2, ts=5, x0=3\n").unwrap();
+        let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
+        assert_eq!(trace.points()[1].ts, None);
+        let (s, _) = Schedule::build(&trace, &Cell::parse("as-is/with-facts/elapsed").unwrap(), &ScheduleKnobs::default(), 0, None);
+        let shape: Vec<String> = s
+            .items()
+            .iter()
+            .map(|d| match d {
+                Delivery::Facts { span, .. } => format!("F{}", trace.point(span.point).tp),
+                Delivery::Timestamp { point } => format!("T{}", trace.point(*point).tp),
+                Delivery::Claim(c) => c.to_string(),
+            })
+            .collect();
+        assert_eq!(shape, ["F0", ">ELAPSED 0<", "F1", ">ELAPSED 1<", "F2", ">ELAPSED 2<"]);
+
+        let soak = fixtures().into_iter().find(|t| t.source().path.ends_with("soak_flake_168.csv")).unwrap();
+        assert_eq!(soak.point_of_tp(37).map(|p| soak.points()[p].ts), Some(None));
+        let knobs = ScheduleKnobs { claim_lag_max: 3, ..ScheduleKnobs::default() };
+        for key in ["in-order/first/elapsed", "ooo-tuple/late/both", "reverse/shuffled/islands"] {
+            let (s, _) = Schedule::build(&soak, &Cell::parse(key).unwrap(), &knobs, 5, None);
+            let claimed: Vec<usize> = s
+                .items()
+                .iter()
+                .filter_map(|d| match d {
+                    Delivery::Claim(ClaimLine::Elapsed(tp)) => Some(*tp),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(claimed.len(), soak.points().len(), "{key}: one claim per point");
+            assert!(claimed.contains(&37), "{key}");
+            assert_eq!(s.stats().elapsed, soak.points().len(), "{key}");
+        }
     }
 
     /// On the Nokia stream, whose ELAPSED claims disorder.py placed right

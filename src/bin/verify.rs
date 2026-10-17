@@ -2,16 +2,17 @@
 //!
 //! Runs formulas over traces through TimelyMon under many input schedules,
 //! each run in a child process, and checks every run: its verdict multiset
-//! against VeriMon (by set) and against a reference run (permutation
-//! invariance, by multiset), no verdict after its time point was SETTLED, a
-//! clean source guard, and how the process ended (a panic, an abort or a hang
-//! is a recorded result). A schedule is a cell (`order/timestamps/claims`)
-//! plus a seed: the fact order (in-order, reverse, shuffled at segment or
-//! tuple granularity, delayed, or the file's own), where each time point's
-//! timestamp reaches the monitor (first, with the facts, late or shuffled)
-//! and which truthful completeness claims it gets
-//! (none, the file's, watermarks, ELAPSED claims, both, or ELAPSED claims with
-//! islands). Every schedule runs at 1, 2, 4 and 6 workers by default. Against
+//! against VeriMon (by set; on a trace that leaves time points without a
+//! timestamp, the verdicts VeriMon gives on every completion) and against a
+//! reference run (permutation invariance, by multiset), no verdict after its
+//! time point was SETTLED, a clean source guard, and how the process ended (a
+//! panic, an abort or a hang is a recorded result). A schedule is a cell
+//! (`order/timestamps/claims`) plus a seed: the fact order (in-order,
+//! reverse, shuffled at segment or tuple granularity, delayed, or the file's
+//! own), where each time point's timestamp reaches the monitor (first, with
+//! the facts, late or shuffled) and which truthful completeness claims it
+//! gets (none, the file's, watermarks, ELAPSED claims for every time point,
+//! those without a timestamp too, both, or ELAPSED claims with islands). Every schedule runs at 1, 2, 4 and 6 workers by default. Against
 //! the ledger (data/Regression/verify_ledger.tsv), a one-worker cell is
 //! judged by equality (the digest of its verdict multisets and its failure
 //! counts); the multi-worker cells, whose scheduling cannot be seeded, by
@@ -34,16 +35,16 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ooomonitor::parser::signature_parser::parse_signature;
+use ooomonitor::tools::claims::json_str;
 use ooomonitor::tools::external_inputs::InputRef;
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
 use ooomonitor::tools::seed::SeedBase;
 use ooomonitor::tools::stable_hash::Fnv1a;
-use ooomonitor::tools::verdicts::VerdictMultiset;
 use ooomonitor::tools::verify::cell::parse_list;
 use ooomonitor::tools::verify::check::ExitClass;
 use ooomonitor::tools::verify::child::{ChildJob, ChildPool, ChildResult, ChildRunner, PoolJob};
 use ooomonitor::tools::verify::ledger::{CellVerdict, Expectation, Ledger, LedgerKey};
-use ooomonitor::tools::verify::oracle::{apply_unbounded_translation, ensure_oracle, load_oracle, warn_if_vacuous};
+use ooomonitor::tools::verify::oracle::{apply_unbounded_translation, warn_if_vacuous, CertainVerdicts};
 use ooomonitor::tools::verify::plan::{sample_cells, PlanCell, PlanDims, PlannedRun, Repeats, RunPlan, Subject};
 use ooomonitor::tools::verify::process::RunWatchdog;
 use ooomonitor::tools::verify::report::{
@@ -129,6 +130,14 @@ pub struct ProgArgs {
     /// `auto` uses VeriMon only up to this many facts.
     #[structopt(long, default_value = "50000")]
     oracle_max_facts: usize,
+
+    /// VeriMon runs once per completion of a trace that leaves time points
+    /// without a timestamp (each such time point given every timestamp its
+    /// neighbours allow, in all combinations); the expected verdicts are
+    /// those every completion has. A trace with more completions has no
+    /// VeriMon oracle and its runs fail with no-oracle.
+    #[structopt(long, default_value = "64")]
+    oracle_max_completions: usize,
 
     /// A pre-computed VeriMon output file instead of running VeriMon.
     #[structopt(long)]
@@ -506,19 +515,13 @@ fn child_main(args: ProgArgs) -> ! {
 // The parent: subjects, plan, runs, reports.
 // ---------------------------------------------------------------------------
 
-/// VeriMon's verdicts for a subject and the file they came from.
-struct VeriMonOracle {
-    verdicts: VerdictMultiset,
-    file: PathBuf,
-}
-
 /// A subject ready to run: its trace, oracles, the formula file children
 /// read, and its reference run.
 struct Prepared {
     subject: Subject,
     trace: Arc<Trace>,
     oracles: OracleUse,
-    verimon: Option<VeriMonOracle>,
+    verimon: Option<CertainVerdicts>,
     reference: ReferenceRun,
     formula_file: PathBuf,
 }
@@ -753,11 +756,31 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
             timeout: (args.oracle_timeout > 0).then(|| Duration::from_secs(args.oracle_timeout)),
             base: subject.tp_base,
         };
-        let p = ensure_oracle(&spec, args.oracle_file.as_deref()).unwrap_or_else(|e| die(&e));
-        let e = load_oracle(&p, subject.tp_base, &trace);
-        println!("oracle:   {} timepoints, {} tuples ({})", e.time_points(), e.total(), subject.id);
-        warn_if_vacuous(&e);
-        VeriMonOracle { verdicts: e, file: p }
+        let certain = match args.oracle_file.as_deref() {
+            Some(given) => CertainVerdicts::given(given, subject.tp_base, &trace),
+            None => CertainVerdicts::generate(&spec, args.oracle_max_completions),
+        }
+        .unwrap_or_else(|e| die(&e));
+        match certain.expected() {
+            Some(e) => {
+                println!(
+                    "oracle:   {} timepoints, {} tuples ({}; {} completion(s), {} verdict(s) not in every one)",
+                    e.time_points(),
+                    e.total(),
+                    subject.id,
+                    certain.completions().render(),
+                    certain.uncertain()
+                );
+                warn_if_vacuous(e);
+            }
+            None => println!(
+                "oracle:   none ({}; {} completions, more than --oracle-max-completions {}): its runs fail with no-oracle",
+                subject.id,
+                certain.completions().render(),
+                args.oracle_max_completions
+            ),
+        }
+        certain
     });
     let formula_file = args.report_dir.join(format!("child_formula_{:016x}.mfotl", Fnv1a::of(subject.formula.as_bytes())));
     if !formula_file.exists() {
@@ -1104,7 +1127,7 @@ fn main() {
         let flags = p.subject.flag_sets[run.flags];
         let key = keys[i].clone();
         let oracles = Oracles {
-            verimon: p.verimon.as_ref().map(|v| &v.verdicts),
+            verimon: p.verimon.as_ref(),
             reference: p.reference.oracle_for(run.reference, p.oracles.invariance),
             strict_multiset: args.strict_multiset,
             settled_fails,
@@ -1132,7 +1155,7 @@ fn main() {
         if pool.is_some() {
             let _ = fs::remove_file(&result.stderr);
         }
-        let expected_tps = p.verimon.as_ref().map(|v| &v.verdicts).or(p.reference.verdicts()).map(|e| e.time_points());
+        let expected_tps = p.verimon.as_ref().and_then(CertainVerdicts::expected).or(p.reference.verdicts()).map(|e| e.time_points());
         print_run(&row, args.max_diff_tps.max(1), args.max_diff_vals.max(1), expected_tps);
         if run.reference {
             let p = &mut prepared[run.subject];
@@ -1193,7 +1216,20 @@ fn main() {
                     ("facts".into(), JsonValue::num(p.trace.fact_count())),
                     ("verimon".into(), JsonValue::Bool(p.oracles.verimon)),
                     ("invariance".into(), JsonValue::Bool(p.oracles.invariance)),
-                    ("oracle".into(), JsonValue::opt_str(p.verimon.as_ref().map(|v| v.file.display().to_string()))),
+                    ("completions".into(), JsonValue::opt_str(p.verimon.as_ref().map(|v| v.completions().render()))),
+                    ("uncertain".into(), p.verimon.as_ref().map_or(JsonValue::Null, |v| JsonValue::num(v.uncertain()))),
+                    (
+                        "oracle_files".into(),
+                        JsonValue::Raw(format!(
+                            "[{}]",
+                            p.verimon
+                                .iter()
+                                .flat_map(|v| v.files())
+                                .map(|f| json_str(&f.display().to_string()))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )),
+                    ),
                 ]
             })
             .collect(),

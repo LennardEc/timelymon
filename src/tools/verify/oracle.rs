@@ -1,6 +1,12 @@
-//! The VeriMon oracle (moved from `src/bin/verify.rs`): run once per
-//! (MonPoly formula, signature, trace) and cached on disk; the MonPoly log is
-//! written from the [`Trace`].
+//! The VeriMon oracle (moved from `src/bin/verify.rs`). A trace may leave
+//! time points without a timestamp, and a monitor must then emit exactly what
+//! holds for every timestamp they can still get. VeriMon needs a timestamp on
+//! every time point, so it runs once per [`Completion`] of the trace (each
+//! such time point given one timestamp its neighbours allow, all
+//! combinations, see [`Completions`]), every run cached on disk by
+//! (MonPoly formula, signature, trace, completion); the expected verdicts are
+//! those every completion agrees on ([`CertainVerdicts`]). The MonPoly logs
+//! are written from the [`Trace`].
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -134,7 +140,9 @@ pub struct OracleSpec<'a> {
     pub monpoly_formula: &'a str,
     pub sig: &'a Path,
     pub trace: &'a Trace,
-    /// A MonPoly-format twin of the log; converted from the trace when absent.
+    /// A MonPoly-format twin of the log; converted from the trace when absent
+    /// or when the trace leaves time points without a timestamp (a twin is
+    /// one completion only).
     pub verimon_log: Option<&'a Path>,
     pub verimon: &'a Path,
     pub report_dir: &'a Path,
@@ -148,10 +156,11 @@ pub struct OracleSpec<'a> {
 /// The log CONTENT is part of the key: hashing paths alone silently reused a
 /// stale oracle whenever a trace file was regenerated in place (observed
 /// 2026-07-16 while minimizing soak failures: a rewritten log diffed against
-/// the previous content's verdicts). A prefix, the prefixed format and the
-/// `min` base are appended only when used, so the keys of existing caches stay
+/// the previous content's verdicts). A prefix, the prefixed format, the
+/// `min` base and the timestamps a completion gives the time points without
+/// one are appended only when used, so the keys of existing caches stay
 /// valid; a prefix hashes only the lines it reads.
-pub fn cache_key(spec: &OracleSpec) -> u64 {
+pub fn cache_key(spec: &OracleSpec, completion: &Completion) -> u64 {
     let mut h = Fnv1a::default();
     let src = spec.trace.source();
     let eat_file = |h: &mut Fnv1a, path: &Path, lines: Option<usize>| {
@@ -197,6 +206,10 @@ pub fn cache_key(spec: &OracleSpec) -> u64 {
     if spec.base != OracleTpBase::Zero {
         h.write(format!("base={}", spec.base.name()).as_bytes());
     }
+    if !completion.open().is_empty() {
+        let given: Vec<String> = completion.open().iter().map(|(tp, ts)| format!("{tp}@{ts}")).collect();
+        h.write(format!("completion={}", given.join(",")).as_bytes());
+    }
     h.finish()
 }
 
@@ -228,67 +241,260 @@ pub fn monpoly_tuple(fact: &Formula) -> Result<(String, String), String> {
     }
 }
 
-/// Writes the trace in MonPoly log format so VeriMon can read it: one `@ts`
-/// line per time point from the base's origin to the largest tp (MonPoly
-/// numbers time points by line position, so the oracle's tps line up with
-/// TimelyMon's), tuples grouped per predicate in first-appearance order. A
-/// point with a timestamp (from its facts) prints it; a gap, and a point
-/// without a timestamp (one a file ELAPSED claim names, say), prints the
-/// previous known timestamp. Returns the number of gaps.
-pub fn write_monpoly_log(trace: &Trace, base: OracleTpBase, out: &Path) -> Result<usize, String> {
-    let (Some(_), Some(max_tp)) = (trace.min_tp(), trace.max_tp()) else {
+/// How many completions a trace has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompletionCount {
+    Finite(u64),
+    /// A time point after the last timestamp can take any larger one, or the
+    /// number does not fit in 64 bits.
+    Unbounded,
+}
+
+impl CompletionCount {
+    /// At most `cap` completions.
+    pub fn within(self, cap: usize) -> bool {
+        matches!(self, CompletionCount::Finite(n) if n <= cap as u64)
+    }
+
+    /// The number, or `unbounded`.
+    pub fn render(self) -> String {
+        match self {
+            CompletionCount::Finite(n) => n.to_string(),
+            CompletionCount::Unbounded => "unbounded".to_string(),
+        }
+    }
+
+    fn times(self, other: CompletionCount) -> CompletionCount {
+        match (self, other) {
+            (CompletionCount::Finite(a), CompletionCount::Finite(b)) => {
+                a.checked_mul(b).map_or(CompletionCount::Unbounded, CompletionCount::Finite)
+            }
+            _ => CompletionCount::Unbounded,
+        }
+    }
+}
+
+/// `n` choose `k`, `None` beyond 64 bits.
+fn binomial(n: u64, k: u64) -> Option<u64> {
+    let k = k.min(n - k);
+    let mut r: u128 = 1;
+    for i in 1..=k {
+        // r is (n - k + i - 1) choose (i - 1): the product divides exactly.
+        r = r * u128::from(n - k + i) / u128::from(i);
+        if r > u128::from(u64::MAX) {
+            return None;
+        }
+    }
+    Some(r as u64)
+}
+
+/// Consecutive time points the trace gives no timestamp, and the timestamps
+/// they can take: from the timestamp before them (0 when there is none) up to
+/// the one after them (no bound when there is none), never decreasing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OpenRun {
+    /// Where the first of them is in [`Completions::timestamps`].
+    start: usize,
+    len: usize,
+    lo: usize,
+    hi: Option<usize>,
+}
+
+impl OpenRun {
+    /// The non-decreasing sequences of `len` timestamps in `lo..=hi`:
+    /// `hi - lo + len` choose `len`.
+    fn count(&self) -> CompletionCount {
+        let Some(hi) = self.hi else { return CompletionCount::Unbounded };
+        binomial((hi - self.lo + self.len) as u64, self.len as u64).map_or(CompletionCount::Unbounded, CompletionCount::Finite)
+    }
+
+    fn slots(&self) -> std::ops::Range<usize> {
+        self.start..self.start + self.len
+    }
+}
+
+/// One completion: a timestamp for every time point of the oracle's MonPoly
+/// log, from its origin to the trace's largest tp.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completion {
+    origin: usize,
+    timestamps: Vec<usize>,
+    /// The time points the trace gives no timestamp, each with the one this
+    /// completion gives it, in tp order.
+    open: Vec<(usize, usize)>,
+}
+
+impl Completion {
+    /// The tp of the log's first line.
+    pub fn origin(&self) -> usize {
+        self.origin
+    }
+
+    /// The tp of the log's last line.
+    pub fn last_tp(&self) -> usize {
+        self.origin + self.timestamps.len() - 1
+    }
+
+    pub fn timestamp(&self, tp: usize) -> usize {
+        self.timestamps[tp - self.origin]
+    }
+
+    /// `(tp, timestamp)` of every time point the trace gives no timestamp.
+    pub fn open(&self) -> &[(usize, usize)] {
+        &self.open
+    }
+}
+
+/// Every completion of a trace: each time point the trace gives no timestamp
+/// takes every timestamp between its nearest timestamped neighbours (0 below
+/// the first timestamp, no bound above the last), timestamps never
+/// decreasing along tps, in all combinations. The time points are those of
+/// the oracle's MonPoly log, from the base's origin to the largest tp; a time
+/// point only a claim names, one whose fact lines carry no `ts=` and a tp the
+/// trace skips have no timestamp. A trace whose every time point has one has
+/// exactly one completion.
+///
+/// An iterator, the latest time point varying fastest. Iterating a trace
+/// whose last time points have no timestamp panics: check [`Self::number`].
+#[derive(Clone, Debug)]
+pub struct Completions {
+    origin: usize,
+    /// The timestamps of the completion `next` yields, by tp from `origin`.
+    timestamps: Vec<usize>,
+    open: Vec<OpenRun>,
+    count: CompletionCount,
+    /// Every completion was yielded.
+    done: bool,
+}
+
+impl Completions {
+    pub fn of(trace: &Trace, base: OracleTpBase) -> Completions {
+        let origin = base.origin(trace);
+        let last = trace.max_tp().unwrap_or(origin).max(origin);
+        let known: Vec<Option<usize>> =
+            (origin..=last).map(|tp| trace.point_of_tp(tp).and_then(|p| trace.points()[p].ts)).collect();
+        Completions::over(origin, &known)
+    }
+
+    /// The completions of `known[i]`, the timestamp of tp `origin + i` or
+    /// `None`. The known timestamps never decrease.
+    fn over(origin: usize, known: &[Option<usize>]) -> Completions {
+        let mut open = Vec::new();
+        let mut below = 0;
+        let mut i = 0;
+        while i < known.len() {
+            if let Some(ts) = known[i] {
+                below = ts;
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < known.len() && known[i].is_none() {
+                i += 1;
+            }
+            open.push(OpenRun { start, len: i - start, lo: below, hi: known.get(i).copied().flatten() });
+        }
+        let mut timestamps: Vec<usize> = known.iter().map(|t| t.unwrap_or(0)).collect();
+        for run in &open {
+            timestamps[run.slots()].fill(run.lo);
+        }
+        let count = open.iter().fold(CompletionCount::Finite(1), |c, run| c.times(run.count()));
+        Completions { origin, timestamps, open, count, done: known.is_empty() }
+    }
+
+    pub fn number(&self) -> CompletionCount {
+        self.count
+    }
+
+    /// The time points without a timestamp, in tp order.
+    pub fn open_time_points(&self) -> Vec<usize> {
+        self.open.iter().flat_map(|run| run.slots().map(|i| self.origin + i)).collect()
+    }
+
+    /// Moves to the next completion: the latest time point without a
+    /// timestamp that can still grow grows by one, the later ones of its run
+    /// take the same timestamp, and the runs after it start over at their
+    /// lower bound. False after the last completion.
+    fn advance(&mut self) -> bool {
+        for run in self.open.iter().rev() {
+            let hi = run.hi.expect("the completions of a time point after the last timestamp are unbounded");
+            let slots = &mut self.timestamps[run.slots()];
+            if let Some(i) = slots.iter().rposition(|&ts| ts < hi) {
+                let ts = slots[i] + 1;
+                slots[i..].fill(ts);
+                return true;
+            }
+            slots.fill(run.lo);
+        }
+        false
+    }
+}
+
+impl Iterator for Completions {
+    type Item = Completion;
+
+    fn next(&mut self) -> Option<Completion> {
+        if self.done {
+            return None;
+        }
+        let open = self.open_time_points().into_iter().map(|tp| (tp, self.timestamps[tp - self.origin])).collect();
+        let completion = Completion { origin: self.origin, timestamps: self.timestamps.clone(), open };
+        self.done = !self.advance();
+        Some(completion)
+    }
+}
+
+/// Writes the trace in MonPoly log format so VeriMon can read it, with the
+/// timestamps of `completion`: one `@ts` line per time point from the
+/// completion's origin to the largest tp (MonPoly numbers time points by line
+/// position, so the oracle's tps line up with TimelyMon's), tuples grouped per
+/// predicate in first-appearance order. A tp the trace skips is an empty
+/// line. Returns the number of skipped tps.
+pub fn write_monpoly_log(trace: &Trace, completion: &Completion, out: &Path) -> Result<usize, String> {
+    if trace.points().is_empty() {
         return Err(format!("trace {} has no time points", trace.source().describe()));
-    };
+    }
     let mut lines = String::new();
     let mut gaps = 0usize;
-    let mut known_ts = 0usize;
-    for tp in base.origin(trace)..=max_tp {
-        let point = trace.point_of_tp(tp).map(|p| &trace.points()[p]);
-        match point {
-            Some(p) => {
-                known_ts = p.ts.unwrap_or(known_ts);
-                let mut order: Vec<String> = Vec::new();
-                let mut grouped: BTreeMap<String, String> = BTreeMap::new();
-                for fact in &p.facts {
-                    let (name, tuple) = monpoly_tuple(fact)?;
-                    if !grouped.contains_key(&name) {
-                        order.push(name.clone());
-                    }
-                    grouped.entry(name).or_default().push_str(&tuple);
-                }
-                let body: Vec<String> = order.into_iter().map(|n| format!("{n}{}", grouped[&n])).collect();
-                if body.is_empty() {
-                    lines.push_str(&format!("@{known_ts}\n"));
-                } else {
-                    lines.push_str(&format!("@{known_ts} {}\n", body.join(" ")));
-                }
+    for tp in completion.origin()..=completion.last_tp() {
+        let ts = completion.timestamp(tp);
+        let Some(p) = trace.point_of_tp(tp).map(|p| &trace.points()[p]) else {
+            gaps += 1;
+            lines.push_str(&format!("@{ts}\n"));
+            continue;
+        };
+        let mut order: Vec<String> = Vec::new();
+        let mut grouped: BTreeMap<String, String> = BTreeMap::new();
+        for fact in &p.facts {
+            let (name, tuple) = monpoly_tuple(fact)?;
+            if !grouped.contains_key(&name) {
+                order.push(name.clone());
             }
-            None => {
-                gaps += 1;
-                lines.push_str(&format!("@{known_ts}\n"));
-            }
+            grouped.entry(name).or_default().push_str(&tuple);
+        }
+        let body: Vec<String> = order.into_iter().map(|n| format!("{n}{}", grouped[&n])).collect();
+        if body.is_empty() {
+            lines.push_str(&format!("@{ts}\n"));
+        } else {
+            lines.push_str(&format!("@{ts} {}\n", body.join(" ")));
         }
     }
     fs::write(out, lines).map_err(|e| format!("cannot write converted log {}: {e}", out.display()))?;
     Ok(gaps)
 }
 
-/// The cached oracle of `spec`, generated with VeriMon on a cache miss.
-pub fn ensure_oracle(spec: &OracleSpec, given: Option<&Path>) -> Result<PathBuf, String> {
-    if let Some(p) = given {
-        if !p.exists() {
-            return Err(format!("--oracle-file {} does not exist", p.display()));
-        }
-        return Ok(p.to_path_buf());
-    }
-    let key = cache_key(spec);
+/// VeriMon's output on one completion of `spec`'s trace, cached on disk and
+/// generated on a cache miss. The MonPoly twin of the log stands in for the
+/// conversion only when the trace gives every time point a timestamp.
+fn ensure_completion(spec: &OracleSpec, completion: &Completion) -> Result<PathBuf, String> {
+    let key = cache_key(spec, completion);
     let cache = spec.report_dir.join(format!("oracle_{key:016x}.txt"));
     if cache.exists() && !spec.regenerate {
         println!("oracle: cached {}", cache.display());
         return Ok(cache);
     }
 
-    let vlog = match spec.verimon_log {
+    let vlog = match spec.verimon_log.filter(|_| completion.open().is_empty()) {
         Some(v) => {
             if !v.exists() {
                 return Err(format!("--verimon-log file {} does not exist", v.display()));
@@ -296,11 +502,10 @@ pub fn ensure_oracle(spec: &OracleSpec, given: Option<&Path>) -> Result<PathBuf,
             v.to_path_buf()
         }
         None => {
-            // No MonPoly-format twin: convert the trace ourselves.
             let converted = spec.report_dir.join(format!("converted_{key:016x}.mlog"));
             if !converted.exists() || spec.regenerate {
                 println!("oracle: converting {} to MonPoly log format...", spec.trace.source().path.display());
-                let gaps = write_monpoly_log(spec.trace, spec.base, &converted)?;
+                let gaps = write_monpoly_log(spec.trace, completion, &converted)?;
                 if gaps > 0 {
                     println!(
                         "  note: {gaps} timepoint gap(s) in the log were emitted as empty \
@@ -372,6 +577,114 @@ pub fn ensure_oracle(spec: &OracleSpec, given: Option<&Path>) -> Result<PathBuf,
     Ok(cache)
 }
 
+/// The verdicts a run must emit by VeriMon: those that hold whatever
+/// timestamps the trace's time points without one still get. VeriMon runs on
+/// every completion of the trace, and a verdict is expected exactly when
+/// every completion has it. A verdict beyond these is unsound (a timestamp
+/// the time point can still get refutes it), one of these the run lacks is
+/// lost. A trace with more completions than the cap has no VeriMon oracle:
+/// its runs fail with `no-oracle`.
+#[derive(Clone, Debug)]
+pub struct CertainVerdicts {
+    completions: CompletionCount,
+    /// What every completion has; `None` when there are too many completions.
+    agreed: Option<VerdictMultiset>,
+    /// What some completion has.
+    any: VerdictMultiset,
+    /// VeriMon's output on each completion, in completion order.
+    files: Vec<PathBuf>,
+}
+
+impl CertainVerdicts {
+    /// VeriMon on every completion of `spec`'s trace, when there are at most
+    /// `cap` of them.
+    pub fn generate(spec: &OracleSpec, cap: usize) -> Result<CertainVerdicts, String> {
+        let completions = Completions::of(spec.trace, spec.base);
+        let count = completions.number();
+        let open = completions.open_time_points();
+        if !open.is_empty() {
+            let shown: Vec<String> = open.iter().take(10).map(usize::to_string).collect();
+            println!(
+                "oracle: {} time point(s) without a timestamp (tp {}{}): {} completion(s)",
+                open.len(),
+                shown.join(", "),
+                if open.len() > shown.len() { ", ..." } else { "" },
+                count.render()
+            );
+            if spec.verimon_log.is_some() {
+                println!("  note: the MonPoly twin of the log is one completion only; the trace is converted instead");
+            }
+        }
+        if !count.within(cap) {
+            println!("oracle: {} completions exceed --oracle-max-completions {cap}: no VeriMon oracle", count.render());
+            return Ok(CertainVerdicts::over_cap(count));
+        }
+        let mut outcomes = Vec::new();
+        let mut files = Vec::new();
+        for completion in completions {
+            let file = ensure_completion(spec, &completion)?;
+            outcomes.push(load_oracle(&file, spec.base, spec.trace));
+            files.push(file);
+        }
+        Ok(CertainVerdicts::agreed_by(outcomes, files))
+    }
+
+    /// A pre-computed VeriMon output (`--oracle-file`), taken as the
+    /// expected verdicts as it is.
+    pub fn given(path: &Path, base: OracleTpBase, trace: &Trace) -> Result<CertainVerdicts, String> {
+        if !path.exists() {
+            return Err(format!("--oracle-file {} does not exist", path.display()));
+        }
+        let open = Completions::of(trace, base).open_time_points().len();
+        if open > 0 {
+            println!(
+                "  note: the trace leaves {open} time point(s) without a timestamp; --oracle-file is taken as \
+                 the expected verdicts as it is"
+            );
+        }
+        Ok(CertainVerdicts::agreed_by(vec![load_oracle(path, base, trace)], vec![path.to_path_buf()]))
+    }
+
+    /// The verdicts of each completion's VeriMon run (at least one), and the
+    /// files they came from.
+    pub fn agreed_by(outcomes: Vec<VerdictMultiset>, files: Vec<PathBuf>) -> CertainVerdicts {
+        let mut outcomes = outcomes.into_iter();
+        let first = outcomes.next().expect("a trace has at least one completion");
+        let mut completions = 1u64;
+        let (mut agreed, mut any) = (first.clone(), first);
+        for outcome in outcomes {
+            agreed = agreed.intersection(&outcome);
+            any = any.union(&outcome);
+            completions += 1;
+        }
+        CertainVerdicts { completions: CompletionCount::Finite(completions), agreed: Some(agreed), any, files }
+    }
+
+    /// No oracle: the trace has `completions` completions, more than the cap.
+    pub fn over_cap(completions: CompletionCount) -> CertainVerdicts {
+        CertainVerdicts { completions, agreed: None, any: VerdictMultiset::default(), files: Vec::new() }
+    }
+
+    /// The expected verdicts; `None` when there were too many completions.
+    pub fn expected(&self) -> Option<&VerdictMultiset> {
+        self.agreed.as_ref()
+    }
+
+    pub fn completions(&self) -> CompletionCount {
+        self.completions
+    }
+
+    /// The verdicts some completion has and another lacks: a run must not
+    /// emit them.
+    pub fn uncertain(&self) -> usize {
+        self.any.distinct() - self.agreed.as_ref().map_or(0, VerdictMultiset::distinct)
+    }
+
+    pub fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
+}
+
 /// The oracle's verdicts per trace tp, numerically normalized (VeriMon's
 /// printer is lossy on floats).
 pub fn load_oracle(path: &Path, base: OracleTpBase, trace: &Trace) -> VerdictMultiset {
@@ -431,6 +744,19 @@ pub fn apply_unbounded_translation(monpoly_formula: &str, spec: Option<&str>, tr
 mod tests {
     use super::*;
     use crate::tools::verify::trace::TraceSource;
+    use crate::tools::verdicts::CanonicalVerdict;
+    use std::collections::BTreeSet;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("verify_oracle_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn timestamps(c: &Completion) -> Vec<usize> {
+        (c.origin()..=c.last_tp()).map(|tp| c.timestamp(tp)).collect()
+    }
 
     #[test]
     fn converter_grouping_gap_fill_and_duplicates() {
@@ -449,18 +775,20 @@ mod tests {
         )
         .unwrap();
         let trace = Trace::read(&TraceSource::new(csv), &[]).unwrap();
-        assert_eq!(write_monpoly_log(&trace, OracleTpBase::Zero, &out), Ok(1));
-        let got = fs::read_to_string(&out).unwrap();
+        let completions: Vec<Completion> = Completions::of(&trace, OracleTpBase::Zero).collect();
+        assert_eq!(completions.len(), 6, "the skipped tp 1 takes 0..=5");
+        assert_eq!(write_monpoly_log(&trace, &completions[0], &out), Ok(1));
         // tp 0: tuples grouped per predicate in first-appearance order,
         // duplicate lines preserved verbatim (MonPoly dedupes on its side);
-        // tp 1 is a gap: a bare @ts line carrying the last known ts keeps
-        // MonPoly's line-position tp numbering aligned; watermarks ignored.
-        assert_eq!(got, "@0 A(7,8)(7,8)(4,2) B(1,2)\n@0\n@5 B(7,8)\n");
+        // tp 1 is a gap: a bare @ts line keeps MonPoly's line-position tp
+        // numbering aligned; watermarks ignored.
+        assert_eq!(fs::read_to_string(&out).unwrap(), "@0 A(7,8)(7,8)(4,2) B(1,2)\n@0\n@5 B(7,8)\n");
+        assert_eq!(write_monpoly_log(&trace, &completions[5], &out), Ok(1));
+        assert_eq!(fs::read_to_string(&out).unwrap(), "@0 A(7,8)(7,8)(4,2) B(1,2)\n@5\n@5 B(7,8)\n");
     }
 
-    /// A point that only a file ELAPSED claim names has no timestamp and
-    /// prints the previous known one, as a gap does; `min` starts at the
-    /// smallest tp.
+    /// A point that only a file ELAPSED claim names has no timestamp, as a
+    /// skipped tp has none; `min` starts at the smallest tp.
     #[test]
     fn claimed_points_without_timestamps_and_the_min_base() {
         let dir = std::env::temp_dir();
@@ -468,7 +796,158 @@ mod tests {
         let out = dir.join(format!("verify_converter_min_{}.mlog", std::process::id()));
         fs::write(&csv, "A, tp=10, ts=100, x0=1\n>ELAPSED 12<\nA, tp=14, ts=150, x0=2\n").unwrap();
         let trace = Trace::read(&TraceSource::new(csv), &[]).unwrap();
-        assert_eq!(write_monpoly_log(&trace, OracleTpBase::Min, &out), Ok(2));
+        let mut completions = Completions::of(&trace, OracleTpBase::Min);
+        assert_eq!(completions.open_time_points(), vec![11, 12, 13]);
+        // three non-decreasing timestamps in 100..=150: 53 choose 3
+        assert_eq!(completions.number(), CompletionCount::Finite(23_426));
+        let first = completions.next().unwrap();
+        assert_eq!(first.open(), &[(11, 100), (12, 100), (13, 100)]);
+        assert_eq!(write_monpoly_log(&trace, &first, &out), Ok(2));
         assert_eq!(fs::read_to_string(&out).unwrap(), "@100 A(1)\n@100\n@100\n@100\n@150 A(2)\n");
+        assert_eq!(completions.next().unwrap().open(), &[(11, 100), (12, 100), (13, 101)], "the latest varies fastest");
+        assert_eq!(Completions::of(&trace, OracleTpBase::Zero).open_time_points().len(), 13, "tps 0..10 too");
+    }
+
+    /// The completions are exactly the non-decreasing fillings of the open
+    /// time points between their timestamped neighbours, each once, as many
+    /// as counted, in order with the latest time point varying fastest.
+    #[test]
+    fn completions_enumerate_every_non_decreasing_filling_once() {
+        let known = [Some(1), None, None, Some(3), None, Some(4), Some(4)];
+        let completions = Completions::over(0, &known);
+        assert_eq!(completions.open_time_points(), vec![1, 2, 4]);
+        // 3 - 1 + 2 choose 2 for tps 1 and 2, 4 - 3 + 1 choose 1 for tp 4
+        assert_eq!(completions.number(), CompletionCount::Finite(12));
+        let got: Vec<Vec<usize>> = completions.map(|c| timestamps(&c)).collect();
+        assert_eq!(got[0], [1, 1, 1, 3, 3, 4, 4], "starts at every lower bound");
+        assert_eq!(got[1], [1, 1, 1, 3, 4, 4, 4]);
+        assert_eq!(got[2], [1, 1, 2, 3, 3, 4, 4]);
+        assert_eq!(got[11], [1, 3, 3, 3, 4, 4, 4], "ends at every upper bound");
+        let mut want = BTreeSet::new();
+        for a in 0..=5 {
+            for b in 0..=5 {
+                for c in 0..=5 {
+                    let seq = vec![1, a, b, 3, c, 4, 4];
+                    if seq.windows(2).all(|w| w[0] <= w[1]) {
+                        want.insert(seq);
+                    }
+                }
+            }
+        }
+        assert_eq!(got.len(), 12);
+        assert_eq!(got.iter().cloned().collect::<BTreeSet<_>>(), want, "each filling once");
+    }
+
+    #[test]
+    fn completion_counts_at_the_edges() {
+        let one = Completions::over(0, &[Some(2), Some(2), Some(7)]);
+        assert_eq!(one.number(), CompletionCount::Finite(1));
+        let only: Vec<Completion> = one.collect();
+        assert_eq!((only.len(), only[0].open()), (1, &[][..]), "a fully timestamped trace is its one completion");
+        assert_eq!(timestamps(&only[0]), [2, 2, 7]);
+        let leading: Vec<Vec<usize>> = Completions::over(0, &[None, Some(2)]).map(|c| timestamps(&c)).collect();
+        assert_eq!(leading, [[0, 2], [1, 2], [2, 2]], "no timestamp below: from 0");
+        let tied: Vec<Vec<usize>> = Completions::over(5, &[Some(4), None, Some(4)]).map(|c| timestamps(&c)).collect();
+        assert_eq!(tied, [[4, 4, 4]], "equal neighbours leave one timestamp");
+        let trailing = Completions::over(0, &[Some(1), None]);
+        assert_eq!(trailing.number(), CompletionCount::Unbounded, "no timestamp above: no bound");
+        assert!(!trailing.number().within(usize::MAX));
+        let mut wide = vec![Some(0)];
+        wide.extend(std::iter::repeat(None).take(100));
+        wide.push(Some(1_000_000));
+        assert_eq!(Completions::over(0, &wide).number(), CompletionCount::Unbounded, "beyond 64 bits");
+        assert!(CompletionCount::Finite(64).within(64) && !CompletionCount::Finite(65).within(64));
+        assert_eq!((CompletionCount::Finite(4).render(), CompletionCount::Unbounded.render()), ("4".into(), "unbounded".into()));
+        assert_eq!(binomial(53, 3), Some(23_426));
+        assert_eq!(binomial(67, 33), Some(14_226_520_737_620_288_370));
+        assert_eq!(binomial(68, 34), None);
+    }
+
+    /// soak_flake_168's tp 37 exists only through its claim: it lies between
+    /// tp 36 (timestamp 47) and tp 38 (timestamp 50), so it has four
+    /// completions.
+    #[test]
+    fn soak_flake_168_has_four_completions() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv");
+        let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
+        let completions = Completions::of(&trace, OracleTpBase::Zero);
+        assert_eq!((completions.open_time_points(), completions.number()), (vec![37], CompletionCount::Finite(4)));
+        let given: Vec<Vec<(usize, usize)>> = completions.map(|c| c.open().to_vec()).collect();
+        assert_eq!(given, [[(37, 47)], [(37, 48)], [(37, 49)], [(37, 50)]]);
+    }
+
+    fn verdicts(text: &str) -> VerdictMultiset {
+        VerdictMultiset::from_m1_text(text.as_bytes()).unwrap().0
+    }
+
+    /// The expected verdicts are those every completion has; the others are
+    /// uncertain, and too many completions leave no expected verdicts.
+    #[test]
+    fn certain_verdicts_are_the_intersection_of_the_completions() {
+        let a = verdicts("(1): Time point(s) 0-2\n(2): Time point(s) 3\n");
+        let b = verdicts("(1): Time point(s) 0-2\n(3): Time point(s) 3\n");
+        let c = verdicts("(1): Time point(s) 0-1\n(2): Time point(s) 3\n(9): Time point(s) 4\n");
+        let certain = CertainVerdicts::agreed_by(vec![a.clone(), b, c], vec![PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")]);
+        assert_eq!(certain.expected(), Some(&verdicts("(1): Time point(s) 0-1\n")));
+        assert_eq!(certain.completions(), CompletionCount::Finite(3));
+        // (1) at tp 2, (2) and (3) at tp 3, (9) at tp 4
+        assert_eq!(certain.uncertain(), 4);
+        assert_eq!(certain.files().len(), 3);
+        let single = CertainVerdicts::agreed_by(vec![a.clone()], Vec::new());
+        assert_eq!((single.expected(), single.uncertain()), (Some(&a), 0), "one completion: its verdicts");
+        let over = CertainVerdicts::over_cap(CompletionCount::Finite(65));
+        assert_eq!((over.expected(), over.completions(), over.uncertain()), (None, CompletionCount::Finite(65), 0));
+    }
+
+    /// `generate` runs VeriMon once per completion, caches each run under
+    /// its own key and intersects them; over the cap it runs nothing. The
+    /// stand-in VeriMon prints, at every time point, `(0)` and 1000 plus the
+    /// time point's timestamp, so only soak_flake_168's tp 37 has uncertain
+    /// verdicts, one per timestamp it can take.
+    #[test]
+    fn generate_runs_every_completion_and_caches_each() {
+        let dir = scratch("generate");
+        let verimon = dir.join("verimon.sh");
+        fs::write(
+            &verimon,
+            "#!/bin/sh\n\
+             while [ $# -gt 0 ]; do if [ \"$1\" = -log ]; then log=$2; fi; shift; done\n\
+             awk '{ ts = substr($1, 2); printf \"@%s (time point %d): (0) (%d)\\n\", ts, NR - 1, 1000 + ts }' \"$log\"\n",
+        )
+        .unwrap();
+        let mut perm = fs::metadata(&verimon).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o755);
+        fs::set_permissions(&verimon, perm).unwrap();
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv");
+        let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
+        let sig = PathBuf::from("data/Linear/sig.sig");
+        let spec = OracleSpec {
+            monpoly_formula: "A(x,y)",
+            sig: &sig,
+            trace: &trace,
+            verimon_log: None,
+            verimon: &verimon,
+            report_dir: &dir,
+            regenerate: false,
+            timeout: Some(Duration::from_secs(60)),
+            base: OracleTpBase::Zero,
+        };
+        let certain = CertainVerdicts::generate(&spec, 64).unwrap();
+        assert_eq!(certain.completions(), CompletionCount::Finite(4));
+        let files: BTreeSet<&PathBuf> = certain.files().iter().collect();
+        assert_eq!(files.len(), 4, "one cached oracle per completion");
+        let expected = certain.expected().unwrap();
+        assert_eq!(expected.time_points(), 44);
+        assert_eq!(expected.distinct(), 2 * 44 - 1, "tp 37 keeps only (0)");
+        assert_eq!(certain.uncertain(), 4, "tp 37 with 1047, 1048, 1049 and 1050");
+        assert_eq!(expected.count(&CanonicalVerdict { tp: 38, valuation: "(1050)".into() }), 1);
+        assert_eq!(expected.count(&CanonicalVerdict { tp: 37, valuation: "(0)".into() }), 1);
+        // A second generation reads the cache.
+        fs::remove_file(&verimon).unwrap();
+        let again = CertainVerdicts::generate(&spec, 64).unwrap();
+        assert_eq!((again.files(), again.expected()), (certain.files(), certain.expected()));
+        let over = CertainVerdicts::generate(&spec, 3).unwrap();
+        assert_eq!((over.expected(), over.completions()), (None, CompletionCount::Finite(4)));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
