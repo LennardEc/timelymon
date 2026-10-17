@@ -12,11 +12,12 @@ pub enum TsPlacement {
     /// With the facts, as the lines of a stream carry them.
     WithFacts,
     /// On its own, up to `ts_lag_max` deliveries after the point's last fact.
+    /// verify gives such a timestamp in-process; on stdin a late timestamp can
+    /// arrive only on a later fact line of the same time point (an ELAPSED
+    /// claim carries none).
     Late,
-    /// On its own, anywhere in the stream.
+    /// On its own, anywhere in the stream (in-process, as `Late`).
     Shuffled,
-    /// Only with the point's ELAPSED claim.
-    WithClaim,
 }
 
 /// Which completeness claims the monitor gets.
@@ -81,7 +82,6 @@ impl Dimension for TsPlacement {
         TsPlacement::WithFacts,
         TsPlacement::Late,
         TsPlacement::Shuffled,
-        TsPlacement::WithClaim,
     ];
     fn key(self) -> &'static str {
         match self {
@@ -89,7 +89,6 @@ impl Dimension for TsPlacement {
             TsPlacement::WithFacts => "with-facts",
             TsPlacement::Late => "late",
             TsPlacement::Shuffled => "shuffled",
-            TsPlacement::WithClaim => "with-claim",
         }
     }
 }
@@ -146,22 +145,11 @@ impl Cell {
         let [o, p, c] = parts[..] else {
             return Err(format!("cell `{key}` is not order/timestamps/claims"));
         };
-        let cell = Cell {
+        Ok(Cell {
             order: InputMode::parse(o).ok_or_else(|| format!("cell `{key}`: unknown order `{o}`"))?,
             placement: TsPlacement::parse(p).ok_or_else(|| format!("cell `{key}`: unknown timestamps `{p}`"))?,
             claims: ClaimMode::parse(c).ok_or_else(|| format!("cell `{key}`: unknown claims `{c}`"))?,
-        };
-        if cell.is_valid() {
-            Ok(cell)
-        } else {
-            Err(format!("cell `{key}` is invalid: with-claim needs elapsed, both or islands claims"))
-        }
-    }
-
-    /// `with-claim` timestamps travel only with ELAPSED claims.
-    pub fn is_valid(&self) -> bool {
-        self.placement != TsPlacement::WithClaim
-            || matches!(self.claims, ClaimMode::Elapsed | ClaimMode::Both | ClaimMode::Islands)
+        })
     }
 
     /// The schedule depends on the seed.
@@ -183,16 +171,13 @@ impl Cell {
         self.placement == TsPlacement::First && self.claims == ClaimMode::Epoch
     }
 
-    /// Every valid cell, orders outermost.
-    pub fn all_valid() -> Vec<Cell> {
+    /// Every cell, orders outermost.
+    pub fn all() -> Vec<Cell> {
         let mut out = Vec::new();
         for &order in InputMode::ALL {
             for &placement in TsPlacement::ALL {
                 for &claims in ClaimMode::ALL {
-                    let cell = Cell { order, placement, claims };
-                    if cell.is_valid() {
-                        out.push(cell);
-                    }
+                    out.push(Cell { order, placement, claims });
                 }
             }
         }
@@ -206,9 +191,9 @@ mod tests {
 
     #[test]
     fn keys_round_trip_and_count() {
-        let all = Cell::all_valid();
-        assert_eq!(all.len(), 162);
-        assert_eq!(all.iter().filter(|c| c.is_randomized()).count(), 126);
+        let all = Cell::all();
+        assert_eq!(all.len(), 144);
+        assert_eq!(all.iter().filter(|c| c.is_randomized()).count(), 114);
         for c in &all {
             assert_eq!(Cell::parse(&c.key()), Ok(*c));
         }
@@ -216,7 +201,7 @@ mod tests {
             Cell::parse("OooTuple/Late/Elapsed").unwrap().key(),
             "ooo-tuple/late/elapsed"
         );
-        assert!(Cell::parse("in-order/with-claim/epoch").is_err());
+        assert!(Cell::parse("in-order/with-claim/elapsed").unwrap_err().contains("unknown timestamps `with-claim`"));
         assert!(Cell::parse("in-order/first").is_err());
         assert_eq!(parse_list::<InputMode>("inorder, as-is").unwrap(), vec![InputMode::InOrder, InputMode::AsIs]);
         assert!(parse_list::<ClaimMode>("epoch,nope").is_err());

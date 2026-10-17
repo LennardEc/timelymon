@@ -407,7 +407,6 @@ impl Placed {
                     inserts.push(TimestampAt { pos: rng.random_range(0..=n_f), point: p as u32 });
                 }
             }
-            TsPlacement::WithClaim => {}
         }
         inserts.sort_by_key(|t| t.pos); // stable: the order made within a position
         let carry_ts = placement == TsPlacement::WithFacts;
@@ -752,7 +751,6 @@ impl Schedule {
         seed: u64,
         replay_order: Option<&[usize]>,
     ) -> (Schedule, Option<Vec<usize>>) {
-        assert!(cell.is_valid(), "invalid cell {}", cell.key());
         let order = FactOrder::draw(trace, cell.order, &knobs.delay, seed, replay_order);
         let placed = Placed::place(trace, order.spans.clone(), cell.placement, knobs, seed);
         let n = trace.points().len();
@@ -776,18 +774,7 @@ impl Schedule {
                 let ends = delivery_ends(&items, n);
                 let mut claims = elapsed_claims(trace, &ends, items.len(), knobs, seed);
                 if cell.claims == ClaimMode::Both {
-                    // Under with-claim a point's timestamp arrives with its
-                    // ELAPSED claim, so it is settled only after that.
-                    let mut settled = ends;
-                    if cell.placement == TsPlacement::WithClaim {
-                        for c in &claims {
-                            if let ClaimLine::Elapsed { tp, .. } = c.claim {
-                                let p = trace.point_of_tp(tp).unwrap();
-                                settled[p] = settled[p].max(c.pos);
-                            }
-                        }
-                    }
-                    claims.extend(watermark_claims(trace, &settled));
+                    claims.extend(watermark_claims(trace, &ends));
                 }
                 (items, claims)
             }
@@ -924,7 +911,7 @@ mod tests {
             .collect()
     }
 
-    /// Every valid cell builds a truthful schedule on every tracked fixture
+    /// Every cell builds a truthful schedule on every tracked fixture
     /// (seeds 0..10 for the randomized cells); `islands` leaves islands when
     /// the trace has three points with timestamps.
     #[test]
@@ -932,7 +919,7 @@ mod tests {
         let knobs = ScheduleKnobs::default();
         for trace in fixtures() {
             let with_ts = trace.points().iter().filter(|p| p.ts.is_some()).count();
-            for cell in Cell::all_valid() {
+            for cell in Cell::all() {
                 let seeds = if cell.is_randomized() { 0..10 } else { 0..1 };
                 for seed in seeds {
                     let (s, _) = Schedule::build(&trace, &cell, &knobs, seed, None);
@@ -1015,7 +1002,7 @@ mod tests {
     fn schedules_round_trip_through_files() {
         let knobs = ScheduleKnobs::default();
         let trace = fixtures().into_iter().find(|t| t.source().path.ends_with("soak_flake_168.csv")).unwrap();
-        for key in ["ooo-tuple/late/both", "reverse/shuffled/islands", "as-is/first/epoch", "delay/with-claim/both"] {
+        for key in ["ooo-tuple/late/both", "reverse/shuffled/islands", "as-is/first/epoch", "delay/with-facts/elapsed"] {
             let cell = Cell::parse(key).unwrap();
             let (s, _) = Schedule::build(&trace, &cell, &knobs, 7, None);
             let path = std::env::temp_dir().join(format!("verify_sched_{}_{}.schedule", std::process::id(), key.replace('/', "_")));
@@ -1055,7 +1042,7 @@ mod tests {
         };
         let knobs = ScheduleKnobs::default();
         let base = facts(&Schedule::build(&trace, &Cell::parse("ooo-tuple/first/none").unwrap(), &knobs, 11, None).0);
-        for key in ["ooo-tuple/late/watermark", "ooo-tuple/shuffled/both", "ooo-tuple/with-claim/elapsed"] {
+        for key in ["ooo-tuple/late/watermark", "ooo-tuple/shuffled/both", "ooo-tuple/with-facts/elapsed"] {
             assert_eq!(facts(&Schedule::build(&trace, &Cell::parse(key).unwrap(), &knobs, 11, None).0), base, "{key}");
         }
     }

@@ -234,25 +234,25 @@ mod tests {
     }
 
     fn all_cells() -> Vec<PlanCell> {
-        Cell::all_valid().into_iter().map(|cell| PlanCell { cell, legacy_label: None }).collect()
+        Cell::all().into_iter().map(|cell| PlanCell { cell, legacy_label: None }).collect()
     }
 
     fn dims(cells: Vec<PlanCell>, workers: Vec<usize>, runs: usize, repeats: Repeats) -> PlanDims {
         PlanDims { cells, workers, runs, repeats, base_seed: 1, reference: true, replayed_seed: None }
     }
 
-    /// 162 cells x (1 + 3 x 3) = 1,620 runs at workers 1,2,4,6 with --runs 1
+    /// 144 cells x (1 + 3 x 3) = 1,440 runs at workers 1,2,4,6 with --runs 1
     /// --mw-runs 3; the reference run comes first and is not repeated.
     #[test]
     fn the_default_plan_has_the_formula_size() {
         let plan = RunPlan::build(&[subject(vec![MonitorFlags::default()])], &dims(all_cells(), vec![1, 2, 4, 6], 1, Repeats::Rate { mw_runs: 3 }));
-        assert_eq!(plan.len(), 1620);
+        assert_eq!(plan.len(), 1440);
         let first = &plan.runs()[0];
         assert!(first.reference && first.cell.key() == REFERENCE_CELL && first.workers == 1);
         assert_eq!(plan.runs().iter().filter(|r| r.reference).count(), 1);
-        // --runs 2: 36 deterministic + 126 x 2 randomized schedules.
+        // --runs 2: 30 deterministic + 114 x 2 randomized schedules.
         let plan = RunPlan::build(&[subject(vec![MonitorFlags::default()])], &dims(all_cells(), vec![1, 2, 4, 6], 2, Repeats::Rate { mw_runs: 3 }));
-        assert_eq!(plan.len(), (36 + 126 * 2) * 10);
+        assert_eq!(plan.len(), (30 + 114 * 2) * 10);
         // A schedule is the same at every worker count and repeat.
         let some = plan.runs().iter().find(|r| r.cell.is_randomized() && r.workers == 6 && r.repeat == 2).unwrap();
         let w1 = plan.runs().iter().find(|r| r.cell == some.cell && r.run == some.run && r.workers == 1).unwrap();
@@ -305,6 +305,6 @@ mod tests {
             assert!(a.iter().any(|pc| pc.cell.key() == must), "{must}");
         }
         assert_eq!(sample_cells(&cells, 1, 7).len(), 2);
-        assert_eq!(sample_cells(&cells, 500, 7).len(), 162);
+        assert_eq!(sample_cells(&cells, 500, 7).len(), 144);
     }
 }

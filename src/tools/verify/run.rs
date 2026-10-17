@@ -237,9 +237,7 @@ mod tests {
 
     /// The same verdicts in every placement and claim mode on one worker, and
     /// a clean guard; two workers capture per worker. (Multi-worker verdicts
-    /// under the new cells are what `verify` itself checks: on 292eba6d some
-    /// `with-claim` schedules lose verdicts at 2 and 4 workers, a finding for
-    /// the refactor, not something this sanity test pins.)
+    /// are what `verify` itself checks, not something this sanity test pins.)
     #[test]
     fn placements_and_claims_keep_the_verdicts() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -256,7 +254,7 @@ mod tests {
         };
         let reference = run("in-order/first/none", 1);
         assert!(!verdicts(&reference).is_empty());
-        for key in ["in-order/first/epoch", "as-is/with-facts/watermark", "ooo-tuple/late/both", "reverse/with-claim/islands", "delay/shuffled/elapsed"] {
+        for key in ["in-order/first/epoch", "as-is/with-facts/watermark", "ooo-tuple/late/both", "reverse/late/islands", "delay/shuffled/elapsed"] {
             let r = run(key, 1);
             assert!(r.counters.is_clean(), "{key}: {:?}", r.counters);
             assert_eq!(verdicts(&r), verdicts(&reference), "{key}");

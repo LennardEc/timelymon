@@ -8,8 +8,8 @@
 //! is a recorded result). A schedule is a cell (`order/timestamps/claims`)
 //! plus a seed: the fact order (in-order, reverse, shuffled at segment or
 //! tuple granularity, delayed, or the file's own), where each time point's
-//! timestamp reaches the monitor (first, with the facts, late, shuffled, or
-//! with its ELAPSED claim) and which truthful completeness claims it gets
+//! timestamp reaches the monitor (first, with the facts, late or shuffled)
+//! and which truthful completeness claims it gets
 //! (none, the file's, watermarks, ELAPSED claims, both, or ELAPSED claims with
 //! islands). Every schedule runs at 1, 2, 4 and 6 workers by default. Against
 //! the ledger (data/Regression/verify_ledger.tsv), a one-worker cell is
@@ -169,7 +169,7 @@ pub struct ProgArgs {
     #[structopt(short, long)]
     modes: Option<String>,
 
-    /// Timestamp placements: first, with-facts, late, shuffled, with-claim.
+    /// Timestamp placements: first, with-facts, late, shuffled.
     /// Default: all (first when only --modes is given).
     #[structopt(long)]
     timestamps: Option<String>,
@@ -551,7 +551,7 @@ fn resolve_cells(args: &ProgArgs, adhoc: bool) -> CellRequest {
         for &placement in &placements {
             for &claims in &claim_modes {
                 let cell = Cell { order, placement, claims };
-                if cell.is_valid() && !cells.iter().any(|pc: &PlanCell| pc.cell == cell) {
+                if !cells.iter().any(|pc: &PlanCell| pc.cell == cell) {
                     let legacy_label = (adhoc && cell.is_legacy()).then(|| spelled.to_string());
                     cells.push(PlanCell { cell, legacy_label });
                 }
@@ -559,7 +559,7 @@ fn resolve_cells(args: &ProgArgs, adhoc: bool) -> CellRequest {
         }
     }
     if cells.is_empty() {
-        die("no valid cell in --modes x --timestamps x --claims");
+        die("no cell in --modes x --timestamps x --claims");
     }
     CellRequest { cells, legacy }
 }
