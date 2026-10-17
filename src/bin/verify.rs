@@ -44,7 +44,7 @@ use ooomonitor::tools::verify::cell::parse_list;
 use ooomonitor::tools::verify::check::ExitClass;
 use ooomonitor::tools::verify::child::{ChildJob, ChildPool, ChildResult, ChildRunner, PoolJob};
 use ooomonitor::tools::verify::ledger::{CellVerdict, Expectation, Ledger, LedgerKey};
-use ooomonitor::tools::verify::oracle::{apply_unbounded_translation, warn_if_vacuous, CertainVerdicts};
+use ooomonitor::tools::verify::oracle::{apply_unbounded_translation, warn_if_vacuous, CertainVerdicts, Completions};
 use ooomonitor::tools::verify::plan::{sample_cells, PlanCell, PlanDims, PlannedRun, Repeats, RunPlan, Subject};
 use ooomonitor::tools::verify::process::RunWatchdog;
 use ooomonitor::tools::verify::report::{
@@ -743,22 +743,33 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
                 subject.id
             ));
         }
-        let monpoly = apply_unbounded_translation(&subject.monpoly_formula, subject.unbounded_as.as_deref(), &trace)
-            .unwrap_or_else(|e| die(&e));
-        let spec = OracleSpec {
-            monpoly_formula: &monpoly,
-            sig: &subject.sig,
-            trace: &trace,
-            verimon_log: subject.verimon_log.as_deref(),
-            verimon,
-            report_dir: &args.report_dir,
-            regenerate: args.gen_oracle,
-            timeout: (args.oracle_timeout > 0).then(|| Duration::from_secs(args.oracle_timeout)),
-            base: subject.tp_base,
-        };
+        let completions = Completions::of(&trace, subject.tp_base);
         let certain = match args.oracle_file.as_deref() {
             Some(given) => CertainVerdicts::given(given, subject.tp_base, &trace),
-            None => CertainVerdicts::generate(&spec, args.oracle_max_completions),
+            None => {
+                // The translation bound comes from the completions: a
+                // completion can start lower than the trace's first timestamp.
+                // Over the cap no VeriMon runs, and none needs a bound.
+                let monpoly = if completions.number().within(args.oracle_max_completions) {
+                    let bounds = completions.timestamp_bounds();
+                    apply_unbounded_translation(&subject.monpoly_formula, subject.unbounded_as.as_deref(), bounds)
+                        .unwrap_or_else(|e| die(&e))
+                } else {
+                    subject.monpoly_formula.clone()
+                };
+                let spec = OracleSpec {
+                    monpoly_formula: &monpoly,
+                    sig: &subject.sig,
+                    trace: &trace,
+                    verimon_log: subject.verimon_log.as_deref(),
+                    verimon,
+                    report_dir: &args.report_dir,
+                    regenerate: args.gen_oracle,
+                    timeout: (args.oracle_timeout > 0).then(|| Duration::from_secs(args.oracle_timeout)),
+                    base: subject.tp_base,
+                };
+                CertainVerdicts::generate(&spec, completions, args.oracle_max_completions)
+            }
         }
         .unwrap_or_else(|e| die(&e));
         match certain.expected() {

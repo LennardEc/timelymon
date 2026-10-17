@@ -406,6 +406,38 @@ impl Completions {
         self.count
     }
 
+    /// The lowest and the highest timestamp a completion gives; `None` when
+    /// a time point after the last timestamp has no bound. The first
+    /// completion gives every time point without a timestamp its lower
+    /// bound, so its first timestamp is the lowest; the highest is the last
+    /// time point's timestamp or upper bound.
+    pub fn timestamp_bounds(&self) -> Option<(usize, usize)> {
+        let lowest = *self.timestamps.first()?;
+        let last = self.timestamps.len() - 1;
+        let highest = match self.open.last().filter(|run| run.slots().contains(&last)) {
+            Some(run) => run.hi?,
+            None => self.timestamps[last],
+        };
+        Some((lowest, highest))
+    }
+
+    /// What the oracle prints about the time points without a timestamp;
+    /// `None` when there are none.
+    pub fn describe(&self) -> Option<String> {
+        let open = self.open_time_points();
+        if open.is_empty() {
+            return None;
+        }
+        let shown: Vec<String> = open.iter().take(10).map(usize::to_string).collect();
+        Some(format!(
+            "{} time point(s) without a timestamp (tp {}{}): {} completion(s)",
+            open.len(),
+            shown.join(", "),
+            if open.len() > shown.len() { ", ..." } else { "" },
+            self.count.render()
+        ))
+    }
+
     /// The time points without a timestamp, in tp order.
     pub fn open_time_points(&self) -> Vec<usize> {
         self.open.iter().flat_map(|run| run.slots().map(|i| self.origin + i)).collect()
@@ -596,21 +628,12 @@ pub struct CertainVerdicts {
 }
 
 impl CertainVerdicts {
-    /// VeriMon on every completion of `spec`'s trace, when there are at most
-    /// `cap` of them.
-    pub fn generate(spec: &OracleSpec, cap: usize) -> Result<CertainVerdicts, String> {
-        let completions = Completions::of(spec.trace, spec.base);
+    /// VeriMon on each of `completions`, the completions of `spec`'s trace,
+    /// when there are at most `cap` of them; otherwise none runs.
+    pub fn generate(spec: &OracleSpec, completions: Completions, cap: usize) -> Result<CertainVerdicts, String> {
         let count = completions.number();
-        let open = completions.open_time_points();
-        if !open.is_empty() {
-            let shown: Vec<String> = open.iter().take(10).map(usize::to_string).collect();
-            println!(
-                "oracle: {} time point(s) without a timestamp (tp {}{}): {} completion(s)",
-                open.len(),
-                shown.join(", "),
-                if open.len() > shown.len() { ", ..." } else { "" },
-                count.render()
-            );
+        if let Some(open) = completions.describe() {
+            println!("oracle: {open}");
             if spec.verimon_log.is_some() {
                 println!("  note: the MonPoly twin of the log is one completion only; the trace is converted instead");
             }
@@ -716,9 +739,13 @@ pub fn warn_if_vacuous(expected: &VerdictMultiset) {
     }
 }
 
-/// Replace `*` in the oracle formula with a finite bound. Sound on a finite
-/// trace when the bound exceeds the timestamp span; `auto` measures the trace.
-pub fn apply_unbounded_translation(monpoly_formula: &str, spec: Option<&str>, trace: &Trace) -> Result<String, String> {
+/// Replace `*` in the oracle formula with a finite bound. On a finite trace
+/// `[a,*)` holds where `[a,N]` does for every N above the timestamp span, so
+/// one bound serves every completion when it exceeds the span of each:
+/// `auto` takes the lowest and the highest timestamp any completion gives
+/// (`bounds`, see [`Completions::timestamp_bounds`]), which are 0 and the
+/// last timestamp when the trace starts with time points without one.
+pub fn apply_unbounded_translation(monpoly_formula: &str, spec: Option<&str>, bounds: Option<(usize, usize)>) -> Result<String, String> {
     let Some(spec) = spec else {
         return Ok(monpoly_formula.to_string());
     };
@@ -727,15 +754,14 @@ pub fn apply_unbounded_translation(monpoly_formula: &str, spec: Option<&str>, tr
         return Ok(monpoly_formula.to_string());
     }
     let bound = if spec == "auto" {
-        let (min_ts, max_ts) =
-            trace.ts_span().ok_or("cannot derive --unbounded-as auto: the log has no timestamps")?;
-        max_ts - min_ts + 2
+        let (lowest, highest) = bounds.ok_or("cannot derive --unbounded-as auto: no completion has a highest timestamp")?;
+        highest - lowest + 2
     } else {
         spec.parse::<usize>().map_err(|_| "--unbounded-as takes `auto` or an integer".to_string())?
     };
     println!(
         "oracle formula: unbounded intervals translated with bound {bound} \
-         (sound: bound exceeds the trace's timestamp span)"
+         (sound: the bound exceeds the timestamp span of every completion)"
     );
     Ok(monpoly_formula.replace('*', &bound.to_string()))
 }
@@ -863,6 +889,25 @@ mod tests {
         assert_eq!(binomial(68, 34), None);
     }
 
+    /// The translation bound covers every completion: a leading run without
+    /// timestamps reaches down to 0, and the bound exceeds the span from
+    /// there to the last timestamp, not the span of the timestamps the trace
+    /// gives.
+    #[test]
+    fn the_translation_bound_covers_every_completion() {
+        let leading = Completions::over(0, &[None, None, Some(10), Some(14)]);
+        assert_eq!(leading.timestamp_bounds(), Some((0, 14)), "a completion gives tp 0 timestamp 0");
+        // `[1,16)` reaches 15, above the span 14 of every completion
+        assert_eq!(apply_unbounded_translation("EVENTUALLY [1,*) A()", Some("auto"), leading.timestamp_bounds()), Ok("EVENTUALLY [1,16) A()".to_string()));
+        let interior = Completions::over(3, &[Some(4), None, Some(9)]);
+        assert_eq!(interior.timestamp_bounds(), Some((4, 9)));
+        assert_eq!(apply_unbounded_translation("ONCE [0,*) A()", Some("auto"), interior.timestamp_bounds()), Ok("ONCE [0,7) A()".to_string()));
+        assert_eq!(Completions::over(0, &[Some(1), None]).timestamp_bounds(), None, "no bound above the last timestamp");
+        assert!(apply_unbounded_translation("ONCE [0,*) A()", Some("auto"), None).is_err());
+        assert_eq!(apply_unbounded_translation("ONCE [0,*) A()", Some("5"), None), Ok("ONCE [0,5) A()".to_string()));
+        assert_eq!(apply_unbounded_translation("ONCE [0,3] A()", Some("auto"), None), Ok("ONCE [0,3] A()".to_string()), "no `*`");
+    }
+
     /// soak_flake_168's tp 37 exists only through its claim: it lies between
     /// tp 36 (timestamp 47) and tp 38 (timestamp 50), so it has four
     /// completions.
@@ -932,7 +977,7 @@ mod tests {
             timeout: Some(Duration::from_secs(60)),
             base: OracleTpBase::Zero,
         };
-        let certain = CertainVerdicts::generate(&spec, 64).unwrap();
+        let certain = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero), 64).unwrap();
         assert_eq!(certain.completions(), CompletionCount::Finite(4));
         let files: BTreeSet<&PathBuf> = certain.files().iter().collect();
         assert_eq!(files.len(), 4, "one cached oracle per completion");
@@ -944,9 +989,9 @@ mod tests {
         assert_eq!(expected.count(&CanonicalVerdict { tp: 37, valuation: "(0)".into() }), 1);
         // A second generation reads the cache.
         fs::remove_file(&verimon).unwrap();
-        let again = CertainVerdicts::generate(&spec, 64).unwrap();
+        let again = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero), 64).unwrap();
         assert_eq!((again.files(), again.expected()), (certain.files(), certain.expected()));
-        let over = CertainVerdicts::generate(&spec, 3).unwrap();
+        let over = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero), 3).unwrap();
         assert_eq!((over.expected(), over.completions()), (None, CompletionCount::Finite(4)));
         let _ = fs::remove_dir_all(&dir);
     }
