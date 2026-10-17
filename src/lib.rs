@@ -1,4 +1,3 @@
-extern crate core;
 extern crate itertools;
 extern crate nom;
 extern crate rand;
@@ -10,6 +9,7 @@ extern crate timely;
 #[macro_use]
 mod constants;
 pub mod building_blocks;
+pub mod core;
 pub mod dataflow_constructor;
 pub mod operators;
 pub mod parser;

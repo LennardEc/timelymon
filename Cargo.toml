@@ -8,10 +8,11 @@ rust-version = "1.84.1"
 debug = true
 
 [features]
-# Arms once_finite's expiry-agenda shadow oracle in release builds (always on
-# under cfg(test)): skipped keys additionally run update() and assert the
-# no-op contract, so a skip-predicate bug fails loudly instead of silently
-# changing emissions.
+# Arms the invariant checks of the progress value types (RunSet and the
+# readers built on it) in release builds; they are always on in debug builds
+# and in the library's unit tests. `cargo build --release --features checks`
+# is the "checks build" the verify gates (L2) run.
+checks = []
 
 [dependencies]
 timely = "0.29.0"
