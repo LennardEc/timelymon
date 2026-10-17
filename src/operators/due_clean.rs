@@ -751,6 +751,19 @@ impl DueClean {
         Some(cut)
     }
 
+    /// `clean` under the frontiers `fs`, the time input's first, for the
+    /// tests, which drive the passes from raw frontiers; whether a pass ran.
+    #[cfg(test)]
+    pub(crate) fn clean_frontiers<S: DueSeq + ?Sized>(
+        &mut self,
+        fs: &[AntichainRef<'_, TDataTime>],
+        alphas: &mut HashMap<Vec<Constant>, Box<S>>,
+        key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
+        obs_seq: &mut ObservationSequence,
+    ) -> bool {
+        self.clean(fs, alphas, key_index, obs_seq).is_some()
+    }
+
     /// The last time point whose date no stored state reads any more: the
     /// window from time point 0 to it is settled under `cut`, and every key's
     /// due window starts after it. The families prune their timestamp history
@@ -784,6 +797,7 @@ mod due_clean_tests {
     };
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::{DueWindow, Finish};
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open, view_of};
     use crate::operators::data_structures::observation_sequence::{
         InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq,
     };
@@ -862,20 +876,6 @@ mod due_clean_tests {
 
     type Store = HashMap<Vec<Constant>, Box<Betas>>;
 
-    /// An input frontier from its live bounds: `(lo, usize::MAX)` is the open
-    /// tail at `lo`, `(t, t)` the single live time point `t`.
-    fn frontier(live: &[(usize, usize)]) -> Antichain<TDataTime> {
-        let mut a = Antichain::new();
-        for &(lo, hi) in live {
-            a.insert(TDataTime::covering(lo, hi));
-        }
-        a
-    }
-
-    fn open(tp: usize) -> (usize, usize) {
-        (tp, usize::MAX)
-    }
-
     /// Store a beta for `key` at `tp`, filing or lowering the key.
     fn beta(due: &mut DueClean, store: &mut Store, obs: &mut ObservationSequence, key: i64, tp: usize, b: usize) {
         let key = vec![Int(key)];
@@ -892,7 +892,7 @@ mod due_clean_tests {
 
     fn clean(due: &mut DueClean, store: &mut Store, obs: &mut ObservationSequence, live: &[(usize, usize)]) {
         let f = frontier(live);
-        let _ = due.clean(&[f.borrow()], store, None, obs);
+        due.clean_frontiers(&[f.borrow()], store, None, obs);
     }
 
     /// A new key at every time point, each holding one beta, while time point
@@ -1039,7 +1039,7 @@ mod due_clean_tests {
         due.file(vec![Int(1)], Some(DueWindow::new(0, 0)));
         for tail in 1..=200 {
             let f = frontier(&[open(tail)]);
-            let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+            due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         }
         let visits = &store[&vec![Int(1)]].visits;
         assert_eq!(visits, &vec![0, 1, 2, 4, 8, 16, 32, 64, 128]);
@@ -1058,14 +1058,13 @@ mod due_clean_tests {
         }
         beta(&mut due, &mut store, &mut obs, 1, 40, b);
         beta(&mut due, &mut store, &mut obs, 2, 70, b);
-        let cut = |live: &[(usize, usize)]| SettledCut::from_frontiers(&[frontier(live).borrow()], 0);
-        assert_eq!(due.history_bound(&cut(&[open(30)])), Some(29));
-        assert_eq!(due.history_bound(&cut(&[open(90)])), Some(39));
-        assert_eq!(due.history_bound(&cut(&[(0, 0), open(90)])), None);
+        assert_eq!(due.history_bound(&view_of(&[open(30)]).cut(0)), Some(29));
+        assert_eq!(due.history_bound(&view_of(&[open(90)]).cut(0)), Some(39));
+        assert_eq!(due.history_bound(&view_of(&[(0, 0), open(90)]).cut(0)), None);
         // the key at 40 goes; the bound moves to the next stored window
         clean(&mut due, &mut store, &mut obs, &[open(60)]);
         assert_eq!(store.len(), 1);
-        assert_eq!(due.history_bound(&cut(&[open(90)])), Some(69));
+        assert_eq!(due.history_bound(&view_of(&[open(90)]).cut(0)), Some(69));
     }
 
     /// A start inside the settled prefix of the last pass is filed at the
@@ -1307,14 +1306,14 @@ mod due_clean_tests {
             let data = frontier(&[open(50)]);
             let mut pass = |store: &mut Store, time: Antichain<TDataTime>| {
                 if apart {
-                    due.clean_with_time(time.borrow(), &[data.borrow()], store, None, &mut obs)
+                    due.clean_frontiers(&[time.borrow(), data.borrow()], store, None, &mut obs)
                 } else {
-                    due.clean(&[data.borrow(), time.borrow()], store, None, &mut obs)
+                    due.clean_frontiers(&[data.borrow(), time.borrow()], store, None, &mut obs)
                 }
             };
-            let _ = pass(&mut store, frontier(&[(12, 12), open(50)]));
+            pass(&mut store, frontier(&[(12, 12), open(50)]));
             assert_eq!(store.len(), 1, "apart {apart}");
-            let _ = pass(&mut store, frontier(&[open(50)]));
+            pass(&mut store, frontier(&[open(50)]));
             assert!(store.is_empty(), "apart {apart}");
         }
     }
@@ -1445,7 +1444,7 @@ mod due_clean_tests {
 
         fn clean(&mut self, live: &[(usize, usize)]) {
             let f = frontier(live);
-            let _ = self.due.clean(&[f.borrow()], &mut self.store, None, &mut self.obs);
+            self.due.clean_frontiers(&[f.borrow()], &mut self.store, None, &mut self.obs);
         }
 
         fn held(&self, k: i64) -> bool {
@@ -1577,11 +1576,11 @@ mod due_clean_tests {
         due.file(key.clone(), Some(DueWindow::new(20, 40)));
         store.get_mut(&key).unwrap().window = DueWindow::new(15, 40);
         let f = frontier(&[(18, 18), open(100)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert_eq!(store[&key].visits, 0);
         assert_eq!(due.len(), 1);
         let f = frontier(&[open(100)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.is_empty());
         assert_eq!(due.len(), 0);
     }
@@ -1593,14 +1592,13 @@ mod due_clean_tests {
         for tp in 0..=30 {
             obs.insert(tp, 100 + 2 * tp);
         }
-        let cut = |live: &[(usize, usize)]| SettledCut::from_frontiers(&[frontier(live).borrow()], 0);
         // [0, 10] settled: ts 120 - 6
-        assert_eq!(prune.bound(&cut(&[open(11)]), &mut obs), Some(114));
-        assert_eq!(prune.bound(&cut(&[open(11)]), &mut obs), None);
+        assert_eq!(prune.bound(&view_of(&[open(11)]).cut(0), &mut obs), Some(114));
+        assert_eq!(prune.bound(&view_of(&[open(11)]).cut(0), &mut obs), None);
         // a live island at 0 settles no window from 0
-        assert_eq!(prune.bound(&cut(&[(0, 0), open(20)]), &mut obs), None);
-        assert_eq!(prune.bound(&cut(&[(3, 3), open(20)]), &mut obs), None);
-        assert_eq!(prune.bound(&cut(&[(13, 13), open(20)]), &mut obs), Some(118));
+        assert_eq!(prune.bound(&view_of(&[(0, 0), open(20)]).cut(0), &mut obs), None);
+        assert_eq!(prune.bound(&view_of(&[(3, 3), open(20)]).cut(0), &mut obs), None);
+        assert_eq!(prune.bound(&view_of(&[(13, 13), open(20)]).cut(0), &mut obs), Some(118));
     }
 
     /// The future families' history cut lies at a dated time point: a window
@@ -1621,10 +1619,9 @@ mod due_clean_tests {
             obs.insert(tp, tp);
         }
         beta(&mut due, &mut store, &mut obs, 1, 45, b);
-        let cut = |live: &[(usize, usize)]| SettledCut::from_frontiers(&[frontier(live).borrow()], 0);
         let mut history = HistoryCut::new(interval).unwrap();
         // the window from 45 holds the history; 44 is undated, 39 dated
-        assert_eq!(history.bound(&due, &cut(&[open(151)]), &mut obs), Some(39));
+        assert_eq!(history.bound(&due, &view_of(&[open(151)]).cut(0), &mut obs), Some(39));
         obs.clean_up_tp(39);
         assert!(matches!(obs.interval_at(0), InfinityIntervals::Literal(39, 39)));
         assert_eq!(start_by_ts(&mut obs, 40), 40);
@@ -1636,12 +1633,12 @@ mod due_clean_tests {
         for tp in 0..=200 {
             obs.insert(tp, tp);
         }
-        assert_eq!(history.bound(&due, &cut(&[open(101)]), &mut obs), Some(99));
-        assert_eq!(history.bound(&due, &cut(&[open(151)]), &mut obs), None);
-        assert_eq!(history.bound(&due, &cut(&[open(171)]), &mut obs), Some(169));
+        assert_eq!(history.bound(&due, &view_of(&[open(101)]).cut(0), &mut obs), Some(99));
+        assert_eq!(history.bound(&due, &view_of(&[open(151)]).cut(0), &mut obs), None);
+        assert_eq!(history.bound(&due, &view_of(&[open(171)]).cut(0), &mut obs), Some(169));
         // a live island at 0 holds it all
         let mut history = HistoryCut::new(TimeInterval::new(0, TS::INFINITY)).unwrap();
-        assert_eq!(history.bound(&due, &cut(&[(0, 0), open(171)]), &mut obs), None);
+        assert_eq!(history.bound(&due, &view_of(&[(0, 0), open(171)]).cut(0), &mut obs), None);
         assert!(HistoryCut::new(TimeInterval::new(2, TS::INFINITY)).is_none());
     }
 
@@ -1661,20 +1658,19 @@ mod due_clean_tests {
             obs.insert(tp, 100 + tp);
         }
         beta(&mut due, &mut store, &mut obs, 1, 60, b);
-        let cut = |live: &[(usize, usize)]| SettledCut::from_frontiers(&[frontier(live).borrow()], 0);
         let mut history = PastHistoryCut::new(interval);
         // the window from 60 holds it: 59 carries ts 159, less b + 1
-        assert_eq!(history.bound(&due, &cut(&[open(151)]), &obs), Some(148));
-        assert_eq!(history.bound(&due, &cut(&[open(171)]), &obs), None);
+        assert_eq!(history.bound(&due, &view_of(&[open(151)]).cut(0), &obs), Some(148));
+        assert_eq!(history.bound(&due, &view_of(&[open(171)]).cut(0), &obs), None);
         // with no stored window, the settled prefix up to 170 bounds it
         let due = DueClean::new(interval);
-        assert_eq!(history.bound(&due, &cut(&[open(171)]), &obs), Some(259));
+        assert_eq!(history.bound(&due, &view_of(&[open(171)]).cut(0), &obs), Some(259));
         let mut history = PastHistoryCut::new(interval);
-        assert_eq!(history.bound(&due, &cut(&[(0, 0), open(171)]), &obs), None);
+        assert_eq!(history.bound(&due, &view_of(&[(0, 0), open(171)]).cut(0), &obs), None);
         // [0,*) reads no past timestamp, [a,*) keeps it all
         let mut history = PastHistoryCut::new(TimeInterval::new(0, TS::INFINITY));
-        assert_eq!(history.bound(&due, &cut(&[open(171)]), &obs), Some(269));
+        assert_eq!(history.bound(&due, &view_of(&[open(171)]).cut(0), &obs), Some(269));
         let mut history = PastHistoryCut::new(TimeInterval::new(2, TS::INFINITY));
-        assert_eq!(history.bound(&due, &cut(&[open(171)]), &obs), None);
+        assert_eq!(history.bound(&due, &view_of(&[open(171)]).cut(0), &obs), None);
     }
 }

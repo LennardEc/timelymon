@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod test {
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::frontier;
     use crate::operators::non_temporal_shared_functions::get_wanted_indices;
     use crate::operators::quantifiers::quantifier_operator::QuantifierOperators;
     use crate::operators::support::support_operators::SupportOperators;
@@ -165,16 +166,6 @@ mod test {
         assert_eq!(expected_res, actual_res);
     }
 
-    /// An input frontier from its live bounds: `(lo, usize::MAX)` is the open
-    /// tail at `lo`, `(t, t)` the single live time point `t`.
-    fn frontier(live: &[(usize, usize)]) -> timely::progress::Antichain<TDataTime> {
-        let mut a = timely::progress::Antichain::new();
-        for &(lo, hi) in live {
-            a.insert(TDataTime::covering(lo, hi));
-        }
-        a
-    }
-
     /// The store's clean-up under a straggler: time point 0 stays live in an
     /// island while 1, 2, ... settle. The keys whose history lies above the
     /// island are cleaned as their intervals settle, so the store stays
@@ -206,7 +197,7 @@ mod test {
             check(&mut store, tp as i64, vec![Single(tp)]);
             check(&mut store, tp as i64, vec![Single(tp)]);
             check(&mut store, 100_000 + (tp / 5) as i64, vec![Single(tp)]);
-            store.clean(&[frontier(&[(0, 0), (tp + 1, usize::MAX)]).borrow()]);
+            store.clean_frontiers(&[frontier(&[(0, 0), (tp + 1, usize::MAX)]).borrow()]);
             most = most.max(store.len());
         }
         assert!(most <= 4, "the store reached {most} keys");
@@ -216,9 +207,9 @@ mod test {
             check(&mut store, -1, vec![Single(0)]);
             check(&mut store, 7, vec![Single(0)]);
         }
-        store.clean(&[frontier(&[(0, 0), (3_000, usize::MAX)]).borrow()]);
+        store.clean_frontiers(&[frontier(&[(0, 0), (3_000, usize::MAX)]).borrow()]);
         assert!(store.len() <= 2);
-        store.clean(&[frontier(&[]).borrow()]);
+        store.clean_frontiers(&[frontier(&[]).borrow()]);
         assert_eq!(store.len(), 0);
     }
 
@@ -238,12 +229,12 @@ mod test {
         // 1 is an island, 5 lies under the tail
         assert_eq!(flatten_transmission_ranges(store.dedup(&key, vec![Single(1)])), vec![1]);
         assert_eq!(flatten_transmission_ranges(store.dedup(&key, vec![Single(5)])), vec![5]);
-        store.clean(&[frontier(&[(1, 1), (5, usize::MAX)]).borrow()]);
+        store.clean_frontiers(&[frontier(&[(1, 1), (5, usize::MAX)]).borrow()]);
         // the island settles: the key's first interval is due
-        store.clean(&[frontier(&[(5, usize::MAX)]).borrow()]);
+        store.clean_frontiers(&[frontier(&[(5, usize::MAX)]).borrow()]);
         assert_eq!(store.len(), 1);
         assert!(store.dedup(&key, vec![Single(5)]).is_empty());
-        store.clean(&[frontier(&[(6, usize::MAX)]).borrow()]);
+        store.clean_frontiers(&[frontier(&[(6, usize::MAX)]).borrow()]);
         assert_eq!(store.len(), 0);
     }
 

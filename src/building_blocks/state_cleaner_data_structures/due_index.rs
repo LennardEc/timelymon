@@ -517,23 +517,10 @@ impl DueIndex {
 #[cfg(test)]
 mod due_index_tests {
     use super::{DueIndex, DueWindow, Finish};
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open, view_of};
     use crate::parser::formula_syntax_tree::Constant::Int;
-    use crate::types::{SettledCut, TDataTime};
+    use crate::types::TDataTime;
     use timely::progress::Antichain;
-
-    /// An input frontier from its live bounds: `(lo, usize::MAX)` is the open
-    /// tail at `lo`, `(t, t)` the single live time point `t`.
-    fn frontier(live: &[(usize, usize)]) -> Antichain<TDataTime> {
-        let mut a = Antichain::new();
-        for &(lo, hi) in live {
-            a.insert(TDataTime::covering(lo, hi));
-        }
-        a
-    }
-
-    fn open(tp: usize) -> (usize, usize) {
-        (tp, usize::MAX)
-    }
 
     fn pass(d: &mut DueIndex, live: &[(usize, usize)]) -> Vec<u32> {
         let f = frontier(live);
@@ -555,7 +542,8 @@ mod due_index_tests {
         // 0 stays live all along
         assert_eq!(pass(&mut d, &[(0, 0), open(13)]), vec![a]);
         // the scalar prefix would still be at 0
-        let cut = SettledCut::from_frontiers(&[frontier(&[(0, 0), open(13)]).borrow()], 0);
+        let view = view_of(&[(0, 0), open(13)]);
+        let cut = view.cut(0);
         assert_eq!(cut.floor(), 0);
         assert!(DueWindow::new(10, 12).settled_in(&cut));
     }

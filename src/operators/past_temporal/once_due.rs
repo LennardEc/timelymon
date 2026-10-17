@@ -301,6 +301,19 @@ impl OnceDue {
         }
     }
 
+    /// `clean` under the frontiers `fs`, the time input's first, for the
+    /// tests, which drive the passes from raw frontiers.
+    #[cfg(test)]
+    pub(crate) fn clean_frontiers(
+        &mut self,
+        fs: &[AntichainRef<'_, TDataTime>],
+        betas: &mut HashMap<Vec<Constant>, Box<dyn OnceSeq>>,
+        key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
+        obs_seq: &mut ObservationSequence,
+    ) {
+        self.clean(fs[0], &fs[1..], betas, key_index, obs_seq);
+    }
+
     /// Number of keys held; equals the operator's key count between cleans.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
@@ -312,6 +325,7 @@ impl OnceDue {
 mod once_due_tests {
     use super::{mark, OnceDue};
     use crate::building_blocks::fast_hash::FastMap as HashMap;
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open};
     use crate::operators::due_clean::ts_bounds;
     use crate::operators::data_structures::observation_sequence::{
         InfinityIntervals, ObservationSequence, TimeSeq,
@@ -328,23 +342,8 @@ mod once_due_tests {
     use crate::types::TDataTime;
     use std::collections::{BTreeMap, BTreeSet};
     use std::ops::Range;
-    use timely::progress::Antichain;
 
     type Betas = HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>>;
-
-    /// An input frontier from its live bounds: `(lo, usize::MAX)` is the open
-    /// tail at `lo`, `(t, t)` the single live time point `t`.
-    fn frontier(live: &[(usize, usize)]) -> Antichain<TDataTime> {
-        let mut a = Antichain::new();
-        for &(lo, hi) in live {
-            a.insert(TDataTime::covering(lo, hi));
-        }
-        a
-    }
-
-    fn open(tp: usize) -> (usize, usize) {
-        (tp, usize::MAX)
-    }
 
     /// A ONCE [a,b] key store driven as `once_agg` drives it, next to a store
     /// that never forgets: both record the positions each key emits.
@@ -442,7 +441,7 @@ mod once_due_tests {
         /// `live` is live on the time input and the data input alike.
         fn clean(&mut self, live: &[(usize, usize)]) {
             let f = frontier(live);
-            self.due.clean(f.borrow(), &[f.borrow()], &mut self.betas, None, &mut self.obs);
+            self.due.clean_frontiers(&[f.borrow(), f.borrow()], &mut self.betas, None, &mut self.obs);
             assert_eq!(self.due.len(), self.betas.len());
             self.most = self.most.max(self.betas.len());
         }
@@ -595,10 +594,10 @@ mod once_due_tests {
         op.beta(1, 10);
         let data = frontier(&[open(31)]);
         let time = frontier(&[(12, 12), open(31)]);
-        op.due.clean(time.borrow(), &[data.borrow()], &mut op.betas, None, &mut op.obs);
+        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.betas, None, &mut op.obs);
         assert!(op.betas.contains_key(&vec![Int(1)]), "the run went while 12 is live on the time input");
         let time = frontier(&[open(31)]);
-        op.due.clean(time.borrow(), &[data.borrow()], &mut op.betas, None, &mut op.obs);
+        op.due.clean_frontiers(&[time.borrow(), data.borrow()], &mut op.betas, None, &mut op.obs);
         assert!(op.betas.is_empty());
         op.check_emitted();
     }

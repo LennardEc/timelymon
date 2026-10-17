@@ -134,6 +134,13 @@ impl ProjectionStore {
         });
     }
 
+    /// `clean` under the frontiers `fs`, for the tests, which drive the
+    /// passes from raw frontiers.
+    #[cfg(test)]
+    pub(crate) fn clean_frontiers(&mut self, fs: &[AntichainRef<'_, TDataTime>]) {
+        self.clean(fs);
+    }
+
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.stash.len()

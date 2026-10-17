@@ -321,29 +321,15 @@ mod eventually_due_tests {
         init_overlap_free_future_eventually, OverlapFreeSequencesFuture,
     };
     use crate::operators::data_structures::types::CleanUp;
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open, view_of};
     use crate::operators::due_clean::{DueClean, DueSeq, HistoryCut};
     use crate::operators::future_temporal::future_shared_functionalities::eventually_relevant_range_a_b;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
     use crate::timeunits::{TimeInterval, TS};
-    use crate::types::{SettledCut, TDataTime};
+    use crate::types::TDataTime;
     use std::ops::Range;
-    use timely::progress::Antichain;
 
     type Store = HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>>;
-
-    /// An input frontier from its live bounds: `(lo, usize::MAX)` is the open
-    /// tail at `lo`, `(t, t)` the single live time point `t`.
-    fn frontier(live: &[(usize, usize)]) -> Antichain<TDataTime> {
-        let mut a = Antichain::new();
-        for &(lo, hi) in live {
-            a.insert(TDataTime::covering(lo, hi));
-        }
-        a
-    }
-
-    fn open(tp: usize) -> (usize, usize) {
-        (tp, usize::MAX)
-    }
 
     fn positions(ranges: Vec<Range<usize>>) -> Vec<usize> {
         ranges.into_iter().flatten().collect()
@@ -400,12 +386,12 @@ mod eventually_due_tests {
         assert_eq!(positions(seq.insert_beta(25, &mut obs)), (15..20).collect::<Vec<_>>());
         assert_eq!(key_window(seq.as_ref(), &mut obs), Some(DueWindow::new(15, 40)));
         let f = frontier(&[(18, 18), open(61)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         let seq = store.get_mut(&k).expect("the run is read from 18");
         assert_eq!(positions(seq.insert_beta(18, &mut obs)), (8..15).collect::<Vec<_>>());
         // 18 settles: the run goes once its window, from 8 now, is settled
         let f = frontier(&[open(100)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.is_empty());
     }
 
@@ -429,7 +415,7 @@ mod eventually_due_tests {
             super::file_or_lower(&mut due, &k, true, seq.as_ref(), &mut obs);
         }
         let f = frontier(&[(25, 25), open(200)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.contains_key(&vec![Int(1)]), "25 can still carry a beta that merges into the run at 30");
         assert!(!store.contains_key(&vec![Int(2)]), "25 cannot reach the run at 60");
         // a late beta at 25 emits only what the kept run did not
@@ -470,19 +456,20 @@ mod eventually_due_tests {
             beta(tp, &mut due, &mut store, &mut obs);
         }
         let f = frontier(&[(30, 30), open(121)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert_eq!(store[&k].first_run_beta(), Some(40), "the run is cut back to its last beta");
         assert_eq!(key_window(store[&k].as_ref(), &mut obs).map(|w| w.start), Some(14));
-        let settled = SettledCut::from_frontiers(&[frontier(&[(33, 33), open(121)]).borrow()], 0);
+        let view = view_of(&[(33, 33), open(121)]);
+        let settled = view.cut(0);
         let seq = store.get_mut(&k).unwrap();
         assert_eq!(DueSeq::clean_up_at(seq.as_mut(), 34, 120, &settled, &mut obs), CleanUp::Keep);
         assert_eq!(seq.first_run_beta(), Some(40));
         let f = frontier(&[(33, 33), open(121)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.contains_key(&k), "33 can still carry a beta that re-derives positions of the run");
         beta(33, &mut due, &mut store, &mut obs);
         let f = frontier(&[open(121)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.is_empty());
         drop(beta);
         emitted.sort();
@@ -583,7 +570,7 @@ mod eventually_due_tests {
         // with no input left, what stays waits for a date past the last one:
         // its window's, or that of its pace (half a window) after a visit
         let f = frontier(&[]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.values().all(|s| s.next_death_tp().map_or(true, |d| d + b + (b + 1) / 2 + 1 >= 2_999)));
         assert!(store.len() <= 2 * (b + 2), "{} keys stay", store.len());
     }
@@ -621,9 +608,9 @@ mod eventually_due_tests {
         super::file_or_lower(&mut due, &k, true, seq.as_ref(), &mut obs);
         assert_eq!(key_window(seq.as_ref(), &mut obs), Some(DueWindow::unfinished(usize::MAX, super::UNDATED)));
         let f = frontier(&[open(11)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         let f = frontier(&[]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert_eq!(store.len(), 1, "a parked beta is never due");
         // 11 and 12 are dated: the update places the beta and lowers the key
         obs.insert(11, 11);
@@ -641,10 +628,10 @@ mod eventually_due_tests {
         }
         // read up to ts 16
         let f = frontier(&[open(16)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert_eq!(store.len(), 1);
         let f = frontier(&[open(17)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.is_empty());
     }
 
@@ -670,26 +657,31 @@ mod eventually_due_tests {
         // ts(100) - 10 = 1190 is ts(95); 1200 + 10 = 1210 lies before ts(106)
         assert_eq!(key_window(seq.as_ref(), &mut obs), Some(DueWindow::new(95, 105)));
         // 0..=60 settled: input above 60 reads back to ts 1110, tp 55
-        let cut = SettledCut::from_frontiers(&[frontier(&[open(61)]).borrow()], 0);
+        let view = view_of(&[open(61)]);
+        let cut = view.cut(0);
         assert_eq!(history.bound_open(None, &cut, &mut obs), Some(54));
         obs.clean_up_tp(54);
         // half a window later in timestamps, not before
-        let cut = SettledCut::from_frontiers(&[frontier(&[open(63)]).borrow()], 0);
+        let view = view_of(&[open(63)]);
+        let cut = view.cut(0);
         assert_eq!(history.bound_open(None, &cut, &mut obs), None);
-        let cut = SettledCut::from_frontiers(&[frontier(&[open(64)]).borrow()], 0);
+        let view = view_of(&[open(64)]);
+        let cut = view.cut(0);
         assert_eq!(history.bound_open(None, &cut, &mut obs), Some(57));
         // the stretch ends at 97: 98 reads back to 92
-        let cut = SettledCut::from_frontiers(&[frontier(&[(98, 98), open(190)]).borrow()], 0);
+        let view = view_of(&[(98, 98), open(190)]);
+        let cut = view.cut(0);
         assert_eq!(history.bound_open(None, &cut, &mut obs), Some(91));
         // 0..=189 settled: past the stored window's start at 95
-        let cut = SettledCut::from_frontiers(&[frontier(&[open(190)]).borrow()], 0);
+        let view = view_of(&[open(190)]);
+        let cut = view.cut(0);
         assert_eq!(history.bound_open(None, &cut, &mut obs), Some(183));
         obs.clean_up_tp(183);
         // the run reads ts(183) = 1366: its window starts at 0 and ends before
         // 189, the first time point dated past 1366 + 10
         assert_eq!(key_window(store[&k].as_ref(), &mut obs), Some(DueWindow::new(0, 188)));
         let f = frontier(&[open(190)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.is_empty());
     }
 
@@ -831,7 +823,7 @@ mod eventually_due_tests {
         // to 16 (17 is the first time point dated past 30 + 5)
         assert_eq!(key_window(store[&k].as_ref(), &mut obs), Some(DueWindow::new(8, 16)));
         let f = frontier(&[open(17)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         let seq = store.get_mut(&k).expect("the parked beta keeps the key");
         assert_eq!(seq.first_run_beta(), Some(10), "and the run it reaches");
         assert!(seq.update(&mut obs, 11..12).is_empty(), "9 was emitted once");
@@ -842,7 +834,7 @@ mod eventually_due_tests {
             due.dated(ts, &mut store, &mut obs);
         }
         let f = frontier(&[open(20)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.is_empty());
     }
 }

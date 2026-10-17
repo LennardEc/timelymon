@@ -145,6 +145,18 @@ impl RelDue {
         }
         self.ids = ids;
     }
+
+    /// `clean` under the frontiers `fs`, for the tests, which drive the
+    /// passes from raw frontiers.
+    #[cfg(test)]
+    pub(crate) fn clean_frontiers<V>(
+        &mut self,
+        fs: &[AntichainRef<'_, TDataTime>],
+        store: &mut HashMap<Valuation, V>,
+        visit: impl FnMut(&mut V, &SettledCut) -> (CleanUp, bool, Option<DueWindow>),
+    ) {
+        self.clean(fs, store, visit);
+    }
 }
 
 #[cfg(test)]
@@ -152,24 +164,9 @@ mod rel_due_tests {
     use super::RelDue;
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open};
     use crate::operators::data_structures::types::CleanUp;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
-    use crate::types::TDataTime;
-    use timely::progress::Antichain;
-
-    /// An input frontier from its live bounds: `(lo, usize::MAX)` is the open
-    /// tail at `lo`, `(t, t)` the single live time point `t`.
-    fn frontier(live: &[(usize, usize)]) -> Antichain<TDataTime> {
-        let mut a = Antichain::new();
-        for &(lo, hi) in live {
-            a.insert(TDataTime::covering(lo, hi));
-        }
-        a
-    }
-
-    fn open(tp: usize) -> (usize, usize) {
-        (tp, usize::MAX)
-    }
 
     #[test]
     fn a_key_is_visited_when_its_first_range_is_settled() {
@@ -181,7 +178,7 @@ mod rel_due_tests {
         d.file(vec![Int(1)], Some(DueWindow::new(8, 10)));
         d.file(vec![Int(2)], Some(DueWindow::new(3, 4)));
         let mut seen = Vec::new();
-        d.clean(&[frontier(&[open(6)]).borrow()], &mut store, |v, _| {
+        d.clean_frontiers(&[frontier(&[open(6)]).borrow()], &mut store, |v, _| {
             seen.push(v.0);
             (CleanUp::CleanUp, true, None)
         });
@@ -201,7 +198,7 @@ mod rel_due_tests {
         d.file(vec![Int(1)], Some(DueWindow::new(20, 22)));
         d.file(vec![Int(2)], Some(DueWindow::new(30, 32)));
         fn run(d: &mut RelDue, store: &mut HashMap<Vec<Constant>, usize>, live: &[(usize, usize)], seen: &mut Vec<usize>) {
-            d.clean(&[frontier(live).borrow()], store, |v, cut| {
+            d.clean_frontiers(&[frontier(live).borrow()], store, |v, cut| {
                 // the rule sees the settled stretch from the window's start
                 assert!(cut.bound_from(*v) > *v + 2);
                 seen.push(*v);
@@ -224,7 +221,7 @@ mod rel_due_tests {
         d.file(vec![Int(1)], Some(DueWindow::new(0, 0)));
         let mut visits = Vec::new();
         for tail in 1..=41 {
-            d.clean(&[frontier(&[open(tail)]).borrow()], &mut store, |v, _| {
+            d.clean_frontiers(&[frontier(&[open(tail)]).borrow()], &mut store, |v, _| {
                 *v += 1;
                 visits.push(tail);
                 // the range keeps growing: nothing whole is freed
@@ -246,7 +243,7 @@ mod rel_due_tests {
         d.file(vec![Int(1)], Some(DueWindow::new(0, 1)));
         let mut visits = Vec::new();
         for tail in 1..=12 {
-            d.clean(&[frontier(&[open(tail)]).borrow()], &mut store, |ranges, cut| {
+            d.clean_frontiers(&[frontier(&[open(tail)]).borrow()], &mut store, |ranges, cut| {
                 visits.push(tail);
                 let bound = cut.bound_from(ranges[0].0);
                 let before = ranges.len();

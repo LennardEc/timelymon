@@ -534,32 +534,17 @@ mod until_due_tests {
     use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
         init_overlap_free_partial_future, OverlapFreePartialSequencesFuture as UntilSeq,
     };
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open, view_of};
     use crate::operators::due_clean::{ts_bounds, DueClean, HistoryCut};
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
     use crate::timeunits::{TimeInterval, TS};
     use crate::types::TransmissionRange::{Multiple, Single};
-    use crate::types::{SettledCut, TDataTime, Valuation};
+    use crate::types::{TDataTime, Valuation};
     use std::collections::BTreeSet;
     use std::ops::Range;
-    use timely::progress::Antichain;
 
     type Untils = HashMap<Vec<Constant>, Box<dyn UntilSeq>>;
     type NegUntils = HashMap<Vec<Constant>, Box<dyn NegUntilSeq>>;
-
-    /// The settled set of every input (data and time) from its live bounds:
-    /// `(lo, usize::MAX)` is the open tail at `lo`, `(t, t)` the single live
-    /// time point `t`.
-    fn frontier(live: &[(usize, usize)]) -> Antichain<TDataTime> {
-        let mut a = Antichain::new();
-        for &(lo, hi) in live {
-            a.insert(TDataTime::covering(lo, hi));
-        }
-        a
-    }
-
-    fn open(tp: usize) -> (usize, usize) {
-        (tp, usize::MAX)
-    }
 
     fn positions(ranges: Vec<Range<usize>>) -> Vec<usize> {
         ranges.into_iter().flatten().collect()
@@ -629,10 +614,12 @@ mod until_due_tests {
         let b = 5;
         // [0, 29] settled: 30 carries ts 30, so every item dated at most 24 is
         // read only inside the stretch
-        let cut = SettledCut::from_frontiers(&[frontier(&[open(30)]).borrow()], 0);
+        let view = view_of(&[open(30)]);
+        let cut = view.cut(0);
         assert_eq!(bounded_trim(&cut, 3, b, &mut obs), Some(24));
         // a live island at 10 lies within reach of 12 (from 7 on), not of 20
-        let cut = SettledCut::from_frontiers(&[frontier(&[(10, 10), open(30)]).borrow()], 0);
+        let view = view_of(&[(10, 10), open(30)]);
+        let cut = view.cut(0);
         assert_eq!(bounded_trim(&cut, 12, b, &mut obs), None);
         assert_eq!(bounded_trim(&cut, 20, b, &mut obs), Some(24));
         // nothing lies far enough below the stretch's end
@@ -786,7 +773,7 @@ mod until_due_tests {
                 got.extend(g);
                 want.extend(w);
                 let f = frontier(&[(0, 0), open(tp + 1)]);
-                let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+                due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
                 assert_eq!(due.len(), store.len());
                 most = most.max(store.len());
             }
@@ -836,7 +823,7 @@ mod until_due_tests {
             want.extend(w);
         }
         let f = frontier(&[(18, 18), open(81)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.contains_key(&key(5)), "the run reaching the island went");
         let (g, w) = feed_until((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, 18, &[5], &[5]);
         got.extend(g);
@@ -847,7 +834,7 @@ mod until_due_tests {
         assert_eq!(got, (10..=30).map(|p| (p, 5)).collect::<Vec<_>>());
         // the island settles: the key goes
         let f = frontier(&[open(81)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(!store.contains_key(&key(5)));
     }
 
@@ -871,13 +858,13 @@ mod until_due_tests {
         store.insert(key(1), seq);
         due.register_time(&TDataTime::TimePoint(20));
         let f = frontier(&[open(21)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.contains_key(&key(1)), "removed with its window's end unknown");
         obs.insert(21, 30);
         due.register_time(&TDataTime::TimePoint(21));
         due.dated(30, &mut store, &mut obs);
         let f = frontier(&[open(22)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(!store.contains_key(&key(1)));
     }
 
@@ -913,7 +900,7 @@ mod until_due_tests {
                 store.insert(key(7), seq);
                 // the hole above the alphas settles too
                 let f = frontier(&[open(5)]);
-                let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+                due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
                 let flushed = store
                     .get_mut(&key(7))
                     .map(|seq| seq.flush_parked(&mut obs))
@@ -948,7 +935,7 @@ mod until_due_tests {
         // 15 is live: an alpha there would join the runs
         let f = frontier(&[(15, 15), open(61)]);
         for _ in 0..3 {
-            let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+            due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         }
         let seq = store.get(&key(1)).unwrap();
         assert_eq!(seq.oldest_tp(), Some(10), "state went while the island could still join it");
@@ -956,7 +943,7 @@ mod until_due_tests {
         // the alphas at 10..14 lie between 9 and 15
         let f = frontier(&[open(61)]);
         for _ in 0..3 {
-            let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+            due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         }
         assert!(!store.contains_key(&key(1)));
     }
@@ -972,7 +959,7 @@ mod until_due_tests {
         tp: usize,
         alphas: &[i64],
         betas: &[i64],
-        swept: &SettledCut,
+        swept: &crate::types::SettledCut,
     ) -> (BTreeSet<(usize, i64)>, BTreeSet<(usize, i64)>) {
         let (store, never) = stores;
         let (obs, obs_never) = obs;
@@ -1035,7 +1022,7 @@ mod until_due_tests {
                     obs_never.insert(tp, tp);
                     due.register_time(&TDataTime::TimePoint(tp));
                     due.dated(tp, &mut store, &mut obs);
-                    let swept = SettledCut::from_frontiers(&[frontier(&[(island, island), open(tp + 1)]).borrow()], 0);
+                    let swept = crate::types::SettledCut::from_frontiers(&[frontier(&[(island, island), open(tp + 1)]).borrow()], 0);
                     if tp == island {
                         continue;
                     }
@@ -1047,12 +1034,12 @@ mod until_due_tests {
                     got.extend(g);
                     want.extend(w);
                     let f = frontier(&[(island, island), open(tp + 1)]);
-                    let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+                    due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
                     assert_eq!(due.len(), store.len());
                     most = most.max(store.len());
                 }
                 assert!(most <= 6 * b, "{:?} island {island}: the store reached {most} keys", interval);
-                let swept = SettledCut::from_frontiers(&[frontier(&[open(800)]).borrow()], 0);
+                let swept = crate::types::SettledCut::from_frontiers(&[frontier(&[open(800)]).borrow()], 0);
                 let (g, w) = feed_neg((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, island, &[1], &[0, 4, -9], &swept);
                 got.extend(g);
                 want.extend(w);
@@ -1075,12 +1062,12 @@ mod until_due_tests {
             obs_never.insert(tp, tp);
             due.register_time(&TDataTime::TimePoint(tp));
         }
-        let swept = SettledCut::from_frontiers(&[frontier(&[(55, 55), open(101)]).borrow()], 0);
+        let swept = crate::types::SettledCut::from_frontiers(&[frontier(&[(55, 55), open(101)]).borrow()], 0);
         let _ = feed_neg((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, 50, &[3], &[], &swept);
         let f = frontier(&[(55, 55), open(101)]);
-        let _ = due.clean(&[f.borrow()], &mut store, None, &mut obs);
+        due.clean_frontiers(&[f.borrow()], &mut store, None, &mut obs);
         assert!(store.contains_key(&key(3)), "a presence a live beta can read went");
-        let swept = SettledCut::from_frontiers(&[frontier(&[open(101)]).borrow()], 0);
+        let swept = crate::types::SettledCut::from_frontiers(&[frontier(&[open(101)]).borrow()], 0);
         let (got, want) = feed_neg((&mut store, &mut never), &mut due, (&mut obs, &mut obs_never), interval, 55, &[], &[3], &swept);
         assert_eq!(got, want);
         assert_eq!(got, (51..=55).map(|p| (p, 3)).collect::<BTreeSet<_>>());
@@ -1098,12 +1085,15 @@ mod until_due_tests {
         for tp in 0..=200 {
             obs.insert(tp, tp);
         }
-        let cut = SettledCut::from_frontiers(&[frontier(&[(3, 3), open(201)]).borrow()], 0);
+        let view = view_of(&[(3, 3), open(201)]);
+        let cut = view.cut(0);
         assert_eq!(history.bound(&due, &cut, &mut obs), None);
-        let cut = SettledCut::from_frontiers(&[frontier(&[open(201)]).borrow()], 0);
+        let view = view_of(&[open(201)]);
+        let cut = view.cut(0);
         assert_eq!(history.bound(&due, &cut, &mut obs), Some(189));
         // not moved by half a window yet
-        let cut = SettledCut::from_frontiers(&[frontier(&[open(203)]).borrow()], 0);
+        let view = view_of(&[open(203)]);
+        let cut = view.cut(0);
         assert_eq!(history.bound(&due, &cut, &mut obs), None);
         assert!(HistoryCut::new(TimeInterval::new(2, TS::INFINITY)).is_none());
     }
