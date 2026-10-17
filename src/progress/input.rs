@@ -94,16 +94,30 @@ impl InputFeeder {
         }
     }
 
+    /// A timestamp a line carries for `tp`: given to `tp` if it is the first
+    /// and `tp` has not elapsed, and checked by the guard's ts-monotonicity
+    /// check (see `SourceGuard`) whenever `tp` has a timestamp afterwards. A
+    /// time point that elapsed without one keeps none, so the guard does not
+    /// record this timestamp either: later timestamps are not measured
+    /// against one the dataflow never received. The check is idempotent per
+    /// tp, so it also covers timestamps a warm-up pre-fed. Returns whether
+    /// the timestamp was given.
+    fn give_and_check_timestamp(&mut self, tp: usize, ts: usize) -> bool {
+        let given = self.give_timestamp_if_new(tp, ts);
+        if self.timestamps.contains_key(&tp) {
+            self.guard.check_ts(tp, ts);
+        }
+        given
+    }
+
     /// The admission and timestamp steps a fact and a segment share: the
-    /// ts-monotonicity check (see `SourceGuard`; idempotent per tp, so it also
-    /// covers timestamps a warm-up pre-fed) and the timestamp itself, which
-    /// belongs to the tp and is given even if the record is dropped later.
+    /// timestamp belongs to the tp and is given even if the record is dropped
+    /// later.
     fn admit_and_timestamp(&mut self, tp: usize, ts: Option<usize>) -> Option<FactFed> {
         let ts = self.admit(tp, ts)?;
         let mut fed = FactFed { admitted: true, gave_ts: false };
         if let Some(ts) = ts {
-            self.guard.check_ts(tp, ts);
-            fed.gave_ts = self.give_timestamp_if_new(tp, ts);
+            fed.gave_ts = self.give_and_check_timestamp(tp, ts);
         }
         Some(fed)
     }
@@ -154,8 +168,7 @@ impl InputFeeder {
     /// A timestamp on its own (verify). Returns whether it was given.
     pub fn timestamp(&mut self, tp: usize, ts: usize) -> bool {
         assert!(!self.tp_eq_ts || ts == tp, "timestamp {ts} for tp {tp} under --tp-eq-ts");
-        self.guard.check_ts(tp, ts);
-        self.give_timestamp_if_new(tp, ts)
+        self.give_and_check_timestamp(tp, ts)
     }
 
     /// `>WATERMARK wm<`: settles every tp < wm. A regressing watermark is
@@ -301,6 +314,25 @@ mod tests {
         assert!(got.time.is_empty(), "the settled time point stays without a timestamp");
         assert!(got.data.is_empty());
         assert_eq!(got.counters.dropped_facts, 1);
+    }
+
+    /// A fact dropped because its time point elapsed without a timestamp
+    /// leaves no timestamp in the guard either: a later time point with a
+    /// smaller timestamp than the dropped one is no ts-monotonicity
+    /// violation, since the dataflow never received the dropped one.
+    #[test]
+    fn a_dropped_late_fact_leaves_no_timestamp_in_the_guard() {
+        let got = run(false, Vec::new(), |f| {
+            f.fact(1, Some(10), fact("A", &[1, 2]));
+            f.elapsed(2);
+            let late = f.fact(2, Some(50), fact("A", &[3, 4]));
+            assert_eq!(late, FactFed { admitted: true, gave_ts: false });
+            let next = f.fact(3, Some(30), fact("A", &[5, 6]));
+            assert_eq!(next, FactFed { admitted: true, gave_ts: true });
+        });
+        assert_eq!(got.time, vec![(TimePoint(1), vec![10]), (TimePoint(3), vec![30])]);
+        assert_eq!(got.counters.dropped_facts, 1);
+        assert_eq!(got.counters.ts_violations, 0, "the dropped fact's timestamp was recorded");
     }
 
     /// The timestamp of a time point comes from its fact lines only: an

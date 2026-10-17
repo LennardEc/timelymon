@@ -6,8 +6,9 @@
 //! The baseline reads ELAPSED claims spelled `>ELAPSED tp @ ts<`, this binary
 //! `>ELAPSED tp<`; each gets the spelling it reads, the timestamp written back
 //! from the fact line that gave it before the claim. A case with a claim no
-//! such fact line precedes is reported, not compared: the old claim was its
-//! time point's only timestamp, so the two binaries do not get the same input.
+//! such fact line precedes is not compared: the old claim was its time point's
+//! only timestamp, so the two binaries do not get the same input. Those cases
+//! are listed in [`NOT_COMPARABLE`], and any other such case fails the test.
 //!
 //! Each case runs the baseline twice; a case whose baseline is not
 //! self-identical is reported, not compared. Left out on purpose:
@@ -89,6 +90,10 @@ fn baseline_input(input: &Input, name: &str, made: &mut Vec<PathBuf>) -> Result<
         }
     }
 }
+
+/// The cases with a claimed time point no fact line gives a timestamp before
+/// its claim, and those time points: they are not compared.
+const NOT_COMPARABLE: &[(&str, &[usize])] = &[("lazy neg-since soak_flake_168 (ELAPSED without facts)", &[37])];
 
 struct Case {
     name: &'static str,
@@ -246,7 +251,7 @@ fn main_input_loops_are_byte_identical_to_the_baseline() {
         let old = match baseline_input(&case.input, case.name, &mut made) {
             Ok(old) => old,
             Err(tps) => {
-                lost.push(format!("{}: tp {tps:?}", case.name));
+                lost.push((case.name, tps));
                 continue;
             }
         };
@@ -285,9 +290,11 @@ fn main_input_loops_are_byte_identical_to_the_baseline() {
     for u in &unstable {
         eprintln!("  not compared (baseline unstable): {u}");
     }
-    for l in &lost {
-        eprintln!("  not compared (a claim was the only timestamp of its time point): {l}");
+    for (name, tps) in &lost {
+        eprintln!("  not compared (a claim was the only timestamp of its time point): {name}: tp {tps:?}");
     }
     assert!(differ.is_empty(), "candidate differs from the baseline:\n{}", differ.join("\n"));
+    let known: Vec<(&str, Vec<usize>)> = NOT_COMPARABLE.iter().map(|(name, tps)| (*name, tps.to_vec())).collect();
+    assert_eq!(lost, known, "the cases left out of the comparison are not the known ones");
     assert!(compared > 0, "nothing compared");
 }

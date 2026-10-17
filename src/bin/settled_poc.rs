@@ -48,7 +48,8 @@ use ooomonitor::operators::data_structures::observation_sequence::{
 };
 use ooomonitor::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use ooomonitor::types::Intervals::{Interval, Literal};
-use ooomonitor::parser::csv_parser::ELAPSED_WITH_TIMESTAMP;
+use ooomonitor::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
+use ooomonitor::parser::formula_syntax_tree::{Arg, Constant, Formula};
 use ooomonitor::types::{Intervals, TransmissionRange};
 
 const TOP: u64 = u64::MAX;
@@ -157,56 +158,54 @@ fn mk(a: u64, b: u64) -> Intervals {
 type Fact = (u64, Vec<String>); // (tp, tuple)
 type Dated = (u64, u64); // (tp, ts)
 
-/// Minimal fixture reader: `A, tp=..., ts=..., x0=..., x1=...` and
-/// `>ELAPSED n<` / `>ELAPSED a..b<`. An elapse gives no timestamp; one that
-/// still names a timestamp is refused, as the monitor refuses it.
+/// The fixture as the monitor reads it, through its own parser: facts of `A`
+/// and `B` (other predicates are skipped), `>ELAPSED tp<` claims and
+/// `>WATERMARK wm<` lines (which settle every tp below `wm`). An elapse gives
+/// no timestamp; a line in the old spelling `>ELAPSED tp @ ts<` stops the
+/// reading, as it stops the monitor, and a line the parser cannot read is
+/// warned about and skipped, as the monitor does.
 fn read_fixture(path: &str) -> (Vec<Fact>, Vec<Fact>, Vec<(u64, u64)>, Vec<Dated>) {
     let text = std::fs::read_to_string(path).expect("fixture");
     let (mut alpha, mut beta, mut elapsed) = (Vec::new(), Vec::new(), Vec::new());
-    let mut dated: Vec<Dated> = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.starts_with('>') {
-            let body = line.trim_start_matches('>').trim_end_matches('<');
-            let range = body.trim().trim_start_matches("ELAPSED").trim();
-            assert!(!range.contains('@'), "{path}: `{line}`: {ELAPSED_WITH_TIMESTAMP}");
-            let (lo, hi) = match range.split_once("..") {
-                Some((a, b)) => (a.trim().parse().unwrap_or(0), b.trim().parse().unwrap_or(0)),
-                None => {
-                    let v = range.parse().unwrap_or(0);
-                    (v, v)
+    let mut timestamps = Vec::new();
+    for (no, line) in text.lines().enumerate() {
+        match parser_extended_wrapper(line) {
+            ParserReturn::Data(tp, ts, Formula::Fact(pred, args)) => {
+                let tp = tp as u64;
+                if let Some(ts) = ts {
+                    timestamps.push((tp, ts as u64));
                 }
-            };
-            elapsed.push((lo, hi));
-            continue;
-        }
-        let mut parts = line.split(',').map(|p| p.trim());
-        let Some(pred) = parts.next() else { continue };
-        let mut tp = None;
-        let mut ts: Option<u64> = None;
-        let mut vals = Vec::new();
-        for p in parts {
-            if let Some(v) = p.strip_prefix("tp=") {
-                tp = v.parse::<u64>().ok();
-            } else if let Some(v) = p.strip_prefix("ts=") {
-                ts = v.parse::<u64>().ok();
-            } else if let Some((_, v)) = p.split_once('=') {
-                vals.push(v.to_string());
+                let vals = args
+                    .iter()
+                    .map(|arg| match arg {
+                        Arg::Cst(Constant::Str(s)) => s.clone(),
+                        arg => arg.to_string(),
+                    })
+                    .collect();
+                match pred.as_str() {
+                    "A" => alpha.push((tp, vals)),
+                    "B" => beta.push((tp, vals)),
+                    _ => {}
+                }
+            }
+            ParserReturn::Data(..) => {}
+            ParserReturn::Elapsed(tp) => elapsed.push((tp as u64, tp as u64)),
+            ParserReturn::Watermark(wm) if wm > 0 => elapsed.push((0, wm as u64 - 1)),
+            ParserReturn::Watermark(_) => {}
+            ParserReturn::Refused(why) => {
+                eprintln!("error: {path}: cannot read line {}: `{line}`: {why}", no + 1);
+                std::process::exit(2);
+            }
+            ParserReturn::Error(_) => {
+                if !line.trim().is_empty() {
+                    eprintln!("warning: {path}: cannot parse line {}: `{line}`", no + 1);
+                }
             }
         }
-        let Some(tp) = tp else { continue };
-        if let Some(t) = ts {
-            dated.push((tp, t));
-        }
-        match pred {
-            "A" => alpha.push((tp, vals)),
-            "B" => beta.push((tp, vals)),
-            _ => {}
-        }
     }
-    dated.sort();
-    dated.dedup_by_key(|(tp, _)| *tp);
-    (alpha, beta, elapsed, dated)
+    timestamps.sort();
+    timestamps.dedup_by_key(|(tp, _)| *tp);
+    (alpha, beta, elapsed, timestamps)
 }
 
 

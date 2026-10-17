@@ -426,6 +426,15 @@ fn main() {
     }
 }
 
+/// A line the parser refuses (`>ELAPSED tp @ ts<`) stops the run with exit
+/// code 2: going on without its claim would report on other input than the
+/// one given. What was printed before stays printed.
+fn stop_at_refused_line(message: &str) -> ! {
+    let _ = io::stdout().flush();
+    eprintln!("error: {message}");
+    std::process::exit(2);
+}
+
 fn execute_with_latency_markers(
     policy: String,
     options: OperatorOptions,
@@ -472,7 +481,7 @@ fn execute_with_latency_markers(
             if worker.index() == 0 {
                 let mut feeder =
                     InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, sig_preds.clone());
-                for line_res in io::stdin().lines() {
+                for (line_no, line_res) in io::stdin().lines().enumerate() {
                     if let Ok(lines) = line_res {
                         // A fact that gives a new time point its timestamp can
                         // close future windows on its own (the next time
@@ -505,8 +514,7 @@ fn execute_with_latency_markers(
                                     event_count += 1;
                                 }
                                 ParserReturn::Refused(why) => {
-                                    eprintln!("warning: cannot read input line `{line}`: {why}");
-                                    event_count += 1;
+                                    stop_at_refused_line(&format!("cannot read input line {}: `{line}`: {why}", line_no + 1))
                                 }
                                 ParserReturn::Error(_s) => {
                                     // P9/P10: report instead of silently skipping
@@ -741,7 +749,7 @@ fn execute_from_stdin(
                                 }
                             }
                             ParserReturn::Refused(why) => {
-                                eprintln!("Parser Error: `{line}`: {why}");
+                                stop_at_refused_line(&format!("cannot read input line {lines_read}: `{line}`: {why}"))
                             }
                             ParserReturn::Error(s) => {
                                 // stderr, not stdout: the stdout stream is the
@@ -858,7 +866,10 @@ fn execute_from_file(
 
             // Send data and step the workers
             if worker.index() == 0 {
-                let mut segments = parse_file_to_segments(path_data.clone());
+                let mut segments = match parse_file_to_segments(path_data.clone()) {
+                    Ok(segments) => segments,
+                    Err(e) => stop_at_refused_line(&format!("cannot read {e}")),
+                };
                 // P8: reconcile per-record type inference with the declared
                 // signature before feeding the dataflow.
                 if let Some(sig_path) = options.get_signature_file() {

@@ -421,7 +421,7 @@ mod tests {
             let trace = Trace::read(&TraceSource::new(path.clone()), &[]).unwrap_or_else(|e| panic!("{e}"));
             let mut want_units = Vec::new();
             let mut want_epochs = Vec::new();
-            for seg in parse_file_to_segments(path.clone()) {
+            for seg in parse_file_to_segments(path.clone()).unwrap_or_else(|e| panic!("{}: {e}", path.display())) {
                 match seg {
                     Segment::Seg(tp, _, facts) => want_units.push((tp, facts)),
                     Segment::Epoch(w) => want_epochs.push((want_units.len(), w)),

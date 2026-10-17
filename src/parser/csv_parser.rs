@@ -22,7 +22,9 @@ pub enum Segment {
     Seg(usize, Option<usize>, Vec<Formula>),
 }
 
-pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
+/// The log file at `path` as segments. A line in a spelling the parser refuses
+/// (`>ELAPSED tp @ ts<`) stops the reading: `Err` names the line and why.
+pub fn parse_file_to_segments(path: PathBuf) -> Result<Vec<Segment>, String> {
     let mut result: Vec<Segment> = Vec::with_capacity(1000);
     let mut current_is_set = false;
     let mut current_tp = 0;
@@ -81,10 +83,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                     }
                 }
                 ParserReturn::Refused(why) => {
-                    bad_lines += 1;
-                    if bad_lines <= 20 {
-                        eprintln!("warning: cannot read log line {}: {why}", line_idx + 1);
-                    }
+                    return Err(format!("log line {}: `{l}`: {why}", line_idx + 1));
                 }
                 ParserReturn::Error(_) => {
                     // P9/P10: do not silently swallow unparseable content.
@@ -112,7 +111,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
             result.push(Seg(current_tp, current_ts, current_segment));
         }
     }
-    result
+    Ok(result)
 }
 
 /// P8: reconcile the CSV parser's per-record type inference with the declared
@@ -492,7 +491,8 @@ pub enum ParserReturn {
     /// time point may have none.
     Elapsed(usize),
     /// A line in a spelling the parser recognises but no longer accepts, with
-    /// the reason: `>ELAPSED tp @ ts<` ([`ELAPSED_WITH_TIMESTAMP`]).
+    /// the reason: `>ELAPSED tp @ ts<` ([`ELAPSED_WITH_TIMESTAMP`]). A run
+    /// stops at the first such line instead of going on without its claim.
     Refused(&'static str),
     Error(String),
 }
@@ -1384,6 +1384,20 @@ mod elapsed_tests {
         for line in [">ELAPSED<", ">ELAPSED 4 @<", ">ELAPSED 4 @ x<", ">ELAPSED 4 5<", ">ELAPSED 18446744073709551616<"] {
             assert!(matches!(parser_extended_wrapper(line), ParserReturn::Error(_)), "`{line}`");
         }
+    }
+
+    /// Reading a log file stops at the first refused line and names it; the
+    /// same file in the new spelling reads.
+    #[test]
+    fn a_log_file_stops_at_the_old_spelling() {
+        let path = std::env::temp_dir().join(format!("elapsed_old_spelling_{}.csv", std::process::id()));
+        std::fs::write(&path, "A, tp=0, ts=0, x0=1\n>ELAPSED 0 @ 0<\nA, tp=1, ts=1, x0=2\n").unwrap();
+        let got = super::parse_file_to_segments(path.clone());
+        std::fs::write(&path, "A, tp=0, ts=0, x0=1\n>ELAPSED 0<\nA, tp=1, ts=1, x0=2\n").unwrap();
+        let new = super::parse_file_to_segments(path.clone());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(got.err(), Some(format!("log line 2: `>ELAPSED 0 @ 0<`: {ELAPSED_WITH_TIMESTAMP}")));
+        assert_eq!(new.map(|segments| segments.len()), Ok(2));
     }
 }
 

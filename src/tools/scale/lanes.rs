@@ -5,9 +5,9 @@
 //! all seven); Nokia N1-N8 follow the TACAS artifact's unpaced lockstep run
 //! (`scripts/nokia/run.py`: `-w 1 -m 1 -l`, one line per answer) on the
 //! artifact's stream with its claims spelled `>ELAPSED tp<`
-//! (`NOKIA_STREAM_ELAPSED_NO_TS`, made from `NOKIA_STREAM` sha256 a0bc0508...;
-//! copy sha256 00cbef0a...). Every input is named with its SHA-256
-//! (`InputRef`), so a run proves which bytes it read.
+//! (`NOKIA_STREAM_ELAPSED_NO_TS`, made from `NOKIA_STREAM`). Every input is
+//! named with its SHA-256 (`InputRef`, the digests in `external_inputs`), so a
+//! run proves which bytes it read.
 
 use std::ffi::OsString;
 

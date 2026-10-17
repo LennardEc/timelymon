@@ -58,7 +58,8 @@ fn input_preprocessing(
     delay_params: (f64, f64),
     sig_preds: &[PredSig],
 ) -> (Vec<Segment>, Option<Vec<usize>>) {
-    let mut raw_data = parse_file_to_segments(path_data.clone());
+    let mut raw_data = parse_file_to_segments(path_data.clone())
+        .unwrap_or_else(|e| panic!("{}: cannot read {e}", path_data.display()));
     apply_signature_to_segments(&mut raw_data, sig_preds);
     let raw_data = raw_data;
     {

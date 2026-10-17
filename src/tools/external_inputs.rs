@@ -158,8 +158,8 @@ pub mod agreed {
     );
 
     /// The permuted Nokia excerpt (`<due>\t<line>`) as the artifact ships it:
-    /// its 997 claims are spelled `>ELAPSED tp @ ts<`, which TimelyMon
-    /// refuses. The source of [`NOKIA_STREAM_ELAPSED_NO_TS`].
+    /// its 997 claims are spelled `>ELAPSED tp @ ts<`, at which TimelyMon
+    /// stops with an error. The source of [`NOKIA_STREAM_ELAPSED_NO_TS`].
     pub const NOKIA_STREAM: InputRef =
         nokia("stream.prefixed", "a0bc0508d6e32addb0e2b4e2abaa0be94e28eed11ef087b349b70697dc46ab98");
     /// [`NOKIA_STREAM`] with ` @ <ts>` dropped from each of its 997 ELAPSED
@@ -296,8 +296,8 @@ mod tests {
 
     /// The converted Nokia stream is the artifact's, line for line, but for
     /// the timestamp of each ELAPSED claim, and every claimed time point got
-    /// its timestamp from a fact line before its claim. Skipped when either
-    /// file is absent.
+    /// that same timestamp from a fact line before its claim. Skipped when
+    /// either file is absent.
     #[test]
     fn the_converted_nokia_stream_drops_only_claim_timestamps() {
         use crate::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
@@ -309,21 +309,22 @@ mod tests {
         }
         let (source, copy) = (std::fs::read_to_string(source).unwrap(), std::fs::read_to_string(copy).unwrap());
         assert_eq!(source.lines().count(), copy.lines().count());
-        let mut timestamped = std::collections::HashSet::new();
+        // tp -> the timestamp the first fact line with `ts=` gave it
+        let mut timestamps = std::collections::HashMap::new();
         let mut claims = 0;
         for (old, new) in source.lines().zip(copy.lines()) {
             match parser_extended_wrapper(strip_due_prefix(new)) {
                 ParserReturn::Elapsed(tp) => {
                     let (head, ts) = old.rsplit_once(" @ ").expect("the source spells the claim with a timestamp");
                     assert_eq!(format!("{head}<"), new);
-                    assert!(ts.strip_suffix('<').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())));
-                    assert!(timestamped.contains(&tp), "tp {tp}: no fact line with ts= before its claim");
+                    let ts: usize = ts.strip_suffix('<').and_then(|d| d.parse().ok()).expect("a claim timestamp");
+                    assert_eq!(timestamps.get(&tp), Some(&ts), "tp {tp}: the claim's timestamp is not the one its fact line gave");
                     claims += 1;
                 }
                 ParserReturn::Data(tp, ts, _) => {
                     assert_eq!(old, new);
-                    if ts.is_some() {
-                        timestamped.insert(tp);
+                    if let Some(ts) = ts {
+                        timestamps.entry(tp).or_insert(ts);
                     }
                 }
                 other => panic!("unexpected line `{new}`: {other:?}"),
