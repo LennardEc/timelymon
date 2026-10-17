@@ -38,6 +38,7 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 };
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
+use crate::progress::cycle::CycleInputs;
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet};
 use crate::progress::settled::{SettledView, TimedView, EOS_UNBOUNDED};
 
@@ -1671,6 +1672,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // apart.
                 let mut due = SinceDue::new(interval);
                 let mut all = TimedView::new();
+                // The deadlock-safe inputs and those on the cycle: either
+                // operand can carry the feedback (D30).
+                let mut cycle = CycleInputs::new(
+                    InputSet::ALL,
+                    InputSet::ALPHA
+                        .when(options.get_lhs_on_cycle())
+                        .union(InputSet::BETA.when(options.get_rhs_on_cycle())),
+                );
                 // The owed-islands capability set: per-activation islands
                 // minted at arrival on the feedback-capable input, plus an open
                 // tail over the deadlock-safe inputs that FREEZES (never
@@ -1974,39 +1983,21 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // the lhs subtree, which is what the old "tail over
                     // time+lhs" comment missed.
                     let ceiling = time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp());
-                    let lhs_cyc = options.get_lhs_on_cycle();
-                    let rhs_cyc = options.get_rhs_on_cycle();
-                    let mut safe_fs = vec![time_frontier.frontier()];
-                    let mut feedback_fs = Vec::new();
-                    if lhs_cyc {
-                        feedback_fs.push(lhs_frontier.frontier());
-                    } else {
-                        safe_fs.push(lhs_frontier.frontier());
-                    }
-                    if rhs_cyc {
-                        feedback_fs.push(rhs_frontier.frontier());
-                    } else {
-                        safe_fs.push(rhs_frontier.frontier());
-                    }
-                    let safe_floor = crate::types::settled_floor(safe_fs.iter().copied())
-                        .filter(|v| ceiling.map_or(true, |c| *v <= c));
-                    let round_in_flight = feedback_fs.iter().any(|f| {
-                        f.iter()
-                            .filter_map(|el| el.bounds())
-                            .any(|(_, hi)| hi != usize::MAX)
-                    });
-                    let quiescent = safe_floor.is_none() && !round_in_flight;
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    let fr = Frontiers { time: time_frontier.frontier(), data: &ports };
+                    cycle.reread(fr);
+                    let safe_floor = cycle.safe().floor().filter(|v| ceiling.map_or(true, |c| *v <= c));
+                    let quiescent = safe_floor.is_none() && !cycle.round_in_flight();
                     let parked_before = aggreg
                         .values()
                         .filter_map(|a| a.lowest_pending_tp())
                         .min();
-                    let loop_floor = crate::types::settled_floor(feedback_fs.iter().copied());
+                    let loop_floor = cycle.feedback().floor();
 
                     // `all`, read once for this erosion and the due pass below;
                     // the erosion's cut has no end of stream (D5).
-                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
-                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    if !interval.is_infinite() && feedback_fs.is_empty() {
+                    all.reread(fr, InputSet::DATA);
+                    if !interval.is_infinite() && cycle.feedback_inputs().is_empty() {
                         for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
                             let Some(ts_lo) = resolved_ts(&mut obs_seq, stretch_lo) else {
                                 continue;
@@ -2044,7 +2035,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             // once_agg_let_past. An aggregate is final once
                             // emitted, but a recursive operand converges only
                             // after every contributing feedback round lands.
-                            _ if !feedback_fs.is_empty() => Vec::new(),
+                            _ if !cycle.feedback_inputs().is_empty() => Vec::new(),
                             _ => vec![
                                 time_frontier.frontier().scalar(),
                                 lhs_frontier.frontier().scalar(),
@@ -3423,6 +3414,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut highest_tp = 0;
                 // The time and data frontiers, read once per activation.
                 let mut all = TimedView::new();
+                // The time input is safe; the data input carries the
+                // feedback when it is on the cycle (D30).
+                let mut cycle = CycleInputs::new(
+                    InputSet::TIME.union(InputSet::ALPHA),
+                    InputSet::ALPHA.when(options.get_rhs_on_cycle()),
+                );
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -3550,35 +3547,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // why the old all-inputs-drained test could never fire.
                     let ceiling = time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp());
                     let on_cycle = options.get_rhs_on_cycle();
-                    let safe_floor = if on_cycle {
-                        crate::types::settled_floor([time_frontier.frontier()])
-                    } else {
-                        crate::types::settled_floor([
-                            time_frontier.frontier(),
-                            data_frontier.frontier(),
-                        ])
-                    };
-                    let safe_floor = safe_floor.filter(|v| ceiling.map_or(true, |c| *v <= c));
-                    let round_in_flight = on_cycle
-                        && data_frontier
-                            .frontier()
-                            .iter()
-                            .filter_map(|el| el.bounds())
-                            .any(|(_, hi)| hi != usize::MAX);
-                    let quiescent = safe_floor.is_none() && !round_in_flight;
+                    let ports = [data_frontier.frontier()];
+                    let fr = Frontiers { time: time_frontier.frontier(), data: &ports };
+                    cycle.reread(fr);
+                    let safe_floor = cycle.safe().floor().filter(|v| ceiling.map_or(true, |c| *v <= c));
+                    let quiescent = safe_floor.is_none() && !cycle.round_in_flight();
                     let parked_before = aggreg
                         .values()
                         .filter_map(|a| a.lowest_pending_tp())
                         .min();
-                    let loop_floor = if on_cycle {
-                        crate::types::settled_floor([data_frontier.frontier()])
-                    } else {
-                        None
-                    };
+                    let loop_floor = cycle.feedback().floor();
 
                     // the erosion's cut has no end of stream (D5)
-                    let ports = [data_frontier.frontier()];
-                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
+                    all.reread(fr, InputSet::ALPHA);
                     if !interval.is_infinite() && !on_cycle {
                         for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
                             let Some(ts_lo) = resolved_ts(&mut obs_seq, stretch_lo) else {

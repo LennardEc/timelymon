@@ -52,6 +52,7 @@ impl Input {
 pub struct InputSet(u8);
 
 impl InputSet {
+    pub const NONE: InputSet = InputSet(0);
     pub const TIME: InputSet = InputSet(Input::Time.bit());
     pub const ALPHA: InputSet = InputSet(Input::Data(Port::Alpha).bit());
     pub const BETA: InputSet = InputSet(Input::Data(Port::Beta).bit());
@@ -65,6 +66,24 @@ impl InputSet {
 
     pub const fn has(self, input: Input) -> bool {
         self.0 & input.bit() != 0
+    }
+
+    /// The inputs of `self` not in `other`.
+    pub const fn minus(self, other: InputSet) -> InputSet {
+        InputSet(self.0 & !other.0)
+    }
+
+    /// `self` when `on`, else no input.
+    pub const fn when(self, on: bool) -> InputSet {
+        if on {
+            self
+        } else {
+            InputSet::NONE
+        }
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
     }
 }
 
@@ -94,15 +113,6 @@ impl<'a> Frontiers<'a> {
             .filter(move |port| inputs.has(Input::Data(*port)))
             .filter_map(move |port| self.data.get(port.index()).copied());
         time.into_iter().chain(data)
-    }
-
-    /// Whether a selected input holds a bounded (not open) element: a live
-    /// stretch, wherever it lies, also above another input's tail. On a
-    /// LETPAST feedback input that is a round still in flight; an open
-    /// element there is the operator's own declaration coming back.
-    pub fn any_live_stretch(self, inputs: InputSet) -> bool {
-        self.select(inputs)
-            .any(|f| f.iter().filter_map(TDataTime::bounds).any(|(_, hi)| hi != usize::MAX))
     }
 }
 
@@ -170,6 +180,11 @@ mod tests {
         assert_eq!(picked(InputSet::ALL), [t.clone(), a.clone(), b.clone()]);
         assert_eq!(picked(InputSet::BETA.union(InputSet::TIME)), [t, b]);
         assert!(InputSet::ALL.has(Input::Data(Port::Beta)) && !InputSet::DATA.has(Input::Time));
+        assert_eq!(InputSet::ALL.minus(InputSet::DATA), InputSet::TIME);
+        assert_eq!(InputSet::DATA.minus(InputSet::ALPHA.when(true)), InputSet::BETA);
+        assert_eq!(InputSet::BETA.when(false), InputSet::NONE);
+        assert!(InputSet::NONE.is_empty() && !InputSet::TIME.is_empty());
+        assert_eq!(fr.select(InputSet::NONE).count(), 0);
 
         let unary = [alpha.borrow()];
         let fr = Frontiers { time: time.borrow(), data: &unary };
@@ -183,40 +198,6 @@ mod tests {
         let alpha = Antichain::from_elem(TDataTime::open(2));
         let unary = [alpha.borrow()];
         let _ = Frontiers { time: time.borrow(), data: &unary }.select(InputSet::DATA).count();
-    }
-
-    /// `any_live_stretch` is the round-in-flight test the four LETPAST
-    /// operators spell inline (past 2028-2032 and 3619-3624, relational
-    /// 1729-1733 and 2058-2062), over every pair of frontiers of at most two
-    /// elements on 0..=4, the domain top and `{Top}` included.
-    #[test]
-    fn any_live_stretch_is_the_round_in_flight_test() {
-        let inline = |fs: &[AntichainRef<'_, TDataTime>]| {
-            fs.iter().any(|f| f.iter().filter_map(|el| el.bounds()).any(|(_, hi)| hi != usize::MAX))
-        };
-        let mut els: Vec<TDataTime> = vec![TDataTime::Top, TDataTime::TimePoint(usize::MAX)];
-        for lo in 0..=4 {
-            els.push(TDataTime::TimePoint(lo));
-            els.push(TDataTime::open(lo));
-            els.extend((lo + 1..=4).map(|hi| TDataTime::Interval(lo, hi)));
-        }
-        let mut frontiers: Vec<Antichain<TDataTime>> = vec![Antichain::new()];
-        for a in &els {
-            frontiers.push(Antichain::from_elem(a.clone()));
-            for b in &els {
-                frontiers.push(Antichain::from(vec![a.clone(), b.clone()]));
-            }
-        }
-        let time = Antichain::from_elem(TDataTime::TimePoint(9));
-        for a in &frontiers {
-            for b in &frontiers {
-                let data = [a.borrow(), b.borrow()];
-                let fr = Frontiers { time: time.borrow(), data: &data };
-                assert_eq!(fr.any_live_stretch(InputSet::DATA), inline(&data));
-                assert_eq!(fr.any_live_stretch(InputSet::BETA), inline(&data[1..]));
-                assert!(fr.any_live_stretch(InputSet::TIME));
-            }
-        }
     }
 
     /// The one ceiling is both frozen copies (past: the observation

@@ -31,7 +31,8 @@ use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
 use crate::core::run::Run;
-use crate::progress::frontiers::time_domain_ceiling;
+use crate::progress::cycle::CycleInputs;
+use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet};
 use crate::progress::settled::SettledView;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -1413,6 +1414,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
+                // The deadlock-safe operands and those on the cycle (D30).
+                let mut cycle = CycleInputs::new(
+                    InputSet::DATA,
+                    InputSet::ALPHA
+                        .when(option.get_lhs_on_cycle())
+                        .union(InputSet::BETA.when(option.get_rhs_on_cycle())),
+                );
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
@@ -1635,18 +1643,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // publish `open(c)`, receive `open(c+1)`. That ratchet
                     // needs no message -- 2.9M SETTLED lines on a 24-tp trace
                     // while every verdict stayed complete and correct.
-                    let mut safe_fs = Vec::new();
-                    let mut feedback_fs = Vec::new();
-                    if option.get_lhs_on_cycle() {
-                        feedback_fs.push(lhs_frontier.frontier());
-                    } else {
-                        safe_fs.push(lhs_frontier.frontier());
-                    }
-                    if option.get_rhs_on_cycle() {
-                        feedback_fs.push(rhs_frontier.frontier());
-                    } else {
-                        safe_fs.push(rhs_frontier.frontier());
-                    }
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    cycle.reread(Frontiers { time: time_frontier.frontier(), data: &ports });
                     // A BOUNDED element on a feedback edge is a round still
                     // travelling; an OPEN one is our own declaration coming
                     // back. Parked alphas are what no frontier describes, so
@@ -1659,17 +1657,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     //
                     // Quiescence is the FAST path, not the only one. It does
                     // not fire when the loop feeds alpha, and with both
-                    // operands on the cycle `safe_fs` is empty so it cannot
-                    // fire at all. Those two shapes are closed instead by the
+                    // operands on the cycle the safe set is empty so it
+                    // cannot fire at all. Those two shapes are closed instead by the
                     // domain bound below, which needs no input to be drained.
                     let quiescent = !option.get_lhs_on_cycle()
-                        && !safe_fs.is_empty()
-                        && crate::types::settled_floor(safe_fs.iter().copied()).is_none()
-                        && !feedback_fs.iter().any(|f| {
-                            f.iter()
-                                .filter_map(|el| el.bounds())
-                                .any(|(_, hi)| hi != usize::MAX)
-                        })
+                        && !cycle.safe_inputs().is_empty()
+                        && cycle.safe().floor().is_none()
+                        && !cycle.round_in_flight()
                         && alpha_stash
                             .values()
                             .filter_map(|a| a.lowest_stashed_tp())
@@ -1678,7 +1672,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     let drained = data.drained();
                     // The domain bound closes the two shapes quiescence
                     // cannot reach: the loop feeding the ALPHA side, and both
-                    // operands on the cycle (where `safe_fs` is empty and
+                    // operands on the cycle (where the safe set is empty and
                     // quiescence can never fire at all).
                     let ceiling =
                         time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
@@ -1772,6 +1766,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut highest_time_tp: Option<usize> = None;
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
+                // The deadlock-safe operands and those on the cycle (D30).
+                let mut cycle = CycleInputs::new(
+                    InputSet::DATA,
+                    InputSet::ALPHA
+                        .when(option.get_lhs_on_cycle())
+                        .union(InputSet::BETA.when(option.get_rhs_on_cycle())),
+                );
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -1962,18 +1963,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // publish `open(c)`, receive `open(c+1)`. That ratchet
                     // needs no message -- 2.9M SETTLED lines on a 24-tp trace
                     // while every verdict stayed complete and correct.
-                    let mut safe_fs = Vec::new();
-                    let mut feedback_fs = Vec::new();
-                    if option.get_lhs_on_cycle() {
-                        feedback_fs.push(lhs_frontier.frontier());
-                    } else {
-                        safe_fs.push(lhs_frontier.frontier());
-                    }
-                    if option.get_rhs_on_cycle() {
-                        feedback_fs.push(rhs_frontier.frontier());
-                    } else {
-                        safe_fs.push(rhs_frontier.frontier());
-                    }
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    cycle.reread(Frontiers { time: time_frontier.frontier(), data: &ports });
                     // A BOUNDED element on a feedback edge is a round still
                     // travelling; an OPEN one is our own declaration coming
                     // back. Parked alphas are what no frontier describes, so
@@ -1986,17 +1977,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     //
                     // Quiescence is the FAST path, not the only one. It does
                     // not fire when the loop feeds alpha, and with both
-                    // operands on the cycle `safe_fs` is empty so it cannot
-                    // fire at all. Those two shapes are closed instead by the
+                    // operands on the cycle the safe set is empty so it
+                    // cannot fire at all. Those two shapes are closed instead by the
                     // domain bound below, which needs no input to be drained.
                     let quiescent = !option.get_lhs_on_cycle()
-                        && !safe_fs.is_empty()
-                        && crate::types::settled_floor(safe_fs.iter().copied()).is_none()
-                        && !feedback_fs.iter().any(|f| {
-                            f.iter()
-                                .filter_map(|el| el.bounds())
-                                .any(|(_, hi)| hi != usize::MAX)
-                        })
+                        && !cycle.safe_inputs().is_empty()
+                        && cycle.safe().floor().is_none()
+                        && !cycle.round_in_flight()
                         && stash
                             .values()
                             .filter_map(|(a, _)| a.lowest_stashed_tp())
@@ -2005,7 +1992,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     let drained = data.drained();
                     // The domain bound closes the two shapes quiescence
                     // cannot reach: the loop feeding the ALPHA side, and both
-                    // operands on the cycle (where `safe_fs` is empty and
+                    // operands on the cycle (where the safe set is empty and
                     // quiescence can never fire at all).
                     let ceiling =
                         time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);

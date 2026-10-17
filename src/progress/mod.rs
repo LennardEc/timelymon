@@ -1,10 +1,12 @@
 //! The monitor's input side (the island capabilities, the source guard and
 //! the feeder that holds both, shared by `src/bin/main.rs` and `verify`) and
 //! the one reader of an activation's input frontiers (`frontiers`) as
-//! settled sets (`settled`).
+//! settled sets (`settled`), and a LETPAST operator's split of them into
+//! deadlock-safe and feedback inputs (`cycle`).
 
 #[cfg(test)]
 pub(crate) mod frontier_domain;
+pub mod cycle;
 pub mod frontiers;
 pub mod input;
 pub mod island_inputs;
