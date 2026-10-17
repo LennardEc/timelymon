@@ -490,13 +490,16 @@ impl Completions {
     }
 
     /// The lowest and the highest timestamp a completion gives; `None` when
-    /// a time point after the last timestamp has no bound. The first
-    /// completion gives every time point without a timestamp its lower
-    /// bound, so its first timestamp is the lowest; the highest is the last
-    /// time point's timestamp or upper bound.
+    /// a time point after the last timestamp has no bound. Timestamps never
+    /// decrease along tps, so these are the first time point's timestamp or
+    /// lower bound and the last one's timestamp or upper bound, however far
+    /// the iteration is.
     pub fn timestamp_bounds(&self) -> Option<(usize, usize)> {
-        let lowest = *self.timestamps.first()?;
-        let last = self.timestamps.len() - 1;
+        let last = self.timestamps.len().checked_sub(1)?;
+        let lowest = match self.open.first().filter(|run| run.slots().contains(&0)) {
+            Some(run) => run.lo,
+            None => self.timestamps[0],
+        };
         let highest = match self.open.last().filter(|run| run.slots().contains(&last)) {
             Some(run) => run.hi?,
             None => self.timestamps[last],
@@ -1028,8 +1031,10 @@ mod tests {
     /// gives.
     #[test]
     fn the_translation_bound_covers_every_completion() {
-        let leading = Completions::over(0, &[None, None, Some(10), Some(14)], IntervalHorizon::Unbounded);
+        let mut leading = Completions::over(0, &[None, None, Some(10), Some(14)], IntervalHorizon::Unbounded);
         assert_eq!(leading.timestamp_bounds(), Some((0, 14)), "a completion gives tp 0 timestamp 0");
+        leading.nth(20).unwrap();
+        assert_eq!(leading.timestamp_bounds(), Some((0, 14)), "also during the iteration");
         // `[1,16)` reaches 15, above the span 14 of every completion
         assert_eq!(apply_unbounded_translation("EVENTUALLY [1,*) A()", Some("auto"), leading.timestamp_bounds()), Ok("EVENTUALLY [1,16) A()".to_string()));
         let interior = Completions::over(3, &[Some(4), None, Some(9)], IntervalHorizon::Unbounded);
