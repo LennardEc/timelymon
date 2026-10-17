@@ -1491,19 +1491,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // where `owed_hulls` dilates from (`erosion_anchor_ts`; see
                     // `once_agg` for the verdicts lost when the two disagree).
                     // The settled set here is the intersection of all THREE
-                    // inputs. Purely additive to the scalar pass below; skipped
-                    // for an infinite window, which reaches back forever.
+                    // inputs: `all`, read once for this erosion and the due pass
+                    // below; the erosion's cut has no end of stream (D5). Purely
+                    // additive to the scalar pass below; skipped for an infinite
+                    // window, which reaches back forever.
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     if !interval.is_infinite() {
-                        let cut = crate::types::SettledCut::from_frontiers(
-                            &[
-                                time_frontier.frontier(),
-                                lhs_frontier.frontier(),
-                                rhs_frontier.frontier(),
-                            ],
-                            usize::MAX,
-                        );
-                        for (region_lo, region_hi) in cut.settled_regions() {
-                            let Some(ts_lo) = erosion_anchor_ts(&mut obs_seq, region_lo) else {
+                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
+                            let Some(ts_lo) = erosion_anchor_ts(&mut obs_seq, stretch_lo) else {
                                 continue;
                             };
                             let bound = ts_lo
@@ -1514,13 +1510,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             else {
                                 continue;
                             };
-                            let first = first.max(region_lo);
-                            if first <= region_hi {
+                            let first = first.max(stretch_lo);
+                            if first <= stretch_hi {
                                 aggreg.retain(|tup, agg| {
                                     CleanUp::Keep
                                         == agg.release_range(
                                             first,
-                                            region_hi,
+                                            stretch_hi,
                                             tup.clone(),
                                             &mut results,
                                         )
@@ -1555,10 +1551,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // Clean-up of the SINCE state, after this activation's
                     // releases and emissions: the keys whose due window the
                     // settled set of the inputs, the time input's included,
-                    // covers. A visit keeps the visited key's agenda slot (I1)
-                    // in step.
-                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
-                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    // covers (`all`, read before the erosion). A visit keeps the
+                    // visited key's agenda slot (I1) in step.
                     due.clean(&all, &mut alphas, if agenda_on { Some(&mut key_index) } else { None }, &mut obs_seq);
 
                     let settled = crate::types::settled_floor([
@@ -2032,17 +2026,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         .min();
                     let loop_floor = crate::types::settled_floor(feedback_fs.iter().copied());
 
+                    // `all`, read once for this erosion and the due pass below;
+                    // the erosion's cut has no end of stream (D5).
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     if !interval.is_infinite() && feedback_fs.is_empty() {
-                        let cut = crate::types::SettledCut::from_frontiers(
-                            &[
-                                time_frontier.frontier(),
-                                lhs_frontier.frontier(),
-                                rhs_frontier.frontier(),
-                            ],
-                            usize::MAX,
-                        );
-                        for (region_lo, region_hi) in cut.settled_regions() {
-                            let Some(ts_lo) = resolved_ts(&mut obs_seq, region_lo) else {
+                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
+                            let Some(ts_lo) = resolved_ts(&mut obs_seq, stretch_lo) else {
                                 continue;
                             };
                             let bound = ts_lo
@@ -2053,13 +2043,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             else {
                                 continue;
                             };
-                            let first = first.max(region_lo);
-                            if first <= region_hi {
+                            let first = first.max(stretch_lo);
+                            if first <= stretch_hi {
                                 aggreg.retain(|tup, agg| {
                                     CleanUp::Keep
                                         == agg.release_range(
                                             first,
-                                            region_hi,
+                                            stretch_hi,
                                             tup.clone(),
                                             &mut results,
                                         )
@@ -2118,10 +2108,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // Clean-up of the SINCE state, after this activation's
                     // releases and emissions: the keys whose due window the
                     // settled set of the inputs, the time input's included,
-                    // covers. A visit keeps the visited key's agenda slot (I1)
-                    // in step.
-                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
-                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    // covers (`all`, read before the erosion). A visit keeps the
+                    // visited key's agenda slot (I1) in step.
                     due.clean(&all, &mut alphas, if agenda_on { Some(&mut key_index) } else { None }, &mut obs_seq);
 
                     // Tail over time+lhs only (the rhs can carry the LETPAST
@@ -2232,6 +2220,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 };
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 let mut prev_max_tp: Option<usize> = None;
+                // The time and data frontiers, read once per activation.
+                let mut all = TimedView::new();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
@@ -2330,6 +2320,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             }
                         }
                     });
+                    let ports = [data_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
 
                     if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
                         time_frontier.frontier().scalar(),
@@ -2370,18 +2362,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // t dated, so prev's settled OUTPUT regions are the
                         // input's shifted up by one. Owed = complement.
                         time_notifier.for_each(&[&time_frontier], |_, _| {});
-                        let rc = crate::types::SettledCut::from_frontiers(
-                            &[time_frontier.frontier(), data_frontier.frontier()],
-                            prev_max_tp.map_or(0, |m| m + 1),
-                        );
-                        let drained = time_frontier.frontier().is_empty()
-                            && data_frontier.frontier().is_empty();
-                        let owed = if drained {
+                        // eos time-fed (D5)
+                        let owed = if all.drained() {
                             Vec::new()
                         } else {
                             let mut o: Vec<TDataTime> = Vec::new();
                             let mut cursor = 0usize;
-                            for (lo, hi) in rc.settled_regions() {
+                            for Run { lo, hi } in all.cut(prev_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                                 // output settled [lo+1, hi+1]; position 0 is the
                                 // empty PREVIOUS, final as soon as tp 0 exists.
                                 let olo = if lo == 0 { 0 } else { lo + 1 };
@@ -3351,8 +3338,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // quarter of runs at 4 workers.
                     //
                     // This is the invariant `lowest_pending_tp` documents, and it
-                    // needs enforcing rather than asserting. `settled_regions`
-                    // now reports a drained input's regions, so the release above
+                    // needs enforcing rather than asserting. The settled stretches
+                    // cover a drained input too, so the release above
                     // normally drains everything releasable first and whatever
                     // stays parked is blocked by an island and already inside its
                     // claim. The floor is the guard for when it is not: an OPEN
@@ -3466,6 +3453,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     },
                 );
                 let mut highest_tp = 0;
+                // The time and data frontiers, read once per activation.
+                let mut all = TimedView::new();
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -3619,16 +3608,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         None
                     };
 
+                    // the erosion's cut has no end of stream (D5)
+                    let ports = [data_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() && !on_cycle {
-                        let cut = crate::types::SettledCut::from_frontiers(
-                            &[
-                                time_frontier.frontier(),
-                                data_frontier.frontier(),
-                            ],
-                            usize::MAX,
-                        );
-                        for (region_lo, region_hi) in cut.settled_regions() {
-                            let Some(ts_lo) = resolved_ts(&mut obs_seq, region_lo) else {
+                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
+                            let Some(ts_lo) = resolved_ts(&mut obs_seq, stretch_lo) else {
                                 continue;
                             };
                             let bound = ts_lo
@@ -3639,13 +3624,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             else {
                                 continue;
                             };
-                            let first = first.max(region_lo);
-                            if first <= region_hi {
+                            let first = first.max(stretch_lo);
+                            if first <= stretch_hi {
                                 aggreg.retain(|tup, agg| {
                                     CleanUp::Keep
                                         == agg.release_range(
                                             first,
-                                            region_hi,
+                                            stretch_hi,
                                             tup.clone(),
                                             &mut results,
                                         )
