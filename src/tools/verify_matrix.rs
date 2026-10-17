@@ -4,8 +4,8 @@
 //! refactor step touches. Every formula comes from an existing source (named
 //! in `source`); every log is a repo fixture or an agreed excerpt (a prefix of
 //! a Wikimedia excerpt, the permuted Nokia stream). The self-check test reads
-//! each formula's routed evaluation plan and asserts that it contains the
-//! builders the entry claims.
+//! each formula's routed evaluation plan and asserts that its builders are
+//! exactly the ones the entry declares.
 //!
 //! Gaps (reported, not invented):
 //! - no existing formula over an existing signature is a GROUPED
@@ -196,7 +196,8 @@ impl LogRef {
 #[derive(Clone, Copy, Debug)]
 pub struct MatrixEntry {
     pub id: &'static str,
-    /// The builders the formula's plan uses (checked by the self-test).
+    /// Exactly the builders the formula's routed plan uses under every flag
+    /// set (checked by the self-test).
     pub builders: &'static [Builder],
     pub formula: FormulaSource,
     pub sig: LogRef,
@@ -362,8 +363,8 @@ pub const MATRIX: &[MatrixEntry] = &[
     },
     repo("lazy-1", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/lazy_neg_since_undated.rs:15"),
     repo("lazy-2", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, SF, "tests/lazy_neg_since_undated.rs:15"),
-    wikimedia("wm-R5", &[LazyNegSinceJoin], WM_R5, RC_A600_1M, RCA_LINES, "measure.sh (R5; KI4 under tp-eq-ts, -w 2)"),
-    wikimedia("wm-D17", &[LazyNegSinceJoin], WM_D17, RC_1M, RC_LINES, "open_loop_both_week/formulas/D17"),
+    wikimedia("wm-R5", &[LazyNegSinceJoin, Projection], WM_R5, RC_A600_1M, RCA_LINES, "measure.sh (R5; KI4 under tp-eq-ts, -w 2)"),
+    wikimedia("wm-D17", &[LazyNegSinceJoin, Projection], WM_D17, RC_1M, RC_LINES, "open_loop_both_week/formulas/D17"),
     // UNTIL, finite
     repo("until-1", &[UntilFinite], "A(x0,x1) UNTIL [1,7] B(x0,x1)", S, T3, "regression_replays.sh:27"),
     repo("until-2", &[UntilFinite], "A(x0,x1) UNTIL [2,5] B(x0,x1)", S, T3, "regression_replays.sh:39"),
@@ -380,14 +381,14 @@ pub const MATRIX: &[MatrixEntry] = &[
     repo("nuntil-1", &[NegUntil], "(NOT A(x0,x1)) UNTIL [3,7] B(x0,x1)", S, LogRef::Repo("data/Regression/neguntil_straddle_ooo.csv"), "regression_replays.sh:160"),
     repo("nuntil-2", &[NegUntil, OnceFinite], "(NOT A(x0,x1)) UNTIL [0,4] (ONCE [1,2] B(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:38"),
     nokia("nk-N3", &[NegUntil, Join, Projection], NOKIA_N3),
-    wikimedia("wm-D18", &[NegUntil, Join], WM_D18, RC_1M, RC_LINES, "open_loop_both_week/formulas/D18"),
+    wikimedia("wm-D18", &[NegUntil, Join, Projection], WM_D18, RC_1M, RC_LINES, "open_loop_both_week/formulas/D18"),
     // EVENTUALLY, finite
     repo("ev-1", &[EventuallyFinite, Join], "B(x0,x1) AND EVENTUALLY [2,5] A(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:27"),
     repo("ev-2", &[EventuallyFinite, AntiJoin], "B(x0,x1) AND NOT EVENTUALLY [1,3] A(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:26"),
-    wikimedia("wm-R6", &[EventuallyFinite, AntiJoin, Union], WM_R6, RC_A600_1M, RCA_LINES, "measure.sh (R6)"),
-    nokia("nk-N1", &[EventuallyFinite], NOKIA_N1),
-    nokia("nk-N2", &[EventuallyFinite], NOKIA_N2),
-    nokia("nk-N4", &[EventuallyFinite, AntiJoin], NOKIA_N4),
+    wikimedia("wm-R6", &[EventuallyFinite, AntiJoin, Union, Projection], WM_R6, RC_A600_1M, RCA_LINES, "measure.sh (R6)"),
+    nokia("nk-N1", &[EventuallyFinite, Join, Projection], NOKIA_N1),
+    nokia("nk-N2", &[EventuallyFinite, Join, Projection], NOKIA_N2),
+    nokia("nk-N4", &[EventuallyFinite, AntiJoin, Projection], NOKIA_N4),
     // EVENTUALLY, unbounded
     MatrixEntry {
         unbounded_as: Some("auto"),
@@ -418,26 +419,26 @@ pub const MATRIX: &[MatrixEntry] = &[
     ),
     repo("anti-3", &[AntiJoin, Projection], "A(x0,x1) AND NOT (EXISTS x2. B(x0,x2))", S, T11, "tests/relational_island_claims.rs:197"),
     repo("anti-4", &[AntiJoin, EventuallyFinite], "A(x0,x1) AND NOT (EVENTUALLY [0,3] B(x0,x1))", S, T11, "regression_replays.sh:385"),
-    nokia("nk-N7", &[AntiJoin, OnceFinite], NOKIA_N7),
-    nokia("nk-N8", &[AntiJoin, OnceFinite], NOKIA_N8),
+    nokia("nk-N7", &[AntiJoin, OnceFinite, Projection], NOKIA_N7),
+    nokia("nk-N8", &[AntiJoin, OnceFinite, Projection], NOKIA_N8),
     repo("union-1", &[Union, OnceFinite], "(ONCE[0,5] A(x0,x1)) OR B(x0,x1)", S, T11, "regression_replays.sh:320"),
-    repo("union-2", &[Union, OnceFinite, EventuallyFinite], "B(x0,x1) AND ((ONCE [0,2] A(x0,x1)) OR (EVENTUALLY [1,2] A(x0,x1)))", S, T11, "tp_eq_ts_equivalence_test.rs:254"),
+    repo("union-2", &[Union, OnceFinite, EventuallyFinite, Join], "B(x0,x1) AND ((ONCE [0,2] A(x0,x1)) OR (EVENTUALLY [1,2] A(x0,x1)))", S, T11, "tp_eq_ts_equivalence_test.rs:254"),
     repo("proj-1", &[Projection, AntiJoin], "EXISTS x0. EXISTS x1. (A(x0,x1) AND NOT B(x0,x1))", S, T11, "tests/relational_island_claims.rs:207"),
     repo("cross-1", &[CrossProduct, EventuallyFinite], "A(x0,x1) AND (EVENTUALLY [0,3] B(x2,x3))", S, T11, "regression_replays.sh:389"),
     repo("cross-2", &[CrossProduct, Projection], "EXISTS x1. EXISTS x3. (A(x0,x1) AND B(x2,x3))", S, T11, "tests/relational_island_claims.rs:231"),
     // LETPAST
-    repo("lp-1", &[LetPast, AntiJoinLetPast, OnceFinite], "LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT B(x,y)))) IN rec(x,y)", S, LPC, "regression_replays.sh:194"),
-    repo("lp-2", &[LetPast, CrossProductLetPast], "LETPAST rec(x,y) = (ONCE[1,5] (EXISTS u. (EXISTS v. ((rec(x,y) OR A(x,y)) AND B(u,v))))) IN rec(x,y)", S, LPC, "regression_replays.sh:202"),
-    repo("lp-3", &[LetPast, NegSince], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,5] rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:265"),
+    repo("lp-1", &[LetPast, AntiJoinLetPast, OnceFinite, Union], "LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT B(x,y)))) IN rec(x,y)", S, LPC, "regression_replays.sh:194"),
+    repo("lp-2", &[LetPast, CrossProductLetPast, OnceFinite, Union, Projection], "LETPAST rec(x,y) = (ONCE[1,5] (EXISTS u. (EXISTS v. ((rec(x,y) OR A(x,y)) AND B(u,v))))) IN rec(x,y)", S, LPC, "regression_replays.sh:202"),
+    repo("lp-3", &[LetPast, NegSince, Union], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,5] rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:265"),
     repo(
         "lp-4",
-        &[LetPast, Prev, AntiJoinLetPast],
+        &[LetPast, Prev, AntiJoinLetPast, Union],
         "LETPAST rec(x,y) = (B(x,y)) OR (LET q(x,y) = ((PREVIOUS [1,5] rec(x,y)) OR (BB(x,y))) IN ((A(x,y)) AND (NOT q(x,y)))) IN rec(x,y)",
         S,
         LPC,
         "regression_replays.sh:300",
     ),
-    repo("lp-5", &[LetPast, NegSince], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,*) rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:273"),
+    repo("lp-5", &[LetPast, NegSince, Union], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,*) rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:273"),
     // merged connectives
     MatrixEntry {
         flag_sets: MERGED,
@@ -665,12 +666,22 @@ mod tests {
         }
     }
 
+    /// Set (to anything) on a machine that holds the agreed inputs: an entry
+    /// whose inputs are absent then fails the self-test instead of being
+    /// skipped.
+    const REQUIRE_AGREED_INPUTS: &str = "TIMELYMON_REQUIRE_AGREED_INPUTS";
+
+    fn names(builders: impl IntoIterator<Item = Builder>) -> Vec<&'static str> {
+        builders.into_iter().map(Builder::name).collect()
+    }
+
     /// For every entry whose files exist: the formula parses and is
     /// monitorable, the sig and log exist (external formula and signature
     /// files have their recorded digests), and the routed plan of every flag
-    /// set contains each claimed builder.
+    /// set uses exactly the declared builders, so `--operator <builder>`
+    /// selects every entry whose plan builds it.
     #[test]
-    fn every_entry_exercises_its_builders() {
+    fn every_entry_declares_exactly_its_plan_builders() {
         let mut skipped = Vec::new();
         let mut wrong = Vec::new();
         let mut checked = 0;
@@ -687,27 +698,31 @@ mod tests {
             }
             let formula = e.formula_text().unwrap();
             check_monitorable(&parse_formula(&formula)).unwrap_or_else(|err| panic!("{}: not monitorable: {err}", e.id));
+            let declared: BTreeSet<Builder> = e.builders.iter().copied().collect();
+            assert_eq!(declared.len(), e.builders.len(), "{}: a builder is declared twice", e.id);
             for flags in e.flag_sets {
                 let plan = routed_plan(&formula, flags, &e.sig.path());
                 let found = plan_builders(&plan, flags);
-                for b in e.builders.iter().filter(|b| !found.contains(b)) {
+                if found != declared {
                     wrong.push(format!(
-                        "{} ({}): the plan has no {} under {}; it has {:?}\n  plan: {plan:?}",
+                        "{} ({}) under {}: declared but not in the plan {:?}; in the plan but not declared {:?}; the plan has {:?}\n  plan: {plan:?}",
                         e.id,
                         e.source,
-                        b.name(),
                         flags.label(),
-                        found.iter().map(|b| b.name()).collect::<Vec<_>>()
+                        names(declared.difference(&found).copied()),
+                        names(found.difference(&declared).copied()),
+                        names(found.iter().copied()),
                     ));
                 }
             }
             checked += 1;
         }
         if !skipped.is_empty() {
+            assert!(std::env::var_os(REQUIRE_AGREED_INPUTS).is_none(), "{REQUIRE_AGREED_INPUTS} is set, but inputs are absent: {}", skipped.join("; "));
             eprintln!("verify_matrix: skipped (inputs absent): {}", skipped.join("; "));
         }
-        assert!(wrong.is_empty(), "{} claim(s) the plans do not hold:\n{}", wrong.len(), wrong.join("\n"));
-        assert!(checked >= MATRIX.len() - skipped.len());
+        assert!(wrong.is_empty(), "{} entr(ies) whose declared builders differ from their plans:\n{}", wrong.len(), wrong.join("\n"));
+        assert_eq!(checked + skipped.len(), MATRIX.len());
         assert!(checked > 0);
     }
 }
