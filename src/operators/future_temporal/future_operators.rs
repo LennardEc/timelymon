@@ -1507,15 +1507,12 @@ let owed: Vec<TDataTime>;
                     // the frontiers actually settle. Without this, a notification
                     // above a live island would discard the timestamps of
                     // time-points whose data has not arrived.
-                    let settled = crate::types::settled_floor([
-                        data_frontier.frontier(),
-                        time_frontier.frontier(),
-                    ]);
+                    let floor = all.floor();
                     notificator.for_each(&[&data_frontier, &time_frontier], |time, _| {
                         if let Some((tp, _)) = time.time().bounds() {
                             // Next's verdict horizon is one step regardless of the interval.
                             if tp > 0 {
-                                let cut_off = match settled {
+                                let cut_off = match floor {
                                     Some(f) => (tp - 1).min(f),
                                     None => tp - 1,
                                 };
@@ -1531,61 +1528,10 @@ let owed: Vec<TDataTime>;
                     // the conversion is for gap PUBLICATION, not race safety.)
                     let _ = &held_advance;
 
-                    // Owed hulls for a ONE-STEP operator: an output at tp t reads
-                    // input at t+1, so a pending input island [p, q] owes outputs
-                    // over [p-1, q] and the open tail shifts down by one. No ts
-                    // arithmetic is involved (the horizon is one time-point
-                    // regardless of the interval), so `future_owed_hulls`'
-                    // window inversion does not apply and would only add its
-                    // failure modes. The forward-only high-water mark is kept:
-                    // the input floor can still regress under island retirement.
-                    {
-                        let mut owed: Vec<TDataTime> = Vec::new();
-                        let mut islands: Vec<(usize, usize)> = [
-                            data_frontier.frontier(),
-                            time_frontier.frontier(),
-                        ]
-                        .iter()
-                        .flat_map(|f| f.iter())
-                        .filter_map(|el| el.bounds())
-                        .filter(|(_, hi)| *hi != usize::MAX)
-                        .collect();
-                        islands.sort_unstable();
-                        islands.dedup();
-                        let in_tail = [data_frontier.frontier(), time_frontier.frontier()]
-                            .iter()
-                            .flat_map(|f| f.iter())
-                            .filter_map(|el| el.bounds())
-                            .filter(|(_, hi)| *hi == usize::MAX)
-                            .map(|(lo, _)| lo)
-                            .min();
-                        let open_floor = in_tail.map(|t| {
-                            let cand = t.saturating_sub(1).max(floor_hwm);
-                            floor_hwm = cand;
-                            cand
-                        });
-                        for (p, q) in islands {
-                            // NO hwm clamp on a BOUNDED island claim (the
-                            // 7bc8ec2b rule, second copy): clamping raised lo
-                            // to the tail floor, where the guard below then
-                            // discarded EVERY island claim whenever a tail
-                            // existed, so a verdict inside a live island fell
-                            // into the waiver bucket and was stamped at the
-                            // tail (measured: 23 relabels at w4 on
-                            // pf_straggler_mid). The hwm is a TAIL argument.
-                            let lo = p.saturating_sub(1);
-                            if open_floor.is_some_and(|f| lo >= f) {
-                                continue;
-                            }
-                            if lo <= q {
-                                owed.push(TDataTime::covering(lo, q));
-                            }
-                        }
-                        if let Some(f) = open_floor {
-                            owed.push(TDataTime::open(f));
-                        }
-                        crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
-                    }
+                    // The owed set of a one-step operator (`next_owed`), read
+                    // from `all` as the cleaner and the prune above read it.
+                    let owed = next_owed(&all, &mut floor_hwm);
+                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             });
 
@@ -3056,6 +3002,48 @@ let owed: Vec<TDataTime>;
     }
 }
 
+/// NEXT's owed set. An output at time point t reads input at t + 1, so a
+/// pending live stretch element `[p, q]` owes outputs over `[p - 1, q]` and
+/// the open tail shifts down by one. No timestamp arithmetic is involved (the
+/// horizon is one time point whatever the interval), so `future_owed_hulls`'
+/// window inversion does not apply and would only add its failure modes.
+/// The tail is kept forward-only by `floor_hwm`, raised here: the input floor
+/// can still regress under stretch retirement.
+///
+/// Read from the raw elements, duplicates dropped, not from the merged live
+/// stretches: `[3, 3]` and `[4, 4]` owe `[2, 3]` and `[3, 4]`, merged they
+/// would owe `[2, 4]` (proposed D46/D47).
+fn next_owed(all: &SettledView, floor_hwm: &mut usize) -> Vec<TDataTime> {
+    let open_floor = all.tail().map(|t| {
+        *floor_hwm = t.saturating_sub(1).max(*floor_hwm);
+        *floor_hwm
+    });
+    let mut owed: Vec<TDataTime> = Vec::new();
+    let mut previous: Option<&Run> = None;
+    for element in all.stretch_elements() {
+        // sorted, so equal elements are adjacent
+        if previous == Some(element) {
+            continue;
+        }
+        previous = Some(element);
+        // NO hwm clamp on a BOUNDED claim (the 7bc8ec2b rule, second copy):
+        // clamping raised lo to the tail floor, where the guard below then
+        // discarded EVERY bounded claim whenever a tail existed, so a verdict
+        // inside a live stretch fell into the waiver bucket and was stamped at
+        // the tail (measured: 23 relabels at w4 on pf_straggler_mid). The hwm
+        // is a TAIL argument.
+        let lo = element.lo.saturating_sub(1);
+        if open_floor.is_some_and(|f| lo >= f) {
+            continue;
+        }
+        if lo <= element.hi {
+            owed.push(TDataTime::covering(lo, element.hi));
+        }
+    }
+    owed.extend(open_floor.map(TDataTime::open));
+    owed
+}
+
 /// Verdict dedup for an operator that can RE-DERIVE ranges it already emitted
 /// (see Finding 15 and `ElapsedSet::take_new`): keeps only the positions of
 /// `vals` not yet emitted for `tuple`, recording them as emitted.
@@ -3092,4 +3080,83 @@ fn flushing_until_key(interval: TimeInterval) -> Box<dyn OverlapFreePartialSeque
     let mut seq = init_overlap_free_partial_future(interval);
     seq.flushes_parked();
     seq
+}
+
+/// NEXT's owed set as it read the data and time frontiers itself before
+/// `next_owed` read the view, frozen: the oracle of its test.
+#[cfg(test)]
+pub(crate) mod legacy {
+    use crate::types::TDataTime;
+    use timely::progress::frontier::AntichainRef;
+
+    pub(crate) fn next_owed(
+        data_frontier: AntichainRef<'_, TDataTime>,
+        time_frontier: AntichainRef<'_, TDataTime>,
+        floor_hwm: &mut usize,
+    ) -> Vec<TDataTime> {
+        let mut owed: Vec<TDataTime> = Vec::new();
+        let mut islands: Vec<(usize, usize)> = [data_frontier, time_frontier]
+            .iter()
+            .flat_map(|f| f.iter())
+            .filter_map(|el| el.bounds())
+            .filter(|(_, hi)| *hi != usize::MAX)
+            .collect();
+        islands.sort_unstable();
+        islands.dedup();
+        let in_tail = [data_frontier, time_frontier]
+            .iter()
+            .flat_map(|f| f.iter())
+            .filter_map(|el| el.bounds())
+            .filter(|(_, hi)| *hi == usize::MAX)
+            .map(|(lo, _)| lo)
+            .min();
+        let open_floor = in_tail.map(|t| {
+            let cand = t.saturating_sub(1).max(*floor_hwm);
+            *floor_hwm = cand;
+            cand
+        });
+        for (p, q) in islands {
+            let lo = p.saturating_sub(1);
+            if open_floor.is_some_and(|f| lo >= f) {
+                continue;
+            }
+            if lo <= q {
+                owed.push(TDataTime::covering(lo, q));
+            }
+        }
+        if let Some(f) = open_floor {
+            owed.push(TDataTime::open(f));
+        }
+        owed
+    }
+}
+
+#[cfg(test)]
+mod next_owed_tests {
+    use super::{legacy, next_owed};
+    use crate::progress::frontier_domain::antichains;
+    use crate::progress::frontiers::{Frontiers, InputSet};
+    use crate::progress::settled::TimedView;
+
+    /// The owed set read from the view is the frozen one, element for
+    /// element and in order, with the same high-water mark after, over every
+    /// pair of data and time frontiers of at most two elements on 0..=6 and
+    /// every mark in 0..8.
+    #[test]
+    fn next_owed_is_the_frozen_owed_set() {
+        let all_frontiers = antichains(6, 2);
+        let mut all = TimedView::new();
+        for data in &all_frontiers {
+            for time in &all_frontiers {
+                let ports = [data.borrow()];
+                all.reread(Frontiers { time: time.borrow(), data: &ports }, InputSet::ALPHA);
+                for hwm in 0..8 {
+                    let (mut old_hwm, mut new_hwm) = (hwm, hwm);
+                    let want = legacy::next_owed(data.borrow(), time.borrow(), &mut old_hwm);
+                    assert_eq!(next_owed(&all, &mut new_hwm), want, "data {data:?}, time {time:?}, hwm {hwm}");
+                    assert_eq!(new_hwm, old_hwm);
+                }
+            }
+        }
+    }
 }
