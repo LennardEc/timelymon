@@ -2007,7 +2007,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // even publishing a single open-tail capability, so the shape is
                 // not the issue, the mechanism is. Off the cycle (the operand
                 // does not read the feedback, so this operator is on no loop)
-                // prev publishes gapped islands like every other operator,
+                // prev publishes its live stretches like every other operator,
                 // because its output at t is the input at t-1, a pure +1 shift
                 // with the input's gaps preserved.
                 let in_cycle = cycle.reads_feedback(Port::Alpha);
@@ -2224,8 +2224,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // the capability set alone declares what this operator may emit, and
         // `Never` (resolving to `Top`, which constrains no frontier) leaves the
         // whole job to it. On the cycle the owed tail leaves out a port that
-        // reads the feedback, so that port's pending region is not covered by
-        // the owed set and its arrival mints must carry it, through `By(1)`.
+        // reads the feedback, so what is still pending on that port is not
+        // covered by the owed set and its arrival mints must carry it,
+        // through `By(1)`.
         // The cycle also needs a strictly advancing summary to terminate, and
         // the feedback edge itself is the identity (`By(0)`, whose timestamps
         // must not be rewritten), so the advance lives at the strict-past
@@ -2470,8 +2471,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     due.clean(&all, &mut betas, sweeps.then_some(&mut key_index), &mut obs_seq);
 
                     // Downgrade after every emission of this activation to the
-                    // owed HULLS: dilated bounded input islands plus the open
-                    // tail, so gaps pass THROUGH this operator instead of
+                    // owed HULLS: the dilated claims of the inputs' live
+                    // stretches plus the open tail, so gaps pass THROUGH this
+                    // operator instead of
                     // collapsing at its tail. The tail leaves out a data port
                     // the owed set does not cover (`CycleInputs`): on the
                     // LETPAST cycle a tail waiting on the loop's own output
@@ -2678,8 +2680,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     }
 
                     // Downgrade after every emission of this activation to the
-                    // owed HULLS: dilated bounded input islands plus the open
-                    // tail, so gaps pass THROUGH this operator instead of
+                    // owed HULLS: the dilated claims of the inputs' live
+                    // stretches plus the open tail, so gaps pass THROUGH this
+                    // operator instead of
                     // collapsing at its tail. The tail leaves out a data port
                     // the owed set does not cover (`CycleInputs`): on the
                     // LETPAST cycle a tail waiting on the loop's own output
@@ -3716,7 +3719,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // tail: this operator then parks no arrival mints, and its
                     // immediate beta emissions are covered precisely BY keeping
                     // the rhs floor in the tail. Every input therefore
-                    // contributes guaranteed claims, and with no bounded islands
+                    // contributes guaranteed claims, and with no live stretch
                     // anywhere this is exactly the three-input settled floor. A
                     // port the owed set does not cover (`CycleInputs`)
                     // contributes bounded claims and no open floor; the arrival

@@ -126,7 +126,8 @@ pub enum PortRole {
     /// passes through `By(0)`, an arrival mints its own time point, and its
     /// bounded elements are best-effort claims.
     PassThrough,
-    /// On the cycle and read positively: kept out of the owed open tail (its
+    /// On the cycle and read positively (SINCE's left operand excepted, see
+    /// [`CycleInputs::new`]): kept out of the owed open tail (its
     /// floor holds this operator's own capability coming back round the
     /// loop), an arrival mints `open(lo + lag)`, and its bounded elements are
     /// best-effort claims, never bounded by their own timestamp (bounded so,
