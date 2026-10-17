@@ -4,15 +4,22 @@
 //!   scale --baseline BIN [--candidate BIN | --aa] [--lanes R1,..,N8 | --lane-set wikimedia|nokia|nokia-bulk|all]
 //!         [--reps 3] [--warmup 1] [--seed 1] [--out DIR] [--timeout-s S]
 //!         [--guard wait|record|off] [--max-load F] [--guard-max-wait-s 3600]
-//!         [--band aa_band.tsv] [--dev-a DIR] [--dry-run] [--smoke]
+//!         [--band aa_band.tsv] [--dev-a DIR] [--dry-run] [--smoke] [--bytes first|only|skip]
 //!
-//! Exit code: 0 clean, 1 findings (a failed process, differing verdicts, a lane
-//! outside the band), 2 usage or pre-flight error.
+//! Before the timed processes, an untimed byte pass runs every lane through
+//! both binaries at `-w 1` in `file -t 0 -m 1 -S 1` and `stdin -m 1 -S 1`
+//! (the baseline twice) and requires stdout and the exit status to be equal
+//! byte for byte; the timed processes run only if it is clean. Give it release
+//! binaries built without `--features checks`.
+//!
+//! Exit code: 0 clean, 1 findings (a byte-pass difference, a failed process,
+//! differing verdicts, a lane outside the band), 2 usage or pre-flight error.
 extern crate ooomonitor;
 extern crate structopt;
 
 use std::path::PathBuf;
 
+use ooomonitor::tools::scale::bytes::BytePass;
 use ooomonitor::tools::scale::guard::{default_max_load, GuardMode};
 use ooomonitor::tools::scale::lanes::{lane_set, lanes_by_id, LANE_SET_NAMES};
 use ooomonitor::tools::scale::session::{run, ScaleConfig, ScaleExit};
@@ -91,6 +98,11 @@ struct ProgArgs {
     /// Functional smoke run: allows --reps below 3
     #[structopt(long)]
     smoke: bool,
+
+    /// Byte pass: first (then the timed processes, if it is clean) | only | skip;
+    /// an A/A run skips it
+    #[structopt(long, default_value = "first")]
+    bytes: String,
 }
 
 fn usage_error(msg: &str) -> ! {
@@ -117,6 +129,11 @@ fn main() {
     if args.candidate.is_none() && !args.aa && !args.dry_run {
         usage_error("give --candidate BIN or --aa");
     }
+    let bytes = BytePass::parse(&args.bytes)
+        .unwrap_or_else(|| usage_error(&format!("unknown --bytes `{}` (first, only or skip)", args.bytes)));
+    if bytes == BytePass::Only && args.candidate.is_none() {
+        usage_error("--bytes only compares two binaries: give --candidate BIN");
+    }
     let max_load = args.max_load.unwrap_or_else(default_max_load);
     if !(max_load > 0.0) {
         usage_error("--max-load must be positive");
@@ -137,6 +154,7 @@ fn main() {
         dev_a: args.dev_a,
         dry_run: args.dry_run,
         smoke: args.smoke,
+        bytes,
     };
     std::process::exit(run(&cfg).code());
 }

@@ -1,12 +1,13 @@
-//! One scale run: pre-flight (digests, binaries, references), the interleaved
-//! plan, the measured processes under the idle guard, the verdict comparisons
-//! and the report files.
+//! One scale run: pre-flight (digests, binaries, references), the byte pass
+//! (`bytes`), the interleaved plan, the measured processes under the idle
+//! guard, the verdict comparisons and the report files.
 
 use std::fs::File;
 use std::io::BufReader;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use super::bytes::{self, ByteMode, BytePass};
 use super::guard::{GuardMode, GuardState, IdleGuard};
 use super::lanes::{distinct_inputs, Lane};
 use super::plan::{Arm, Arms, Plan, PlannedProcess};
@@ -44,14 +45,18 @@ pub struct ScaleConfig {
     pub dev_a: Option<PathBuf>,
     pub dry_run: bool,
     pub smoke: bool,
+    /// `--bytes`: the byte pass first (default), alone, or not at all.
+    pub bytes: BytePass,
 }
 
 /// How a scale run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScaleExit {
-    /// Every process ended cleanly, all verdicts agree, no lane outside its band.
+    /// The byte pass is identical on every case, every process ended cleanly,
+    /// all verdicts agree, no lane outside its band.
     Clean,
-    /// A process failed, verdicts differ, or a lane is outside its band.
+    /// The byte pass is not clean (the timed processes then do not run), a
+    /// process failed, verdicts differ, or a lane is outside its band.
     Findings,
     /// Usage or pre-flight error: nothing was measured.
     Setup,
@@ -284,7 +289,8 @@ fn print_progress(row: &RunRow) {
     }
 }
 
-/// Runs the scale comparison; prints the plan and progress on stdout.
+/// Runs the scale comparison: the byte pass (unless skipped or A/A), then, if
+/// it is clean, the timed processes; prints the plan and progress on stdout.
 pub fn run(cfg: &ScaleConfig) -> ScaleExit {
     let arms = Arms::new(cfg.baseline.clone(), cfg.candidate.clone());
     let pre = match Preflight::check(cfg, &arms) {
@@ -303,9 +309,26 @@ pub fn run(cfg: &ScaleConfig) -> ScaleExit {
     for arm in [Arm::Baseline, Arm::Candidate] {
         println!("{} ({}): {}", arms.label(arm), pre.binary_sha(arm), arms.binary(arm).display());
     }
+    // A/A has one binary: there is nothing to compare byte for byte.
+    let byte_pass = cfg.bytes != BytePass::Skip && !arms.is_aa();
+    let timed = cfg.bytes != BytePass::Only;
+    if byte_pass {
+        let modes: Vec<&str> = ByteMode::ALL.iter().map(|m| m.label()).collect();
+        println!(
+            "byte pass: {} lanes x {} modes ({}), -w 1, A twice then B, untimed; the timed processes {}",
+            cfg.lanes.len(),
+            modes.len(),
+            modes.join(", "),
+            if timed { "follow only if it is clean" } else { "do not run (--bytes only)" }
+        );
+    } else {
+        println!("byte pass: {}", byte_pass_skipped(cfg, &arms));
+    }
     let plan = Plan::build(&cfg.lanes, cfg.warmup, cfg.reps, cfg.seed);
-    println!("plan: {} processes, seed {}", plan.items().len(), plan.seed());
-    print!("{}", plan.render(&arms));
+    if timed {
+        println!("plan: {} processes, seed {}", plan.items().len(), plan.seed());
+        print!("{}", plan.render(&arms));
+    }
     if cfg.dry_run {
         let mismatched = pre.digests.iter().filter(|d| d.result.is_err()).count();
         println!("dry run: {} digests checked, {mismatched} mismatched", pre.digests.len());
@@ -327,6 +350,32 @@ pub fn run(cfg: &ScaleConfig) -> ScaleExit {
     };
     println!("out: {}", report.dir().display());
     let guard = IdleGuard::new(cfg.guard, cfg.max_load, Duration::from_secs(cfg.guard_max_wait_s));
+
+    let mut byte_note = format!("byte pass: {}", byte_pass_skipped(cfg, &arms));
+    if byte_pass {
+        let cases = match bytes::cases(&cfg.lanes, &report) {
+            Ok(cases) => cases,
+            Err(e) => {
+                eprintln!("scale: byte pass: {e}");
+                return ScaleExit::Setup;
+            }
+        };
+        let bytes = bytes::run_pass(cases, &arms, cfg.timeout_s, &guard, &report);
+        write_file(&mut report, "bytes.tsv", &bytes.tsv());
+        let named = |arm: Arm| format!("{} (sha256 {})", arms.binary(arm).display(), pre.binary_sha(arm));
+        write_file(&mut report, "bytes.md", &bytes.md(&named(Arm::Baseline), &named(Arm::Candidate)));
+        println!("{}", bytes.summary());
+        byte_note = format!("{} (bytes.md)", bytes.summary());
+        if !bytes.clean() || !timed {
+            write_file(&mut report, "meta.tsv", &run_meta(cfg, &arms, &pre, started_at, &byte_note).tsv());
+            print_written(&report);
+            if !bytes.clean() {
+                println!("the byte pass is not clean: the timed processes were not started");
+                return ScaleExit::Findings;
+            }
+            return ScaleExit::Clean;
+        }
+    }
 
     let mut rows: Vec<RunRow> = Vec::new();
     let mut lane_start = 0usize;
@@ -378,6 +427,7 @@ pub fn run(cfg: &ScaleConfig) -> ScaleExit {
         candidate: format!("{} (sha256 {})", arms.binary(Arm::Candidate).display(), pre.candidate_sha),
         aa: arms.is_aa(),
         notes: vec![
+            byte_note.clone(),
             format!("{} processes, reps {}, warm-up {}, seed {}", rows.len(), cfg.reps, cfg.warmup, cfg.seed),
             format!(
                 "guard {}: {} of {} processes clean",
@@ -389,6 +439,45 @@ pub fn run(cfg: &ScaleConfig) -> ScaleExit {
                 .to_string(),
         ],
     };
+    write_file(&mut report, "summary.tsv", &summary_tsv(&lanes));
+    write_file(&mut report, "summary.md", &summary_md(&header, &lanes, pre.band.as_ref()));
+    write_file(&mut report, "meta.tsv", &run_meta(cfg, &arms, &pre, started_at, &byte_note).tsv());
+    if arms.is_aa() {
+        write_file(&mut report, "aa_band.tsv", &BandTable::aa_tsv(&lanes));
+    }
+    print_written(&report);
+
+    let failed = rows.iter().filter(|r| !r.ok).count();
+    let differing = rows
+        .iter()
+        .filter(|r| Check::all([r.equal_set, r.equal_multiset, r.equal_dev_a]) == Check::No)
+        .count();
+    let out_of_band = pre.band.as_ref().is_some_and(|b| lanes.iter().any(|l| !b.outside(l).is_empty()));
+    println!(
+        "{} processes: {failed} failed, {differing} with verdict differences{}",
+        rows.len(),
+        if out_of_band { ", lanes outside the band (see summary.md)" } else { "" }
+    );
+    if failed == 0 && differing == 0 && !out_of_band {
+        ScaleExit::Clean
+    } else {
+        ScaleExit::Findings
+    }
+}
+
+/// Why the byte pass does not run.
+fn byte_pass_skipped(cfg: &ScaleConfig, arms: &Arms) -> &'static str {
+    if arms.is_aa() {
+        "skipped (A/A run: one binary)"
+    } else if cfg.bytes == BytePass::Skip {
+        "skipped (--bytes skip)"
+    } else {
+        "runs"
+    }
+}
+
+/// `meta.tsv`: what was run, on what.
+fn run_meta(cfg: &ScaleConfig, arms: &Arms, pre: &Preflight, started_at: SystemTime, byte_note: &str) -> Meta {
     let mut meta = Meta::default();
     meta.add("start_utc", utc_iso(started_at));
     meta.add("end_utc", utc_iso(SystemTime::now()));
@@ -401,6 +490,8 @@ pub fn run(cfg: &ScaleConfig) -> ScaleExit {
     }
     meta.add("aa", arms.is_aa());
     meta.add("lanes", cfg.lanes.iter().map(|l| l.id).collect::<Vec<_>>().join(","));
+    meta.add("bytes", cfg.bytes.name());
+    meta.add("bytes_result", byte_note);
     meta.add("reps", cfg.reps);
     meta.add("warmup", cfg.warmup);
     meta.add("seed", cfg.seed);
@@ -418,36 +509,18 @@ pub fn run(cfg: &ScaleConfig) -> ScaleExit {
     if let Some(band) = &cfg.band {
         meta.add("band", band.display());
     }
-    let mut write = |name: &str, text: String| {
-        if let Err(e) = report.write(name, &text) {
-            eprintln!("scale: {name}: {e}");
-        }
-    };
-    write("summary.tsv", summary_tsv(&lanes));
-    write("summary.md", summary_md(&header, &lanes, pre.band.as_ref()));
-    write("meta.tsv", meta.tsv());
-    if arms.is_aa() {
-        write("aa_band.tsv", BandTable::aa_tsv(&lanes));
+    meta
+}
+
+fn write_file(report: &mut ReportDir, name: &str, text: &str) {
+    if let Err(e) = report.write(name, text) {
+        eprintln!("scale: {name}: {e}");
     }
+}
+
+fn print_written(report: &ReportDir) {
     for path in report.written() {
         println!("wrote {}", path.display());
-    }
-
-    let failed = rows.iter().filter(|r| !r.ok).count();
-    let differing = rows
-        .iter()
-        .filter(|r| Check::all([r.equal_set, r.equal_multiset, r.equal_dev_a]) == Check::No)
-        .count();
-    let out_of_band = pre.band.as_ref().is_some_and(|b| lanes.iter().any(|l| !b.outside(l).is_empty()));
-    println!(
-        "{} processes: {failed} failed, {differing} with verdict differences{}",
-        rows.len(),
-        if out_of_band { ", lanes outside the band (see summary.md)" } else { "" }
-    );
-    if failed == 0 && differing == 0 && !out_of_band {
-        ScaleExit::Clean
-    } else {
-        ScaleExit::Findings
     }
 }
 
@@ -493,6 +566,7 @@ mod tests {
             dev_a: None,
             dry_run: false,
             smoke,
+            bytes: BytePass::First,
         }
     }
 

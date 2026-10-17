@@ -288,8 +288,9 @@ fn stderr_tail(path: &Path) -> String {
 }
 
 /// One input line as the monitor gets it: the line without its due prefix and
-/// with a newline (the driver's `strip` and `format_input_line`).
-fn monitor_line(line: &str) -> String {
+/// with a newline (the driver's `strip` and `format_input_line`); the byte
+/// pass's stripped copy is made of these lines too.
+pub(super) fn monitor_line(line: &str) -> String {
     let mut out = String::with_capacity(line.len() + 1);
     out.push_str(strip_due_prefix(line));
     out.push('\n');

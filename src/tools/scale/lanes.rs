@@ -34,6 +34,11 @@ impl Feed {
             Feed::Lockstep => "lockstep",
         }
     }
+
+    /// Whether the monitor gets the input without its due prefixes.
+    pub fn strips_prefix(self) -> bool {
+        self != Feed::File
+    }
 }
 
 /// The case study a lane belongs to; the lane sets are made of these.
@@ -57,20 +62,31 @@ pub struct Lane {
     pub sig: InputRef,
     pub input: InputRef,
     pub feed: Feed,
-    pub flags: &'static [&'static str],
+    /// The flags that change what the monitor computes (`--tp-eq-ts`): the
+    /// timed processes and the byte pass (`bytes`) both pass them.
+    pub semantic_flags: &'static [&'static str],
+    /// The timed processes' flags after the semantic ones (`-w 1 -m 1`, and
+    /// `-l` for a lockstep feed); the byte pass has its own modes instead.
+    pub run_flags: &'static [&'static str],
     pub timeout_s: u64,
     /// `TR/harness/base_canon/<id>_a`, optional reference.
     pub dev_a: Option<&'static str>,
 }
 
 impl Lane {
-    /// The monitor's arguments after the binary: `<formula> --sig-file <sig> <flags>`
-    /// (measure.sh's `"$BIN" "$f" --sig-file "$SIG" "${FLAGS[@]}"`, run.py's order).
+    /// The timed processes' arguments after the binary: `<formula> --sig-file
+    /// <sig> <semantic flags> <run flags>` (measure.sh's `"$BIN" "$f" --sig-file
+    /// "$SIG" "${FLAGS[@]}"`, run.py's order).
     pub fn monitor_args(&self) -> Vec<OsString> {
         let mut args = vec![self.formula.path().into_os_string(), "--sig-file".into()];
         args.push(self.sig.path().into_os_string());
-        args.extend(self.flags.iter().map(OsString::from));
+        args.extend(self.flags().map(OsString::from));
         args
+    }
+
+    /// The timed processes' flags: the semantic flags, then the run flags.
+    pub fn flags(&self) -> impl Iterator<Item = &'static str> {
+        self.semantic_flags.iter().chain(self.run_flags).copied()
     }
 
     /// The three agreed files the lane reads.
@@ -79,9 +95,11 @@ impl Lane {
     }
 }
 
-/// measure.sh's default flags, for all seven Wikimedia lanes.
-const WIKIMEDIA_FLAGS: &[&str] = &["--tp-eq-ts", "-w", "1", "-m", "1"];
-/// run.py's TimelyMon lockstep flags.
+/// measure.sh's flags for all seven Wikimedia lanes are `--tp-eq-ts -w 1 -m 1`:
+/// this semantic flag, then `WIKIMEDIA_RUN_FLAGS`.
+const WIKIMEDIA_SEMANTIC_FLAGS: &[&str] = &["--tp-eq-ts"];
+const WIKIMEDIA_RUN_FLAGS: &[&str] = &["-w", "1", "-m", "1"];
+/// run.py's TimelyMon lockstep flags (no semantic flags on the Nokia lanes).
 const NOKIA_LOCKSTEP_FLAGS: &[&str] = &["-w", "1", "-m", "1", "-l"];
 /// The bulk Nokia run: the lockstep flags without `-l`. The artifact's open-loop
 /// `--eager-steps` is paced there; unpaced its step points depend on timing.
@@ -99,14 +117,15 @@ const fn wikimedia(id: &'static str, artifact: &'static str, formula: InputRef, 
         sig: RC_SIG,
         input,
         feed: Feed::File,
-        flags: WIKIMEDIA_FLAGS,
+        semantic_flags: WIKIMEDIA_SEMANTIC_FLAGS,
+        run_flags: WIKIMEDIA_RUN_FLAGS,
         timeout_s: WIKIMEDIA_TIMEOUT_S,
         dev_a: Some(dev_a),
     }
 }
 
 const fn nokia(id: &'static str, artifact: &'static str, formula: InputRef, group: LaneGroup) -> Lane {
-    let (feed, flags) = match group {
+    let (feed, run_flags) = match group {
         LaneGroup::NokiaBulk => (Feed::StripPrefix, NOKIA_BULK_FLAGS),
         _ => (Feed::Lockstep, NOKIA_LOCKSTEP_FLAGS),
     };
@@ -118,7 +137,8 @@ const fn nokia(id: &'static str, artifact: &'static str, formula: InputRef, grou
         sig: NOKIA_SIG,
         input: NOKIA_STREAM,
         feed,
-        flags,
+        semantic_flags: &[],
+        run_flags,
         timeout_s: NOKIA_TIMEOUT_S,
         dev_a: None,
     }
@@ -220,14 +240,19 @@ mod tests {
         for lane in LANES {
             assert!(lane.sig.rel.ends_with(".sig"), "{}", lane.id);
             assert!(lane.formula.rel.ends_with(".mfotl"), "{}", lane.id);
-            let latency = lane.flags.contains(&"-l");
+            let latency = lane.run_flags.contains(&"-l");
             assert_eq!(latency, lane.feed == Feed::Lockstep, "{}: -l iff lockstep", lane.id);
-            assert!(lane.flags.windows(2).any(|w| w == ["-w", "1"]), "{}", lane.id);
-            assert!(lane.flags.windows(2).any(|w| w == ["-m", "1"]), "{}", lane.id);
-            assert!(!lane.flags.contains(&"--eager-steps"), "{}", lane.id);
+            assert!(lane.run_flags.windows(2).any(|w| w == ["-w", "1"]), "{}", lane.id);
+            assert!(lane.run_flags.windows(2).any(|w| w == ["-m", "1"]), "{}", lane.id);
+            assert!(!lane.flags().any(|f| f == "--eager-steps"), "{}", lane.id);
+            // The semantic flags are the ones the byte pass keeps: no run flag among them.
+            for run_flag in ["-w", "-m", "-l", "-S", "-t", "--progress"] {
+                assert!(!lane.semantic_flags.contains(&run_flag), "{}: {run_flag}", lane.id);
+            }
+            assert_eq!(lane.semantic_flags.contains(&"--tp-eq-ts"), lane.group == LaneGroup::Wikimedia, "{}", lane.id);
             let args = lane.monitor_args();
             assert_eq!(args[1], "--sig-file", "{}", lane.id);
-            assert_eq!(args.len(), 3 + lane.flags.len());
+            assert_eq!(args.len(), 3 + lane.semantic_flags.len() + lane.run_flags.len());
             assert_eq!(lane.dev_a.is_some(), lane.group == LaneGroup::Wikimedia, "{}", lane.id);
         }
     }

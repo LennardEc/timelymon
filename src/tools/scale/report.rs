@@ -107,11 +107,11 @@ const RUN_COLUMNS: &[&str] = &[
 ];
 
 /// One TSV cell: tabs and line breaks become spaces.
-fn cell<T: ToString>(value: T) -> String {
+pub(super) fn cell<T: ToString>(value: T) -> String {
     value.to_string().replace(['\t', '\n', '\r'], " ")
 }
 
-fn opt<T: ToString>(value: Option<T>) -> String {
+pub(super) fn opt<T: ToString>(value: Option<T>) -> String {
     value.map_or_else(|| "-".to_string(), cell)
 }
 
@@ -131,7 +131,7 @@ fn list_cell(items: &[String]) -> String {
     }
 }
 
-fn tsv_line(cells: &[String]) -> String {
+pub(super) fn tsv_line(cells: &[String]) -> String {
     let mut line = cells.join("\t");
     line.push('\n');
     line
@@ -161,7 +161,7 @@ impl RunRow {
             cell(if p.warmup { "-" } else { p.order.name() }),
             cell(self.binary.display()),
             cell(&self.binary_sha256),
-            cell(p.lane.flags.join(" ")),
+            cell(p.lane.flags().collect::<Vec<_>>().join(" ")),
             cell(p.lane.feed.name()),
             cell(&self.start),
             cell(g.mode.name()),
