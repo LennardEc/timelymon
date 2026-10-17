@@ -457,7 +457,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
-        // Hot-key index (expiry agenda). I1: exactly the keys of `alphas`,
+        // Hot-key index (expiry agenda): exactly the keys of `alphas`,
         // each in exactly one slot, at slot value == its current
         // agenda_edge(). tp/seq axis only; non-destructive queries; no ts
         // anywhere (time events regress in ts).
@@ -551,7 +551,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let hi = relevant_range.end;
 
                                 if lo == 0 {
-                                    // a>0 T11 fallback / a=0 only-lower arm:
+                                    // a>0 unresolved-window fallback / a=0 only-lower arm:
                                     // full rescan reproduced by construction;
                                     // the only skips are the structure's own
                                     // bail conditions (byte-identical work).
@@ -651,7 +651,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 } else if moved_down(first_alpha, pseq.first_alpha()) {
                                     due.lower(&tuple, &pseq.due_state(None), &mut obs_seq);
                                 }
-                                // Index maintenance (I1): insert_alpha can
+                                // Index maintenance (slot = agenda edge): insert_alpha can
                                 // raise subscriber seqs and the ceiling.
                                 let new_u = alphas.get(&tuple).unwrap().agenda_edge();
                                 match old_u {
@@ -736,7 +736,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 } else {
                                     due.lower(&key_assignments, &pseq.due_state(Some(&tuple)), &mut obs_seq);
                                 }
-                                // Index maintenance (I1): insert_beta folds
+                                // Index maintenance (slot = agenda edge): insert_beta folds
                                 // the ceiling (new seq / parked entries).
                                 let new_u =
                                     alphas.get(&key_assignments).unwrap().agenda_edge();
@@ -781,7 +781,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // Clean-up, after this activation's emissions: the keys
                     // whose due window the settled set of the inputs, the time
                     // input's included, covers. A visit keeps the visited key's
-                    // agenda slot (I1) in step.
+                    // agenda slot at its agenda edge.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     due.clean(&all, &mut alphas, Some(&mut key_index), &mut obs_seq);
@@ -824,7 +824,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     #[cfg(debug_assertions)]
                     {
-                        // Activation-end tripwire: I1 (index coherence).
+                        // Activation-end check: each key's slot is its agenda edge.
                         debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
                         for (tup, alpha) in alphas.iter() {
                             debug_assert!(
@@ -1215,7 +1215,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // window (since_due). The aggregates are released apart.
                 let mut due = SinceDue::new(interval);
                 let mut all = TimedView::new();
-                // Owed-islands capability set (aggregation plane, step 3): the
+                // Owed-islands capability set (aggregation plane): the
                 // old single `cap` was notification-advanced to a scalar and
                 // min-stamped every batch, so no gap could leave this operator.
                 let mut caps =
@@ -1380,7 +1380,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 } else if moved_down(first_alpha, pseq.first_alpha()) {
                                     due.lower(&tuple, &pseq.due_state(None), &mut obs_seq);
                                 }
-                                // Index maintenance (I1): insert_alpha can
+                                // Index maintenance (slot = agenda edge): insert_alpha can
                                 // raise the ceiling and flip emptiness.
                                 if agenda_on {
                                     let new_u = alphas.get(&tuple).unwrap().agenda_edge();
@@ -1438,7 +1438,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 } else {
                                     due.lower(&key_assignments, &pseq.due_state(Some(&tuple)), &mut obs_seq);
                                 }
-                                // Index maintenance (I1): insert_beta folds
+                                // Index maintenance (slot = agenda edge): insert_beta folds
                                 // the ceiling.
                                 if agenda_on {
                                     let new_u =
@@ -1459,7 +1459,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
-                    // ISLANDS-AWARE RELEASE (step 2), the same erosion as
+                    // ISLANDS-AWARE RELEASE, the same erosion as
                     // `once_agg`: an aggregate at position p is final when its
                     // whole WINDOW is settled, not when p is, so over a settled
                     // region [s, e] the releasable positions are [p0, e] with p0
@@ -1468,7 +1468,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // `once_agg` for the verdicts lost when the two disagree).
                     // The settled set here is the intersection of all THREE
                     // inputs: `all`, read once for this erosion and the due pass
-                    // below; the erosion's cut has no end of stream (D5). Purely
+                    // below; the erosion's cut has no end of stream. Purely
                     // additive to the scalar pass below; skipped for an infinite
                     // window, which reaches back forever.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
@@ -1524,7 +1524,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // releases and emissions: the keys whose due window the
                     // settled set of the inputs, the time input's included,
                     // covers (`all`, read before the erosion). A visit keeps the
-                    // visited key's agenda slot (I1) in step.
+                    // visited key's agenda slot at its agenda edge.
                     due.clean(&all, &mut alphas, if agenda_on { Some(&mut key_index) } else { None }, &mut obs_seq);
 
                     notificator.for_each(
@@ -1662,7 +1662,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut due = SinceDue::new(interval);
                 let mut all = TimedView::new();
                 // The deadlock-safe inputs and those on the cycle: either
-                // operand can carry the feedback (D30).
+                // operand can carry the feedback.
                 let mut cycle = CycleInputs::new(
                     InputSet::ALL,
                     InputSet::ALPHA
@@ -1841,7 +1841,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 } else if moved_down(first_alpha, pseq.first_alpha()) {
                                     due.lower(&tuple, &pseq.due_state(None), &mut obs_seq);
                                 }
-                                                            // Index maintenance (I1).
+                                                            // Index maintenance (slot = agenda edge).
                                 if agenda_on {
                                     let new_u = alphas.get(&tuple).unwrap().agenda_edge();
                                     match old_u {
@@ -1931,7 +1931,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 } else {
                                     due.lower(&key_assignments, &pseq.due_state(Some(&tuple)), &mut obs_seq);
                                 }
-                                                            // Index maintenance (I1).
+                                                            // Index maintenance (slot = agenda edge).
                                 if agenda_on {
                                     let new_u = alphas.get(&key_assignments).unwrap().agenda_edge();
                                     match old_u {
@@ -1949,7 +1949,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
-                    // ISLANDS-AWARE RELEASE (step 2), the same erosion as the
+                    // ISLANDS-AWARE RELEASE, the same erosion as the
                     // non-LETPAST aggregations: an aggregate at position p is
                     // final when its whole WINDOW is settled, not when p is, so
                     // over a settled region [s, e] the releasable positions are
@@ -1960,7 +1960,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // left parked keeps its capability without a matching hull
                     // claim. Purely additive to the scalar pass below, and
                     // deliberately the ONLY half of the conversion done here:
-                    // step 3 would replace the capability handling, and this
+                    // owed hulls would replace the capability handling, and this
                     // operator's `downgrade_owed_letpast` carries freeze-not-empty
                     // semantics that a hulls variant has to reproduce. Emission
                     // still goes through the single covering `emit_cover_from_set`
@@ -1984,7 +1984,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     let loop_floor = cycle.feedback().floor();
 
                     // `all`, read once for this erosion and the due pass below;
-                    // the erosion's cut has no end of stream (D5).
+                    // the erosion's cut has no end of stream.
                     all.reread(fr, InputSet::DATA);
                     if !interval.is_infinite() && cycle.feedback_inputs().is_empty() {
                         for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
@@ -2058,7 +2058,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // releases and emissions: the keys whose due window the
                     // settled set of the inputs, the time input's included,
                     // covers (`all`, read before the erosion). A visit keeps the
-                    // visited key's agenda slot (I1) in step.
+                    // visited key's agenda slot at its agenda edge.
                     due.clean(&all, &mut alphas, if agenda_on { Some(&mut key_index) } else { None }, &mut obs_seq);
 
                     // Tail over time+lhs only (the rhs can carry the LETPAST
@@ -2095,11 +2095,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         safe_floor.into_iter().chain(parked_after).min(),
                         all.at_top() || (quiescent && parked_after.is_none() && results.is_empty()),
                     );
-                    // I1 tripwire (parity with since_agg :1266): the key_index
-                    // must stay in lockstep with the alpha map when the agenda is
-                    // on -- one slot per alpha, keyed by its agenda_edge. Absent
-                    // here before (Bug 13 residual); a desync silently mis-skips
-                    // alphas, so assert it in debug builds on every activation.
+                    // Index check, as in since_agg: the key_index must stay in
+                    // lockstep with the alpha map when the agenda is on -- one
+                    // slot per alpha, keyed by its agenda_edge. A desync silently
+                    // mis-skips alphas, so assert it in debug builds on every
+                    // activation.
                     #[cfg(debug_assertions)]
                     if agenda_on {
                         debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
@@ -2300,7 +2300,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // t dated, so prev's settled OUTPUT regions are the
                         // input's shifted up by one. Owed = complement.
                         time_notifier.for_each(&[&time_frontier], |_, _| {});
-                        // eos time-fed (D5)
+                        // the eos comes from the time input
                         let owed = if all.drained() {
                             Vec::new()
                         } else {
@@ -2347,7 +2347,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
-        // Hot-key index (expiry agenda). Invariant I1: exactly the keys of
+        // Hot-key index (expiry agenda). Invariant: exactly the keys of
         // `betas`, each in exactly one slot, at slot value == its current
         // agenda_edge(). Slots live in the same tp axis as relevant ranges;
         // no timestamps (time events may regress in ts, so a popped ts-queue
@@ -2472,7 +2472,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 if lo == 0 {
-                                    // T11 fallback / a=0 only-lower arm: full
+                                    // Unresolved-window fallback / a=0 only-lower arm: full
                                     // rescan reproduced by construction, with
                                     // band-rejected keys skipped only when
                                     // update() is provably its no-op path.
@@ -2603,7 +2603,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     due.touched(&tuple, before, beta_sats.as_ref(), &mut obs_seq);
                                 }
 
-                                // Index maintenance (I1): new keys enter at
+                                // Index maintenance (slot = agenda edge): new keys enter at
                                 // their current edge; existing keys move only
                                 // when the edge changed. Only the sweep reads it.
                                 let new_u = beta_sats.agenda_edge();
@@ -2694,7 +2694,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     #[cfg(debug_assertions)]
                     if sweeps {
-                        // Activation-end tripwire for invariant I1 (tp = ts
+                        // Activation-end check, slot = agenda edge (tp = ts
                         // keeps no index).
                         debug_assert_eq!(key_index.len(), betas.len(), "I1 size desync");
                         for (tup, beta) in betas.iter() {
@@ -3028,7 +3028,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // once_due).
                 let mut due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
                 let mut all = TimedView::new();
-                // Owed-islands capability set (aggregation plane, step 3). The
+                // Owed-islands capability set (aggregation plane). The
                 // old single `cap` was advanced by `advance_held_tp` to a scalar
                 // and stamped every batch at its MINIMUM, so this operator's
                 // output frontier could not carry a gap however much its release
@@ -3131,7 +3131,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
-                    // ISLANDS-AWARE RELEASE (aggregation plane, step 2). The
+                    // ISLANDS-AWARE RELEASE (aggregation plane). The
                     // scalar pass below drains the settled PREFIX. On a gapped
                     // input the settled set also has regions ABOVE the straggler
                     // whose aggregates are already final, and a prefix drain
@@ -3170,7 +3170,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // One reading of the time and data frontiers, for this
                     // erosion and the due pass below (finite windows only) and
                     // the prefix release (every window). The erosion's cut has
-                    // no end of stream (D5).
+                    // no end of stream.
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() {
@@ -3392,7 +3392,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // The time and data frontiers, read once per activation.
                 let mut all = TimedView::new();
                 // The time input is safe; the data input carries the
-                // feedback when it is on the cycle (D30).
+                // feedback when it is on the cycle.
                 let mut cycle = CycleInputs::new(
                     InputSet::TIME.union(InputSet::ALPHA),
                     InputSet::ALPHA.when(options.get_rhs_on_cycle()),
@@ -3469,7 +3469,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             });
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 // Old edge sampled BEFORE set_max_tp, which
-                                // can move it (I1).
+                                // can move it to another slot.
                                 if !betas.contains_key(&tuple) {
                                     betas.insert(
                                         tuple.clone(),
@@ -3500,7 +3500,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     });
 
-                    // ISLANDS-AWARE RELEASE (step 2), the same erosion as the
+                    // ISLANDS-AWARE RELEASE, the same erosion as the
                     // non-LETPAST aggregations: an aggregate at position p is
                     // final when its whole WINDOW is settled, not when p is, so
                     // over a settled region [s, e] the releasable positions are
@@ -3511,7 +3511,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // left parked keeps its capability without a matching hull
                     // claim. Purely additive to the scalar pass below, and
                     // deliberately the ONLY half of the conversion done here:
-                    // step 3 would replace the capability handling, and this
+                    // owed hulls would replace the capability handling, and this
                     // operator's `downgrade_owed_letpast` carries freeze-not-empty
                     // semantics that a hulls variant has to reproduce. Emission
                     // still goes through the single covering `emit_cover_from_set`
@@ -3535,7 +3535,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         .min();
                     let loop_floor = cycle.feedback().floor();
 
-                    // the erosion's cut has no end of stream (D5)
+                    // the erosion's cut has no end of stream
                     all.reread(fr, InputSet::ALPHA);
                     if !interval.is_infinite() && !on_cycle {
                         for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
@@ -3931,7 +3931,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // A frontier `{open(f)}` cuts as the pre-gap scalar bound
                     // exactly, so an ungapped frontier reproduces the old bound
                     // for every entry by construction rather than by
-                    // measurement. The eos is fed by all three inputs (D5).
+                    // measurement. The eos is fed by all three inputs.
                     alpha.reread([lhs_frontier.frontier()]);
                     let cut = alpha.cut(max_tp.unwrap_or(0) + 1);
 
@@ -3988,7 +3988,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     }
                     #[cfg(debug_assertions)]
                     {
-                        // I1: every agenda entry mirrors a live key whose current
+                        // Every agenda entry mirrors a live key whose current
                         // earliest pending tp equals the entry's slot.
                         for (slot, k) in key_index.iter() {
                             debug_assert_eq!(
@@ -4028,7 +4028,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // inputs, the time input's included, covers. A visit drains
                     // subscribers and parked betas, which moves the key's
                     // earliest pending tp, and a removed key leaves the agenda:
-                    // the visits keep the agenda in step (I1) per visited key.
+                    // the visits keep the agenda in step per visited key.
                     // Keys with no pending subscriber stay OUT of the index by
                     // design.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];

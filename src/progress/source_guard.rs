@@ -55,7 +55,7 @@ impl SourceCounters {
     }
 }
 
-/// C1: input-side monotonicity guard. A timely capability can neither be
+/// Input-side monotonicity guard. A timely capability can neither be
 /// downgraded backward nor open a session below its time, so a regressing
 /// `>WATERMARK n<` line or a fact at a tp below the last watermark would
 /// panic the whole monitor from inside the source loop. The stream contract

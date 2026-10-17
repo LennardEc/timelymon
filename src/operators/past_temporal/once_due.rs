@@ -761,7 +761,7 @@ mod once_due_tests {
     /// A beta at a time point that is never dated stays parked after a
     /// WATERMARK settled that time point, until an update's range covers it;
     /// the run it can be placed into is its dedup memory and stays, however
-    /// settled and certified the run's window (the evaluation's j12
+    /// settled and certified the run's window (removing it gave a
     /// duplicate). ONCE [1,3]: A at 0 (undated, so between 0 and 1) and at 1
     /// (dated 1); 2 is dated 3 and emits 2 from the beta at 1, while the beta
     /// at 0 stays parked. The run's window [0, 5] settles, and the date of 11
@@ -877,7 +877,7 @@ mod once_due_tests {
     /// A key with a beta at every time point has one run that never breaks:
     /// its first position, and with it its window's start, stays where the
     /// run began. Filed there, the key would keep the history from there on
-    /// (the regression of the evaluation's growth test: ~100 bytes per time
+    /// (a growth test measured that as ~100 bytes per time
     /// point). Its start lies inside the settled prefix, where nothing can
     /// reach the run any more, so the key is filed from the run's deciding
     /// beta and the history follows the prefix, for [0,b] (whose run is never

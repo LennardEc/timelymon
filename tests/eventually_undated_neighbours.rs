@@ -6,9 +6,9 @@
 //! an update that happened to find its key: a later date whose range reached
 //! the key's band, as long as an older run of the key kept that band low.
 //! Once due windows removed the older run, the verdict came later or never
-//! (combined evaluation round 2: F6, F6b, F7; dr-01).
+//! (cases found by differential testing).
 //!
-//! Each input is a reproduction of the evaluation, fed line by line
+//! Each input is such a case, fed line by line
 //! (`-S 1 --progress`); every verdict must come once, before the `SETTLED`
 //! line that covers its time point, and no later than the step of the line
 //! whose date places it. The batch run (`-S 1000`) must give the same set.
@@ -89,7 +89,7 @@ fn check(formula: &str, input: &str, want: &[(usize, &str)], by: &[(usize, &str,
     assert_eq!(run(formula, input, "1000").verdicts, want, "{formula} -S 1000");
 }
 
-/// F7: A(1,0) at 48 and 73, undated; the watermark settles 0..=54, and the
+/// A(1,0) at 48 and 73, undated; the watermark settles 0..=54, and the
 /// run at 48 with it. 72's and 74's dates (line 7) bound 73 to [127, 129]: 72
 /// lies in its window. 70's date (line 8) is incidental; without it, the
 /// verdict at 72 came on no binary.
@@ -117,7 +117,7 @@ fn the_aggregation_counts_a_placed_undated_beta() {
     check("z <- CNT x0; x1 (EVENTUALLY [0,3] A(x0,x1))", F7, &want, &[]);
 }
 
-/// F6: A(2,0) at 30 arrives undated after 29 is dated (63); 31's date (line 6)
+/// A(2,0) at 30 arrives undated after 29 is dated (63); 31's date (line 6)
 /// bounds it to [63, 64]: 29 lies in its window. The verdict came with 26's
 /// date (line 7) while the run at 12 kept the key's band low, else with 30's
 /// own (line 8).
@@ -136,7 +136,7 @@ A, tp=30, x0=2, x1=0
     check("EVENTUALLY [0,2] A(x0,x1)", input, &want, &[(29, "(2,0)", 6)]);
 }
 
-/// F6b: A(1,0) at 24 arrives undated after 22 is dated (30); 25's date (line
+/// A(1,0) at 24 arrives undated after 22 is dated (30); 25's date (line
 /// 11) bounds it to [30, 32]: 22 and the undated 23 lie in its window.
 #[test]
 fn a_date_above_an_undated_beta_reaches_undated_positions() {
@@ -158,7 +158,7 @@ A, tp=24, x0=1, x1=0
     check("EVENTUALLY [0,3] A(x0,x1)", input, &want, &[(22, "(1,0)", 11), (23, "(1,0)", 11)]);
 }
 
-/// dr-01: B(1,3) at 72 arrives undated after 71 is dated (103); 73's date
+/// B(1,3) at 72 arrives undated after 71 is dated (103); 73's date
 /// (line 7) bounds it to [103, 104]: 70 (102) and 71 lie in its window. 66's
 /// date (line 8) reached it only through the run at 60, which the watermark's
 /// due windows remove.

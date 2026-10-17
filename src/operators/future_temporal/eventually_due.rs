@@ -797,7 +797,7 @@ mod eventually_due_tests {
         assert_eq!(history.bound_open(parked.lowest(), &cut, &mut obs), Some(62));
     }
 
-    /// EVENTUALLY [2,5] (from the combined evaluation's fixture M_rep_s744): a
+    /// EVENTUALLY [2,5] (a differential-test case): a
     /// beta at 11 parks before 11 and 12 are dated, a beta at 10 (ts 30) emits
     /// 8 and 9 (ts 25 and 28). 0..=16 settle with 11 undated, and the run's
     /// window with them. 12's date bounds 11 to [30, 31], which puts 9 in its

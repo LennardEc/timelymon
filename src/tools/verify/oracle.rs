@@ -391,7 +391,7 @@ pub fn warn_if_vacuous(expected: &VerdictMultiset) {
     // Count TUPLES, not timepoint keys. A parse failure inside a verdict line
     // leaves the tp key bound to an EMPTY vector, so a fully degraded oracle
     // used to report "N timepoints with verdicts" and look healthy -- exactly
-    // how the float-blind parser hid a 100% oracle loss (Defect A). The
+    // how the float-blind parser hid a 100% oracle loss. The
     // multiset holds tuples only.
     if expected.total() == 0 {
         println!(

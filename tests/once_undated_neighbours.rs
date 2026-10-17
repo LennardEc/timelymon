@@ -6,10 +6,10 @@
 //! watermark had settled its verdicts' time points: ONCE then printed a
 //! verdict below its own output frontier. A consumer that trusts its input
 //! frontier, as every settled-set reader does, lost what that verdict derives
-//! (combined evaluation round 2, F8: EVENTUALLY [0,3] over ONCE [1,2], whose
+//! (found by differential testing: EVENTUALLY [0,3] over ONCE [1,2], whose
 //! history went b back from the settled stretch before the verdict came).
 //!
-//! The input is the evaluation's reproduction, fed line by line (`-S 1
+//! The input is that case, fed line by line (`-S 1
 //! --progress`); every verdict must come once, before the `SETTLED` line that
 //! covers its time point, and no later than the step of the line whose date
 //! places it. The batch run (`-S 1000`) must give the same set.
@@ -90,7 +90,7 @@ fn check(formula: &str, input: &str, want: &[(usize, &str)], by: &[(usize, &str,
     assert_eq!(run(formula, input, "1000").verdicts, want, "{formula} -S 1000");
 }
 
-/// F8: A(0,2) at 358 and A(2,1) at 357 arrive undated, 359 is dated 610 with
+/// A(0,2) at 358 and A(2,1) at 357 arrive undated, 359 is dated 610 with
 /// it; 357's date (line 5) bounds 358 to [609, 610], so 360 (611) lies in its
 /// window for ONCE [1,2]. The watermark (line 7) settles 0..=361; the verdict
 /// at 360 came with the fact at 370 (line 8).

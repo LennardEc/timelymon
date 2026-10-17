@@ -12,8 +12,9 @@
 use crate::progress::frontiers::{Frontiers, InputSet};
 use crate::progress::settled::SettledView;
 
-/// The split of a LETPAST operator's inputs, fixed when the operator is
-/// built (D30), and the activation's view of each side.
+/// The split of a LETPAST operator's inputs into safe and feedback inputs,
+/// which each operator fixes when it is built, and the activation's view of
+/// each side.
 #[derive(Clone, Debug)]
 pub struct CycleInputs {
     safe_inputs: InputSet,

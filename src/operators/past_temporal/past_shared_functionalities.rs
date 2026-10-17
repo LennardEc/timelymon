@@ -99,7 +99,7 @@ pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -
 /// aggregation operators (`once_agg`/`once_agg_let_past` select their range
 /// function by interval shape, so all `_special` variants share one
 /// signature). The bound derivation matches the non-agg call sites of
-/// [`once_relevant_range_a_b`]; the query is delegated so the T11 full-rescan
+/// [`once_relevant_range_a_b`]; the query is delegated so the full-rescan
 /// fallback applies here too. The historical private copy fell back to the
 /// point selector `tp..tp` when the window could not be resolved (OOO
 /// incomplete-knowledge states), skipping re-examination of stale runs:
@@ -182,7 +182,7 @@ fn analyze_range(v: Vec<TransmissionRange>) -> usize {
 mod fallback_tests {
     use super::*;
 
-    /// T11: when the window cannot be resolved (here: interval start above the
+    /// When the window cannot be resolved (here: interval start above the
     /// timestamp, so `lower == None` and the obs_seq is never queried), the
     /// a>0 ONCE/SINCE selector must fall back to the sound full-rescan range
     /// `0..tp` — identical to `relevant_range_since_a_b` — not the point
@@ -199,7 +199,7 @@ mod fallback_tests {
 
     /// The `(ts, interval)` adapter used by the a>0 ONCE aggregation
     /// operators must share the same full-rescan fallback (it historically
-    /// kept the pre-T11 point selector `tp..tp`).
+    /// kept the point selector `tp..tp`).
     #[test]
     fn special_unresolved_window_falls_back_to_full_rescan() {
         use crate::TS;

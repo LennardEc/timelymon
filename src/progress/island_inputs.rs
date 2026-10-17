@@ -287,8 +287,8 @@ mod island_inputs {
         assert_eq!(seen, 1 + 46 + 46 * 46 + 46 * 46 * 46);
     }
 
-    /// 50,000 seeded sequences of eight claims on 0..16, with the settled set
-    /// growing monotonically (I7) after every claim.
+    /// 50,000 seeded sequences of eight claims on 0..16; no claim ever shrinks
+    /// the settled set.
     #[test]
     fn seeded_claim_sequences_match_the_legacy_merge_and_complement() {
         let seeds = test_seeds!();

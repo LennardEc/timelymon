@@ -1582,7 +1582,8 @@ mod test {
         assert_eq!(expected, got);
     }
 
-    // Combined evaluation round 1, DF-2 (EVENTUALLY [2,5], reduced to 10
+    // A parked beta keeps the timestamp history it reads (EVENTUALLY [2,5],
+    // a differential-test case reduced to 10
     // lines): A(1,1) at 61 arrives before 61 and 62 are dated and parks. 62's
     // date bounds 61 to [105, 108], so position 57 (ts 103) lies in its
     // window. That date updated only the betas whose window reaches 62 (it
@@ -1614,7 +1615,7 @@ mod test {
         assert_eq!(got, expected);
     }
 
-    // Combined evaluation round 2, F7 (EVENTUALLY [0,3], 8 lines): A(1,0) at
+    // A differential-test case (EVENTUALLY [0,3], 8 lines): A(1,0) at
     // 48 and at 73, both undated; a watermark settles 0..=54 and the run at 48
     // goes (its window [0, 53] is settled). 72's date (127) and 74's (129)
     // bound 73 to [127, 129], so 72 lies in its window. 74's date updated only
@@ -1650,7 +1651,8 @@ mod test {
         }
     }
 
-    // Combined evaluation round 1, dr-01 (EVENTUALLY [0,2], 8 lines): B(1,3)
+    // A timestamp above an undated beta extends that beta's run (EVENTUALLY
+    // [0,2], 8 lines): B(1,3)
     // at 72 arrives after 71 is dated (103) and before 73 is (104), which
     // bounds it to [103, 104]: 70 (102) and 71 lie in its window. The run at
     // 60 goes once 0..=64 are settled, and the date at 73 must extend the run
@@ -1680,7 +1682,8 @@ mod test {
         assert_eq!(got, expected);
     }
 
-    // Combined evaluation round 2, F6 (EVENTUALLY [0,2]), cut after its sixth
+    // The verdict comes with the timestamp that places it (EVENTUALLY [0,2],
+    // a differential-test case cut after its sixth
     // line: A(2,0) at 30 arrives undated after 29 is dated (63); 31's date (64)
     // bounds it to [63, 64], so 29 lies in its window. The verdict at 29 must
     // come with that date, not with a later one that happens to reach the key

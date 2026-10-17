@@ -146,7 +146,7 @@ fn latest_live(cut: &SettledCut, start: usize, finish: usize) -> Option<usize> {
     (low > start).then(|| low - 1)
 }
 
-/// The settled set a pass ran under, as the pass decision compares it (D7):
+/// The settled set a pass ran under, as the pass decision compares it:
 /// the non-open elements of every input read (`stretch_elements`: sorted,
 /// duplicates kept, those above or across another input's tail included),
 /// the tail and the eos. That is the equality of the cut the due index
@@ -203,7 +203,7 @@ pub struct DueIndex {
     /// point up to it is settled outside the remaining live stretches.
     highest: Option<usize>,
     /// The settled set the last pass ran under, as the pass decision
-    /// compares it (D7).
+    /// compares it.
     last_cut: Option<RawCut>,
     /// The highest scan end a pass has seen: once no tail is left, everything
     /// below it stays settled outside the live stretches, even past
@@ -304,7 +304,7 @@ impl DueIndex {
         Some(view.cut(eos))
     }
 
-    /// The pass's end of stream (proposed D43, the due index's own shape):
+    /// The pass's end of stream (the due index's own rule):
     /// 0 while a tail is left, so that equal settled sets stay equal; with
     /// none, past the highest time point registered, and never below the
     /// highest scan end a pass has seen.
@@ -800,7 +800,7 @@ mod due_index_tests {
     }
 
     /// The pass decision is the legacy cut's equality: over every pair of
-    /// inputs of at most two elements on 0..=6 (B3's two-input domain,
+    /// inputs of at most two elements on 0..=6 (the two-input domain,
     /// 119,025 pairs) at eos 0, 5, 11 and MAX, two readings are the same
     /// `RawCut` exactly when their legacy cuts are equal (the classes are
     /// grouped by the legacy cut's derived `Debug`, which spells the fields

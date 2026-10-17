@@ -303,7 +303,7 @@ fn cnt_once_with_a_key_at_every_time_point() {
     check_traces("z <- CNT x; y (ONCE [0,5] A(x,y))", 0, 5, Agg::Cnt, true);
 }
 
-/// The evaluation's j12 reproduction (round 2, dr-13). A at 0 carries no
+/// A parked beta keeps the run it can be placed into. A at 0 carries no
 /// timestamp, so its beta stays parked; 2 is dated 3 and emits (2,3) from the
 /// beta at 1; a WATERMARK settles 0 to 6 without dating 0, which settles the
 /// window of the run at 2; the date of 11 then places the beta at 0 into

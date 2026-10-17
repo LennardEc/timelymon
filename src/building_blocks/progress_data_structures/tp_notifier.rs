@@ -175,7 +175,7 @@ impl StampNotifier {
     /// is the lowest), a non-open element the stamps inside it; `Top`
     /// contains none.
     ///
-    /// The rule is per element, not per live stretch (proposed D45): a stamp
+    /// The rule is per element, not per live stretch: a stamp
     /// spanning two adjacent non-open elements is delivered while every time
     /// point of it is live, and one inside an element that reaches across the
     /// tail is held. So it reads `stretch_elements`, unmerged and uncut.

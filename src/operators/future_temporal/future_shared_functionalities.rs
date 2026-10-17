@@ -104,7 +104,7 @@ pub(crate) fn eventually_relevant_range_a_inf_special(
     // bounded *_special variants must NOT be used for infinite intervals:
     // get_raw_end() maps INFINITY to 0, inverting the queried window
     // [ts + a, ts + 0] so the fallback returned the empty tp..tp range and
-    // out-of-order time repair never fired (the T1 family).
+    // out-of-order time repair never fired.
     eventually_relevant_range_a_inf(ts + interval.get_start(), obs_seq, tp)
 }
 

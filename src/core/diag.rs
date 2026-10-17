@@ -1,5 +1,5 @@
 //! Diagnostic probes switched on by environment variables, read once per
-//! process (D37). Every probe writes to stderr only and never changes what
+//! process. Every probe writes to stderr only and never changes what
 //! the monitor computes or prints on stdout.
 
 use std::sync::OnceLock;

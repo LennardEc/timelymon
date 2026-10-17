@@ -557,7 +557,7 @@ pub struct ObservationSequence {
     // callers bound a range end by it and add one, and `time_domain_ceiling`
     // closes the time domain there (the last delivered tp, as in dated mode).
     identity_clock: Option<usize>,
-    // ---- query caches (perf audit F5) ----------------------------------------
+    // ---- query caches --------------------------------------------------------
     // Everything below is DERIVED from `chunks`/`cleaned_up` and is thrown away by
     // `touch()`, which every mutating path calls. Between two mutations the store
     // is immutable, and the operators' time-event sweeps ask the same few queries

@@ -1889,7 +1889,8 @@ mod test {
         assert_eq!(expected, got);
     }
 
-    // Combined evaluation round 2, F8 (ONCE [1,2], its first 7 lines): A(0,2)
+    // A timestamp below an undated beta places it (ONCE [1,2], the first 7
+    // lines of a differential-test case): A(0,2)
     // at 358 and A(2,1) at 357 arrive undated, 359 is dated 610. 357's date
     // (609) bounds 358 to [609, 610], so 360 (611) lies in its window. That
     // date updated only the betas reaching 357's outputs; the beta at 358

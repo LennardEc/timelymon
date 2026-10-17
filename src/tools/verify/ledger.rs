@@ -329,7 +329,7 @@ impl Ledger {
     }
 
     /// An empty text is an empty ledger; otherwise the first line is
-    /// `# verify ledger v2`. A v1 ledger (step 0) is refused: its one-worker
+    /// `# verify ledger v2`. A v1 ledger is refused: its one-worker
     /// rows have no verdict digests to judge by.
     pub fn parse(text: &str) -> Result<Ledger, String> {
         let mut ledger = Ledger::default();
@@ -509,7 +509,7 @@ mod tests {
         assert_eq!(v(cell(1, 0, 1, "", AB, 0), Some(cell(1, 1, 1, "missing", A, 1))), CellVerdict::Fixed);
         assert_eq!(v(cell(1, 1, 1, "spurious", A, 0), Some(cell(1, 1, 1, "missing", A, 0))), CellVerdict::Fail);
         assert_eq!(v(cell(1, 1, 1, "missing", A, 1), None), CellVerdict::Fail);
-        // The same signature and rate, but other verdicts: CHANGED (H1).
+        // The same signature and rate, but other verdicts: CHANGED.
         assert_eq!(v(cell(1, 1, 1, "missing", "", 2), Some(cell(1, 1, 1, "missing", A, 1))), CellVerdict::Changed);
         // The same verdicts, other counts.
         assert_eq!(v(cell(1, 1, 1, "missing", A, 2), Some(cell(1, 1, 1, "missing", A, 1))), CellVerdict::Changed);

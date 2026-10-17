@@ -176,8 +176,9 @@ pub fn init_relevant_range_connective(operator: OperatorTyp) -> RelevantRangeFun
     match operator {
         OperatorTyp::FutureOp(interval) => {
             if interval.is_infinite() {
-                // T1-mirror fix: the bounded _special variants compute the
-                // window as [ts + a, ts + get_raw_end()], and get_raw_end()
+                // Unbounded intervals need their own range: the bounded
+                // _special variants compute the window as
+                // [ts + a, ts + get_raw_end()], and get_raw_end()
                 // maps INFINITY to 0 — for EVENTUALLY[a,*) the queried window
                 // was [ts + a, ts] (inverted -> empty tp..tp), so out-of-order
                 // time repair never fired. Route to the [a,*) lower-bound
@@ -305,7 +306,7 @@ mod merged_relevant_range_routing_tests {
         o
     }
 
-    // T1-mirror regression: FutureOp [1,*) previously routed to the bounded
+    // Regression: FutureOp [1,*) previously routed to the bounded
     // range fn, whose window [ts+1, ts+get_raw_end()=ts+0] is inverted, so the
     // returned range was always the EMPTY tp..tp and OOO time repair never
     // ran on the merged connectives' infinite EVENTUALLY sides.

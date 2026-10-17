@@ -153,7 +153,7 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
 /// B(x0,x1))` printed a verdict twice.
 ///
 /// So without a tail every maximal run of input islands at or above the open
-/// element is claimed as an element of its own (D6): the view's live
+/// element is claimed as an element of its own: the view's live
 /// stretches, already merged; the runs below it already are the gaps (the
 /// time point below the open element is settled, so no live stretch reaches
 /// across it). Each run lies inside one element the set holds, because input
@@ -1396,7 +1396,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
-                // The deadlock-safe operands and those on the cycle (D30).
+                // The deadlock-safe operands and those the plan puts on the cycle.
                 let mut cycle = CycleInputs::new(
                     InputSet::DATA,
                     InputSet::ALPHA
@@ -1742,7 +1742,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut highest_time_tp: Option<usize> = None;
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
-                // The deadlock-safe operands and those on the cycle (D30).
+                // The deadlock-safe operands and those the plan puts on the cycle.
                 let mut cycle = CycleInputs::new(
                     InputSet::DATA,
                     InputSet::ALPHA

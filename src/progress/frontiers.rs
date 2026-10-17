@@ -5,8 +5,9 @@
 //! unary operator's data input is `Alpha`). A consumer's selection is an
 //! [`InputSet`], fixed when the operator is built; [`Frontiers`] holds the
 //! activation's antichains with `time` as a field of its own, so a reading
-//! that must include the time input (COND2 G3) can say so by type
-//! (`TimedView::reread`).
+//! that must include the time input can say so by type
+//! (`TimedView::reread`): clean-up may trust a stretch only once the time
+//! input has settled it too.
 
 use crate::types::TDataTime;
 use timely::progress::frontier::AntichainRef;
@@ -125,10 +126,11 @@ impl<'a> Frontiers<'a> {
 /// `Top` carries no bounds and contributes nothing. The time stream is
 /// broadcast, so the answer is the same on every worker.
 ///
-/// `highest` is the caller's source (D30), called only once the domain is
-/// closed: the past operators' highest time point with a timestamp in their
-/// observation sequence (the identity clock under `--tp-eq-ts`), the LETPAST
-/// relational operators' highest time point delivered on the time input.
+/// `highest` comes from the caller, as each family has its own, and is called
+/// only once the domain is closed: the past operators' highest time point
+/// with a timestamp in their observation sequence (the identity clock under
+/// `--tp-eq-ts`), the LETPAST relational operators' highest time point
+/// delivered on the time input.
 /// The bound has to come from the time input: a data-derived one terminates
 /// too, but caps far too early, because a frontier legitimately runs ahead of
 /// every message delivered (measured with the anti-join's `rel_max_tp`

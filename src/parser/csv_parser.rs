@@ -523,7 +523,8 @@ fn error_extended(input: &str) -> IResult<&str, ParserReturn, nom::error::Error<
 }
 
 fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
-    // C1 parser aside: the old grammar skipped to the first W/w anywhere in
+    // A watermark line must be exactly a watermark line. The old grammar
+    // skipped to the first W/w anywhere in
     // the line, so ANY unparseable line containing "watermark"+digits was
     // treated as a watermark — and watermarks drive capability downgrades
     // and state GC. Accept only the documented shapes: an optional
@@ -547,7 +548,7 @@ fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::
 }
 
 fn parse_elapsed_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
-    // Same end-anchored discipline as the watermark parser (C1): optional
+    // Same end-anchored discipline as the watermark parser: optional
     // step-counter prefix, optional `>`, the keyword, `tp @ ts`, optional `<`,
     // and nothing else on the line.
     let (remaining, _) = multispace0(s)?;
@@ -849,7 +850,7 @@ fn constant_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> 
 fn pure_number(s: &str) -> IResult<&str, Constant, nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
     // Negative integers were dropped by the same fall-through-and-truncate
-    // cascade as floats (Defect A/D1): without the sign branch "-3" fell to
+    // cascade as floats: without the sign branch "-3" fell to
     // `no_quotes`, which ate the separator comma.
     let (remaining, sign) = opt(tag("-")).parse(remaining)?;
     let (remaining_after, n) = digit1(remaining)?;
@@ -1090,7 +1091,7 @@ mod tests {
 
     #[test]
     fn tuples_float_and_sign_test() {
-        // Regression (Defect A/D1+D2): floats fell through to `no_quotes`,
+        // Regression: floats fell through to `no_quotes`,
         // which ate the separator comma and made tuples_cst silently TRUNCATE
         // the rest of the line -- one float tuple deleted every tuple behind
         // it, degrading the whole oracle while still reporting timepoints.
@@ -1245,7 +1246,7 @@ mod tests {
         assert_eq!(tmp1.1, Watermark(100));
 
         // Originally pinned the loose behavior (arbitrary junk before the
-        // keyword parsed as a watermark) — superseded by the C1 fix: a
+        // keyword parsed as a watermark) — superseded: a
         // watermark line must BE a watermark line, because watermarks drive
         // capability downgrades and state GC. Junk-prefixed and
         // junk-suffixed shapes now fall through to ParserReturn::Error.

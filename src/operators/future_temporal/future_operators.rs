@@ -144,7 +144,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
-        // Hot-key index (expiry agenda). I1: exactly the keys of `alphas`,
+        // Hot-key index (expiry agenda): exactly the keys of `alphas`,
         // each in exactly one slot, at slot value == its current
         // agenda_edge(). tp axis (anchor admission is anchor >= lower).
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
@@ -200,7 +200,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                                 if lo == 0 {
                                     // Genuine stretch-to-0 queries only (the
-                                    // future family has no T11 carrier); the
+                                    // future family has no full-rescan fallback); the
                                     // only skips are the structures' own
                                     // emptiness bails.
                                     alphas.iter_mut().for_each(|(tuple, alpha)| {
@@ -293,7 +293,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         ranges_to_result(tup, vals, &mut results);
                                     });
                                 file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), old_u.is_none(), first_alpha, arrived, &mut obs_seq);
-                                // Index maintenance (I1): insert_alpha can
+                                // Index maintenance (slot = agenda edge): insert_alpha can
                                 // flip emptiness disjuncts and unpark.
                                 let new_u = alphas.get(&tuple).unwrap().agenda_edge();
                                 match old_u {
@@ -334,7 +334,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     })
                                     .collect::<Vec<Range<usize>>>();
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), old_u.is_none(), &mut obs_seq);
-                                // Index maintenance (I1): insert_beta folds
+                                // Index maintenance (slot = agenda edge): insert_beta folds
                                 // the tp ceiling.
                                 let new_u =
                                     alphas.get(&key_assignments).unwrap().agenda_edge();
@@ -420,7 +420,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // flush of parked betas runs before this downgrade in the same
                     // activation, under the previous promise, same as the aggregations.
                     {
-                        // `all` as the due pass read it; eos time-fed (D5).
+                        // `all` as the due pass read it; the eos comes from the time input.
                         let rdrained = all.drained();
                         for Run { lo, hi } in all.cut(fin_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                             let Some(a) =
@@ -961,7 +961,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         }
                                     });
                                 file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), old_u.is_none(), first_alpha, arrived, &mut obs_seq);
-                                                            // Index maintenance (I1).
+                                                            // Index maintenance (slot = agenda edge).
                                 if agenda_on {
                                     let new_u = alphas.get(&tuple).unwrap().agenda_edge();
                                     match old_u {
@@ -1011,7 +1011,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     }
                                 });
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), old_u.is_none(), &mut obs_seq);
-                                                            // Index maintenance (I1).
+                                                            // Index maintenance (slot = agenda edge).
                                 if agenda_on {
                                     let new_u = alphas.get(&key_assignments).unwrap().agenda_edge();
                                     match old_u {
@@ -1046,7 +1046,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     //
                     // `all` (time + lhs + rhs) is read once here, for this
                     // erosion, the due pass and the rule floor below; the
-                    // erosion's cut has no end of stream (D5).
+                    // erosion's cut has no end of stream.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     if !interval.is_infinite() {
@@ -1329,7 +1329,7 @@ let owed: Vec<TDataTime>;
                         // three-plane cut; the computation above is overwritten
                         // and dies at the teardown step.
                         {
-                            // eos time-fed (D5)
+                            // the eos comes from the time input
                             let rdrained = all.drained();
                             for Run { lo, hi } in all.cut(ua_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                                 let Some(a) =
@@ -1559,7 +1559,7 @@ let owed: Vec<TDataTime>;
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
-        // Hot-key index (expiry agenda). I1: exactly the keys of `betas`,
+        // Hot-key index (expiry agenda): exactly the keys of `betas`,
         // each in exactly one slot, at slot value == its current
         // agenda_edge(). tp axis only; non-destructive queries.
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
@@ -1737,7 +1737,7 @@ let owed: Vec<TDataTime>;
                                     parked.note(&tuple, beta_sats.as_ref(), &mut obs_seq);
                                 }
 
-                                // Index maintenance (I1). Only the sweep reads it.
+                                // Index maintenance (slot = agenda edge). Only the sweep reads it.
                                 let new_u = beta_sats.agenda_edge();
                                 match old_u {
                                     _ if !sweeps => {}
@@ -1798,7 +1798,7 @@ let owed: Vec<TDataTime>;
                     // in the same activation, so the entitlement never releases
                     // a position with anything left to emit.
                     {
-                        // `all` as the due pass read it; eos time-fed (D5).
+                        // `all` as the due pass read it; the eos comes from the time input.
                         let rdrained = all.drained();
                         for Run { lo, hi } in all.cut(fin_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                             let Some(a) =
@@ -1840,7 +1840,7 @@ let owed: Vec<TDataTime>;
 
                     #[cfg(debug_assertions)]
                     if sweeps && !caps.is_empty() {
-                        // Activation-end I1 tripwire (owed-gated: the index is
+                        // Activation-end check, slot = agenda edge (owed-gated: the index is
                         // never queried once the owed set empties at EOS; tp = ts
                         // keeps no index).
                         debug_assert_eq!(key_index.len(), betas.len(), "I1 size desync");
@@ -2247,7 +2247,7 @@ let owed: Vec<TDataTime>;
                     // the due pass and the rule floor below, which run for a
                     // finite window, and the end-of-input test, which runs for
                     // every window. This erosion's cut ends at the time-fed
-                    // eos, the only future erosion that does (D5).
+                    // eos, the only future erosion that does.
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() {
@@ -2438,7 +2438,7 @@ let owed: Vec<TDataTime>;
                         // step and are overwritten here.
                         {
                             // `all` as the erosion read it (`gapped` is a finite
-                            // window); eos time-fed (D5).
+                            // window); the eos comes from the time input.
                             let rdrained = all.drained();
                             for Run { lo, hi } in all.cut(agg_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                                 let Some(a) =
@@ -2722,7 +2722,7 @@ let owed: Vec<TDataTime>;
                     // floor, which a straggler collapses to the straggler,
                     // stopping the sweep dead. With no islands the two are the
                     // same number for every hot key. The eos is fed by the data
-                    // inputs only (D5).
+                    // inputs only.
                     alpha.reread([lhs_frontier.frontier()]);
                     let cut = alpha.cut(max_tp.unwrap_or(0) + 1);
                     {
@@ -2919,7 +2919,7 @@ let owed: Vec<TDataTime>;
                         // synchronous with the promise by the sweep's own gate.
                         {
                             // `all` as the due pass read it; eos fed by the data
-                            // inputs only (D5).
+                            // inputs only.
                             let rdrained = all.drained();
                             for Run { lo, hi } in all.cut(max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                                 let Some(a) =
@@ -3008,7 +3008,7 @@ let owed: Vec<TDataTime>;
 ///
 /// Read from the raw elements, duplicates dropped, not from the merged live
 /// stretches: `[3, 3]` and `[4, 4]` owe `[2, 3]` and `[3, 4]`, merged they
-/// would owe `[2, 4]` (proposed D46/D47).
+/// would owe `[2, 4]`.
 fn next_owed(all: &SettledView, floor_hwm: &mut usize) -> Vec<TDataTime> {
     let open_floor = all.tail().map(|t| {
         *floor_hwm = t.saturating_sub(1).max(*floor_hwm);

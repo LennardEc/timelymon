@@ -640,10 +640,10 @@ impl DueClean {
     /// the time-path index, when there is one) and file the survivors under
     /// their next window. Returns the settled set when a pass ran.
     ///
-    /// `view` reads the TIME input together with every data input (I11, by
-    /// its type): a time point settled on the data inputs can still be dated,
-    /// or still owe its verdict, and the state a window protects is read
-    /// then.
+    /// `view` reads the TIME input together with every data input (its type
+    /// says so): a time point settled on the data inputs can still get its
+    /// timestamp, or still owe its verdict, and the state a window protects is
+    /// read then.
     ///
     /// Call it after the operator's own resolution in the activation (the
     /// pending-beta sweeps of NOT SINCE and NOT UNTIL, an aggregation's

@@ -16,9 +16,9 @@
 //! `MAX` for an `x` covered up to `MAX`, although `MAX` itself is then in the
 //! set. A caller that must tell the two apart asks `contains(usize::MAX)`.
 //!
-//! Invariant I1 (sorted, disjoint, non-adjacent, `lo <= hi`) is checked after
-//! every `&mut` method in debug builds, in the library's unit tests and under
-//! the `checks` feature.
+//! The invariant (runs sorted, disjoint, non-adjacent, `lo <= hi`) is checked
+//! after every `&mut` method in debug builds, in the library's unit tests and
+//! under the `checks` feature.
 
 /// A stretch `[lo, hi]` of consecutive time points, both ends included,
 /// `lo <= hi`.
@@ -185,7 +185,8 @@ impl RunSet {
         GapsIn { runs: &self.runs[self.first_reaching(from)..], next: from, to_excl }
     }
 
-    /// I1: the runs are sorted, disjoint and non-adjacent, each with `lo <= hi`.
+    /// The invariant: the runs are sorted, disjoint and non-adjacent, each with
+    /// `lo <= hi`.
     #[cfg(any(test, debug_assertions, feature = "checks"))]
     pub fn check(&self) {
         for r in &self.runs {

@@ -2,8 +2,8 @@
 //!
 //! [`SettledView`] is the one reader that turns input frontiers into a
 //! settled set; [`SettledCut`] answers the bounded queries against it for one
-//! caller's end of stream. Nothing here knows about timestamps: settled does
-//! not imply that a time point has a timestamp (COND2, G1).
+//! caller's end of stream. Nothing here knows about timestamps: a settled
+//! time point need not have a timestamp (a watermark settles without one).
 //!
 //! The live set of an input is the union of its frontier elements' ranges
 //! (reverse containment: nothing above `Interval(lo, hi)` reaches outside
@@ -25,8 +25,8 @@ use crate::types::{Intervals, TDataTime};
 use timely::progress::frontier::AntichainRef;
 
 /// The end of stream of the erosion cuts: once nothing is live, everything
-/// up to the top of the domain is settled (D5; only `eventually_agg`'s
-/// erosion reads a finite one).
+/// up to the top of the domain is settled. Each consumer keeps its own end
+/// of stream; only `eventually_agg`'s erosion reads a finite one.
 pub const EOS_UNBOUNDED: usize = usize::MAX;
 
 /// What a selection of input frontiers settles: the complement of the union
@@ -171,13 +171,13 @@ impl SettledView {
     }
 
     /// The view against one caller's end of stream: `eos` is the bound once
-    /// nothing at or above a query is live (D5; each consumer passes its own).
+    /// nothing at or above a query is live (each consumer passes its own).
     pub fn cut(&self, eos: usize) -> SettledCut<'_> {
         SettledCut { view: self, eos }
     }
 
     /// The settled set in the `Intervals` spelling of the anti-joins' settled
-    /// sets (DS40), unbounded: the gaps below the tail, or, with no tail, the
+    /// sets, unbounded: the gaps below the tail, or, with no tail, the
     /// gaps between the live stretches and then everything from their end
     /// up. A single time point is a `Literal`; nothing live at all is
     /// `[Interval(0, usize::MAX)]`; stretches ending at `usize::MAX - 1` end
@@ -202,9 +202,9 @@ impl SettledView {
         out.extend(above);
     }
 
-    /// I2: the elements are sorted and well formed, the tail is the lowest
-    /// open `lo`, and the live stretches are exactly the non-open elements
-    /// merged and cut below the tail.
+    /// The invariant: the elements are sorted and well formed, the tail is
+    /// the lowest open `lo`, and the live stretches are exactly the non-open
+    /// elements merged and cut below the tail.
     #[cfg(any(test, debug_assertions, feature = "checks"))]
     fn check(&self) {
         for e in &self.elements {
@@ -237,8 +237,8 @@ impl SettledView {
     }
 }
 
-/// How a prefix reader reads an input at `{Top}` (D26, proposed D42). Each
-/// reader keeps today's reading; with something live, all three give the
+/// How a prefix reader reads an input at `{Top}`. The readers differ here and
+/// each keeps its own reading; with something live, all three give the
 /// floor, except `AsZero` when an input is at `{Top}`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum TopRule {
@@ -280,8 +280,9 @@ impl Prefix {
 }
 
 /// A [`SettledView`] whose selection always includes the TIME input: the
-/// only view the due core accepts (COND2 G3, I11), so "data inputs without
-/// time" cannot be expressed.
+/// only view the due core accepts, so "data inputs without time" cannot be
+/// expressed: clean-up may trust a stretch only once the time input has
+/// settled it too.
 #[derive(Clone, Debug, Default)]
 pub struct TimedView(SettledView);
 
@@ -327,7 +328,7 @@ impl std::ops::Deref for TimedView {
 ///
 /// Every query keeps the semantics of the cut it replaces, quirks included:
 /// with no tail, `bound_from` may answer the start of a live stretch above
-/// `eos`, and `settled_down_from` ignores `eos` (proposed D44).
+/// `eos`, and `settled_down_from` ignores `eos`.
 #[derive(Clone, Copy, Debug)]
 pub struct SettledCut<'v> {
     view: &'v SettledView,
