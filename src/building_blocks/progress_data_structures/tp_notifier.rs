@@ -3,7 +3,6 @@
 use crate::progress::settled::SettledView;
 use crate::types::TDataTime;
 use std::collections::{BTreeMap, BTreeSet};
-use timely::progress::frontier::MutableAntichain;
 
 /// Pending notifications at time points, delivered in ascending order once
 /// no input frontier can still reach them: the contract of timely's
@@ -63,16 +62,50 @@ impl TpNotifier {
     }
 }
 
-/// `TpNotifier::for_each_settled` as it read the input frontiers itself
-/// (an open-element probe, then `types::SettledCut::from_frontiers`), frozen
-/// byte for byte over the pending set it drains: the oracle of the tests
-/// below.
+/// The notifiers as they read the input frontiers themselves, frozen byte
+/// for byte over the pending set they drain: the oracles of the tests below.
+/// `for_each_settled` is `TpNotifier`'s (an open-element probe, then
+/// `types::SettledCut::from_frontiers`), `stamp_for_each` `StampNotifier`'s
+/// `for_each` (its own parse of the tail and the non-open elements).
 #[cfg(test)]
 mod legacy {
     use crate::types::SettledCut;
     use crate::types::TDataTime;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use timely::progress::frontier::MutableAntichain;
+
+    pub(crate) fn stamp_for_each(
+        pending: &mut BTreeMap<usize, usize>,
+        frontiers: &[&MutableAntichain<TDataTime>],
+        mut logic: impl FnMut(usize),
+    ) {
+        if pending.is_empty() {
+            return;
+        }
+        let mut tail: Option<usize> = None;
+        let mut islands: Vec<(usize, usize)> = Vec::new();
+        for f in frontiers {
+            for (lo, hi) in f.frontier().iter().filter_map(|t| t.bounds()) {
+                if hi == usize::MAX {
+                    tail = Some(tail.map_or(lo, |t: usize| t.min(lo)));
+                } else {
+                    islands.push((lo, hi));
+                }
+            }
+        }
+        let below_tail = match tail {
+            Some(t) => pending.range(..t),
+            None => pending.range(..),
+        };
+        let due: Vec<usize> = below_tail
+            .filter(|&(&lo, &hi)| !islands.iter().any(|&(a, b)| a <= lo && hi <= b))
+            .map(|(&lo, _)| lo)
+            .collect();
+        for lo in due {
+            pending.remove(&lo);
+            logic(lo);
+        }
+    }
 
     pub(crate) fn for_each_settled(
         pending: &mut BTreeSet<usize>,
@@ -122,6 +155,8 @@ mod legacy {
 pub(crate) struct StampNotifier {
     /// lowest time point -> highest upper end requested at it
     pending: BTreeMap<usize, usize>,
+    /// The lowest time points one `for_each` delivers; kept for its capacity.
+    due: Vec<usize>,
 }
 
 impl StampNotifier {
@@ -135,33 +170,30 @@ impl StampNotifier {
     }
 
     /// Calls `logic` with the lowest time point of every pending stamp that no
-    /// frontier element contains, in ascending order. An open tail at `t`
-    /// contains every stamp starting at or above `t`, and a bounded island the
-    /// stamps inside it; `Top` contains none.
-    pub(crate) fn for_each(&mut self, frontiers: &[&MutableAntichain<TDataTime>], mut logic: impl FnMut(usize)) {
+    /// frontier element `view` read contains, in ascending order. An open
+    /// element at `t` contains every stamp starting at or above `t` (the tail
+    /// is the lowest), a non-open element the stamps inside it; `Top`
+    /// contains none.
+    ///
+    /// The rule is per element, not per live stretch (proposed D45): a stamp
+    /// spanning two adjacent non-open elements is delivered while every time
+    /// point of it is live, and one inside an element that reaches across the
+    /// tail is held. So it reads `stretch_elements`, unmerged and uncut.
+    pub(crate) fn for_each(&mut self, view: &SettledView, mut logic: impl FnMut(usize)) {
         if self.pending.is_empty() {
             return;
         }
-        let mut tail: Option<usize> = None;
-        let mut islands: Vec<(usize, usize)> = Vec::new();
-        for f in frontiers {
-            for (lo, hi) in f.frontier().iter().filter_map(|t| t.bounds()) {
-                if hi == usize::MAX {
-                    tail = Some(tail.map_or(lo, |t: usize| t.min(lo)));
-                } else {
-                    islands.push((lo, hi));
-                }
-            }
-        }
-        let below_tail = match tail {
+        let below_tail = match view.tail() {
             Some(t) => self.pending.range(..t),
             None => self.pending.range(..),
         };
-        let due: Vec<usize> = below_tail
-            .filter(|&(&lo, &hi)| !islands.iter().any(|&(a, b)| a <= lo && hi <= b))
-            .map(|(&lo, _)| lo)
-            .collect();
-        for lo in due {
+        self.due.clear();
+        self.due.extend(
+            below_tail
+                .filter(|&(&lo, &hi)| !view.stretch_elements().any(|e| e.lo <= lo && hi <= e.hi))
+                .map(|(&lo, _)| lo),
+        );
+        for &lo in &self.due {
             self.pending.remove(&lo);
             logic(lo);
         }
@@ -171,6 +203,7 @@ impl StampNotifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use timely::progress::frontier::MutableAntichain;
 
     /// A live antichain from bounds: `(lo, usize::MAX)` is the open tail at
     /// `lo`, `(t, t)` the single live time point `t`.
@@ -366,7 +399,7 @@ mod tests {
             let mut n = StampNotifier::default();
             n.notify_at(&stamp);
             let mut got = Vec::new();
-            n.for_each(fs, |tp| got.push(tp));
+            n.for_each(&view(fs), |tp| got.push(tp));
             got
         };
         // live islands at the start of the stamp, none containing it
@@ -381,6 +414,77 @@ mod tests {
         assert!(deliver(&[&antichain(&[open(5)])]).is_empty());
         assert_eq!(deliver(&[&antichain(&[open(6)])]), vec![5]);
         assert_eq!(deliver(&[&antichain(&[]), &antichain(&[(9, 9)])]), vec![5]);
+    }
+
+    /// Containment is per frontier element, not per live stretch: a stamp
+    /// spanning two adjacent elements is delivered although every time point
+    /// of it is live, and a stamp inside an element that reaches across
+    /// another element's tail is held although the live stretch is cut at
+    /// the tail.
+    #[test]
+    fn stamp_containment_reads_the_unmerged_elements() {
+        let deliver = |stamp: TDataTime, fs: &[&MutableAntichain<TDataTime>]| {
+            let mut n = StampNotifier::default();
+            n.notify_at(&stamp);
+            let mut got = Vec::new();
+            n.for_each(&view(fs), |tp| got.push(tp));
+            got
+        };
+        let adjacent = antichain(&[(4, 6), (7, 9), open(20)]);
+        assert_eq!(deliver(TDataTime::covering(5, 8), &[&adjacent]), vec![5]);
+        let across = antichain_of([TDataTime::Interval(3, 6), TDataTime::open(4)]);
+        assert_eq!(across.frontier().len(), 2);
+        assert!(deliver(TDataTime::covering(3, 5), &[&across]).is_empty());
+    }
+
+    /// One delivery of the view notifier equals one of the frozen legacy
+    /// notifier: the same lowest time points in the same order, the same
+    /// pending stamps left. A delivery is a pure function of (pending,
+    /// frontiers). Two inputs, the lhs every antichain of at most two
+    /// elements on 0..=5 and the rhs every one of at most one (each with the
+    /// empty one and `{Top}`), pooled as the anti-joins pool them; pending
+    /// stamps from at most two requests out of the 21 stamps on 0..=5 and
+    /// `Top`.
+    #[test]
+    fn view_stamp_delivery_is_the_legacy_delivery() {
+        use crate::progress::frontier_domain::antichains;
+        let mut stamps: Vec<TDataTime> = vec![TDataTime::Top];
+        for lo in 0..=5 {
+            stamps.extend((lo..=5).map(|hi| TDataTime::covering(lo, hi)));
+        }
+        assert_eq!(stamps.len(), 22);
+        let mut requests: Vec<Vec<&TDataTime>> = vec![Vec::new()];
+        for (i, a) in stamps.iter().enumerate() {
+            requests.push(vec![a]);
+            requests.extend(stamps[i + 1..].iter().map(|b| vec![a, b]));
+        }
+        let pendings: Vec<StampNotifier> = requests
+            .iter()
+            .map(|r| {
+                let mut n = StampNotifier::default();
+                r.iter().for_each(|stamp| n.notify_at(stamp));
+                n
+            })
+            .collect();
+        let held = |a: &timely::progress::Antichain<TDataTime>| antichain_of(a.iter().cloned());
+        let (lhs, rhs) = (antichains(5, 2), antichains(5, 1));
+        let mut data = SettledView::new();
+        for a in &lhs {
+            for b in &rhs {
+                let fs = [held(a), held(b)];
+                let refs = [&fs[0], &fs[1]];
+                data.reread(fs.iter().map(|f| f.frontier()));
+                for pending in &pendings {
+                    let mut n = StampNotifier { pending: pending.pending.clone(), due: Vec::new() };
+                    let mut got = Vec::new();
+                    n.for_each(&data, |lo| got.push(lo));
+                    let (mut legacy_pending, mut legacy_got) = (pending.pending.clone(), Vec::new());
+                    legacy::stamp_for_each(&mut legacy_pending, &refs, |lo| legacy_got.push(lo));
+                    assert_eq!(got, legacy_got, "delivered from {:?} over {a:?}, {b:?}", pending.pending);
+                    assert_eq!(n.pending, legacy_pending, "left of {:?} over {a:?}, {b:?}", pending.pending);
+                }
+            }
+        }
     }
 
     /// Against the notificator's own rule (a pending request is delivered once
@@ -422,7 +526,7 @@ mod tests {
                     fs.push(antichain(&live));
                 }
                 let fs: Vec<&MutableAntichain<TDataTime>> = fs.iter().collect();
-                n.for_each(&fs, |lo| {
+                n.for_each(&view(&fs), |lo| {
                     first_n.entry(lo).or_insert(step);
                     max_n = Some(max_n.map_or(lo, |m: usize| m.max(lo)));
                 });

@@ -30,6 +30,7 @@ use std::cmp::min;
 use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
+use crate::progress::settled::SettledView;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::{Antichain, Timestamp};
@@ -604,6 +605,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // carries to the output. Each held capability was a progress
                 // pointstamp, and every activation re-sorted all of them.
                 let mut notifier = StampNotifier::default();
+                // The lhs and rhs frontiers, read once per activation.
+                let mut data = SettledView::new();
                 // The keys with parked alphas by their parked intervals, so an
                 // advance of the beta side visits only the keys it releases
                 // (see ParkIndex); `ranges`, `taken` and `visits` are scratch.
@@ -694,6 +697,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         notifier.notify_at(time.time());
                         rhs_state_cleaner.register_time(time.time().clone());
                     });
+                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
                     let beta_advanced = advance_beta(
                         set_release,
@@ -765,7 +769,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         _ => {}
                     }
 
-                    notifier.for_each(&[&lhs_frontier, &rhs_frontier], |lo| {
+                    notifier.for_each(&data, |lo| {
                         rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
                     });
 
@@ -852,6 +856,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             move |capability, _| {
                 // See `anti_join`: no capability per request.
                 let mut notificator = StampNotifier::default();
+                // The lhs and rhs frontiers, read once per activation.
+                let mut data = SettledView::new();
                 let mut lhs_state_cleaner = RelationalStateCleaner::init(
                     option.get_relational_clean_up(),
                     option.get_clean_up_step(),
@@ -938,6 +944,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rhs_state_cleaner.register_time(time.time().clone());
                         notificator.notify_at(time.time());
                     });
+                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
                     let beta_advanced = advance_beta(
                         set_release,
@@ -1007,7 +1014,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         _ => {}
                     }
 
-                    notificator.for_each(&[&lhs_frontier, &rhs_frontier], |lo| {
+                    notificator.for_each(&data, |lo| {
                         rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
                     });
 
