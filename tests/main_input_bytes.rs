@@ -3,26 +3,91 @@
 //! every case in every input mode. Skipped unless `TIMELYMON_BASELINE_BIN`
 //! names the baseline `timelymon` (e.g. a build of 292eba6d).
 //!
+//! The baseline reads ELAPSED claims spelled `>ELAPSED tp @ ts<`, this binary
+//! `>ELAPSED tp<`; each gets the spelling it reads, the timestamp written back
+//! from the fact line that gave it before the claim. A case with a claim no
+//! such fact line precedes is reported, not compared: the old claim was its
+//! time point's only timestamp, so the two binaries do not get the same input.
+//!
 //! Each case runs the baseline twice; a case whose baseline is not
 //! self-identical is reported, not compared. Left out on purpose:
 //! `--eager-steps` (its step points depend on timing), file mode with the
 //! timestamp warm-up (`main.rs` draws it unseeded) and more than one worker.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-use ooomonitor::tools::external_inputs::Root;
+use ooomonitor::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
+use ooomonitor::tools::external_inputs::{agreed, Root};
 use ooomonitor::tools::prefixed::strip_due_prefix;
 use ooomonitor::tools::verify::process::run_with_deadline_fed;
 
 /// Where a case's input comes from.
 enum Input {
-    /// A repo fixture: stdin is the file, and file mode reads it.
+    /// A file: stdin is the file, and file mode reads it.
     File(PathBuf),
     /// Lines prepared in memory (a prefix, or prefixes stripped): stdin only.
     Text(Vec<u8>),
+}
+
+/// `text` in the baseline's spelling: each `>ELAPSED tp<` written as
+/// `>ELAPSED tp @ ts<` with the timestamp a fact line gave `tp` before the
+/// claim; every other line unchanged. `Err` names the claimed time points no
+/// fact line gave a timestamp before their claim.
+fn baseline_spelling(text: &str) -> Result<String, Vec<usize>> {
+    let mut timestamps = HashMap::new();
+    let mut out = String::with_capacity(text.len() + text.len() / 8);
+    let mut lost = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\n', '\r']);
+        match parser_extended_wrapper(content) {
+            ParserReturn::Data(tp, Some(ts), _) => {
+                timestamps.entry(tp).or_insert(ts);
+            }
+            ParserReturn::Elapsed(tp) => {
+                assert_eq!(content, format!(">ELAPSED {tp}<"), "a claim in another spelling");
+                match timestamps.get(&tp) {
+                    Some(ts) => {
+                        out.push_str(&format!(">ELAPSED {tp} @ {ts}<{}", &line[content.len()..]));
+                        continue;
+                    }
+                    None => lost.push(tp),
+                }
+            }
+            _ => {}
+        }
+        out.push_str(line);
+    }
+    if lost.is_empty() {
+        Ok(out)
+    } else {
+        Err(lost)
+    }
+}
+
+/// The baseline's input for `input`: the same lines in its spelling, in a
+/// temporary file (listed in `made`) where the input is a file with claims.
+fn baseline_input(input: &Input, name: &str, made: &mut Vec<PathBuf>) -> Result<Input, Vec<usize>> {
+    match input {
+        Input::Text(bytes) => {
+            Ok(Input::Text(baseline_spelling(std::str::from_utf8(bytes).unwrap())?.into_bytes()))
+        }
+        Input::File(p) => {
+            let text = std::fs::read_to_string(p).unwrap();
+            let old = baseline_spelling(&text)?;
+            if old == text {
+                return Ok(Input::File(p.clone()));
+            }
+            let slug: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+            let path = std::env::temp_dir().join(format!("main_input_bytes_{}_{slug}.csv", std::process::id()));
+            std::fs::write(&path, old).unwrap();
+            made.push(path.clone());
+            Ok(Input::File(path))
+        }
+    }
 }
 
 struct Case {
@@ -122,8 +187,9 @@ fn cases() -> Vec<Case> {
     }
     let nokia = Root::NokiaSynthetic.dir();
     let n4 = nokia.join("policies/N4_no_recopy.mfotl");
-    if n4.exists() && nokia.join("stream.prefixed").exists() {
-        let text = std::fs::read_to_string(nokia.join("stream.prefixed")).unwrap();
+    let stream = agreed::NOKIA_STREAM_ELAPSED_NO_TS.path();
+    if n4.exists() && stream.exists() {
+        let text = std::fs::read_to_string(&stream).unwrap();
         let stripped: String = text.lines().flat_map(|l| [strip_due_prefix(l), "\n"]).collect();
         cases.push(Case {
             name: "N4 stream.prefixed (prefix stripped)",
@@ -138,11 +204,11 @@ fn cases() -> Vec<Case> {
     cases
 }
 
-fn run(bin: &str, case: &Case, flags: &[&str], file_mode: bool) -> Output {
+fn run(bin: &str, case: &Case, input: &Input, flags: &[&str], file_mode: bool) -> Output {
     let mut cmd = Command::new(bin);
     cmd.arg(&case.formula);
     let mut fed = None;
-    match (&case.input, file_mode) {
+    match (input, file_mode) {
         (Input::File(p), true) => {
             cmd.arg(p).stdin(Stdio::null());
         }
@@ -173,19 +239,28 @@ fn main_input_loops_are_byte_identical_to_the_baseline() {
     let candidate = env!("CARGO_BIN_EXE_timelymon");
     let mut compared = 0;
     let mut unstable = Vec::new();
+    let mut lost = Vec::new();
     let mut differ = Vec::new();
+    let mut made = Vec::new();
     for case in cases() {
+        let old = match baseline_input(&case.input, case.name, &mut made) {
+            Ok(old) => old,
+            Err(tps) => {
+                lost.push(format!("{}: tp {tps:?}", case.name));
+                continue;
+            }
+        };
         for (label, flags, file_mode) in MODES {
             if *file_mode && matches!(case.input, Input::Text(_)) {
                 continue;
             }
-            let b1 = run(&baseline, &case, flags, *file_mode);
-            let b2 = run(&baseline, &case, flags, *file_mode);
+            let b1 = run(&baseline, &case, &old, flags, *file_mode);
+            let b2 = run(&baseline, &case, &old, flags, *file_mode);
             if !same(&b1, &b2) {
                 unstable.push(format!("{} / {label}", case.name));
                 continue;
             }
-            let c = run(candidate, &case, flags, *file_mode);
+            let c = run(candidate, &case, &case.input, flags, *file_mode);
             compared += 1;
             if !same(&b1, &c) {
                 differ.push(format!(
@@ -203,9 +278,15 @@ fn main_input_loops_are_byte_identical_to_the_baseline() {
             }
         }
     }
+    for path in made {
+        let _ = std::fs::remove_file(path);
+    }
     eprintln!("compared {compared} case/mode pairs; baseline not self-identical: {}", unstable.len());
     for u in &unstable {
         eprintln!("  not compared (baseline unstable): {u}");
+    }
+    for l in &lost {
+        eprintln!("  not compared (a claim was the only timestamp of its time point): {l}");
     }
     assert!(differ.is_empty(), "candidate differs from the baseline:\n{}", differ.join("\n"));
     assert!(compared > 0, "nothing compared");

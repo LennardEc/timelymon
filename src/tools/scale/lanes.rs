@@ -3,14 +3,17 @@
 //! `TR/harness/tpi_port_scripts/measure.sh` (thesis R5/R6/R7 are the artifact's
 //! R6_block_evasion/R7_patrol_latency/R8_mass_deletion; `--tp-eq-ts -w 1 -m 1` on
 //! all seven); Nokia N1-N8 follow the TACAS artifact's unpaced lockstep run
-//! (`scripts/nokia/run.py`: `-w 1 -m 1 -l`, one line per answer). Every input is
-//! named with its SHA-256 (`InputRef`), so a run proves which bytes it read.
+//! (`scripts/nokia/run.py`: `-w 1 -m 1 -l`, one line per answer) on the
+//! artifact's stream with its claims spelled `>ELAPSED tp<`
+//! (`NOKIA_STREAM_ELAPSED_NO_TS`, made from `NOKIA_STREAM` sha256 a0bc0508...;
+//! copy sha256 00cbef0a...). Every input is named with its SHA-256
+//! (`InputRef`), so a run proves which bytes it read.
 
 use std::ffi::OsString;
 
 use crate::tools::external_inputs::agreed::{
-    NOKIA_N1, NOKIA_N2, NOKIA_N3, NOKIA_N4, NOKIA_N5, NOKIA_N6, NOKIA_N7, NOKIA_N8, NOKIA_SIG, NOKIA_STREAM, RC_1M, RC_A600_1M,
-    RC_SIG, WM_R1, WM_R2, WM_R3, WM_R4, WM_R5, WM_R6, WM_R7,
+    NOKIA_N1, NOKIA_N2, NOKIA_N3, NOKIA_N4, NOKIA_N5, NOKIA_N6, NOKIA_N7, NOKIA_N8, NOKIA_SIG, NOKIA_STREAM_ELAPSED_NO_TS,
+    RC_1M, RC_A600_1M, RC_SIG, WM_R1, WM_R2, WM_R3, WM_R4, WM_R5, WM_R6, WM_R7,
 };
 use crate::tools::external_inputs::InputRef;
 
@@ -135,7 +138,7 @@ const fn nokia(id: &'static str, artifact: &'static str, formula: InputRef, grou
         group,
         formula,
         sig: NOKIA_SIG,
-        input: NOKIA_STREAM,
+        input: NOKIA_STREAM_ELAPSED_NO_TS,
         feed,
         semantic_flags: &[],
         run_flags,

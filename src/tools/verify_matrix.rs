@@ -25,8 +25,8 @@ use crate::dataflow_constructor::evaluation_plan_generator::{
     optimize_evaluation_plan, route_merged, variable_ordering, Expr,
 };
 use crate::tools::external_inputs::agreed::{
-    NOKIA_N1, NOKIA_N2, NOKIA_N3, NOKIA_N4, NOKIA_N5, NOKIA_N6, NOKIA_N7, NOKIA_N8, NOKIA_SIG, NOKIA_STREAM, RC_1M, RC_A600_1M,
-    RC_SIG, WM_D11, WM_D14, WM_D17, WM_D18, WM_R1, WM_R2, WM_R3, WM_R4, WM_R5, WM_R6, WM_R7,
+    NOKIA_N1, NOKIA_N2, NOKIA_N3, NOKIA_N4, NOKIA_N5, NOKIA_N6, NOKIA_N7, NOKIA_N8, NOKIA_SIG, NOKIA_STREAM_ELAPSED_NO_TS,
+    RC_1M, RC_A600_1M, RC_SIG, WM_D11, WM_D14, WM_D17, WM_D18, WM_R1, WM_R2, WM_R3, WM_R4, WM_R5, WM_R6, WM_R7,
 };
 use crate::tools::external_inputs::InputRef;
 use crate::tools::verify::plan::Subject;
@@ -281,7 +281,7 @@ const fn nokia(id: &'static str, builders: &'static [Builder], formula: InputRef
         builders,
         formula: FormulaSource::File(formula),
         sig: LogRef::External(NOKIA_SIG),
-        log: LogRef::External(NOKIA_STREAM),
+        log: LogRef::External(NOKIA_STREAM_ELAPSED_NO_TS),
         format: TraceFormat::Prefixed,
         prefix_lines: None,
         flag_sets: PLAIN,

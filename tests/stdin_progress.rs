@@ -18,14 +18,14 @@ const SIG: &str = "p(x:int)\nq(x:int)\n";
 /// empty and a malformed last line. 19 lines.
 const INPUT: &str = "q, tp=0, ts=10, x=7\n\
                      q, tp=1, ts=50, x=5\n\
-                     >ELAPSED 1 @ 50<\n\
+                     >ELAPSED 1<\n\
                      not a fact\n\
                      p, tp=2, ts=100, x=1\n\
                      p, tp=2, ts=100, x=5\n\
-                     >ELAPSED 2 @ 100<\n\
+                     >ELAPSED 2<\n\
                      q, tp=0, ts=10, x=8\n\
                      \n\
-                     >ELAPSED 0 @ 10<\n\
+                     >ELAPSED 0<\n\
                      p, tp=3, ts=101, x=9\n\
                      q, tp=4, ts=105, x=9\n\
                      p, tp=4, ts=105, x=1\n\

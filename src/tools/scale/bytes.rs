@@ -799,9 +799,9 @@ mod tests {
     fn a_prefixed_input_is_read_through_one_stripped_copy() {
         let bench = Bench::new("stripped");
         let src = bench.dir.join("stream.prefixed");
-        std::fs::write(&src, "17\tA(1)\n18\t>ELAPSED 0 @ 17<\nB(2)\n").unwrap();
+        std::fs::write(&src, "17\tA(1)\n18\t>ELAPSED 0<\nB(2)\n").unwrap();
         let dst = bench.dir.join("stream.prefixed.stripped");
         write_stripped(&src, &dst).unwrap();
-        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "A(1)\n>ELAPSED 0 @ 17<\nB(2)\n");
+        assert_eq!(std::fs::read_to_string(&dst).unwrap(), "A(1)\n>ELAPSED 0<\nB(2)\n");
     }
 }

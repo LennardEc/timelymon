@@ -158,10 +158,9 @@ pub struct ProgArgs {
     /// the lazy negated SINCE join, whose window is arithmetic where B and C
     /// hold at delivered time points only. The verdicts are those without the
     /// flag: the time domain still ends at the last time point the input
-    /// dated. A fact without a timestamp is dated with its tp; a fact or
-    /// ELAPSED claim whose timestamp differs from its tp breaks the promise:
-    /// the fact is dropped and the claim's timestamp is not used, with a
-    /// warning
+    /// dated. A fact without a timestamp is dated with its tp; a fact whose
+    /// timestamp differs from its tp breaks the promise and is dropped, with a
+    /// warning. An ELAPSED claim gives no timestamp, under the flag too
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
     /// Evaluate `B AND ((NOT A) SINCE C)` as a negated SINCE joined with B
@@ -497,12 +496,16 @@ fn execute_with_latency_markers(
                                     }
                                     event_count += 1;
                                 }
-                                ParserReturn::Elapsed(tp, ts) => {
-                                    feeder.elapsed(tp, ts);
+                                ParserReturn::Elapsed(tp) => {
+                                    feeder.elapsed(tp);
                                     // Same release drain as the watermark arm:
                                     // an elapse settles this point now, and its
                                     // verdicts must not wait for later input.
                                     release_drain(worker);
+                                    event_count += 1;
+                                }
+                                ParserReturn::Refused(why) => {
+                                    eprintln!("warning: cannot read input line `{line}`: {why}");
                                     event_count += 1;
                                 }
                                 ParserReturn::Error(_s) => {
@@ -723,8 +726,8 @@ fn execute_from_stdin(
                                     threshold = 0;
                                 }
                             }
-                            ParserReturn::Elapsed(tp, ts) => {
-                                feeder.elapsed(tp, ts);
+                            ParserReturn::Elapsed(tp) => {
+                                feeder.elapsed(tp);
                                 // Propagate the completeness signal far enough
                                 // to actually RELEASE, not just one hop: a lone
                                 // elapse otherwise sits until a higher point or
@@ -736,6 +739,9 @@ fn execute_from_stdin(
                                     unstepped = false;
                                     threshold = 0;
                                 }
+                            }
+                            ParserReturn::Refused(why) => {
+                                eprintln!("Parser Error: `{line}`: {why}");
                             }
                             ParserReturn::Error(s) => {
                                 // stderr, not stdout: the stdout stream is the

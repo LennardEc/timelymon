@@ -18,9 +18,9 @@ const POLICY: &str = "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))";
 /// settles it undated), then tp 2 at `ts2` and tp 3 at 10, tp 3 first when
 /// `reversed`. Tp 1 lies in [0, ts2].
 fn input(ts2: usize, reversed: bool) -> String {
-    let head = "C, tp=0, ts=0, x0=1, x1=1\n>ELAPSED 0 @ 0<\nB, tp=1, x0=1, x1=1\n>WATERMARK 2<\n";
-    let tp2 = format!("C, tp=2, ts={ts2}, x0=2, x1=2\n>ELAPSED 2 @ {ts2}<\n");
-    let tp3 = "C, tp=3, ts=10, x0=2, x1=2\n>ELAPSED 3 @ 10<\n";
+    let head = "C, tp=0, ts=0, x0=1, x1=1\n>ELAPSED 0<\nB, tp=1, x0=1, x1=1\n>WATERMARK 2<\n";
+    let tp2 = format!("C, tp=2, ts={ts2}, x0=2, x1=2\n>ELAPSED 2<\n");
+    let tp3 = "C, tp=3, ts=10, x0=2, x1=2\n>ELAPSED 3<\n";
     if reversed {
         format!("{head}{tp3}{tp2}")
     } else {

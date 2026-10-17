@@ -192,7 +192,7 @@ pub fn run_in_process(
                         ClaimLine::Watermark(w) => {
                             feeder.watermark(w);
                         }
-                        ClaimLine::Elapsed { tp, ts } => feeder.elapsed(tp, ts),
+                        ClaimLine::Elapsed(tp) => feeder.elapsed(tp),
                     }
                     if cadence.drain_after_claim {
                         release_drain(worker);

@@ -137,7 +137,7 @@ impl Trace {
                 }
                 self.lines(tp, &mut out, true, true);
                 if !matches!(claims, Claims::Watermark) {
-                    out.push_str(&format!(">ELAPSED {tp} @ {}<\n", self.ts[&tp]));
+                    out.push_str(&format!(">ELAPSED {tp}<\n"));
                 }
             }
             if let Claims::Watermark = claims {
@@ -147,7 +147,7 @@ impl Trace {
         if island {
             let undated = matches!(claims, Claims::IslandUndated);
             self.lines(ISLAND, &mut out, undated, true);
-            out.push_str(&format!(">ELAPSED {ISLAND} @ {}<\n", self.ts[&ISLAND]));
+            out.push_str(&format!(">ELAPSED {ISLAND}<\n"));
         }
         out
     }

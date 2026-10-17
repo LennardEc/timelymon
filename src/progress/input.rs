@@ -170,14 +170,10 @@ impl InputFeeder {
         }
     }
 
-    /// `>ELAPSED tp @ ts<`: gives `tp` the claim's timestamp first (the claim
-    /// may be the only line carrying it, and the mint must happen before the
-    /// island retires), then settles `tp`.
-    pub fn elapsed(&mut self, tp: usize, ts: usize) {
-        if !self.timestamps.contains_key(&tp) && self.guard.admit_claim_tp_eq_ts(tp, ts) {
-            self.guard.check_ts(tp, ts);
-            self.give_timestamp_if_new(tp, ts);
-        }
+    /// `>ELAPSED tp<`: settles `tp`. It gives no timestamp: one a fact line
+    /// gave before stays, and a time point without one stays without (a fact
+    /// line arriving later is refused, its timestamp with it).
+    pub fn elapsed(&mut self, tp: usize) {
         self.islands.elapse(Run::point(tp));
     }
 
@@ -296,15 +292,36 @@ mod tests {
     }
 
     #[test]
-    fn an_elapse_gives_the_timestamp_and_drops_a_later_fact() {
+    fn an_elapse_gives_no_timestamp_and_drops_a_later_fact() {
         let got = run(false, Vec::new(), |f| {
-            f.elapsed(2, 20);
+            f.elapsed(2);
             let fed = f.fact(2, Some(20), fact("A", &[1, 2]));
             assert_eq!(fed, FactFed { admitted: true, gave_ts: false });
         });
-        assert_eq!(got.time, vec![(TimePoint(2), vec![20])]);
+        assert!(got.time.is_empty(), "the settled time point stays without a timestamp");
         assert!(got.data.is_empty());
         assert_eq!(got.counters.dropped_facts, 1);
+    }
+
+    /// The timestamp of a time point comes from its fact lines only: an
+    /// elapse keeps the one a fact gave, and under `--tp-eq-ts` it gives
+    /// none either.
+    #[test]
+    fn an_elapse_keeps_the_timestamp_a_fact_gave() {
+        let got = run(false, Vec::new(), |f| {
+            f.fact(2, Some(20), fact("A", &[1, 2]));
+            f.elapsed(2);
+        });
+        assert_eq!(got.time, vec![(TimePoint(2), vec![20])]);
+        assert_eq!(got.data, vec![(TimePoint(2), vec![fact("A", &[1, 2])])]);
+        assert!(got.counters.is_clean());
+        let got = run(true, Vec::new(), |f| {
+            f.fact(1, None, fact("A", &[1, 2]));
+            f.elapsed(1);
+            f.elapsed(3);
+        });
+        assert_eq!(got.time, vec![(TimePoint(1), vec![1])]);
+        assert!(got.counters.is_clean());
     }
 
     #[test]

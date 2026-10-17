@@ -232,8 +232,9 @@ pub fn monpoly_tuple(fact: &Formula) -> Result<(String, String), String> {
 /// line per time point from the base's origin to the largest tp (MonPoly
 /// numbers time points by line position, so the oracle's tps line up with
 /// TimelyMon's), tuples grouped per predicate in first-appearance order. A
-/// point with a timestamp (from its facts or a file ELAPSED claim) prints it;
-/// a gap prints the previous known timestamp. Returns the number of gaps.
+/// point with a timestamp (from its facts) prints it; a gap, and a point
+/// without a timestamp (one a file ELAPSED claim names, say), prints the
+/// previous known timestamp. Returns the number of gaps.
 pub fn write_monpoly_log(trace: &Trace, base: OracleTpBase, out: &Path) -> Result<usize, String> {
     let (Some(_), Some(max_tp)) = (trace.min_tp(), trace.max_tp()) else {
         return Err(format!("trace {} has no time points", trace.source().describe()));
@@ -457,16 +458,17 @@ mod tests {
         assert_eq!(got, "@0 A(7,8)(7,8)(4,2) B(1,2)\n@0\n@5 B(7,8)\n");
     }
 
-    /// A point that only a file ELAPSED claim gives a timestamp prints that
-    /// timestamp; `min` starts at the smallest tp.
+    /// A point that only a file ELAPSED claim names has no timestamp and
+    /// prints the previous known one, as a gap does; `min` starts at the
+    /// smallest tp.
     #[test]
-    fn claimed_timestamps_and_the_min_base() {
+    fn claimed_points_without_timestamps_and_the_min_base() {
         let dir = std::env::temp_dir();
         let csv = dir.join(format!("verify_converter_min_{}.csv", std::process::id()));
         let out = dir.join(format!("verify_converter_min_{}.mlog", std::process::id()));
-        fs::write(&csv, "A, tp=10, ts=100, x0=1\n>ELAPSED 12 @ 130<\nA, tp=14, ts=150, x0=2\n").unwrap();
+        fs::write(&csv, "A, tp=10, ts=100, x0=1\n>ELAPSED 12<\nA, tp=14, ts=150, x0=2\n").unwrap();
         let trace = Trace::read(&TraceSource::new(csv), &[]).unwrap();
         assert_eq!(write_monpoly_log(&trace, OracleTpBase::Min, &out), Ok(2));
-        assert_eq!(fs::read_to_string(&out).unwrap(), "@100 A(1)\n@100\n@130\n@130\n@150 A(2)\n");
+        assert_eq!(fs::read_to_string(&out).unwrap(), "@100 A(1)\n@100\n@100\n@100\n@150 A(2)\n");
     }
 }

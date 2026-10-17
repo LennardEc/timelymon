@@ -12,8 +12,8 @@ use timely::order::PartialOrder as _;
 /// the LIVE STRETCHES of the source, the antichain complement of the settled
 /// set its claims built.
 ///
-/// A watermark settles a prefix; an `>ELAPSED tp @ ts<` line settles one
-/// time point. The held live stretches are what PUBLISH gaps: every
+/// A watermark settles a prefix; an `>ELAPSED tp<` line settles one time
+/// point. The held live stretches are what PUBLISH gaps: every
 /// downstream operator sees an input frontier with holes exactly where the
 /// trace has elapsed, which is what a settled-set reader
 /// (--settled-set-antijoin) releases through. On a watermark-only trace the
@@ -40,7 +40,7 @@ pub(crate) fn live_antichain(elapsed: &RunSet) -> impl Iterator<Item = TDataTime
 /// behaviour, kept: the replaced complement advanced its cursor by `hi + 1`,
 /// which wraps for such a run, so the tail stayed one past the runs below it
 /// (and the gap below the run stays a stretch the open tail already covers).
-/// Only `>ELAPSED 18446744073709551615 @ ts<` builds such a run.
+/// Only `>ELAPSED 18446744073709551615<` builds such a run.
 fn open_tail(elapsed: &RunSet) -> usize {
     match elapsed.as_slice() {
         [.., below, last] if last.hi == usize::MAX => below.hi + 1,

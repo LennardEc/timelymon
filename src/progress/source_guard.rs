@@ -10,48 +10,41 @@ pub struct SourceCounters {
     pub malformed_facts: usize,
     pub ts_violations: usize,
     pub tp_ts_mismatches: usize,
-    pub tp_ts_claim_mismatches: usize,
 }
 
 impl SourceCounters {
     /// The field names, in [`SourceCounters::fields`] order (verify's record
     /// files, TSV columns and JSON keys).
-    pub const NAMES: [&'static str; 6] = [
+    pub const NAMES: [&'static str; SourceCounters::COUNT] = [
         "ignored_watermarks",
         "dropped_facts",
         "malformed_facts",
         "ts_violations",
         "tp_ts_mismatches",
-        "tp_ts_claim_mismatches",
     ];
+
+    /// How many counts there are.
+    pub const COUNT: usize = 5;
 
     /// Nothing was refused, dropped or flagged.
     pub fn is_clean(&self) -> bool {
         *self == SourceCounters::default()
     }
 
-    /// The six counts in [`SourceCounters::NAMES`] order.
-    pub fn fields(&self) -> [usize; 6] {
+    /// The counts in [`SourceCounters::NAMES`] order.
+    pub fn fields(&self) -> [usize; SourceCounters::COUNT] {
         [
             self.ignored_watermarks,
             self.dropped_facts,
             self.malformed_facts,
             self.ts_violations,
             self.tp_ts_mismatches,
-            self.tp_ts_claim_mismatches,
         ]
     }
 
-    pub fn from_fields(f: [usize; 6]) -> SourceCounters {
-        let [ignored_watermarks, dropped_facts, malformed_facts, ts_violations, tp_ts_mismatches, tp_ts_claim_mismatches] = f;
-        SourceCounters {
-            ignored_watermarks,
-            dropped_facts,
-            malformed_facts,
-            ts_violations,
-            tp_ts_mismatches,
-            tp_ts_claim_mismatches,
-        }
+    pub fn from_fields(f: [usize; SourceCounters::COUNT]) -> SourceCounters {
+        let [ignored_watermarks, dropped_facts, malformed_facts, ts_violations, tp_ts_mismatches] = f;
+        SourceCounters { ignored_watermarks, dropped_facts, malformed_facts, ts_violations, tp_ts_mismatches }
     }
 }
 
@@ -79,11 +72,9 @@ pub struct SourceGuard {
     dropped_facts: usize,
     malformed_facts: usize,
     ts_violations: usize,
-    /// --tp-eq-ts: facts and ELAPSED claims are checked for ts = tp, and these
-    /// many facts and claims were not.
+    /// --tp-eq-ts: facts are checked for ts = tp, and these many were not.
     tp_eq_ts: bool,
     tp_ts_mismatches: usize,
-    tp_ts_claim_mismatches: usize,
     /// tp -> ts for the still-open region (tp >= watermark). Pruned below the
     /// watermark on advance so the map stays bounded to the live window,
     /// mirroring obs_seq's own GC; the finalized prefix is summarized by a
@@ -107,7 +98,6 @@ impl SourceGuard {
             ts_violations: 0,
             tp_eq_ts,
             tp_ts_mismatches: 0,
-            tp_ts_claim_mismatches: 0,
             open_ts: BTreeMap::new(),
             committed_max_ts: None,
         }
@@ -262,40 +252,12 @@ impl SourceGuard {
         }
     }
 
-    /// --tp-eq-ts: true = the timestamp of an `>ELAPSED tp @ ts<` claim keeps
-    /// the promise and may give its tp its timestamp. A claim that breaks it
-    /// still elapses its tp (the elapse says nothing about timestamps), but its
-    /// timestamp is not used, as for a fact that breaks it.
-    pub fn admit_claim_tp_eq_ts(&mut self, tp: usize, ts: usize) -> bool {
-        if self.tp_eq_ts && ts != tp {
-            self.tp_ts_claim_mismatches += 1;
-            if self.tp_ts_claim_mismatches <= SOURCE_GUARD_WARN_CAP {
-                eprintln!(
-                    "warning: ELAPSED claim for tp {tp} has ts {ts}, but --tp-eq-ts promises ts = tp \
-                     — its timestamp is not used"
-                );
-                if self.tp_ts_claim_mismatches == SOURCE_GUARD_WARN_CAP {
-                    eprintln!("warning: further claims with ts != tp will be counted silently");
-                }
-            }
-            false
-        } else {
-            true
-        }
-    }
-
     /// End-of-source summary; silent when nothing was refused.
     pub fn report(&self) {
         if self.tp_ts_mismatches > 0 {
             eprintln!(
                 "source guard: {} fact(s) with ts != tp dropped (--tp-eq-ts)",
                 self.tp_ts_mismatches
-            );
-        }
-        if self.tp_ts_claim_mismatches > 0 {
-            eprintln!(
-                "source guard: {} ELAPSED claim(s) with ts != tp, their timestamps not used (--tp-eq-ts)",
-                self.tp_ts_claim_mismatches
             );
         }
         if self.ignored_watermarks > 0
@@ -322,7 +284,6 @@ impl SourceGuard {
             malformed_facts: self.malformed_facts,
             ts_violations: self.ts_violations,
             tp_ts_mismatches: self.tp_ts_mismatches,
-            tp_ts_claim_mismatches: self.tp_ts_claim_mismatches,
         }
     }
 }
@@ -431,13 +392,9 @@ mod source_guard_tests {
         assert!(g.admit_tp_eq_ts(5, None), "without a timestamp: the tp is its timestamp");
         assert!(!g.admit_tp_eq_ts(6, Some(7)));
         assert_eq!(g.tp_ts_mismatches, 1);
-        assert!(g.admit_claim_tp_eq_ts(8, 8));
-        assert!(!g.admit_claim_tp_eq_ts(9, 10), "the claim's timestamp is not used");
-        assert_eq!((g.tp_ts_mismatches, g.tp_ts_claim_mismatches), (1, 1));
         let mut off = SourceGuard::new(false);
         assert!(off.admit_tp_eq_ts(6, Some(7)), "without the flag nothing is checked");
-        assert!(off.admit_claim_tp_eq_ts(9, 10));
-        assert_eq!((off.tp_ts_mismatches, off.tp_ts_claim_mismatches), (0, 0));
+        assert_eq!(off.tp_ts_mismatches, 0);
     }
 
     #[test]

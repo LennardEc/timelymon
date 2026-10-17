@@ -48,6 +48,7 @@ use ooomonitor::operators::data_structures::observation_sequence::{
 };
 use ooomonitor::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use ooomonitor::types::Intervals::{Interval, Literal};
+use ooomonitor::parser::csv_parser::ELAPSED_WITH_TIMESTAMP;
 use ooomonitor::types::{Intervals, TransmissionRange};
 
 const TOP: u64 = u64::MAX;
@@ -157,7 +158,8 @@ type Fact = (u64, Vec<String>); // (tp, tuple)
 type Dated = (u64, u64); // (tp, ts)
 
 /// Minimal fixture reader: `A, tp=..., ts=..., x0=..., x1=...` and
-/// `>ELAPSED n @ t<` / `>ELAPSED a..b @ ...<`.
+/// `>ELAPSED n<` / `>ELAPSED a..b<`. An elapse gives no timestamp; one that
+/// still names a timestamp is refused, as the monitor refuses it.
 fn read_fixture(path: &str) -> (Vec<Fact>, Vec<Fact>, Vec<(u64, u64)>, Vec<Dated>) {
     let text = std::fs::read_to_string(path).expect("fixture");
     let (mut alpha, mut beta, mut elapsed) = (Vec::new(), Vec::new(), Vec::new());
@@ -166,8 +168,8 @@ fn read_fixture(path: &str) -> (Vec<Fact>, Vec<Fact>, Vec<(u64, u64)>, Vec<Dated
         let line = line.trim();
         if line.starts_with('>') {
             let body = line.trim_start_matches('>').trim_end_matches('<');
-            let body = body.trim().trim_start_matches("ELAPSED").trim();
-            let range = body.split('@').next().unwrap_or("").trim();
+            let range = body.trim().trim_start_matches("ELAPSED").trim();
+            assert!(!range.contains('@'), "{path}: `{line}`: {ELAPSED_WITH_TIMESTAMP}");
             let (lo, hi) = match range.split_once("..") {
                 Some((a, b)) => (a.trim().parse().unwrap_or(0), b.trim().parse().unwrap_or(0)),
                 None => {

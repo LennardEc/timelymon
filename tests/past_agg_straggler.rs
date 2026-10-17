@@ -20,7 +20,7 @@ type Pair = (i64, i64);
 type Verdicts = BTreeMap<usize, BTreeSet<Vec<i64>>>;
 
 struct Trace {
-    /// tp -> ts, from facts and ELAPSED claims
+    /// tp -> ts, from the facts (an ELAPSED claim gives no timestamp)
     ts: BTreeMap<usize, usize>,
     /// predicate -> tp -> tuples
     facts: BTreeMap<String, BTreeMap<usize, BTreeSet<Pair>>>,
@@ -32,10 +32,7 @@ impl Trace {
         let text = std::fs::read_to_string(&path).unwrap();
         let mut trace = Trace { ts: BTreeMap::new(), facts: BTreeMap::new() };
         for line in text.lines() {
-            if let Some(claim) = line.strip_prefix(">ELAPSED ") {
-                let claim = claim.trim_end_matches('<');
-                let (tp, ts) = claim.split_once(" @ ").unwrap();
-                trace.ts.insert(tp.trim().parse().unwrap(), ts.trim().parse().unwrap());
+            if line.starts_with(">ELAPSED ") {
                 continue;
             }
             // `A, tp=0, ts=0, x0=2, x1=1`

@@ -320,7 +320,7 @@ pub fn write_runs_tsv(path: &Path, rows: &[RunRow]) -> Result<(), String> {
             opt(&r.invariance.as_ref().map(|d| d.count_differs)),
             opt(&s.map(|s| s.settled_total)),
         );
-        for f in s.map_or([None; 6], |s| s.guard.fields().map(Some)) {
+        for f in s.map_or([None; SourceCounters::COUNT], |s| s.guard.fields().map(Some)) {
             let _ = write!(out, "\t{}", opt(&f));
         }
         let _ = writeln!(

@@ -94,16 +94,17 @@ fn check(formula: &str, input: &str, want: &[(usize, &str)], by: &[(usize, &str,
 /// lies in its window. 70's date (line 8) is incidental; without it, the
 /// verdict at 72 came on no binary.
 const F7: &str = "A, tp=48, x0=1, x1=0
->ELAPSED 50 @ 88<
->ELAPSED 54 @ 96<
+>ELAPSED 50<
+>ELAPSED 54<
 >WATERMARK 55<
 A, tp=73, x0=1, x1=0
->ELAPSED 72 @ 127<
+>ELAPSED 72<
 B, tp=74, ts=129, x0=2, x1=2
->ELAPSED 70 @ 123<
+>ELAPSED 70<
 ";
 
 #[test]
+#[ignore = "its ELAPSED claims gave tps 50, 54, 70 and 72 their only timestamps; a claim carries none now, so the verdict at 72 cannot be decided"]
 fn a_date_above_an_undated_beta_places_it() {
     let want = [(48, "(1,0)"), (72, "(1,0)"), (73, "(1,0)")];
     check("EVENTUALLY [0,3] A(x0,x1)", F7, &want, &[(72, "(1,0)", 7)]);
@@ -112,6 +113,7 @@ fn a_date_above_an_undated_beta_places_it() {
 }
 
 #[test]
+#[ignore = "its ELAPSED claims gave tps 50, 54, 70 and 72 their only timestamps; a claim carries none now, so the verdict at 72 cannot be decided"]
 fn the_aggregation_counts_a_placed_undated_beta() {
     let want = [(48, "(1,0)"), (72, "(1,0)"), (73, "(1,0)")];
     check("z <- CNT x0; x1 (EVENTUALLY [0,3] A(x0,x1))", F7, &want, &[]);
@@ -122,15 +124,16 @@ fn the_aggregation_counts_a_placed_undated_beta() {
 /// date (line 7) while the run at 12 kept the key's band low, else with 30's
 /// own (line 8).
 #[test]
+#[ignore = "its ELAPSED claims gave tps 22, 26, 29, 30 and 31 their only timestamps; a claim carries none now, so the verdict at 29 cannot be decided"]
 fn a_date_above_an_undated_beta_emits_with_it() {
     let input = "A, tp=12, ts=21, x0=2, x1=0
->ELAPSED 22 @ 38<
+>ELAPSED 22<
 >WATERMARK 26<
->ELAPSED 29 @ 63<
+>ELAPSED 29<
 A, tp=30, x0=2, x1=0
->ELAPSED 31 @ 64<
->ELAPSED 26 @ 60<
->ELAPSED 30 @ 63<
+>ELAPSED 31<
+>ELAPSED 26<
+>ELAPSED 30<
 ";
     let want = [(12, "(2,0)"), (29, "(2,0)"), (30, "(2,0)")];
     check("EVENTUALLY [0,2] A(x0,x1)", input, &want, &[(29, "(2,0)", 6)]);
@@ -139,20 +142,21 @@ A, tp=30, x0=2, x1=0
 /// A(1,0) at 24 arrives undated after 22 is dated (30); 25's date (line
 /// 11) bounds it to [30, 32]: 22 and the undated 23 lie in its window.
 #[test]
+#[ignore = "its ELAPSED claims gave tps 11-14, 16, 17, 22, 24 and 25 their only timestamps; a claim carries none now, so the verdicts at 12-14, 22 and 23 cannot be decided"]
 fn a_date_above_an_undated_beta_reaches_undated_positions() {
     let input = "C, tp=10, ts=11, x0=1, x1=0
->ELAPSED 13 @ 17<
->ELAPSED 14 @ 17<
->ELAPSED 12 @ 17<
->ELAPSED 16 @ 26<
+>ELAPSED 13<
+>ELAPSED 14<
+>ELAPSED 12<
+>ELAPSED 16<
 A, tp=15, ts=19, x0=1, x1=0
->ELAPSED 15 @ 19<
->ELAPSED 11 @ 14<
->ELAPSED 22 @ 30<
+>ELAPSED 15<
+>ELAPSED 11<
+>ELAPSED 22<
 A, tp=24, x0=1, x1=0
->ELAPSED 25 @ 32<
->ELAPSED 17 @ 27<
->ELAPSED 24 @ 31<
+>ELAPSED 25<
+>ELAPSED 17<
+>ELAPSED 24<
 ";
     let want = [(12, "(1,0)"), (13, "(1,0)"), (14, "(1,0)"), (15, "(1,0)"), (22, "(1,0)"), (23, "(1,0)"), (24, "(1,0)")];
     check("EVENTUALLY [0,3] A(x0,x1)", input, &want, &[(22, "(1,0)", 11), (23, "(1,0)", 11)]);

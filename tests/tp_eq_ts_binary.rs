@@ -55,9 +55,8 @@ fn shifted(text: &str, by: usize) -> String {
     let mut out = String::new();
     for line in text.lines() {
         if let Some(claim) = line.strip_prefix(">ELAPSED ") {
-            let (tp, ts) = claim.trim_end_matches('<').split_once(" @ ").unwrap();
-            let (tp, ts): (usize, usize) = (tp.trim().parse().unwrap(), ts.trim().parse().unwrap());
-            out.push_str(&format!(">ELAPSED {} @ {}<\n", tp + by, ts + by));
+            let tp: usize = claim.trim_end_matches('<').trim().parse().unwrap();
+            out.push_str(&format!(">ELAPSED {}<\n", tp + by));
             continue;
         }
         // `A, tp=0, ts=0, x0=2, x1=1`
@@ -79,7 +78,7 @@ fn shifted(text: &str, by: usize) -> String {
 fn gapped(text: &str, lo: usize, hi: usize, watermark: bool) -> String {
     let tp_of = |line: &str| -> usize {
         match line.strip_prefix(">ELAPSED ") {
-            Some(claim) => claim.split_once(" @ ").unwrap().0.trim().parse().unwrap(),
+            Some(claim) => claim.trim_end_matches('<').trim().parse().unwrap(),
             None => line.split(", ").find_map(|f| f.strip_prefix("tp=")).unwrap().parse().unwrap(),
         }
     };

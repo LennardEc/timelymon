@@ -417,12 +417,13 @@ mod tests {
         }
     }
 
-    /// One line of a straggler fixture: a fact, an ELAPSED claim or a
-    /// WATERMARK (which elapses every earlier time point, dating none).
+    /// One line of a straggler fixture: a fact, an ELAPSED claim (which
+    /// elapses its time point, giving it no timestamp) or a WATERMARK (which
+    /// elapses every earlier time point, giving none).
     #[derive(Clone)]
     enum Line {
         Fact(usize, usize, Formula),
-        Elapsed(usize, usize),
+        Elapsed(usize),
         Watermark(usize),
     }
 
@@ -472,30 +473,31 @@ mod tests {
             .lines()
             .filter_map(|l| match parser_extended_wrapper(l) {
                 ParserReturn::Data(tp, Some(ts), fact) => Some(Line::Fact(tp + s, ts + s, fact)),
-                ParserReturn::Elapsed(tp, ts) => Some(Line::Elapsed(tp + s, ts + s)),
+                ParserReturn::Elapsed(tp) => Some(Line::Elapsed(tp + s)),
+                ParserReturn::Refused(why) => panic!("{path}: `{l}`: {why}"),
                 _ => None,
             })
             .filter(|l| match l {
                 Line::Fact(tp, ..) => !(shape.gap && GAP.contains(&(tp - s))),
-                Line::Elapsed(tp, _) => !shape.no_claims && !(shape.gap && GAP.contains(&(tp - s))),
+                Line::Elapsed(tp) => !shape.no_claims && !(shape.gap && GAP.contains(&(tp - s))),
                 Line::Watermark(_) => true,
             })
             .collect();
         if shape.gap_watermark {
             let after = lines
                 .iter()
-                .position(|l| matches!(l, Line::Fact(tp, ..) | Line::Elapsed(tp, _) if tp - s > *GAP.end()))
+                .position(|l| matches!(l, Line::Fact(tp, ..) | Line::Elapsed(tp) if tp - s > *GAP.end()))
                 .unwrap();
             lines.insert(after, Line::Watermark(GAP.end() + 1 + s));
         }
         let elapsed: BTreeSet<usize> = lines
             .iter()
-            .filter_map(|l| if let Line::Elapsed(tp, _) = l { Some(*tp) } else { None })
+            .filter_map(|l| if let Line::Elapsed(tp) = l { Some(*tp) } else { None })
             .collect();
         let last = lines
             .iter()
             .filter_map(|l| match l {
-                Line::Fact(tp, ..) | Line::Elapsed(tp, _) => Some(*tp),
+                Line::Fact(tp, ..) | Line::Elapsed(tp) => Some(*tp),
                 Line::Watermark(_) => None,
             })
             .max()
@@ -585,10 +587,7 @@ mod tests {
                         input.activate().session(&islands.mint(0, *tp)).give(fact.clone());
                         worker.step();
                     }
-                    Line::Elapsed(tp, ts) => {
-                        if dated.insert(*tp) {
-                            time_input.activate().session(&islands.mint(1, *tp)).give(*ts);
-                        }
+                    Line::Elapsed(tp) => {
                         islands.elapse(*tp, *tp);
                         for _ in 0..4 {
                             worker.step();

@@ -51,11 +51,11 @@ fn run(case: &str, input: &str) -> Vec<(String, usize)> {
 fn dated_boundary_outside_the_window_does_not_hold_the_verdict() {
     let input = "q, tp=0, ts=10, x=7\n\
                  q, tp=1, ts=50, x=5\n\
-                 >ELAPSED 1 @ 50<\n\
+                 >ELAPSED 1<\n\
                  p, tp=2, ts=100, x=1\n\
-                 >ELAPSED 2 @ 100<\n\
+                 >ELAPSED 2<\n\
                  q, tp=0, ts=10, x=8\n\
-                 >ELAPSED 0 @ 10<\n";
+                 >ELAPSED 0<\n";
     assert_eq!(run("outside", input), vec![("(1): Time point(s) 2".to_string(), 5)]);
 }
 
@@ -65,11 +65,11 @@ fn dated_boundary_outside_the_window_does_not_hold_the_verdict() {
 fn dated_boundary_inside_the_window_still_waits() {
     let input = "q, tp=0, ts=45, x=7\n\
                  q, tp=1, ts=50, x=5\n\
-                 >ELAPSED 1 @ 50<\n\
+                 >ELAPSED 1<\n\
                  p, tp=2, ts=100, x=1\n\
-                 >ELAPSED 2 @ 100<\n\
+                 >ELAPSED 2<\n\
                  q, tp=0, ts=45, x=1\n\
-                 >ELAPSED 0 @ 45<\n";
+                 >ELAPSED 0<\n";
     assert_eq!(run("inside", input), vec![]);
 }
 
@@ -78,10 +78,10 @@ fn dated_boundary_inside_the_window_still_waits() {
 #[test]
 fn undated_boundary_holds_the_verdict_until_it_is_dated() {
     let input = "q, tp=1, ts=50, x=5\n\
-                 >ELAPSED 1 @ 50<\n\
+                 >ELAPSED 1<\n\
                  p, tp=2, ts=100, x=1\n\
-                 >ELAPSED 2 @ 100<\n\
+                 >ELAPSED 2<\n\
                  q, tp=0, ts=10, x=8\n\
-                 >ELAPSED 0 @ 10<\n";
+                 >ELAPSED 0<\n";
     assert_eq!(run("undated", input), vec![("(1): Time point(s) 2".to_string(), 5)]);
 }

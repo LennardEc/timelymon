@@ -18,7 +18,7 @@ use crate::tools::prefixed::strip_due_prefix;
 /// How the lines of a trace file are spelled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TraceFormat {
-    /// TimelyMon CSV: facts, `>WATERMARK w<` and `>ELAPSED tp @ ts<` lines.
+    /// TimelyMon CSV: facts, `>WATERMARK w<` and `>ELAPSED tp<` lines.
     Csv,
     /// The same lines, each behind a `<due>\t` prefix (the artifact's paced
     /// streams), which is stripped with the driver's rule.
@@ -76,8 +76,8 @@ impl TraceSource {
     }
 }
 
-/// One time point: its number, its timestamp (from its facts or a file
-/// ELAPSED claim; `None` = the trace gives it none) and its facts in file order.
+/// One time point: its number, its timestamp (from its facts; `None` = the
+/// trace gives it none) and its facts in file order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TracePoint {
     pub tp: usize,
@@ -129,7 +129,7 @@ pub struct FileClaim {
 
 pub struct Trace {
     /// Sorted by tp. Includes the points that exist only through a file
-    /// ELAPSED claim (no facts, the claim's timestamp).
+    /// ELAPSED claim (no facts, no timestamp).
     points: Vec<TracePoint>,
     units: Vec<Unit>,
     claims: Vec<FileClaim>,
@@ -201,9 +201,9 @@ struct OpenUnit {
 impl Trace {
     /// Reads at most `src.prefix_lines` lines, each parsed by the monitor's own
     /// line parser. The signature is applied per fact; a fact it rejects is an
-    /// error (verify inputs must be clean), as is a line that does not parse, a
-    /// time point with two timestamps (from facts or ELAPSED claims) and
-    /// timestamps that decrease along tp.
+    /// error (verify inputs must be clean), as is a line that does not parse or
+    /// that the parser refuses, a time point whose facts give two timestamps
+    /// and timestamps that decrease along tp.
     pub fn read(src: &TraceSource, sig: &[PredSig]) -> Result<Trace, String> {
         let file = File::open(&src.path).map_err(|e| format!("cannot open {}: {e}", src.path.display()))?;
         let at = |no: usize| format!("{}:{}", src.path.display(), no + 1);
@@ -251,15 +251,12 @@ impl Trace {
                     claims.push(FileClaim { units_before: units.len() as u32, claim: ClaimLine::Watermark(w) });
                     last_is_wm = true;
                 }
-                ParserReturn::Elapsed(tp, ts) => {
-                    let point = table.point(tp);
-                    table.set_ts(point, ts).map_err(|e| format!("{}: ELAPSED: {e}", at(no)))?;
+                ParserReturn::Elapsed(tp) => {
+                    table.point(tp);
                     let pending = open.is_some_and(|o| table.len_of(o.point) > o.start) as u32;
-                    claims.push(FileClaim {
-                        units_before: units.len() as u32 + pending,
-                        claim: ClaimLine::Elapsed { tp, ts },
-                    });
+                    claims.push(FileClaim { units_before: units.len() as u32 + pending, claim: ClaimLine::Elapsed(tp) });
                 }
+                ParserReturn::Refused(why) => return Err(format!("{}: {why}", at(no))),
                 ParserReturn::Error(_) => {
                     if !line.trim().is_empty() {
                         return Err(format!("{}: cannot parse `{line}`", at(no)));
@@ -444,7 +441,7 @@ mod tests {
                 .iter()
                 .filter_map(|c| match c.claim {
                     ClaimLine::Watermark(w) => Some((c.units_before as usize, w)),
-                    ClaimLine::Elapsed { .. } => None,
+                    ClaimLine::Elapsed(_) => None,
                 })
                 .collect();
             assert_eq!(got_epochs, want_epochs, "{}", path.display());
@@ -455,25 +452,26 @@ mod tests {
     fn elapsed_claims_add_points_and_positions() {
         let p = write_tmp(
             "elapsed.csv",
-            "A, tp=2, ts=5, x0=1, x1=1\n>ELAPSED 2 @ 5<\n>ELAPSED 0 @ 1<\nB, tp=1, ts=3, x0=1, x1=1\n\
-             B, tp=1, ts=3, x0=2, x1=2\n>ELAPSED 1 @ 3<\n",
+            "A, tp=2, ts=5, x0=1, x1=1\n>ELAPSED 2<\n>ELAPSED 0<\nB, tp=1, ts=3, x0=1, x1=1\n\
+             B, tp=1, ts=3, x0=2, x1=2\n>ELAPSED 1<\n",
         );
         let t = Trace::read(&TraceSource::new(p), &[]).unwrap();
         let pts: Vec<(usize, Option<usize>, usize)> = t.points().iter().map(|p| (p.tp, p.ts, p.facts.len())).collect();
-        assert_eq!(pts, vec![(0, Some(1), 0), (1, Some(3), 2), (2, Some(5), 1)]);
+        // tp 0 exists only through its claim, which gives it no timestamp
+        assert_eq!(pts, vec![(0, None, 0), (1, Some(3), 2), (2, Some(5), 1)]);
         let before: Vec<u32> = t.file_claims().iter().map(|c| c.units_before).collect();
         assert_eq!(before, vec![1, 1, 2]);
         assert_eq!(t.units().len(), 2);
         assert!(!t.is_tp_eq_ts());
         assert_eq!(t.fact_count(), 3);
-        assert_eq!(t.ts_span(), Some((1, 5)));
+        assert_eq!(t.ts_span(), Some((3, 5)));
     }
 
     #[test]
     fn inconsistent_inputs_are_errors() {
         for (name, text, want) in [
             ("two_ts.csv", "A, tp=1, ts=1, x0=1\nA, tp=1, ts=2, x0=2\n", "two timestamps"),
-            ("claim_ts.csv", "A, tp=1, ts=1, x0=1\n>ELAPSED 1 @ 4<\n", "two timestamps"),
+            ("claim_ts.csv", "A, tp=1, ts=1, x0=1\n>ELAPSED 1 @ 4<\n", "ELAPSED no longer carries a timestamp"),
             ("regress.csv", "A, tp=1, ts=5, x0=1\nA, tp=2, ts=4, x0=2\n", "not timestamp-monotone"),
             ("garbage.csv", "A, tp=1, ts=1, x0=1\nnot a line\n", "cannot parse"),
         ] {
@@ -487,7 +485,7 @@ mod tests {
 
     #[test]
     fn prefix_lines_and_prefixed_format() {
-        let p = write_tmp("p.prefixed", "100\tA, tp=0, ts=7, x0=1\n100\t>ELAPSED 0 @ 7<\n108\tA, tp=1, ts=8, x0=1\n");
+        let p = write_tmp("p.prefixed", "100\tA, tp=0, ts=7, x0=1\n100\t>ELAPSED 0<\n108\tA, tp=1, ts=8, x0=1\n");
         let src = TraceSource::new(p.clone());
         assert_eq!(src.format, TraceFormat::Prefixed);
         let t = Trace::read(&src, &[]).unwrap();
@@ -497,20 +495,21 @@ mod tests {
         assert_eq!(t2.file_claims().len(), 1);
     }
 
-    /// The Nokia excerpt: 2,000 facts and 997 ELAPSED claims in the artifact's
-    /// order, the same points as the in-order `trace.csv`. Skipped when absent.
+    /// The Nokia excerpt (its claims without timestamps): 2,000 facts and 997
+    /// ELAPSED claims in the artifact's order, the same points as the in-order
+    /// `trace.csv`. Skipped when absent.
     #[test]
     fn nokia_stream_prefixed_matches_its_in_order_trace() {
-        let dir = crate::tools::external_inputs::Root::NokiaSynthetic.dir();
-        let (stream, inorder) = (dir.join("stream.prefixed"), dir.join("trace.csv"));
+        let stream = crate::tools::external_inputs::agreed::NOKIA_STREAM_ELAPSED_NO_TS.path();
+        let inorder = crate::tools::external_inputs::Root::NokiaSynthetic.dir().join("trace.csv");
         if !stream.exists() || !inorder.exists() {
-            eprintln!("skipped: {} not present", dir.display());
+            eprintln!("skipped: {} or {} not present", stream.display(), inorder.display());
             return;
         }
         let s = Trace::read(&TraceSource::new(stream), &[]).unwrap();
         let t = Trace::read(&TraceSource::new(inorder), &[]).unwrap();
         assert_eq!(s.fact_count(), 2000);
-        let elapsed = s.file_claims().iter().filter(|c| matches!(c.claim, ClaimLine::Elapsed { .. })).count();
+        let elapsed = s.file_claims().iter().filter(|c| matches!(c.claim, ClaimLine::Elapsed(_))).count();
         assert_eq!(elapsed, 997);
         assert_eq!(s.file_claims().len(), 997);
         let key = |t: &Trace| -> Vec<(usize, Option<usize>, Vec<Formula>)> {

@@ -198,7 +198,7 @@ impl LegacyRule {
                 Some(if n == 0 { 0 } else { by_tp[n - 1].fact_units })
             }
             (LegacyRule::DropWatermarks, ClaimLine::Watermark(_)) => None,
-            (_, ClaimLine::Elapsed { .. }) => Some(0),
+            (_, ClaimLine::Elapsed(_)) => Some(0),
         }
     }
 
@@ -505,30 +505,27 @@ fn epoch_claims(trace: &Trace, order: &FactOrder, placed: &Placed, ends: &[usize
                     let w = w.max(0) as usize;
                     reach[trace.points().partition_point(|p| p.tp < w)]
                 }
-                ClaimLine::Elapsed { tp, .. } => ends[trace.point_of_tp(tp).expect("claim of a known point")],
+                ClaimLine::Elapsed(tp) => ends[trace.point_of_tp(tp).expect("claim of a known point")],
             };
             Some(PlacedClaim { pos: legacy.max(truthful), rank: 0, claim: fc.claim })
         })
         .collect()
 }
 
-/// Step 4, `elapsed`: `>ELAPSED tp @ ts<` once the point is complete (after
-/// its last delivery), plus `U{0..=claim_lag_max}` deliveries. Points without
-/// a timestamp get none.
+/// Step 4, `elapsed`: `>ELAPSED tp<` once the point is complete (after its
+/// last delivery, its timestamp included), plus `U{0..=claim_lag_max}`
+/// deliveries. Points without a timestamp get no claim, so the schedules of
+/// traces with such points stay the recorded ones.
 fn elapsed_claims(trace: &Trace, ends: &[usize], len: usize, knobs: &ScheduleKnobs, seed: u64) -> Vec<PlacedClaim> {
     let mut rng = sub_stream(seed, "claim-lag");
     trace
         .points()
         .iter()
         .enumerate()
-        .filter_map(|(p, point)| {
-            let ts = point.ts?;
+        .filter(|(_, point)| point.ts.is_some())
+        .map(|(p, point)| {
             let lag = rng.random_range(0..=knobs.claim_lag_max);
-            Some(PlacedClaim {
-                pos: (ends[p] + lag).min(len),
-                rank: 0,
-                claim: ClaimLine::Elapsed { tp: point.tp, ts },
-            })
+            PlacedClaim { pos: (ends[p] + lag).min(len), rank: 0, claim: ClaimLine::Elapsed(point.tp) }
         })
         .collect()
 }
@@ -691,16 +688,13 @@ impl<'a> Audit<'a> {
                 self.below = self.below.max(upto);
                 self.stats.watermarks += 1;
             }
-            Delivery::Claim(ClaimLine::Elapsed { tp, ts }) => {
+            Delivery::Claim(ClaimLine::Elapsed(tp)) => {
                 let p = self
                     .trace
                     .point_of_tp(*tp)
                     .ok_or_else(|| format!("ELAPSED for tp {tp}, which the trace does not have"))?;
-                if points[p].ts != Some(*ts) {
-                    return Err(format!("ELAPSED {tp} @ {ts}, but the point's timestamp is {:?}", points[p].ts));
-                }
-                if self.left[p] > 0 {
-                    return Err(format!("ELAPSED for tp {tp} before all its facts"));
+                if !self.complete(p) {
+                    return Err(format!("ELAPSED settles tp {tp}, which is not complete"));
                 }
                 while self.lowest_open < self.left.len() && self.settled(self.lowest_open) {
                     self.lowest_open += 1;
@@ -708,7 +702,6 @@ impl<'a> Audit<'a> {
                 if self.lowest_open < p {
                     self.stats.island_claims += 1;
                 }
-                self.ts_given[p] = true;
                 self.elapsed[p] = true;
                 self.stats.elapsed += 1;
             }
@@ -809,13 +802,13 @@ impl Schedule {
         })
     }
 
-    /// The `.schedule` file (v1): three header lines, then one line per
+    /// The `.schedule` file (v2): three header lines, then one line per
     /// delivery: `F\t<tp>\t<lo>\t<hi>\t<0|1>` (facts lo..hi of the time
     /// point in file order, with the timestamp or not), `T\t<tp>`, `W\t<w>`,
-    /// `E\t<tp>\t<ts>`.
+    /// `E\t<tp>`.
     pub fn write(&self, trace: &Trace, path: &Path) -> io::Result<()> {
         let mut out = String::new();
-        let _ = writeln!(out, "# verify schedule v1");
+        let _ = writeln!(out, "# verify schedule v2");
         let _ = writeln!(out, "# trace {}", trace.source().describe());
         let _ = writeln!(out, "# cell {} seed {}", self.cell.key(), self.seed);
         for item in &self.items {
@@ -830,7 +823,7 @@ impl Schedule {
                 ),
                 Delivery::Timestamp { point } => writeln!(out, "T\t{}", trace.point(*point).tp),
                 Delivery::Claim(ClaimLine::Watermark(w)) => writeln!(out, "W\t{w}"),
-                Delivery::Claim(ClaimLine::Elapsed { tp, ts }) => writeln!(out, "E\t{tp}\t{ts}"),
+                Delivery::Claim(ClaimLine::Elapsed(tp)) => writeln!(out, "E\t{tp}"),
             };
         }
         let mut f = std::fs::File::create(path)?;
@@ -850,7 +843,7 @@ impl Schedule {
                 .map(str::to_string)
                 .ok_or_else(|| format!("{}: expected `{want}...`, found `{line}`", at(no)))
         };
-        header("# verify schedule v1")?;
+        header("# verify schedule v2")?;
         let recorded = header("# trace ")?;
         if recorded != trace.source().describe() {
             return Err(format!(
@@ -885,7 +878,7 @@ impl Schedule {
                 ["W", w] => Delivery::Claim(ClaimLine::Watermark(
                     w.parse().map_err(|e| format!("{}: bad watermark `{w}`: {e}", at(no)))?,
                 )),
-                ["E", tp, ts] => Delivery::Claim(ClaimLine::Elapsed { tp: num(tp, no)? as usize, ts: num(ts, no)? as usize }),
+                ["E", tp] => Delivery::Claim(ClaimLine::Elapsed(num(tp, no)? as usize)),
                 [""] => continue,
                 _ => return Err(format!("{}: bad line `{line}`", at(no))),
             };
@@ -961,7 +954,7 @@ mod tests {
             .collect();
         assert_eq!(
             shape,
-            ["F1", "F0", "F1", ">ELAPSED 1 @ 10<", "F2", ">ELAPSED 2 @ 12<", "F0", ">ELAPSED 0 @ 5<"]
+            ["F1", "F0", "F1", ">ELAPSED 1<", "F2", ">ELAPSED 2<", "F0", ">ELAPSED 0<"]
         );
         assert_eq!(s.stats().island_claims, 2);
     }
@@ -971,7 +964,7 @@ mod tests {
     /// file's own claims delivery for delivery. Skipped when absent.
     #[test]
     fn elapsed_claims_reproduce_the_nokia_stream() {
-        let path = crate::tools::external_inputs::Root::NokiaSynthetic.dir().join("stream.prefixed");
+        let path = crate::tools::external_inputs::agreed::NOKIA_STREAM_ELAPSED_NO_TS.path();
         if !path.exists() {
             eprintln!("skipped: {} not present", path.display());
             return;

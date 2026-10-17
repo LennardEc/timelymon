@@ -1213,16 +1213,16 @@ mod due_clean_tests {
     }
 
     /// The tp = ts sequence dates every time point by the promise, whether a
-    /// line dated it or not (under --tp-eq-ts a claim whose timestamp breaks
-    /// the promise elapses its time point undated): the operators evaluate in
-    /// that time model, so it certifies their windows. A dated store fed the
+    /// line dated it or not (a time point an ELAPSED claim settles before any
+    /// fact line gave it a timestamp stays without one): the operators
+    /// evaluate in that time model, so it certifies their windows. A dated store fed the
     /// same input sees that time point undated: inside windows that can reach
     /// it, never their certificate.
     #[test]
     fn the_identity_dates_by_its_promise() {
         let mut id = ObservationSequence::init_identity();
         let mut store = ObservationSequence::init();
-        // >ELAPSED 7 @ 9<: 7 is settled and never dated
+        // >ELAPSED 7< and no fact at 7: 7 is settled without a timestamp
         for tp in (0..=10).filter(|&tp| tp != 7) {
             id.insert(tp, tp);
             store.insert(tp, tp);
