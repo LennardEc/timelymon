@@ -6,7 +6,7 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
-use timely::progress::{Antichain, Timestamp};
+use timely::progress::Timestamp;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::TemporalStateCleanerSpecial;
 use crate::operators::future_temporal::until_due::{dedup_window, file_or_lower_alpha, file_or_lower_beta};
@@ -14,7 +14,7 @@ use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorSt
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_last};
-use crate::types::TDataTime::{TimePoint, Top};
+use crate::types::TDataTime::TimePoint;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
@@ -158,7 +158,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
-        let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_start() == 0 {
             eventually_relevant_range_0_b
         } else {
@@ -380,10 +379,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     // (notification-driven advance removed; see the downgrade below)
 
-                    if [&lhs_frontier, &rhs_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
+                    if all.at_top() {
                         if !caps.is_empty() {
                             // End of stream: convert still-parked betas against the
                             // final observation sequence and emit, mirroring
@@ -507,8 +503,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut prune = HistoryCut::new(interval);
         let mut obs_seq = ObservationSequence::init();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
-
-        let top_chain = Antichain::from_elem(Top);
 
         let output_stream = self.future_ternary_frontier(
             rhs_stream,
@@ -686,10 +680,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         },
                     );
 
-                    if [&lhs_frontier, &rhs_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
+                    if all.at_top() {
                         if cap.is_some() {
                             // End of stream: the observation sequence is final, so a
                             // parked beta that is resolvable now will never be
@@ -769,7 +760,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
         let mut highest_tp = 0usize;
 
-        let top_chain = Antichain::from_elem(Top);
         let relevant_range = if interval.get_start() == 0 {
             eventually_relevant_range_0_b
         } else {
@@ -1296,10 +1286,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 .give_container(&mut send_result);
                         }
                     }
-                    if [&lhs_frontier, &rhs_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
+                    if all.at_top() {
                         for (tup, agg) in aggreg.iter_mut() {
                             agg.release_all(tup.clone(), &mut results);
                         }
@@ -1939,7 +1926,8 @@ let owed: Vec<TDataTime>;
         _options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
-        let top_chain = Antichain::from_elem(Top);
+        // The time and data frontiers, read once per activation.
+        let mut all = TimedView::new();
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> =
@@ -2020,10 +2008,9 @@ let owed: Vec<TDataTime>;
                     // still satisfy any earlier position).
                     notifier.for_each(&[&time_frontier, &data_frontier], |_, _| {});
 
-                    if [&data_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
+                    let ports = [data_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
+                    if all.at_top() {
                         cap = None;
                     }
                 }
@@ -2045,8 +2032,6 @@ let owed: Vec<TDataTime>;
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::init();
-        let top_chain = Antichain::from_elem(Top);
-
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
@@ -2319,12 +2304,13 @@ let owed: Vec<TDataTime>;
                     // infinite windows (no window top to erode against).
                     //
                     // `all` (time + data) is read once here, for this erosion,
-                    // the due pass and the rule floor below, which all run
-                    // exactly for a finite window. This erosion's cut ends at
-                    // the time-fed eos, the only future erosion that does (D5).
+                    // the due pass and the rule floor below, which run for a
+                    // finite window, and the end-of-input test, which runs for
+                    // every window. This erosion's cut ends at the time-fed
+                    // eos, the only future erosion that does (D5).
+                    let ports = [data_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() {
-                        let ports = [data_frontier.frontier()];
-                        all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                         for Run { lo: stretch_lo, hi: stretch_hi } in
                             all.cut(agg_max_tp.map_or(0, |m| m + 1)).settled_stretches()
                         {
@@ -2462,10 +2448,7 @@ let owed: Vec<TDataTime>;
                                 .give_container(&mut send_result);
                         }
                     }
-                    if [&data_frontier, &time_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
+                    if all.at_top() {
                         for (tup, agg) in aggreg.iter_mut() {
                             agg.release_all(tup.clone(), &mut results);
                         }
@@ -2641,8 +2624,6 @@ let owed: Vec<TDataTime>;
 
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        let top_chain = Antichain::from_elem(Top);
-
         let mut max_tp: Option<usize> = None;
 
         let output_stream = self.future_ternary_frontier(
@@ -3047,10 +3028,7 @@ let owed: Vec<TDataTime>;
                     } else {
                         held_advance.apply(cap.as_mut(), settled);
 
-                        if [&time_frontier, &lhs_frontier, &rhs_frontier]
-                            .iter()
-                            .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                        {
+                        if all.at_top() {
                             cap = None;
                         }
                     }

@@ -9,14 +9,14 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
-use crate::types::TDataTime::{TimePoint, Top};
+use crate::types::TDataTime::TimePoint;
 use crate::types::{
     flatten_transmission_ranges, get_first, get_first_and_last, get_last_elem, OperatorOptions,
     TDataTime, TransmissionRange, Valuation,
 };
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
-use timely::progress::{Antichain, Timestamp};
+use timely::progress::Timestamp;
 
 use crate::operators;
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
@@ -2144,13 +2144,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // owed. It cannot stall teardown, because `eos` below
                         // independently requires `parked_after.is_none()`.
                         safe_floor.into_iter().chain(parked_after).min(),
-                        crate::types::settled_floor([
-                            time_frontier.frontier(),
-                            lhs_frontier.frontier(),
-                            rhs_frontier.frontier(),
-                        ])
-                        .is_none()
-                            || (quiescent && parked_after.is_none() && results.is_empty()),
+                        all.at_top() || (quiescent && parked_after.is_none() && results.is_empty()),
                     );
                     // I1 tripwire (parity with since_agg :1266): the key_index
                     // must stay in lockstep with the alpha map when the agenda is
@@ -2186,8 +2180,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             HashMap::with_capacity_and_hasher(8, Default::default());
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
-        let top_chain = Antichain::from_elem(Top);
-
         let output = self.past_binary_frontier(
             time_stream,
             Pipeline,
@@ -2222,6 +2214,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut prev_max_tp: Option<usize> = None;
                 // The time and data frontiers, read once per activation.
                 let mut all = TimedView::new();
+                // The time frontier alone, which the cycle path reads.
+                let mut time_view = SettledView::new();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
@@ -2338,6 +2332,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     if in_cycle {
                         // EXACT original scalar path, verbatim.
+                        time_view.reread([time_frontier.frontier()]);
                         let settled = crate::types::settled_floor([time_frontier.frontier()]);
                         time_notifier.for_each(&[&time_frontier], |time, _| {
                             match time.time().bounds() {
@@ -2351,10 +2346,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         });
                         held_advance.apply(cap.as_mut(), settled);
 
-                        if [&time_frontier]
-                            .iter()
-                            .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                        {
+                        if time_view.at_top() {
                             cap = None;
                         }
                     } else {
@@ -3752,12 +3744,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         // owed. It cannot stall teardown, because `eos` below
                         // independently requires `parked_after.is_none()`.
                         safe_floor.into_iter().chain(parked_after).min(),
-                        crate::types::settled_floor([
-                            time_frontier.frontier(),
-                            data_frontier.frontier(),
-                        ])
-                        .is_none()
-                            || (quiescent && parked_after.is_none() && results.is_empty()),
+                        all.at_top() || (quiescent && parked_after.is_none() && results.is_empty()),
                     );
                 }
             },

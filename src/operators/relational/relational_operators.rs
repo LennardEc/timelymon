@@ -34,7 +34,7 @@ use crate::core::run::Run;
 use crate::progress::settled::SettledView;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
-use timely::progress::{Antichain, Timestamp};
+use timely::progress::Timestamp;
 
 pub trait RelationalOperators<'scope, T: Timestamp> {
     fn join(
@@ -561,7 +561,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let mut beta_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceBeta>> =
             HashMap::default();
 
-        let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
         let set_release = option.get_settled_set_release();
         let mut prev_settled: Vec<Intervals> = Vec::new();
@@ -757,10 +756,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
                     });
 
-                    if [&lhs_frontier, &rhs_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
+                    if data.at_top() {
                         for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                             let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
                                 BetaFrontierInfo::Elapsed(&settled_set)
@@ -817,7 +813,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 Box<dyn AntiSatisfactionSequenceBeta>,
             ),
         > = HashMap::default();
-        let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
         // Pilot: release against the settled SET instead of the prefix. Sound only
         // where the negated side's payload is covered by its stamp, which holds for
@@ -998,10 +993,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
                     });
 
-                    if [&lhs_frontier, &rhs_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
+                    if data.at_top() {
                         for (alpha_key, (alpha, beta)) in stash.iter_mut() {
                             let tmp_res = alpha.unpark_stashed_alphas(if set_release {
                                 BetaFrontierInfo::Elapsed(&settled_set)
@@ -1242,6 +1234,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut cp_max_tp: Option<usize> = None;
                 // Highest time-point DELIVERED on the time input.
                 let mut highest_time_tp: Option<usize> = None;
+                // The lhs and rhs frontiers, read once per activation.
+                let mut data = SettledView::new();
                 move |(time_input, time_frontier),
                       (lhs_input, _lhs_frontier),
                       (rhs_input, _rhs_frontier),
@@ -1377,8 +1371,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         &[_lhs_frontier.frontier(), _rhs_frontier.frontier()],
                         cp_max_tp.map_or(0, |m| m + 1),
                     );
-                    let drained = _lhs_frontier.frontier().is_empty()
-                        && _rhs_frontier.frontier().is_empty();
+                    data.reread([_lhs_frontier.frontier(), _rhs_frontier.frontier()]);
+                    let drained = data.drained();
                     // Inside a LETPAST cycle a feedback input never drains --
                     // its floor is this operator's own published capability
                     // reflected back and raised by `By(1)` -- so `drained`
@@ -1431,7 +1425,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         let mut beta_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceBeta>> =
             HashMap::default();
 
-        let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
         let set_release = option.get_settled_set_release();
         let mut prev_settled: Vec<Intervals> = Vec::new();
@@ -1454,6 +1447,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_clean_up_step(),
                 );
                 let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
+                // The lhs and rhs frontiers, read once per activation.
+                let mut data = SettledView::new();
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
@@ -1552,6 +1547,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         notifier.notify_at(time.delayed(&time, 0));
                         rhs_state_cleaner.register_time(time.time().clone());
                     });
+                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
                     let beta_advanced = if set_release {
                         let changed = settled_set != prev_settled;
@@ -1620,10 +1616,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
                     });
 
-                    if [&lhs_frontier, &rhs_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
+                    if data.at_top() {
                         for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                             let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
                                 BetaFrontierInfo::Elapsed(&settled_set)
@@ -1718,8 +1711,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .filter_map(|a| a.lowest_stashed_tp())
                             .min()
                             .is_none();
-                    let drained = lhs_frontier.frontier().is_empty()
-                        && rhs_frontier.frontier().is_empty();
+                    let drained = data.drained();
                     // The domain bound closes the two shapes quiescence
                     // cannot reach: the loop feeding the ALPHA side, and both
                     // operands on the cycle (where `safe_fs` is empty and
@@ -1777,7 +1769,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 Box<dyn AntiSatisfactionSequenceBeta>,
             ),
         > = HashMap::default();
-        let top_chain = Antichain::from_elem(Top);
         let mut beta_frontier = NoneElapsed;
         // Pilot: release against the settled SET instead of the prefix. Sound only
         // where the negated side's payload is covered by its stamp, which holds for
@@ -1815,6 +1806,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut rel_max_tp: Option<usize> = None;
                 // Highest time-point DELIVERED on the time input.
                 let mut highest_time_tp: Option<usize> = None;
+                // The lhs and rhs frontiers, read once per activation.
+                let mut data = SettledView::new();
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -1891,6 +1884,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rhs_state_cleaner.register_time(time.time().clone());
                         notificator.notify_at(time.delayed(&time.time(), 0));
                     });
+                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
                     let beta_advanced = if set_release {
                         let changed = settled_set != prev_settled;
@@ -1958,10 +1952,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
                     });
 
-                    if [&lhs_frontier, &rhs_frontier]
-                        .iter()
-                        .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow())
-                    {
+                    if data.at_top() {
                         for (alpha_key, (alpha, beta)) in stash.iter_mut() {
                             let tmp_res = alpha.unpark_stashed_alphas(if set_release {
                                 BetaFrontierInfo::Elapsed(&settled_set)
@@ -2047,8 +2038,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .filter_map(|(a, _)| a.lowest_stashed_tp())
                             .min()
                             .is_none();
-                    let drained = lhs_frontier.frontier().is_empty()
-                        && rhs_frontier.frontier().is_empty();
+                    let drained = data.drained();
                     // The domain bound closes the two shapes quiescence
                     // cannot reach: the loop feeding the ALPHA side, and both
                     // operands on the cycle (where `safe_fs` is empty and
