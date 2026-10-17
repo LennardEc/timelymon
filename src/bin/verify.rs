@@ -1,67 +1,72 @@
 //! verify — TimelyMon's differential verification harness (developer tool).
 //!
-//! Runs a formula over a log through TimelyMon under many input schedules and
-//! compares every verdict against a VeriMon oracle. A schedule is a cell
-//! (`order/timestamps/claims`) plus a seed: the fact order (in-order, reverse,
-//! shuffled at segment or tuple granularity, delayed, or the file's own),
-//! where each time point's timestamp reaches the monitor (first, with the
-//! facts, late, shuffled, or with its ELAPSED claim) and which truthful
-//! completeness claims it gets (none, the file's, watermarks, ELAPSED claims,
-//! both, or ELAPSED claims with islands). Mismatches produce a per-timepoint
-//! missing/spurious diff and a machine-readable JSON report; every failing
-//! run leaves its schedule (`--replay-schedule`) and, for the historical
-//! shuffles, its order (`--replay-order`).
+//! Runs formulas over traces through TimelyMon under many input schedules,
+//! each run in a child process, and checks every run: its verdict multiset
+//! against VeriMon (by set) and against a reference run (permutation
+//! invariance, by multiset), no verdict after its time point was SETTLED, a
+//! clean source guard, and how the process ended (a panic, an abort or a hang
+//! is a recorded result). A schedule is a cell (`order/timestamps/claims`)
+//! plus a seed: the fact order (in-order, reverse, shuffled at segment or
+//! tuple granularity, delayed, or the file's own), where each time point's
+//! timestamp reaches the monitor (first, with the facts, late, shuffled, or
+//! with its ELAPSED claim) and which truthful completeness claims it gets
+//! (none, the file's, watermarks, ELAPSED claims, both, or ELAPSED claims with
+//! islands). Every schedule runs at 1, 2, 4 and 6 workers by default; the
+//! multi-worker cells, whose scheduling cannot be seeded, are judged by their
+//! failure rate against the ledger (data/Regression/verify_ledger.tsv).
 //!
 //! Typical uses:
-//!   verify --preset Triangle                          # canonical family, bundled data
-//!   verify --formula '(ONCE[0,7] A(a,b)) AND B(b,c)' \
-//!          --sig data/Triangle/sig.sig --log data/Triangle/50K50TS.csv
-//!   verify --formula @my_formula.mfotl --log my.csv --sig my.sig \
-//!          --modes ooo-tuple --runs 20 --seed 42
-//!   verify ... --modes as-is,ooo-tuple --timestamps with-facts,late --claims elapsed,islands
-//!   verify ... --replay-order verify_reports/<run>.order         # a historical shuffle
-//!   verify ... --replay-schedule verify_reports/<run>.schedule   # any recorded schedule
+//!   verify --operator once_finite                    # every matrix entry of a builder
+//!   verify --entry once-1,nsince-2 --sample 20       # entries, 20 sampled cells
+//!   verify --formula '(ONCE[0,7] A(a,b)) AND B(b,c)' --sig data/Triangle/sig.sig --log my.csv
+//!   verify ... --modes ooo-tuple --runs 20 --worker 1       # verify's historical matrix
+//!   verify ... --replay-schedule verify_reports/<run>.schedule --workers 4 --mw-runs 8
+//!   verify ... --replay-order verify_reports/<run>.order --modes ooo-tuple
+//!   verify --operator neg_since --record-ledger --ledger-commit <sha>
 extern crate ooomonitor;
 extern crate structopt;
 
-use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ooomonitor::building_blocks::fast_hash::FastMap as HashMap;
-use ooomonitor::parser::formula_syntax_tree::{Constant, Decimal, DecimalOrInf};
 use ooomonitor::parser::signature_parser::parse_signature;
-use ooomonitor::progress::SourceCounters;
+use ooomonitor::tools::external_inputs::InputRef;
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
+use ooomonitor::tools::verdicts::VerdictMultiset;
 use ooomonitor::tools::verify::cell::parse_list;
-use ooomonitor::tools::verify::oracle::{
-    apply_unbounded_translation, ensure_oracle, load_oracle, warn_if_vacuous,
-};
+use ooomonitor::tools::verify::check::ExitClass;
+use ooomonitor::tools::verify::child::{ChildJob, ChildPool, ChildResult, ChildRunner, PoolJob};
+use ooomonitor::tools::verify::ledger::{CellVerdict, Ledger, LedgerKey};
+use ooomonitor::tools::verify::oracle::{apply_unbounded_translation, ensure_oracle, load_oracle, warn_if_vacuous};
+use ooomonitor::tools::verify::plan::{sample_cells, PlanCell, PlanDims, PlannedRun, Repeats, RunPlan, Subject};
 use ooomonitor::tools::verify::process::RunWatchdog;
-use ooomonitor::tools::verify::schedule::{derived_seed, replay_order_len};
-use ooomonitor::tools::verify::{
-    run_in_process, Cell, ClaimMode, DelayModel, Dimension, InputMode, MonitorFlags, OracleSpec,
-    OracleTpBase, Schedule, ScheduleKnobs, StepCadence, Trace, TraceFormat, TraceSource, TsPlacement,
+use ooomonitor::tools::verify::report::{
+    write_cells_tsv, write_report_json, write_runs_tsv, CellRow, JsonValue, Oracles, ReportMeta, RunRow,
 };
+use ooomonitor::tools::verify::schedule::{read_order_file, replay_order_len};
+use ooomonitor::tools::verify::{
+    Cell, ClaimMode, DelayModel, Dimension, InputMode, MonitorFlags, OracleChoice, OracleMode, OracleSpec,
+    OracleTpBase, OracleUse, Schedule, ScheduleKnobs, StepCadence, Trace, TraceFormat, TraceSource, TsPlacement,
+};
+use ooomonitor::tools::verify_matrix::{entry, select, Builder};
 use ooomonitor::{check_monitorable, parse_formula};
 use structopt::StructOpt;
 
 #[derive(Debug, StructOpt)]
 #[structopt(
     name = "verify",
-    about = "Differential verification of TimelyMon against a VeriMon oracle under out-of-order input"
+    about = "Differential and permutation verification of TimelyMon under out-of-order input"
 )]
 pub struct ProgArgs {
     /// Formula in TimelyMon MFOTL syntax; `@path` reads it from a file.
-    /// Mutually exclusive with --preset.
+    /// Mutually exclusive with --preset, --operator and --entry.
     #[structopt(short, long)]
     formula: Option<String>,
 
     /// Formula in MonPoly/VeriMon syntax for the oracle when it must differ
-    /// from --formula (e.g. TimelyMon monitors an unbounded-future interval
-    /// VeriMon cannot). `@path` reads a file. Defaults to --formula.
+    /// from --formula. `@path` reads a file. Defaults to --formula.
     #[structopt(long)]
     monpoly_formula: Option<String>,
 
@@ -82,6 +87,16 @@ pub struct ProgArgs {
     #[structopt(long)]
     since: bool,
 
+    /// Operator builders whose matrix entries run (src/tools/verify_matrix.rs):
+    /// comma-separated names (once_finite, neg_since, until_agg, ...), a
+    /// prefix with `*` (since_*), or `all`.
+    #[structopt(long)]
+    operator: Option<String>,
+
+    /// Matrix entries by id (comma-separated), e.g. once-1,nsince-2.
+    #[structopt(long)]
+    entry: Option<String>,
+
     /// Signature file. Defaults to data/<preset>/sig.sig for presets.
     #[structopt(short, long)]
     sig: Option<PathBuf>,
@@ -91,9 +106,8 @@ pub struct ProgArgs {
     #[structopt(short, long)]
     log: Option<PathBuf>,
 
-    /// How the log's lines are spelled: csv | prefixed (each line behind a
-    /// `<due>\t` prefix, stripped with the experiment driver's rule).
-    /// Default: prefixed for a `.prefixed` file, csv otherwise.
+    /// How the log's lines are spelled: csv | prefixed. Default: prefixed for
+    /// a `.prefixed` file, csv otherwise.
     #[structopt(long)]
     log_format: Option<String>,
 
@@ -101,127 +115,159 @@ pub struct ProgArgs {
     #[structopt(long)]
     prefix_lines: Option<usize>,
 
-    /// Pre-computed oracle output file. When absent the oracle is generated
-    /// with VeriMon and cached in --report-dir keyed by formula+sig+log.
+    /// The oracles: auto (permutation invariance, plus VeriMon when the trace
+    /// has at most --oracle-max-facts facts, the entry allows it and the
+    /// binary exists), verimon, invariance, both, none. Default: auto; for
+    /// verify's historical invocation (only --modes given) verimon.
     #[structopt(long)]
-    oracle: Option<PathBuf>,
+    oracle: Option<String>,
+
+    /// `auto` uses VeriMon only up to this many facts.
+    #[structopt(long, default_value = "50000")]
+    oracle_max_facts: usize,
+
+    /// A pre-computed VeriMon output file instead of running VeriMon.
+    #[structopt(long)]
+    oracle_file: Option<PathBuf>,
 
     /// Force oracle regeneration even if a cached one exists.
     #[structopt(long)]
     gen_oracle: bool,
 
     /// Wall-clock limit, in seconds, on the VeriMon run that generates an
-    /// oracle; 0 disables it. The oracle is a subprocess with no bound of its
-    /// own, so a formula it does not terminate on used to wedge the harness
-    /// with no output past the "running VeriMon" line -- from the outside
-    /// indistinguishable from TimelyMon itself spinning. Only ever reached on
-    /// a cache miss.
+    /// oracle; 0 disables it.
     #[structopt(long, default_value = "600")]
     oracle_timeout: u64,
 
-    /// Wall-clock limit, in seconds, on a SINGLE monitored run; 0 disables it.
-    /// TimelyMon runs in-process, so a wedged worker cannot be interrupted
-    /// cooperatively and the process is aborted with a diagnostic naming the
-    /// cell, run and seed. Any real run here takes milliseconds, so the
-    /// default is a hang detector, not a performance gate.
+    /// Wall-clock limit, in seconds, on a single run (its child process is
+    /// killed and the run recorded as a timeout); 0 disables it.
     #[structopt(long, default_value = "600")]
     run_timeout: u64,
 
-    /// MonPoly-format twin of --log, used only to generate the oracle with
-    /// VeriMon. Derived by naming convention (<n>K<m>TS.csv -> verimon_<n>K)
-    /// when omitted; otherwise the log is converted.
+    /// MonPoly-format twin of --log for the oracle (derived by naming
+    /// convention <n>K<m>TS.csv -> verimon_<n>K when omitted; otherwise the
+    /// log is converted).
     #[structopt(long)]
     verimon_log: Option<PathBuf>,
 
-    /// The VeriMon binary that generates oracles (default: PATH_TO_VERIMON
-    /// in src/tools/paths.rs).
+    /// The VeriMon binary (default: PATH_TO_VERIMON in src/tools/paths.rs).
     #[structopt(long)]
     verimon: Option<PathBuf>,
 
-    /// Which tp the converted MonPoly log's first line is: zero (MonPoly
-    /// numbers time points by line, so a log starting at tp 0), or min (the
+    /// Which tp the converted MonPoly log's first line is: zero, or min (the
     /// log's smallest tp; for logs numbered by unix second).
     #[structopt(long, default_value = "zero")]
     oracle_tp_base: String,
 
-    /// Comma-separated fact orders: in-order (tp order), reverse, ooo-epoch
-    /// (segments shuffled), ooo-tuple (single facts shuffled), delay (single
-    /// facts delayed, see --delay-model), as-is (the file's own order).
-    #[structopt(short, long, default_value = "in-order,reverse,ooo-epoch,ooo-tuple")]
-    modes: String,
+    /// Fact orders: in-order, reverse, ooo-epoch, ooo-tuple, delay, as-is.
+    /// Given alone, verify runs its historical matrix (timestamps first, the
+    /// file's claims, every cell --runs times, VeriMon). Default: all.
+    #[structopt(short, long)]
+    modes: Option<String>,
 
-    /// Comma-separated timestamp placements: first (every timestamp before
-    /// any fact), with-facts, late (up to --ts-lag-max deliveries after the
-    /// point's last fact), shuffled (anywhere), with-claim (only with the
-    /// point's ELAPSED claim; needs elapsed, both or islands claims).
-    #[structopt(long, default_value = "first")]
-    timestamps: String,
+    /// Timestamp placements: first, with-facts, late, shuffled, with-claim.
+    /// Default: all (first when only --modes is given).
+    #[structopt(long)]
+    timestamps: Option<String>,
 
-    /// Comma-separated claim modes, all truthful: none, epoch (the file's
-    /// own claims), watermark (whenever the complete prefix grows), elapsed
-    /// (once a point is complete), both (elapsed, then watermark), islands
-    /// (elapsed after holding points back, leaving islands).
-    #[structopt(long, default_value = "epoch")]
-    claims: String,
+    /// Claim modes, all truthful: none, epoch, watermark, elapsed, both,
+    /// islands. Default: all (epoch when only --modes is given).
+    #[structopt(long)]
+    claims: Option<String>,
 
-    /// Timely worker threads.
-    #[structopt(short, long, default_value = "6")]
-    worker: usize,
+    /// Worker counts (comma-separated). Default 1,2,4,6.
+    #[structopt(long)]
+    workers: Option<String>,
 
-    /// Repetitions per cell (randomized cells get a fresh derived seed each run).
+    /// One worker count (verify's historical flag): the same as --workers N.
+    #[structopt(short, long)]
+    worker: Option<usize>,
+
+    /// Seeds per randomized cell (deterministic cells run one schedule); for
+    /// the historical matrix, runs of every cell.
     #[structopt(short = "n", long, default_value = "1")]
     runs: usize,
 
-    /// Base RNG seed for the randomized cells. Random (and printed) when absent.
-    #[structopt(long)]
-    seed: Option<u64>,
+    /// Repetitions of every schedule at each worker count above one.
+    #[structopt(long, default_value = "3")]
+    mw_runs: usize,
 
-    /// Replay an exact shuffle order from a `.order` file recorded by a
-    /// previous run (cells whose only randomness is the fact order; forces
-    /// runs = 1).
+    /// Keep K cells, drawn with the base seed (the reference and the stream
+    /// shape are always kept).
+    #[structopt(long)]
+    sample: Option<usize>,
+
+    /// Refuse a plan with more runs unless --sample is given.
+    #[structopt(long, default_value = "20000")]
+    max_runs: usize,
+
+    /// Child runs at a time.
+    #[structopt(long, default_value = "1")]
+    jobs: usize,
+
+    /// Run in this process instead of child processes (for debugging a single
+    /// run; a panic or hang ends verify).
+    #[structopt(long)]
+    in_process: bool,
+
+    /// Base seed (an integer, or `random` for the clock, printed). Default 1.
+    #[structopt(long, default_value = "1")]
+    seed: String,
+
+    /// Replay a `.order` file of a previous run (cells whose only randomness
+    /// is the fact order).
     #[structopt(long)]
     replay_order: Option<PathBuf>,
 
-    /// Replay a `.schedule` file recorded by a previous run on the same log:
-    /// its cell, seed and every delivery (forces runs = 1).
+    /// Replay a `.schedule` file recorded on the same log, at every --workers
+    /// count (--mw-runs times above one worker).
     #[structopt(long)]
     replay_schedule: Option<PathBuf>,
 
-    /// Directory for reports, recorded orders and schedules, and the oracle cache.
+    /// Directory for reports, failing runs' schedules and stderr, and the
+    /// oracle cache.
     #[structopt(long, default_value = "verify_reports")]
     report_dir: PathBuf,
 
-    /// Max mismatching timepoints shown per failed run (full diff in JSON).
+    /// The ledger of recorded failure rates.
+    #[structopt(long, default_value = "data/Regression/verify_ledger.tsv")]
+    ledger: PathBuf,
+
+    /// Rewrite the ledger rows of the cells just run (needs --ledger-commit
+    /// and --operator or --entry).
+    #[structopt(long)]
+    record_ledger: bool,
+
+    /// The commit the recorded rows describe.
+    #[structopt(long)]
+    ledger_commit: Option<String>,
+
+    /// Mismatching verdicts shown per failed run (all in the JSON report).
     #[structopt(long, default_value = "10")]
     max_diff_tps: usize,
 
-    /// Max missing/spurious valuations shown per timepoint (full diff in JSON).
+    /// Mismatching verdicts shown per time point of a failed run.
     #[structopt(long, default_value = "10")]
     max_diff_vals: usize,
 
-    /// Keep running the remaining matrix after a failure (exit code still 1).
+    /// Keep running after a failure (the default except for the historical
+    /// matrix).
     #[structopt(short, long)]
     keep_going: bool,
 
-    /// How `delay` delays single facts: normal (arrival = tp + round(N(mean,
-    /// std))) or sparse (with probability --delay-fraction a fact arrives
-    /// U{1..=--delay-bound} after its timestamp; the Nokia disorder).
+    /// How `delay` delays single facts: normal or sparse (the Nokia disorder).
     #[structopt(long, default_value = "normal")]
     delay_model: String,
 
-    /// Mean tuple delay (in timepoints) for the normal delay model.
     #[structopt(long, default_value = "2.0")]
     delay_mean: f64,
 
-    /// Std deviation of the tuple delay for the normal delay model.
     #[structopt(long, default_value = "5.0")]
     delay_std: f64,
 
-    /// Fraction of facts the sparse delay model delays.
     #[structopt(long, default_value = "0.1")]
     delay_fraction: f64,
 
-    /// Largest delay of the sparse delay model (timestamp units).
     #[structopt(long, default_value = "300")]
     delay_bound: usize,
 
@@ -241,37 +287,30 @@ pub struct ProgArgs {
     #[structopt(long, default_value = "8")]
     hold_span: usize,
 
-    /// Release drain after every claim, as the monitor's stdin loop does:
-    /// on | off. Default: off for the historical cells (first/epoch, verify's
-    /// historical stepping), on otherwise.
+    /// Release drain after every claim: on | off. Default: off for the
+    /// historical cells (first/epoch), on otherwise.
     #[structopt(long)]
     claim_drain: Option<String>,
 
-    /// Performance-only: skip the oracle and verdict comparison entirely,
-    /// report timings (VeriMon not needed).
+    /// Skip the oracles (the same as --oracle none).
     #[structopt(long)]
     perf_only: bool,
 
-    /// Translate unbounded future intervals ([a,*)) to a finite bound in the
-    /// ORACLE formula only: `auto` derives a bound exceeding the log's
-    /// timestamp span (sound on a finite trace), or pass an explicit integer.
+    /// Translate unbounded future intervals ([a,*)) in the ORACLE formula:
+    /// `auto` or an integer bound.
     #[structopt(long)]
     unbounded_as: Option<String>,
 
-    /// Step the worker once per N fed tuples instead of the default (every
-    /// segment, or every 500 tuples for ooo-tuple and delay).
+    /// Step the worker once per N fed facts (default: every delivery, or
+    /// every 500 facts for ooo-tuple and delay).
     #[structopt(long)]
     step_batch: Option<usize>,
 
-    /// Route eligible AND / OR / AND-NOT shapes to the merged
-    /// TemporalConnective operators in the monitored TimelyMon run (the
-    /// VeriMon oracle side is unaffected). Enables fused-vs-oracle
-    /// differentials for the merged-operator revival.
+    /// Route eligible AND / OR / AND-NOT shapes to the merged connectives.
     #[structopt(long = "merged-connectives")]
     merged_connectives: bool,
 
-    /// Run the monitor with --tp-eq-ts (the log must have ts = tp; the
-    /// timestamps placements are then first and with-facts only).
+    /// Run the monitor with --tp-eq-ts (the log must have ts = tp).
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
 
@@ -280,15 +319,34 @@ pub struct ProgArgs {
     eager_neg_since: bool,
 
     /// Fail a run that emits the same (timepoint, valuation) more than once.
-    /// Off by default: a log with duplicate fact lines legitimately produces
-    /// duplicate verdict copies, so this is only meaningful on a de-duplicated
-    /// log. The count is always reported.
     #[structopt(long = "strict-multiset")]
     strict_multiset: bool,
+
+    /// A verdict for a time point the run's output had already SETTLED: fail
+    /// (fails the run) or note (counted and shown). Default: fail; note for
+    /// verify's historical matrix (only --modes given), which never checked it.
+    #[structopt(long)]
+    settled_check: Option<String>,
+
+    #[structopt(long, hidden = true)]
+    child_cell: Option<String>,
+
+    #[structopt(long, hidden = true)]
+    child_workers: Option<usize>,
+
+    #[structopt(long, hidden = true)]
+    child_seed: Option<u64>,
+
+    #[structopt(long, hidden = true)]
+    child_out: Option<PathBuf>,
+
+    /// Test hook: the child aborts before it runs.
+    #[structopt(long, hidden = true)]
+    child_abort_for_test: bool,
 }
 
 // ---------------------------------------------------------------------------
-// Presets: the canonical formula families over the bundled data/ layout.
+// Presets and small helpers
 // ---------------------------------------------------------------------------
 
 fn preset_formula(name: &str, i0: &str, i1: &str, since: bool) -> Option<String> {
@@ -328,93 +386,201 @@ fn load_formula_arg(raw: &str) -> String {
     }
 }
 
+/// Setup and usage errors: exit 2.
 fn die(msg: &str) -> ! {
     eprintln!("error: {msg}");
     std::process::exit(2);
 }
 
-// ---------------------------------------------------------------------------
-// Resolved configuration
-// ---------------------------------------------------------------------------
-
-/// A cell to run and the label its seeds derive from: the mode as spelled on
-/// the command line for the historical cells (so their old seeds reproduce),
-/// the cell key otherwise.
-struct CellRun {
-    cell: Cell,
-    seed_label: String,
+fn now_stamp() -> String {
+    format!("{}_{}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis(), std::process::id())
 }
 
-struct Config {
-    formula: String,
-    monpoly_formula: String,
-    sig: PathBuf,
-    source: TraceSource,
-    cells: Vec<CellRun>,
-    workers: usize,
-    runs: usize,
-    seed: u64,
-    replay_order: Option<PathBuf>,
-    replay_schedule: Option<PathBuf>,
-    report_dir: PathBuf,
-    max_diff_tps: usize,
-    max_diff_vals: usize,
-    keep_going: bool,
-    step_batch: Option<usize>,
-    claim_drain: Option<bool>,
-    flags: MonitorFlags,
-    knobs: ScheduleKnobs,
-    strict_multiset: bool,
-    oracle: Option<PathBuf>,
-    gen_oracle: bool,
-    oracle_timeout: u64,
-    oracle_base: OracleTpBase,
-    run_timeout: u64,
-    verimon_log: Option<PathBuf>,
-    verimon: PathBuf,
-    perf_only: bool,
-    unbounded_as: Option<String>,
+fn has_unbounded_future(formula: &str) -> bool {
+    formula.contains('*') && (formula.contains("UNTIL") || formula.contains("EVENTUALLY"))
 }
 
-fn resolve_config(args: ProgArgs) -> Config {
+/// The worker-panic escalation of the timelymon binary (Bug 8): a dead timely
+/// worker wedges the survivors into a permanent hang; abort instead.
+fn install_worker_panic_abort() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        default_hook(info);
+        let is_worker = std::thread::current().name().map_or(false, |n| n.starts_with("timely:work"));
+        if is_worker {
+            std::process::abort();
+        }
+    }));
+}
+
+fn knobs_of(args: &ProgArgs) -> ScheduleKnobs {
+    let delay = match args.delay_model.trim() {
+        "normal" => DelayModel::Normal { mean: args.delay_mean, std: args.delay_std },
+        "sparse" => DelayModel::Sparse { fraction: args.delay_fraction, bound: args.delay_bound.max(1) },
+        other => die(&format!("unknown --delay-model {other}; normal or sparse")),
+    };
+    ScheduleKnobs {
+        delay,
+        ts_lag_max: args.ts_lag_max,
+        claim_lag_max: args.claim_lag_max,
+        hold_fraction: args.hold_fraction,
+        hold_span: args.hold_span,
+    }
+}
+
+fn flags_of(args: &ProgArgs) -> MonitorFlags {
+    MonitorFlags {
+        tp_eq_ts: args.tp_eq_ts,
+        eager_neg_since: args.eager_neg_since,
+        merged_connectives: args.merged_connectives,
+    }
+}
+
+fn claim_drain_of(args: &ProgArgs) -> Option<bool> {
+    args.claim_drain.as_deref().map(|s| match s.trim() {
+        "on" => true,
+        "off" => false,
+        other => die(&format!("--claim-drain takes on or off, not {other}")),
+    })
+}
+
+fn source_of(args: &ProgArgs, log: PathBuf) -> TraceSource {
+    let format = match &args.log_format {
+        Some(f) => TraceFormat::parse(f).unwrap_or_else(|| die(&format!("unknown --log-format {f}; csv or prefixed"))),
+        None => TraceFormat::for_path(&log),
+    };
+    TraceSource { path: log, format, prefix_lines: args.prefix_lines }
+}
+
+// ---------------------------------------------------------------------------
+// The child: one run, reported through a record file.
+// ---------------------------------------------------------------------------
+
+fn child_main(args: ProgArgs) -> ! {
+    let need = |what: &str| -> ! { die(&format!("child run without {what}")) };
+    let cell = Cell::parse(args.child_cell.as_deref().unwrap_or_else(|| need("--child-cell"))).unwrap_or_else(|e| die(&e));
+    let out = args.child_out.clone().unwrap_or_else(|| need("--child-out"));
+    let job = ChildJob {
+        formula: load_formula_arg(args.formula.as_deref().unwrap_or_else(|| need("--formula"))),
+        sig: args.sig.clone().unwrap_or_else(|| need("--sig")),
+        source: source_of(&args, args.log.clone().unwrap_or_else(|| need("--log"))),
+        flags: flags_of(&args),
+        knobs: knobs_of(&args),
+        cadence: StepCadence {
+            batch: args.step_batch.unwrap_or_else(|| need("--step-batch")),
+            drain_after_claim: claim_drain_of(&args).unwrap_or_else(|| need("--claim-drain")),
+        },
+        replay_order: args.replay_order.clone(),
+        replay_schedule: args.replay_schedule.clone(),
+        cell,
+        workers: args.child_workers.unwrap_or_else(|| need("--child-workers")),
+        seed: args.child_seed.unwrap_or_else(|| need("--child-seed")),
+    };
+    if args.child_abort_for_test {
+        std::process::abort();
+    }
+    let record = job.run().unwrap_or_else(|e| die(&e));
+    record.write(&out).unwrap_or_else(|e| die(&format!("cannot write {}: {e}", out.display())));
+    std::process::exit(0);
+}
+
+// ---------------------------------------------------------------------------
+// The parent: subjects, plan, runs, reports.
+// ---------------------------------------------------------------------------
+
+/// VeriMon's verdicts for a subject and the file they came from.
+struct VeriMonOracle {
+    verdicts: VerdictMultiset,
+    file: PathBuf,
+}
+
+/// A subject ready to run: its trace, oracles and the formula file children
+/// read; `reference` holds the reference run's verdicts once it finished.
+struct Prepared {
+    subject: Subject,
+    trace: Arc<Trace>,
+    oracles: OracleUse,
+    verimon: Option<VeriMonOracle>,
+    reference: Option<VerdictMultiset>,
+    formula_file: PathBuf,
+}
+
+/// The matrix entries an invocation selected, and the ids skipped for absent inputs.
+struct Selection {
+    subjects: Vec<Subject>,
+    skipped: Vec<String>,
+}
+
+/// The cells asked for; `legacy`: only --modes was given (verify's historical
+/// matrix: timestamps first, the file's claims, every cell --runs times).
+struct CellRequest {
+    cells: Vec<PlanCell>,
+    legacy: bool,
+}
+
+fn resolve_cells(args: &ProgArgs, adhoc: bool) -> CellRequest {
+    let legacy = args.modes.is_some() && args.timestamps.is_none() && args.claims.is_none();
+    let all_ts = TsPlacement::all_keys();
+    let all_claims = ClaimMode::all_keys();
+    let all_modes = InputMode::all_keys();
+    let timestamps = if legacy { "first" } else { args.timestamps.as_deref().unwrap_or(&all_ts) };
+    let claims = if legacy { "epoch" } else { args.claims.as_deref().unwrap_or(&all_claims) };
+    let placements = parse_list::<TsPlacement>(timestamps).unwrap_or_else(|e| die(&format!("--timestamps: {e}")));
+    let claim_modes = parse_list::<ClaimMode>(claims).unwrap_or_else(|e| die(&format!("--claims: {e}")));
+    let mut cells = Vec::new();
+    for spelled in args.modes.as_deref().unwrap_or(&all_modes).split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let order = InputMode::parse(spelled).unwrap_or_else(|| die(&format!("unknown mode {spelled}; see --help")));
+        for &placement in &placements {
+            for &claims in &claim_modes {
+                let cell = Cell { order, placement, claims };
+                if cell.is_valid() && !cells.iter().any(|pc: &PlanCell| pc.cell == cell) {
+                    let legacy_label = (adhoc && cell.is_legacy()).then(|| spelled.to_string());
+                    cells.push(PlanCell { cell, legacy_label });
+                }
+            }
+        }
+    }
+    if cells.is_empty() {
+        die("no valid cell in --modes x --timestamps x --claims");
+    }
+    CellRequest { cells, legacy }
+}
+
+fn resolve_workers(args: &ProgArgs) -> Vec<usize> {
+    match (&args.workers, args.worker) {
+        (Some(_), Some(_)) => die("--workers and --worker are mutually exclusive"),
+        (None, Some(w)) => vec![w],
+        (list, None) => {
+            let raw = list.clone().unwrap_or_else(|| "1,2,4,6".to_string());
+            let ws: Vec<usize> = raw
+                .split(',')
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().parse().unwrap_or_else(|_| die(&format!("--workers: bad count `{s}`"))))
+                .collect();
+            if ws.is_empty() || ws.contains(&0) {
+                die("--workers needs positive counts");
+            }
+            ws
+        }
+    }
+}
+
+/// The command line's formula as the one subject `cli`.
+fn adhoc_subject(args: &ProgArgs, knobs: &ScheduleKnobs) -> Subject {
     let (formula, default_dir) = match (&args.formula, &args.preset) {
         (Some(_), Some(_)) => die("--formula and --preset are mutually exclusive"),
         (Some(f), None) => (load_formula_arg(f), None),
         (None, Some(p)) => {
-            let f = preset_formula(p, &args.interval, &args.interval1, args.since)
-                .unwrap_or_else(|| {
-                    die(&format!(
-                        "unknown preset {p}; available: Linear, Star, Triangle, Negated_Triangle"
-                    ))
-                });
+            let f = preset_formula(p, &args.interval, &args.interval1, args.since).unwrap_or_else(|| {
+                die(&format!("unknown preset {p}; available: Linear, Star, Triangle, Negated_Triangle"))
+            });
             (f, Some(format!("./data/{p}")))
         }
-        (None, None) => die("one of --formula or --preset is required"),
+        (None, None) => die("one of --formula, --preset, --operator or --entry is required"),
     };
-
-    let monpoly_formula = match &args.monpoly_formula {
-        Some(m) => load_formula_arg(m),
-        None => {
-            if formula.contains('*') && (formula.contains("UNTIL") || formula.contains("EVENTUALLY"))
-            {
-                if args.unbounded_as.is_none() {
-                    die(
-                        "the formula has an unbounded future interval, which VeriMon cannot \
-                         monitor. On a finite trace [a,*) == [a,B) for any B exceeding the \
-                         trace's timestamp span: pass --unbounded-as auto (derives B from the \
-                         log) or --unbounded-as <N>, or give an explicit --monpoly-formula.",
-                    )
-                }
-            }
-            formula.clone()
-        }
-    };
-
+    let monpoly_formula = args.monpoly_formula.as_deref().map(load_formula_arg).unwrap_or_else(|| formula.clone());
     let sig = args.sig.clone().unwrap_or_else(|| {
-        default_dir
-            .as_ref()
-            .map(|d| PathBuf::from(format!("{d}/sig.sig")))
-            .unwrap_or_else(|| die("--sig is required without --preset"))
+        default_dir.as_ref().map(|d| PathBuf::from(format!("{d}/sig.sig"))).unwrap_or_else(|| die("--sig is required without --preset"))
     });
     let log = args.log.clone().unwrap_or_else(|| {
         default_dir
@@ -427,37 +593,11 @@ fn resolve_config(args: ProgArgs) -> Config {
             die(&format!("{what} file {} does not exist", p.display()));
         }
     }
-    let format = match &args.log_format {
-        Some(f) => TraceFormat::parse(f).unwrap_or_else(|| die(&format!("unknown --log-format {f}; csv or prefixed"))),
-        None => TraceFormat::for_path(&log),
-    };
-    let source = TraceSource { path: log.clone(), format, prefix_lines: args.prefix_lines };
-
-    let flags = MonitorFlags {
-        tp_eq_ts: args.tp_eq_ts,
-        eager_neg_since: args.eager_neg_since,
-        merged_connectives: args.merged_connectives,
-    };
-    let cells = resolve_cells(&args.modes, &args.timestamps, &args.claims, flags.tp_eq_ts);
-    if cells.is_empty() {
-        die("no valid cell in --modes x --timestamps x --claims");
-    }
-
-    let seed = args.seed.unwrap_or_else(|| {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos() as u64
-    });
-    if args.replay_order.is_some() && args.replay_schedule.is_some() {
-        die("--replay-order and --replay-schedule are mutually exclusive");
-    }
-    let runs = if args.replay_order.is_some() || args.replay_schedule.is_some() { 1 } else { args.runs };
-
+    let source = source_of(args, log.clone());
     // The oracle needs VeriMon's own log format; derive the conventional
     // sibling (<n>K<m>TS.csv -> verimon_<n>K) when not given explicitly.
     let verimon_log = args.verimon_log.clone().or_else(|| {
-        if args.prefix_lines.is_some() || format != TraceFormat::Csv {
+        if args.prefix_lines.is_some() || source.format != TraceFormat::Csv {
             return None;
         }
         let name = log.file_name()?.to_string_lossy().to_string();
@@ -468,690 +608,645 @@ fn resolve_config(args: ProgArgs) -> Config {
         let candidate = log.with_file_name(format!("verimon_{}K", &name[..k]));
         candidate.exists().then_some(candidate)
     });
-
-    let delay = match args.delay_model.trim() {
-        "normal" => DelayModel::Normal { mean: args.delay_mean, std: args.delay_std },
-        "sparse" => DelayModel::Sparse { fraction: args.delay_fraction, bound: args.delay_bound.max(1) },
-        other => die(&format!("unknown --delay-model {other}; normal or sparse")),
-    };
-    let claim_drain = args.claim_drain.as_deref().map(|s| match s.trim() {
-        "on" => true,
-        "off" => false,
-        other => die(&format!("--claim-drain takes on or off, not {other}")),
-    });
-    let oracle_base = OracleTpBase::parse(&args.oracle_tp_base)
+    let tp_base = OracleTpBase::parse(&args.oracle_tp_base)
         .unwrap_or_else(|| die(&format!("unknown --oracle-tp-base {}; zero or min", args.oracle_tp_base)));
-
-    Config {
+    Subject {
+        id: "cli".to_string(),
         formula,
         monpoly_formula,
         sig,
         source,
-        cells,
-        workers: args.worker,
-        runs,
-        seed,
-        replay_order: args.replay_order,
-        replay_schedule: args.replay_schedule,
-        report_dir: args.report_dir,
-        max_diff_tps: args.max_diff_tps,
-        max_diff_vals: args.max_diff_vals,
-        keep_going: args.keep_going,
-        step_batch: args.step_batch,
-        claim_drain,
-        flags,
-        knobs: ScheduleKnobs {
-            delay,
-            ts_lag_max: args.ts_lag_max,
-            claim_lag_max: args.claim_lag_max,
-            hold_fraction: args.hold_fraction,
-            hold_span: args.hold_span,
-        },
-        strict_multiset: args.strict_multiset,
-        oracle: args.oracle,
-        gen_oracle: args.gen_oracle,
-        oracle_timeout: args.oracle_timeout,
-        oracle_base,
-        run_timeout: args.run_timeout,
+        flag_sets: vec![flags_of(args)],
+        unbounded_as: args.unbounded_as.clone(),
+        knobs: *knobs,
+        oracle: OracleChoice::Auto,
+        tp_base,
         verimon_log,
-        verimon: args.verimon.unwrap_or_else(|| PathBuf::from(PATH_TO_VERIMON)),
-        perf_only: args.perf_only,
-        unbounded_as: args.unbounded_as,
+        origin: "command line".to_string(),
+        external: Vec::new(),
     }
+    .validated()
 }
 
-/// modes x timestamps x claims, modes outermost, invalid cells left out with
-/// a note. Under --tp-eq-ts the facts carry ts = tp, so only the placements
-/// first and with-facts remain.
-fn resolve_cells(modes: &str, timestamps: &str, claims: &str, tp_eq_ts: bool) -> Vec<CellRun> {
-    let placements = parse_list::<TsPlacement>(timestamps).unwrap_or_else(|e| die(&format!("--timestamps: {e}")));
-    let claim_modes = parse_list::<ClaimMode>(claims).unwrap_or_else(|e| die(&format!("--claims: {e}")));
-    let mut cells = Vec::new();
+/// The matrix subjects of --operator / --entry; absent inputs are skipped.
+fn matrix_subjects(args: &ProgArgs, knobs: &ScheduleKnobs) -> Selection {
+    for (set, name) in [
+        (args.formula.is_some(), "--formula"),
+        (args.preset.is_some(), "--preset"),
+        (args.sig.is_some(), "--sig"),
+        (args.log.is_some(), "--log"),
+        (args.monpoly_formula.is_some(), "--monpoly-formula"),
+        (args.tp_eq_ts, "--tp-eq-ts"),
+        (args.eager_neg_since, "--eager-neg-since"),
+        (args.merged_connectives, "--merged-connectives"),
+        (args.unbounded_as.is_some(), "--unbounded-as"),
+        (args.prefix_lines.is_some(), "--prefix-lines"),
+        (args.oracle_file.is_some(), "--oracle-file"),
+    ] {
+        if set {
+            die(&format!("{name} cannot be combined with --operator/--entry: the matrix entry defines it"));
+        }
+    }
+    let mut builders = Vec::new();
+    for p in args.operator.as_deref().unwrap_or("").split(',').filter(|s| !s.trim().is_empty()) {
+        builders.extend(Builder::matching(p).unwrap_or_else(|e| die(&e)));
+    }
+    let ids: Vec<&str> = args.entry.as_deref().unwrap_or("").split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    for id in &ids {
+        if entry(id).is_none() {
+            die(&format!("--entry: no matrix entry `{id}`"));
+        }
+    }
+    let entries = select(&builders, &ids);
+    if entries.is_empty() {
+        die("--operator/--entry selects no matrix entry");
+    }
+    let mut subjects = Vec::new();
     let mut skipped = Vec::new();
-    for spelled in modes.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        let order = InputMode::parse(spelled)
-            .unwrap_or_else(|| die(&format!("unknown mode {spelled}; see --help for the list")));
-        for &placement in &placements {
-            for &claims in &claim_modes {
-                let cell = Cell { order, placement, claims };
-                let collapsed = tp_eq_ts && !matches!(placement, TsPlacement::First | TsPlacement::WithFacts);
-                if !cell.is_valid() || collapsed {
-                    skipped.push(cell.key());
-                    continue;
-                }
-                let seed_label = if cell.is_legacy() { spelled.to_string() } else { cell.key() };
-                cells.push(CellRun { cell, seed_label });
+    for e in entries {
+        match e.subject(knobs) {
+            Ok(s) => subjects.push(s),
+            Err(missing) => {
+                println!(
+                    "SKIPPED {}: inputs absent: {}",
+                    e.id,
+                    missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+                );
+                skipped.push(e.id.to_string());
             }
         }
     }
-    if !skipped.is_empty() {
-        println!(
-            "note: {} cell(s) left out ({}): {}",
-            skipped.len(),
-            if tp_eq_ts { "invalid, or a placement --tp-eq-ts collapses" } else { "invalid" },
-            skipped.join(", ")
-        );
-    }
-    cells
+    Selection { subjects, skipped }
 }
 
-// ---------------------------------------------------------------------------
-// Diff engine: per-timepoint SET comparison (MFOTL relations are sets;
-// duplicate input fact lines legitimately yield duplicate verdict copies in
-// the dataflow, which must not read as spurious), structured for
-// investigation instead of a bare boolean.
-// ---------------------------------------------------------------------------
-
-/// MonPoly's printer is lossy on floats: it renders 7.0 as the bare token `7`,
-/// textually indistinguishable from the integer 7. A single oracle line can
-/// even carry both renderings in the SAME column (e.g. "(4,2) (4.5,1)"), which
-/// proves the column is float-typed and that integral floats print without a
-/// point. The oracle text therefore cannot carry the Int/Flt distinction, so
-/// verdicts must be compared by numeric value, not by constructor.
-fn norm_cst(c: &Constant) -> Constant {
-    match c {
-        Constant::Flt(DecimalOrInf::Decimal(d)) => {
-            let f = d.clone().reverse();
-            if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
-                Constant::Int(f as i64)
-            } else {
-                // MonPoly's printer rounds floats to ~5-6 significant digits
-                // (e.g. 10/3 -> "3.33333"), while TimelyMon carries full f64
-                // precision (3.3333333333333335); a raw string/value compare then
-                // reads every non-integral AVG/MED verdict as both missing AND
-                // spurious. Canonicalize both sides to a common rounded value so
-                // they compare by numeric value. 4 decimals is coarser than
-                // MonPoly's output, so its already-rounded token and TimelyMon's
-                // exact value agree, while genuinely distinct small-rational
-                // aggregates (which differ by >= 0.5 here) stay apart.
-                let r = (f * 10_000.0).round() / 10_000.0;
-                Constant::Flt(DecimalOrInf::Decimal(Decimal::new(r)))
-            }
+/// The digests of the agreed external inputs, each file once.
+fn check_digests(subjects: &[Subject]) {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let refs: Vec<InputRef> = subjects.iter().flat_map(|s| s.external.iter().copied()).collect();
+    for r in refs {
+        let p = r.path();
+        if seen.contains(&p) {
+            continue;
         }
-        _ => c.clone(),
+        r.check_digest().unwrap_or_else(|e| die(&format!("agreed input changed: {e}")));
+        seen.push(p);
     }
 }
 
-fn counts(vals: &[Vec<Constant>]) -> HashMap<Vec<Constant>, &Vec<Constant>> {
-    // Set semantics: MFOTL relations are sets. TimelyMon may emit the same
-    // verdict valuation more than once at a tp when the input carries
-    // duplicate fact lines (soak traces do so deliberately); MonPoly dedupes
-    // on input. Keep one entry per valuation so only genuine set differences
-    // count as missing or spurious. The KEY is numerically normalized
-    // (norm_cst); the value keeps the original rendering for diff samples.
-    let mut m: HashMap<Vec<Constant>, &Vec<Constant>> = HashMap::default();
-    for v in vals {
-        m.entry(v.iter().map(norm_cst).collect()).or_insert(v);
+fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) -> Prepared {
+    let sig_preds = parse_signature(subject.sig.to_string_lossy().to_string())
+        .unwrap_or_else(|| die(&format!("cannot read signature {}", subject.sig.display())));
+    let trace = Arc::new(Trace::read(&subject.source, &sig_preds).unwrap_or_else(|e| die(&e)));
+    if subject.flag_sets.iter().any(|f| f.tp_eq_ts) && !trace.is_tp_eq_ts() {
+        die(&format!(
+            "{}: --tp-eq-ts needs a log whose every timestamp equals its tp, which {} is not",
+            subject.id,
+            subject.source.describe()
+        ));
     }
-    m
+    // P6 gate: reject an unmonitorable formula here (exit 2) instead of in
+    // every child.
+    if let Err(reason) = check_monitorable(&parse_formula(&subject.formula)) {
+        die(&format!("{}: formula is not monitorable: {reason}", subject.id));
+    }
+    let available = verimon.is_file() || args.oracle_file.is_some();
+    let oracles = mode
+        .resolve(subject.oracle, trace.fact_count(), args.oracle_max_facts, available)
+        .unwrap_or_else(|e| die(&format!("{}: {e} (VeriMon: {})", subject.id, verimon.display())));
+    let verimon_oracle = oracles.verimon.then(|| {
+        if subject.unbounded_as.is_none() && subject.monpoly_formula == subject.formula && has_unbounded_future(&subject.formula) {
+            die(&format!(
+                "{}: the formula has an unbounded future interval, which VeriMon cannot monitor. On a finite \
+                 trace [a,*) == [a,B) for any B exceeding the trace's timestamp span: pass --unbounded-as auto \
+                 or --unbounded-as <N>, give an explicit --monpoly-formula, or use --oracle invariance.",
+                subject.id
+            ));
+        }
+        let monpoly = apply_unbounded_translation(&subject.monpoly_formula, subject.unbounded_as.as_deref(), &trace)
+            .unwrap_or_else(|e| die(&e));
+        let spec = OracleSpec {
+            monpoly_formula: &monpoly,
+            sig: &subject.sig,
+            trace: &trace,
+            verimon_log: subject.verimon_log.as_deref(),
+            verimon,
+            report_dir: &args.report_dir,
+            regenerate: args.gen_oracle,
+            timeout: (args.oracle_timeout > 0).then(|| Duration::from_secs(args.oracle_timeout)),
+            base: subject.tp_base,
+        };
+        let p = ensure_oracle(&spec, args.oracle_file.as_deref()).unwrap_or_else(|e| die(&e));
+        let e = load_oracle(&p, subject.tp_base, &trace);
+        println!("oracle:   {} timepoints, {} tuples ({})", e.time_points(), e.total(), subject.id);
+        warn_if_vacuous(&e);
+        VeriMonOracle { verdicts: e, file: p }
+    });
+    let mut h = ooomonitor::tools::verify::Fnv1a::default();
+    h.eat(subject.formula.as_bytes());
+    let formula_file = args.report_dir.join(format!("child_formula_{:016x}.mfotl", h.finish()));
+    if !formula_file.exists() {
+        fs::write(&formula_file, &subject.formula).unwrap_or_else(|e| die(&format!("cannot write {}: {e}", formula_file.display())));
+    }
+    Prepared { subject, trace, oracles, verimon: verimon_oracle, reference: None, formula_file }
 }
 
-fn diff_results(
-    actual: &HashMap<usize, Vec<Vec<Constant>>>,
-    expected: &HashMap<usize, Vec<Vec<Constant>>>,
-    sample_cap: usize,
-) -> Vec<TpDiff> {
-    let empty: Vec<Vec<Constant>> = Vec::new();
-    let all_tps: BTreeMap<usize, ()> = actual
-        .keys()
-        .chain(expected.keys())
-        .map(|tp| (*tp, ()))
-        .collect();
+/// The job of a planned run.
+fn job_of(p: &Prepared, run: &PlannedRun, args: &ProgArgs) -> ChildJob {
+    let defaults = StepCadence::default_for(&run.cell);
+    ChildJob {
+        formula: p.subject.formula.clone(),
+        sig: p.subject.sig.clone(),
+        source: p.subject.source.clone(),
+        flags: p.subject.flag_sets[run.flags],
+        knobs: p.subject.knobs,
+        cadence: StepCadence {
+            batch: args.step_batch.unwrap_or(defaults.batch),
+            drain_after_claim: claim_drain_of(args).unwrap_or(defaults.drain_after_claim),
+        },
+        replay_order: args.replay_order.clone().filter(|_| run.cell.is_randomized()),
+        replay_schedule: args.replay_schedule.clone().filter(|_| !run.reference),
+        cell: run.cell,
+        workers: run.workers,
+        seed: run.schedule_seed(),
+    }
+}
 
-    let mut diffs = Vec::new();
-    for (&tp, _) in &all_tps {
-        let act = counts(actual.get(&tp).unwrap_or(&empty));
-        let exp = counts(expected.get(&tp).unwrap_or(&empty));
+/// Runs `job` in this process under the run watchdog.
+fn run_here(job: &ChildJob, limit: Option<Duration>) -> ChildResult {
+    let _watchdog = RunWatchdog::arm(
+        limit,
+        format!(
+            "run timed out: cell {} on {} worker(s), seed {}; the monitor is not making progress \
+             (--in-process aborts; without it the run is recorded as a timeout)",
+            job.cell.key(),
+            job.workers,
+            job.seed
+        ),
+    );
+    let record = job.run().unwrap_or_else(|e| die(&e));
+    ChildResult { exit: ExitClass::Ok, record: Some(record), stderr: PathBuf::new() }
+}
 
-        let mut missing = Vec::new();
-        let mut missing_total = 0;
-        for (key, orig) in exp.iter() {
-            if !act.contains_key(key) {
-                missing_total += 1;
-                if missing.len() < sample_cap {
-                    missing.push(format!("{:?}", orig));
-                }
-            }
-        }
-        let mut spurious = Vec::new();
-        let mut spurious_total = 0;
-        for (key, orig) in act.iter() {
-            if !exp.contains_key(key) {
-                spurious_total += 1;
-                if spurious.len() < sample_cap {
-                    spurious.push(format!("{:?}", orig));
-                }
-            }
-        }
+/// `<base>.<ext>` (the base name has no extension of its own).
+fn with_suffix(base: &Path, ext: &str) -> PathBuf {
+    let mut s = base.as_os_str().to_os_string();
+    s.push(".");
+    s.push(ext);
+    PathBuf::from(s)
+}
 
-        if missing_total > 0 || spurious_total > 0 {
-            missing.sort();
-            spurious.sort();
-            diffs.push(TpDiff {
-                tp,
-                missing,
-                missing_total,
-                spurious,
-                spurious_total,
-            });
+/// Writes the failing run's schedule (and `.order`) next to the reports.
+/// The schedule is rebuilt from the job; a build that panics (an untruthful
+/// schedule, which the child reported) leaves none.
+fn keep_schedule(job: &ChildJob, trace: &Trace, base: &Path, row: &mut RunRow) {
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.schedule_and_order(trace).ok()));
+    let Ok(Some((schedule, order))) = built else { return };
+    let schedule_path = with_suffix(base, "schedule");
+    match schedule.write(trace, &schedule_path) {
+        Ok(()) => row.schedule_file = Some(schedule_path.display().to_string()),
+        Err(e) => eprintln!("warning: cannot write {}: {e}", schedule_path.display()),
+    }
+    if let Some(o) = order {
+        let p = with_suffix(base, "order");
+        if fs::write(&p, format!("{o:?}")).is_ok() {
+            row.order_file = Some(p.display().to_string());
         }
     }
-    diffs
 }
 
-// ---------------------------------------------------------------------------
-// Reporting: human summary on stdout, complete JSON next to it.
-// ---------------------------------------------------------------------------
-
-struct TpDiff {
-    tp: usize,
-    /// In the oracle but not produced by TimelyMon (missing verdicts).
-    missing: Vec<String>,
-    missing_total: usize,
-    /// Produced by TimelyMon but not in the oracle (spurious verdicts).
-    spurious: Vec<String>,
-    spurious_total: usize,
-}
-
-struct RunReport {
-    /// The cell's key.
-    cell: String,
-    run: usize,
-    seed: Option<u64>,
-    order_file: Option<String>,
-    schedule_file: Option<String>,
-    pass: bool,
-    elapsed_s: f64,
-    tuples: usize,
-    duplicates: usize,
-    timepoints: usize,
-    expected_timepoints: usize,
-    /// The monitor's source guard; not clean = the schedule was not truthful,
-    /// a verify bug.
-    guard: SourceCounters,
-    island_claims: usize,
-    diffs: Vec<TpDiff>,
-}
-
-fn print_run(report: &RunReport, max_diff_tps: usize) {
-    let status = if report.pass { "PASS" } else { "FAIL" };
-    let seed = report
-        .seed
-        .map(|s| format!(" seed={s}"))
-        .unwrap_or_default();
-    let tps = if report.expected_timepoints == 0 && report.pass {
-        format!("{}", report.timepoints)
-    } else {
-        format!("{}/{}", report.timepoints, report.expected_timepoints)
+/// One line per run; a failing run also shows its exit, guard, settled
+/// violations and up to `max_tps` time points x `max_vals` verdicts of each diff.
+fn print_run(row: &RunRow, max_tps: usize, max_vals: usize, expected_tps: Option<usize>) {
+    let status = if row.pass() { "PASS" } else { "FAIL" };
+    let seed = row.seed.map(|s| format!(" seed={s}")).unwrap_or_default();
+    let numbers = match &row.summary {
+        Some(s) => format!(
+            "  {:.3}s  tps {}{} tuples {}{}",
+            s.elapsed_s,
+            s.time_points,
+            expected_tps.map(|e| format!("/{e}")).unwrap_or_default(),
+            s.total,
+            if s.duplicates() > 0 { format!("  duplicates {}", s.duplicates()) } else { String::new() }
+        ),
+        None => String::new(),
     };
     println!(
-        "  [{status}] {}#{}{}  {:.3}s  tps {} tuples {}{}{}",
-        report.cell,
-        report.run,
+        "  [{status}] {} {} {} w{} #{}.{}{}{}{}{}",
+        row.key.entry,
+        row.key.flags,
+        row.key.cell,
+        row.key.workers,
+        row.run,
+        row.repeat,
         seed,
-        report.elapsed_s,
-        tps,
-        report.tuples,
-        if report.duplicates > 0 {
-            format!("  DUPLICATES {}", report.duplicates)
-        } else {
-            String::new()
-        },
-        if report.guard.is_clean() {
-            String::new()
-        } else {
-            format!("  GUARD {:?} (untruthful schedule: a verify bug)", report.guard)
-        },
+        numbers,
+        if row.reference { "  (reference)" } else { "" },
+        if row.pass() { String::new() } else { format!("  [{}]", row.kinds.render()) }
     );
-    if !report.pass {
-        let miss: usize = report.diffs.iter().map(|d| d.missing_total).sum();
-        let spur: usize = report.diffs.iter().map(|d| d.spurious_total).sum();
+    if row.pass() {
+        if let Some(s) = row.summary.as_ref().filter(|s| s.settled_total > 0) {
+            println!("     note: {} verdict(s) after their time point was SETTLED (--settled-check note)", s.settled_total);
+        }
+        return;
+    }
+    if row.exit != ExitClass::Ok {
+        println!("     exit: {}", row.exit.label());
+    }
+    if let Some(s) = &row.summary {
+        if !s.guard.is_clean() {
+            println!("     source guard: {:?} (an untruthful schedule: a verify bug)", s.guard);
+        }
+        if s.settled_total > 0 {
+            println!("     {} verdict(s) after their time point was SETTLED:", s.settled_total);
+            for v in s.settled.iter().take(max_vals) {
+                println!("       worker {} tp {} {} (stamp {:?})", v.worker, v.tp, v.valuation, v.stamp);
+            }
+        }
+    }
+    for (name, diff) in [("VeriMon", &row.verimon), ("reference", &row.invariance)] {
+        let Some(d) = diff else { continue };
+        if d.multiset_equal() || (name == "VeriMon" && d.set_equal()) {
+            continue;
+        }
         println!(
-            "     {} mismatching timepoint(s): {} missing, {} spurious verdict(s)",
-            report.diffs.len(),
-            miss,
-            spur
+            "     vs {name}: {} missing, {} spurious, {} with a different count",
+            d.only_left, d.only_right, d.count_differs
         );
-        for d in report.diffs.iter().take(max_diff_tps) {
-            println!("     tp {}:", d.tp);
-            for m in &d.missing {
-                println!("       - missing  {m}");
+        let mut shown_tps: Vec<&str> = Vec::new();
+        let mut per_tp = 0usize;
+        for sample in &d.samples {
+            let f: Vec<&str> = sample.split('\t').collect();
+            let [tp, val, want, got] = f[..] else { continue };
+            let what = match (want, got) {
+                (_, "0") => "- missing ",
+                ("0", _) => "+ spurious",
+                _ if name == "VeriMon" => continue,
+                _ => "~ count   ",
+            };
+            if shown_tps.last() != Some(&tp) {
+                if shown_tps.len() == max_tps {
+                    println!("       ... (all in the JSON report)");
+                    break;
+                }
+                shown_tps.push(tp);
+                per_tp = 0;
             }
-            if d.missing_total > d.missing.len() {
-                println!("         ... and {} more missing", d.missing_total - d.missing.len());
-            }
-            for s in &d.spurious {
-                println!("       + spurious {s}");
-            }
-            if d.spurious_total > d.spurious.len() {
-                println!(
-                    "         ... and {} more spurious",
-                    d.spurious_total - d.spurious.len()
-                );
+            per_tp += 1;
+            if per_tp <= max_vals {
+                println!("       {what} tp {tp} {val} (expected {want}, got {got})");
             }
         }
-        if report.diffs.len() > max_diff_tps {
-            println!(
-                "     ... and {} more mismatching timepoints (see JSON report)",
-                report.diffs.len() - max_diff_tps
-            );
-        }
-        if let Some(f) = &report.schedule_file {
-            println!("     replay: --replay-schedule {f} (with the same --log, --sig and flags)");
-        }
-        if let Some(f) = &report.order_file {
-            println!("     replay: --replay-order {f} (with the same --log and mode)");
-        }
+    }
+    if let Some(f) = &row.schedule_file {
+        println!("     replay: --replay-schedule {f} --workers {} (same subject and flags)", row.key.workers);
+    }
+    if let Some(f) = &row.order_file {
+        println!("     replay: --replay-order {f} (same --log and mode)");
+    }
+    if let Some(f) = &row.stderr_file {
+        println!("     stderr: {f}");
     }
 }
-
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-fn json_opt(s: &Option<String>) -> String {
-    match s {
-        Some(f) => format!("\"{}\"", json_escape(f)),
-        None => "null".to_string(),
-    }
-}
-
-fn write_json_report(
-    path: &PathBuf,
-    cfg: &Config,
-    oracle_path: &PathBuf,
-    reports: &[RunReport],
-) {
-    let mut j = String::new();
-    j.push_str("{\n");
-    j.push_str(&format!("  \"formula\": \"{}\",\n", json_escape(&cfg.formula)));
-    j.push_str(&format!(
-        "  \"monpoly_formula\": \"{}\",\n",
-        json_escape(&cfg.monpoly_formula)
-    ));
-    j.push_str(&format!("  \"sig\": \"{}\",\n", json_escape(&cfg.sig.to_string_lossy())));
-    j.push_str(&format!("  \"log\": \"{}\",\n", json_escape(&cfg.source.describe())));
-    j.push_str(&format!(
-        "  \"oracle\": \"{}\",\n",
-        json_escape(&oracle_path.to_string_lossy())
-    ));
-    j.push_str(&format!("  \"flags\": \"{}\",\n", cfg.flags.label()));
-    j.push_str(&format!("  \"knobs\": \"{}\",\n", json_escape(&format!("{:?}", cfg.knobs))));
-    j.push_str(&format!("  \"workers\": {},\n", cfg.workers));
-    j.push_str(&format!("  \"base_seed\": {},\n", cfg.seed));
-    j.push_str("  \"runs\": [\n");
-    for (i, r) in reports.iter().enumerate() {
-        j.push_str("    {\n");
-        j.push_str(&format!("      \"mode\": \"{}\",\n", json_escape(&r.cell)));
-        j.push_str(&format!("      \"run\": {},\n", r.run));
-        match r.seed {
-            Some(s) => j.push_str(&format!("      \"seed\": {s},\n")),
-            None => j.push_str("      \"seed\": null,\n"),
-        }
-        j.push_str(&format!("      \"order_file\": {},\n", json_opt(&r.order_file)));
-        j.push_str(&format!("      \"schedule_file\": {},\n", json_opt(&r.schedule_file)));
-        j.push_str(&format!("      \"pass\": {},\n", r.pass));
-        j.push_str(&format!("      \"elapsed_s\": {},\n", r.elapsed_s));
-        j.push_str(&format!("      \"tuples\": {},\n", r.tuples));
-        j.push_str(&format!("      \"duplicates\": {},\n", r.duplicates));
-        j.push_str(&format!("      \"timepoints\": {},\n", r.timepoints));
-        j.push_str(&format!(
-            "      \"expected_timepoints\": {},\n",
-            r.expected_timepoints
-        ));
-        let g = &r.guard;
-        j.push_str(&format!(
-            "      \"guard\": {{\"ignored_watermarks\": {}, \"dropped_facts\": {}, \"malformed_facts\": {}, \
-             \"ts_violations\": {}, \"tp_ts_mismatches\": {}, \"tp_ts_claim_mismatches\": {}}},\n",
-            g.ignored_watermarks, g.dropped_facts, g.malformed_facts, g.ts_violations, g.tp_ts_mismatches,
-            g.tp_ts_claim_mismatches
-        ));
-        j.push_str(&format!("      \"island_claims\": {},\n", r.island_claims));
-        j.push_str("      \"diffs\": [\n");
-        for (k, d) in r.diffs.iter().enumerate() {
-            j.push_str("        {");
-            j.push_str(&format!("\"tp\": {}, ", d.tp));
-            j.push_str(&format!("\"missing_total\": {}, ", d.missing_total));
-            j.push_str(&format!("\"spurious_total\": {}, ", d.spurious_total));
-            let ms: Vec<String> = d.missing.iter().map(|m| format!("\"{}\"", json_escape(m))).collect();
-            let ss: Vec<String> = d.spurious.iter().map(|m| format!("\"{}\"", json_escape(m))).collect();
-            j.push_str(&format!("\"missing\": [{}], ", ms.join(", ")));
-            j.push_str(&format!("\"spurious\": [{}]", ss.join(", ")));
-            j.push_str(if k + 1 == r.diffs.len() { "}\n" } else { "},\n" });
-        }
-        j.push_str("      ]\n");
-        j.push_str(if i + 1 == reports.len() { "    }\n" } else { "    },\n" });
-    }
-    j.push_str("  ]\n}\n");
-    if let Err(e) = fs::write(path, j) {
-        eprintln!("warning: cannot write JSON report {}: {e}", path.display());
-    }
-}
-
-fn read_order_file(path: &PathBuf) -> Vec<usize> {
-    let content = fs::read_to_string(path)
-        .unwrap_or_else(|e| die(&format!("cannot read order file {}: {e}", path.display())));
-    content
-        .trim()
-        .trim_matches(&['[', ']'][..])
-        .split(',')
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| {
-            s.trim()
-                .parse::<usize>()
-                .unwrap_or_else(|e| die(&format!("bad order file {}: {e}", path.display())))
-        })
-        .collect()
-}
-
-// ---------------------------------------------------------------------------
-// Main: run the cell × runs matrix, collect, report, exit nonzero on failure.
-// ---------------------------------------------------------------------------
 
 fn main() {
-    // Same worker-panic escalation as the timelymon binary (Bug 8): a dead
-    // timely worker wedges the survivors into a permanent hang; abort so the
-    // harness records a crash instead of a timeout.
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        default_hook(info);
-        let is_worker = std::thread::current()
-            .name()
-            .map_or(false, |n| n.starts_with("timely:work"));
-        if is_worker {
-            std::process::abort();
+    install_worker_panic_abort();
+    let args = ProgArgs::from_args();
+    if args.child_cell.is_some() {
+        child_main(args);
+    }
+
+    let knobs = knobs_of(&args);
+    let matrix = args.operator.is_some() || args.entry.is_some();
+    let Selection { subjects, skipped } =
+        if matrix { matrix_subjects(&args, &knobs) } else { Selection { subjects: vec![adhoc_subject(&args, &knobs)], skipped: Vec::new() } };
+    if args.record_ledger && (!matrix || args.ledger_commit.is_none()) {
+        die("--record-ledger needs --ledger-commit and --operator or --entry");
+    }
+    if args.replay_order.is_some() && args.replay_schedule.is_some() {
+        die("--replay-order and --replay-schedule are mutually exclusive");
+    }
+    if (args.replay_order.is_some() || args.replay_schedule.is_some()) && subjects.len() != 1 {
+        die("a replay needs exactly one subject");
+    }
+    check_digests(&subjects);
+    fs::create_dir_all(&args.report_dir).unwrap_or_else(|e| die(&format!("cannot create {}: {e}", args.report_dir.display())));
+
+    let mut request = resolve_cells(&args, !matrix);
+    let legacy = request.legacy;
+    let mode = if args.perf_only {
+        OracleMode::None
+    } else {
+        match &args.oracle {
+            Some(m) => OracleMode::parse(m).unwrap_or_else(|| die(&format!("unknown --oracle {m}; auto, verimon, invariance, both or none"))),
+            None if legacy => OracleMode::VeriMon,
+            None => OracleMode::Auto,
         }
-    }));
+    };
+    let settled_fails = match args.settled_check.as_deref().map(str::trim) {
+        Some("fail") => true,
+        Some("note") => false,
+        Some(other) => die(&format!("--settled-check takes fail or note, not {other}")),
+        None => !legacy,
+    };
+    let verimon = args.verimon.clone().unwrap_or_else(|| PathBuf::from(PATH_TO_VERIMON));
+    let base_seed = match args.seed.trim() {
+        "random" => {
+            let s = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64;
+            println!("base seed (random): {s}");
+            s
+        }
+        s => s.parse().unwrap_or_else(|_| die(&format!("--seed takes an integer or `random`, not `{s}`"))),
+    };
 
-    let mut cfg = resolve_config(ProgArgs::from_args());
-    let sig_preds = parse_signature(cfg.sig.to_string_lossy().to_string()).unwrap_or_default();
-    let trace = Arc::new(Trace::read(&cfg.source, &sig_preds).unwrap_or_else(|e| die(&e)));
-    if cfg.flags.tp_eq_ts && !trace.is_tp_eq_ts() {
-        die(&format!("--tp-eq-ts needs a log whose every timestamp equals its tp, which {} is not", cfg.source.describe()));
+    println!("{}", if matrix { "subjects:" } else { "subject:" });
+    let mut prepared: Vec<Prepared> = Vec::new();
+    for s in subjects {
+        println!("  {} [{}]: {}", s.id, s.origin, s.formula);
+        println!("     sig {}  log {}  flags {}", s.sig.display(), s.source.describe(), s.flag_sets.iter().map(|f| f.label()).collect::<Vec<_>>().join(","));
+        prepared.push(prepare(s, &args, mode, &verimon));
     }
-    cfg.monpoly_formula = apply_unbounded_translation(&cfg.monpoly_formula, cfg.unbounded_as.as_deref(), &trace)
-        .unwrap_or_else(|e| die(&e));
-    // P6 gate: cfg.formula is the exact string later run; reject it here
-    // (die = clean stderr + exit 2) instead of panicking inside the timely
-    // worker mid-matrix.
-    if let Err(reason) = check_monitorable(&parse_formula(&cfg.formula)) {
-        die(&format!("formula is not monitorable: {reason}"));
-    }
-    fs::create_dir_all(&cfg.report_dir)
-        .unwrap_or_else(|e| die(&format!("cannot create {}: {e}", cfg.report_dir.display())));
 
-    // A recorded schedule fixes the cell, the seed and every delivery.
-    let replayed = cfg.replay_schedule.as_ref().map(|p| Schedule::read(&trace, p).unwrap_or_else(|e| die(&e)));
-    if let Some(s) = &replayed {
+    // A recorded schedule fixes the cell; a recorded order needs one cell
+    // whose only randomness is the fact order.
+    let mut replayed_seed = None;
+    if let Some(path) = &args.replay_schedule {
+        let s = Schedule::read(&prepared[0].trace, path).unwrap_or_else(|e| die(&e));
+        replayed_seed = Some(s.seed());
         let cell = *s.cell();
-        cfg.cells = vec![CellRun { cell, seed_label: cell.key() }];
+        request = CellRequest { cells: vec![PlanCell { cell, legacy_label: None }], legacy: false };
     }
-    let replay = cfg.replay_order.as_ref().map(read_order_file);
-    if let Some(order) = &replay {
-        let randomized: Vec<&CellRun> = cfg.cells.iter().filter(|c| c.cell.is_randomized()).collect();
+    if let Some(path) = &args.replay_order {
+        let randomized: Vec<&PlanCell> = request.cells.iter().filter(|c| c.cell.is_randomized()).collect();
         if randomized.len() != 1 {
-            die("--replay-order needs exactly one randomized mode (ooo-epoch, ooo-tuple or delay) in --modes");
+            die("--replay-order needs exactly one randomized cell (ooo-epoch, ooo-tuple or delay)");
         }
         let cell = randomized[0].cell;
         if !cell.is_order_only_randomized() {
             die(&format!(
-                "--replay-order replays a fact order only, but cell {} draws more than that; \
-                 replay its .schedule with --replay-schedule",
+                "--replay-order replays a fact order only, but cell {} draws more than that; replay its \
+                 .schedule with --replay-schedule",
                 cell.key()
             ));
         }
-        let want = replay_order_len(&trace, cell.order).unwrap();
+        let order = read_order_file(path).unwrap_or_else(|e| die(&e));
+        let want = replay_order_len(&prepared[0].trace, cell.order).unwrap();
         if order.len() != want {
             die(&format!(
-                "replay order length {} does not match input length {want} — \
-                 wrong log or wrong mode for this order file",
+                "replay order length {} does not match input length {want} — wrong log or wrong mode for this order file",
                 order.len()
             ));
         }
     }
-
-    println!("formula:  {}", cfg.formula);
-    if cfg.monpoly_formula != cfg.formula {
-        println!("oracle formula: {}", cfg.monpoly_formula);
-    }
-    println!("sig:      {}", cfg.sig.display());
-    println!("log:      {}", cfg.source.describe());
-    println!(
-        "cells:    {} ({})   workers: {}   runs: {}   base seed: {}   flags: {}",
-        cfg.cells.len(),
-        cfg.cells.iter().map(|c| c.cell.key()).collect::<Vec<_>>().join(","),
-        cfg.workers,
-        cfg.runs,
-        cfg.seed,
-        cfg.flags.label()
-    );
-
-    let (oracle_path, expected) = if cfg.perf_only {
-        println!("perf-only: skipping oracle and verdict comparison\n");
-        (PathBuf::from("<perf-only>"), HashMap::default())
-    } else {
-        let spec = OracleSpec {
-            monpoly_formula: &cfg.monpoly_formula,
-            sig: &cfg.sig,
-            trace: &trace,
-            verimon_log: cfg.verimon_log.as_deref(),
-            verimon: &cfg.verimon,
-            report_dir: &cfg.report_dir,
-            regenerate: cfg.gen_oracle,
-            timeout: (cfg.oracle_timeout > 0).then(|| Duration::from_secs(cfg.oracle_timeout)),
-            base: cfg.oracle_base,
-        };
-        let p = ensure_oracle(&spec, cfg.oracle.as_deref()).unwrap_or_else(|e| die(&e));
-        let e = load_oracle(&p, cfg.oracle_base, &trace);
-        let tuples: usize = e.values().map(|v| v.len()).sum();
-        println!("oracle:   {} timepoints, {} tuples\n", e.len(), tuples);
-        warn_if_vacuous(&e);
-        (p, e)
+    let replay = args.replay_order.is_some() || args.replay_schedule.is_some();
+    let repeats = if request.legacy { Repeats::Legacy } else { Repeats::Rate { mw_runs: args.mw_runs.max(1) } };
+    let cells = match args.sample {
+        Some(k) => sample_cells(&request.cells, k, base_seed),
+        None => request.cells,
     };
-
-    let stamp = format!(
-        "{}_{}",
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis(),
-        std::process::id()
+    let workers = resolve_workers(&args);
+    let dims = PlanDims {
+        cells,
+        workers: workers.clone(),
+        runs: if replay { 1 } else { args.runs.max(1) },
+        repeats,
+        base_seed,
+        reference: prepared.iter().any(|p| p.oracles.invariance),
+        replayed_seed,
+    };
+    let subjects: Vec<Subject> = prepared.iter().map(|p| p.subject.clone()).collect();
+    let plan = RunPlan::build(&subjects, &dims);
+    let keep_going = args.keep_going || !request.legacy;
+    println!(
+        "plan:     {} run(s) = {} subject(s) x {} cell(s) x workers {:?}, runs {}, {}; base seed {}; oracle {}{}",
+        plan.len(),
+        prepared.len(),
+        dims.cells.len(),
+        workers,
+        dims.runs,
+        match repeats {
+            Repeats::Legacy => "historical matrix".to_string(),
+            Repeats::Rate { mw_runs } => format!("{mw_runs} repeat(s) above one worker"),
+        },
+        base_seed,
+        mode.name(),
+        if args.in_process { ", in process" } else { "" }
     );
-    let mut reports: Vec<RunReport> = Vec::new();
-    let mut all_pass = true;
-
-    'matrix: for CellRun { cell, seed_label } in &cfg.cells {
-        let defaults = StepCadence::default_for(cell);
-        let cadence = StepCadence {
-            batch: cfg.step_batch.unwrap_or(defaults.batch),
-            drain_after_claim: cfg.claim_drain.unwrap_or(defaults.drain_after_claim),
-        };
-        for run in 0..cfg.runs {
-            let (schedule, order, seed) = match &replayed {
-                Some(s) => (s.clone(), None, Some(s.seed())),
-                None => {
-                    let seed = cell.is_randomized().then(|| derived_seed(cfg.seed, seed_label, run));
-                    let replay_here = replay.as_deref().filter(|_| cell.is_randomized());
-                    let (s, order) = Schedule::build(&trace, cell, &cfg.knobs, seed.unwrap_or(0), replay_here);
-                    (s, order, seed)
-                }
-            };
-            let island_claims = schedule.stats().island_claims;
-            let schedule = Arc::new(schedule);
-            // NAMED binding: `let _ =` would disarm it before the run.
-            let captured = {
-                let _watchdog = RunWatchdog::arm(
-                    (cfg.run_timeout > 0).then(|| Duration::from_secs(cfg.run_timeout)),
-                    format!(
-                        "run timed out: cell {} run {run} produced no result within {}s on {} \
-                         worker(s). The monitor is not making progress; aborting so this reports \
-                         as a crash rather than a silent hang.\n\
-                         reproduce: --modes {} --timestamps {} --claims {} --runs {} --seed {} --worker {}\n\
-                         raise or disable with --run-timeout <secs> (0 = no limit)",
-                        cell.key(),
-                        cfg.run_timeout,
-                        cfg.workers,
-                        cell.order.key(),
-                        cell.placement.key(),
-                        cell.claims.key(),
-                        run + 1,
-                        cfg.seed,
-                        cfg.workers
-                    ),
-                );
-                run_in_process(
-                    &cfg.formula,
-                    &cfg.flags,
-                    &cfg.sig,
-                    trace.clone(),
-                    schedule.clone(),
-                    cfg.workers,
-                    &cadence,
-                )
-            };
-
-            let mut tuples = 0;
-            let mut actual: HashMap<usize, Vec<Vec<Constant>>> = HashMap::default();
-            for (tp, val) in captured.verdicts() {
-                tuples += 1;
-                actual.entry(tp).or_insert_with(Vec::new).push(val.clone());
-            }
-            // Self-consistency: how many emissions REPEATED a (tp, valuation)
-            // this run already emitted. `counts` deliberately dedupes when
-            // diffing against the oracle, because MFOTL relations are sets and
-            // a trace with duplicate fact lines legitimately yields duplicate
-            // verdicts, so a blanket multiset comparison would fail on the soak
-            // traces. That dedup also hides the failure mode of a settled-set
-            // release: an erosion or released-set error re-emits a position,
-            // and with an aggregation the repeat can carry a DIFFERENT z at the
-            // same key. Counting the excess makes it visible without changing
-            // what counts as a set difference.
-            let duplicates: usize = actual
-                .values()
-                .map(|vals| {
-                    let mut seen: HashMap<Vec<Constant>, ()> = HashMap::default();
-                    vals.iter()
-                        .filter(|v| seen.insert(v.iter().map(norm_cst).collect(), ()).is_some())
-                        .count()
-                })
-                .sum();
-
-            let diffs = if cfg.perf_only {
-                Vec::new()
-            } else {
-                diff_results(&actual, &expected, cfg.max_diff_vals)
-            };
-            // Duplicates are a SELF-consistency property, not a set difference,
-            // so they never enter the oracle diff; under --strict-multiset they
-            // fail the run on their own. A dirty source guard means the
-            // schedule was not truthful.
-            let pass = diffs.is_empty()
-                && !(cfg.strict_multiset && duplicates > 0)
-                && captured.counters.is_clean();
-
-            let (order_file, schedule_file) = if pass {
-                (None, None)
-            } else {
-                let base = format!("{stamp}_{}_run{run}", cell.key().replace('/', "_"));
-                // A .order file replays a cell whose only randomness is the fact order.
-                let order_file = order.filter(|_| cell.is_order_only_randomized()).map(|o| {
-                    let p = cfg.report_dir.join(format!("{base}.order"));
-                    let _ = fs::write(&p, format!("{:?}", o));
-                    p.to_string_lossy().to_string()
-                });
-                let p = cfg.report_dir.join(format!("{base}.schedule"));
-                let schedule_file = match schedule.write(&trace, &p) {
-                    Ok(()) => Some(p.to_string_lossy().to_string()),
-                    Err(e) => {
-                        eprintln!("warning: cannot write {}: {e}", p.display());
-                        None
-                    }
-                };
-                (order_file, schedule_file)
-            };
-
-            let report = RunReport {
-                cell: cell.key(),
-                run,
-                seed,
-                order_file,
-                schedule_file,
-                pass,
-                elapsed_s: captured.elapsed_s,
-                tuples,
-                duplicates,
-                timepoints: actual.len(),
-                expected_timepoints: expected.len(),
-                guard: captured.counters,
-                island_claims,
-                diffs,
-            };
-            print_run(&report, cfg.max_diff_tps);
-            all_pass &= report.pass;
-            reports.push(report);
-
-            if !all_pass && !cfg.keep_going {
-                println!("\nstopping at first failure (use --keep-going to run the full matrix)");
-                break 'matrix;
-            }
-        }
+    if dims.cells.len() <= 12 {
+        println!("cells:    {}", dims.cells.iter().map(|c| c.cell.key()).collect::<Vec<_>>().join(", "));
     }
-
-    let json_path = cfg.report_dir.join(format!("report_{stamp}.json"));
-    write_json_report(&json_path, &cfg, &oracle_path, &reports);
-
-    // per-cell timing summary (median), the piece large-scale perf runs read
+    if plan.len() > args.max_runs && args.sample.is_none() {
+        die(&format!("the plan has {} runs, more than --max-runs {}; pass --sample K or raise --max-runs", plan.len(), args.max_runs));
+    }
     println!();
-    for CellRun { cell, .. } in &cfg.cells {
-        let key = cell.key();
-        let mut times: Vec<f64> = reports
+
+    let stamp = now_stamp();
+    let limit = (args.run_timeout > 0).then(|| Duration::from_secs(args.run_timeout));
+    let jobs: Vec<ChildJob> = plan.runs().iter().map(|r| job_of(&prepared[r.subject], r, &args)).collect();
+    let children_dir = args.report_dir.join(format!("children_{stamp}"));
+    let mut pool = (!args.in_process).then(|| {
+        let exe = std::env::current_exe().unwrap_or_else(|e| die(&format!("cannot locate verify itself: {e}")));
+        let runner = ChildRunner::new(exe, children_dir.clone(), limit).unwrap_or_else(|e| die(&e));
+        let pool_jobs = plan
+            .runs()
             .iter()
-            .filter(|r| r.cell == key)
-            .map(|r| r.elapsed_s)
+            .zip(&jobs)
+            .map(|(r, job)| PoolJob {
+                job: job.clone(),
+                formula_file: prepared[r.subject].formula_file.clone(),
+                abort_for_test: args.child_abort_for_test && !r.reference,
+            })
             .collect();
-        if times.is_empty() {
-            continue;
+        ChildPool::start(runner, pool_jobs, args.jobs)
+    });
+
+    let mut rows: Vec<RunRow> = Vec::new();
+    let mut stopped = false;
+    for (i, run) in plan.runs().iter().enumerate() {
+        let result = match pool.as_mut() {
+            Some(pool) => pool.next_in_order().expect("one result per planned run"),
+            None => run_here(&jobs[i], limit),
+        };
+        let p = &prepared[run.subject];
+        let flags = p.subject.flag_sets[run.flags];
+        let key = LedgerKey { entry: p.subject.id.clone(), flags: flags.label(), cell: run.cell.key(), workers: run.workers };
+        let oracles = Oracles {
+            verimon: p.verimon.as_ref().map(|v| &v.verdicts),
+            reference: if run.reference || !p.oracles.invariance { None } else { p.reference.as_ref() },
+            strict_multiset: args.strict_multiset,
+            settled_fails,
+            sample_cap: 1000,
+        };
+        let mut row = RunRow::judge(key, run.run, run.repeat, run.seed, run.reference, result.exit.clone(), result.record.as_ref(), &oracles);
+        if !row.pass() {
+            let base = args.report_dir.join(format!(
+                "{stamp}_{}_{}_{}_w{}_run{}_rep{}",
+                p.subject.id,
+                flags.label(),
+                run.cell.key().replace('/', "_"),
+                run.workers,
+                run.run,
+                run.repeat
+            ));
+            keep_schedule(&jobs[i], &p.trace, &base, &mut row);
+            if result.exit != ExitClass::Ok && pool.is_some() {
+                let kept = with_suffix(&base, "stderr");
+                if fs::rename(&result.stderr, &kept).is_ok() {
+                    row.stderr_file = Some(kept.display().to_string());
+                }
+            }
         }
-        times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let median = times[times.len() / 2];
-        println!(
-            "  {key}: median {median:.3}s over {} run(s) (min {:.3}s max {:.3}s)",
-            times.len(),
-            times.first().unwrap(),
-            times.last().unwrap()
-        );
+        if pool.is_some() {
+            let _ = fs::remove_file(&result.stderr);
+        }
+        let expected_tps = p.verimon.as_ref().map(|v| &v.verdicts).or(p.reference.as_ref()).map(|e| e.time_points());
+        print_run(&row, args.max_diff_tps.max(1), args.max_diff_vals.max(1), expected_tps);
+        if run.reference {
+            match result.record {
+                Some(record) => prepared[run.subject].reference = Some(record.verdicts),
+                None if prepared[run.subject].oracles.invariance => println!(
+                    "  note: the reference run of {} failed; its other runs are not checked for invariance",
+                    prepared[run.subject].subject.id
+                ),
+                None => {}
+            }
+        }
+        let failed = !row.pass();
+        rows.push(row);
+        if failed && !keep_going {
+            println!("\nstopping at first failure (use --keep-going to run the full matrix)");
+            stopped = true;
+            break;
+        }
+    }
+    if let Some(pool) = pool {
+        pool.stop();
+        let _ = fs::remove_dir_all(&children_dir);
     }
 
-    let passed = reports.iter().filter(|r| r.pass).count();
-    println!("\n{passed}/{} runs passed — report: {}", reports.len(), json_path.display());
-    std::process::exit(if all_pass { 0 } else { 1 });
+    // Cells, ledger, reports.
+    let mut ledger = Ledger::read(&args.ledger).unwrap_or_else(|e| die(&e));
+    let mut cells = CellRow::of_runs(&rows, &ledger);
+    cells.extend(skipped.iter().map(|id| CellRow::skipped(id)));
+    let runs_path = args.report_dir.join(format!("runs_{stamp}.tsv"));
+    let cells_path = args.report_dir.join(format!("cells_{stamp}.tsv"));
+    let json_path = args.report_dir.join(format!("report_{stamp}.json"));
+    write_runs_tsv(&runs_path, &rows).unwrap_or_else(|e| eprintln!("warning: {e}"));
+    write_cells_tsv(&cells_path, &cells).unwrap_or_else(|e| eprintln!("warning: {e}"));
+    let meta = ReportMeta {
+        fields: vec![
+            ("stamp".into(), JsonValue::Str(stamp.clone())),
+            ("base_seed".into(), JsonValue::num(base_seed)),
+            ("workers".into(), JsonValue::Str(format!("{workers:?}"))),
+            ("runs".into(), JsonValue::num(dims.runs)),
+            ("mw_runs".into(), JsonValue::num(args.mw_runs)),
+            ("cells".into(), JsonValue::num(dims.cells.len())),
+            ("plan_runs".into(), JsonValue::num(plan.len())),
+            ("oracle_mode".into(), JsonValue::Str(mode.name().into())),
+            ("settled_check".into(), JsonValue::Str(if settled_fails { "fail" } else { "note" }.into())),
+            ("knobs".into(), JsonValue::Str(format!("{knobs:?}"))),
+            ("ledger".into(), JsonValue::Str(args.ledger.display().to_string())),
+            ("stopped_early".into(), JsonValue::Bool(stopped)),
+        ],
+        subjects: prepared
+            .iter()
+            .map(|p| {
+                vec![
+                    ("id".into(), JsonValue::Str(p.subject.id.clone())),
+                    ("formula".into(), JsonValue::Str(p.subject.formula.clone())),
+                    ("monpoly_formula".into(), JsonValue::Str(p.subject.monpoly_formula.clone())),
+                    ("sig".into(), JsonValue::Str(p.subject.sig.display().to_string())),
+                    ("log".into(), JsonValue::Str(p.subject.source.describe())),
+                    ("origin".into(), JsonValue::Str(p.subject.origin.clone())),
+                    ("flag_sets".into(), JsonValue::Str(p.subject.flag_sets.iter().map(|f| f.label()).collect::<Vec<_>>().join(","))),
+                    ("facts".into(), JsonValue::num(p.trace.fact_count())),
+                    ("verimon".into(), JsonValue::Bool(p.oracles.verimon)),
+                    ("invariance".into(), JsonValue::Bool(p.oracles.invariance)),
+                    ("oracle".into(), JsonValue::opt_str(p.verimon.as_ref().map(|v| v.file.display().to_string()))),
+                ]
+            })
+            .collect(),
+    };
+    write_report_json(&json_path, &meta, &rows).unwrap_or_else(|e| eprintln!("warning: {e}"));
+
+    // Per-cell timing (the historical matrix's summary).
+    if request.legacy {
+        println!();
+        for c in &cells {
+            let mut times: Vec<f64> =
+                rows.iter().filter(|r| r.key == c.key).filter_map(|r| r.summary.as_ref().map(|s| s.elapsed_s)).collect();
+            if times.is_empty() {
+                continue;
+            }
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            println!(
+                "  {} w{}: median {:.3}s over {} run(s) (min {:.3}s max {:.3}s)",
+                c.key.cell,
+                c.key.workers,
+                times[times.len() / 2],
+                times.len(),
+                times[0],
+                times[times.len() - 1]
+            );
+        }
+    }
+
+    // Multi-worker rates, then every single-worker cell that is not a PASS.
+    let multi: Vec<&CellRow> = cells.iter().filter(|c| c.key.workers > 1).collect();
+    if !multi.is_empty() {
+        println!("\nmulti-worker failure rates (fails/n, Wilson 95 %, ledger):");
+        for c in &multi {
+            let (lo, hi) = c.observed.wilson();
+            println!(
+                "  {:<9} {} {} {} w{}: {}/{} [{:.3}, {:.3}]{}{}",
+                c.verdict.label(),
+                c.key.entry,
+                c.key.flags,
+                c.key.cell,
+                c.key.workers,
+                c.observed.fails,
+                c.observed.n,
+                lo,
+                hi,
+                if c.observed.signature.is_empty() { String::new() } else { format!(" {}", c.observed.signature.render()) },
+                c.ledger.as_ref().map_or(String::new(), |l| format!("  ledger {}/{} {}", l.observed.fails, l.observed.n, l.observed.signature.render()))
+            );
+        }
+    }
+    let notable: Vec<&CellRow> = cells.iter().filter(|c| c.key.workers <= 1 && c.verdict != CellVerdict::Pass).collect();
+    if !notable.is_empty() {
+        println!("\ncells that are not PASS:");
+        for c in notable {
+            println!(
+                "  {:<9} {} {} {} w{}: {}/{} {}",
+                c.verdict.label(),
+                c.key.entry,
+                c.key.flags,
+                c.key.cell,
+                c.key.workers,
+                c.observed.fails,
+                c.observed.n,
+                c.observed.signature.render()
+            );
+        }
+    }
+
+    if args.record_ledger {
+        let commit = args.ledger_commit.as_deref().unwrap();
+        let recorded: Vec<&CellRow> = cells.iter().filter(|c| c.verdict != CellVerdict::Skipped).collect();
+        ledger.record(recorded.iter().map(|c| c.ledger_row(commit)));
+        ledger.write(&args.ledger).unwrap_or_else(|e| die(&e));
+        println!("\nledger: recorded {} cell(s) at {commit} in {} ({} rows)", recorded.len(), args.ledger.display(), ledger.len());
+    }
+
+    let passed = rows.iter().filter(|r| r.pass()).count();
+    let failing_cells = cells.iter().filter(|c| c.verdict.is_failure()).count();
+    println!(
+        "\n{passed}/{} runs passed; {} cell(s) FAIL; reports: {}, {}, {}",
+        rows.len(),
+        failing_cells,
+        runs_path.display(),
+        cells_path.display(),
+        json_path.display()
+    );
+    std::process::exit(if failing_cells == 0 && !stopped { 0 } else { 1 });
 }

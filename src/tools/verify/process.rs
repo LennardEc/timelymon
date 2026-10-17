@@ -1,7 +1,8 @@
 //! Wall-clock limits for verify's subprocesses and in-process runs (moved
 //! from `src/bin/verify.rs`).
 
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,37 +51,47 @@ pub fn run_with_deadline_fed(mut cmd: Command, input: Option<Vec<u8>>, limit: Op
         b
     });
 
+    let status = wait_or_kill(&mut child, limit)?;
+    // After a kill the drains (and the feed) end on their own once the
+    // child's pipes close.
+    if let Some(f) = feed {
+        let _ = f.join();
+    }
+    let stdout = drain_out.join().unwrap_or_default();
+    let stderr = drain_err.join().unwrap_or_default();
+    match status {
+        Some(status) => Ok(Output { status, stdout, stderr }),
+        None => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("no exit within {}s", limit.map_or(0, |l| l.as_secs())),
+        )),
+    }
+}
+
+/// Waits for `child` until `limit`; at the deadline it is killed and reaped,
+/// and the result is `None`.
+fn wait_or_kill(child: &mut Child, limit: Option<Duration>) -> std::io::Result<Option<ExitStatus>> {
     let started = Instant::now();
-    let status = loop {
+    loop {
         if let Some(status) = child.try_wait()? {
-            break status;
+            return Ok(Some(status));
         }
         if limit.is_some_and(|l| started.elapsed() >= l) {
             let _ = child.kill();
             let _ = child.wait();
-            // The drains (and the feed) end on their own once the killed
-            // child's pipes close.
-            let _ = drain_out.join();
-            let _ = drain_err.join();
-            if let Some(f) = feed {
-                let _ = f.join();
-            }
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                format!("no exit within {}s", limit.unwrap().as_secs()),
-            ));
+            return Ok(None);
         }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    if let Some(f) = feed {
-        let _ = f.join();
+        std::thread::sleep(Duration::from_millis(10));
     }
+}
 
-    Ok(Output {
-        status,
-        stdout: drain_out.join().unwrap_or_default(),
-        stderr: drain_err.join().unwrap_or_default(),
-    })
+/// Runs `cmd` with stdin and stdout closed and stderr written to `stderr`
+/// (a file, so nothing has to be drained), under a deadline. `None` = killed
+/// at the deadline. verify's child runs report through a record file.
+pub fn run_to_file(mut cmd: Command, stderr: &Path, limit: Option<Duration>) -> std::io::Result<Option<ExitStatus>> {
+    let err = std::fs::File::create(stderr)?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(err).spawn()?;
+    wait_or_kill(&mut child, limit)
 }
 
 /// Block until `done` is set or `limit` elapses. `true` means the deadline
@@ -200,6 +211,24 @@ mod oracle_deadline {
             .expect("child ran");
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "300000");
+    }
+
+    /// A child run's stderr lands in its file; the deadline kills a hang.
+    #[test]
+    fn run_to_file_keeps_stderr_and_kills_at_the_deadline() {
+        let dir = std::env::temp_dir().join(format!("verify_run_to_file_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let err = dir.join("child.stderr");
+        let status = super::run_to_file(sh("echo out; echo boom >&2; exit 3"), &err, Some(Duration::from_secs(30)))
+            .expect("child ran")
+            .expect("child exited");
+        assert_eq!(status.code(), Some(3));
+        assert_eq!(std::fs::read_to_string(&err).unwrap(), "boom\n");
+        let started = Instant::now();
+        let killed = super::run_to_file(sh("sleep 60"), &err, Some(Duration::from_millis(300))).expect("child ran");
+        assert!(killed.is_none());
+        assert!(started.elapsed() < Duration::from_secs(20));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `--oracle-timeout 0` means no limit, and must not be read as an

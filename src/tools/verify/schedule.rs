@@ -113,9 +113,10 @@ pub fn derived_seed(base: u64, label: &str, run: usize) -> u64 {
     h
 }
 
-/// An independent random stream of a schedule: FNV-1a over the seed and the
-/// stream's name.
-fn sub_stream(seed: u64, name: &str) -> StdRng {
+/// An independent random stream: FNV-1a over the seed and the stream's name
+/// (a schedule's `late`, `shuffled`, `islands` and `claim-lag` streams, and
+/// the plan's cell sample).
+pub fn sub_stream(seed: u64, name: &str) -> StdRng {
     let mut h = Fnv1a::default();
     h.eat(&seed.to_le_bytes());
     h.eat(name.as_bytes());
@@ -151,6 +152,19 @@ fn std_normal(rng: &mut StdRng) -> f64 {
     let u1: f64 = rng.random_range(1e-12..1.0f64);
     let u2: f64 = rng.random_range(0.0..1.0f64);
     (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+}
+
+/// A `.order` file (`[i, j, ...]`, written by a failing run; moved from
+/// verify.rs).
+pub fn read_order_file(path: &Path) -> Result<Vec<usize>, String> {
+    let content = std::fs::read_to_string(path).map_err(|e| format!("cannot read order file {}: {e}", path.display()))?;
+    content
+        .trim()
+        .trim_matches(&['[', ']'][..])
+        .split(',')
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().parse::<usize>().map_err(|e| format!("bad order file {}: {e}", path.display())))
+        .collect()
 }
 
 /// The length a `.order` file must have for this order, if it has one.

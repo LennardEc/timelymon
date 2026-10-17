@@ -5,4 +5,6 @@ pub mod paths;
 pub mod prefixed;
 pub mod shared_functions;
 pub mod shared_types;
+pub mod verdicts;
 pub mod verify;
+pub mod verify_matrix;

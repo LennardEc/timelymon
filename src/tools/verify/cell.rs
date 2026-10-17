@@ -41,6 +41,11 @@ pub trait Dimension: Copy + Eq + 'static {
     const ALL: &'static [Self];
     fn key(self) -> &'static str;
 
+    /// Every key, comma-separated (the default of a dimension's flag).
+    fn all_keys() -> String {
+        Self::ALL.iter().map(|d| d.key()).collect::<Vec<_>>().join(",")
+    }
+
     /// Case- and hyphen-insensitive (`in-order`, `inorder`, `InOrder`).
     fn parse(s: &str) -> Option<Self> {
         let norm = |x: &str| x.trim().to_ascii_lowercase().replace('-', "");

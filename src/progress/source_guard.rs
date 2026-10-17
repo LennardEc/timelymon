@@ -14,9 +14,44 @@ pub struct SourceCounters {
 }
 
 impl SourceCounters {
+    /// The field names, in [`SourceCounters::fields`] order (verify's record
+    /// files, TSV columns and JSON keys).
+    pub const NAMES: [&'static str; 6] = [
+        "ignored_watermarks",
+        "dropped_facts",
+        "malformed_facts",
+        "ts_violations",
+        "tp_ts_mismatches",
+        "tp_ts_claim_mismatches",
+    ];
+
     /// Nothing was refused, dropped or flagged.
     pub fn is_clean(&self) -> bool {
         *self == SourceCounters::default()
+    }
+
+    /// The six counts in [`SourceCounters::NAMES`] order.
+    pub fn fields(&self) -> [usize; 6] {
+        [
+            self.ignored_watermarks,
+            self.dropped_facts,
+            self.malformed_facts,
+            self.ts_violations,
+            self.tp_ts_mismatches,
+            self.tp_ts_claim_mismatches,
+        ]
+    }
+
+    pub fn from_fields(f: [usize; 6]) -> SourceCounters {
+        let [ignored_watermarks, dropped_facts, malformed_facts, ts_violations, tp_ts_mismatches, tp_ts_claim_mismatches] = f;
+        SourceCounters {
+            ignored_watermarks,
+            dropped_facts,
+            malformed_facts,
+            ts_violations,
+            tp_ts_mismatches,
+            tp_ts_claim_mismatches,
+        }
     }
 }
 

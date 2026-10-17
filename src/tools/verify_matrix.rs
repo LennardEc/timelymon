@@ -1,0 +1,718 @@
+//! The operator matrix: for every operator builder of the dataflow
+//! constructor, existing formulas over agreed inputs that exercise it, so
+//! `verify --operator <builder>` permutation-tests exactly the operators a
+//! refactor step touches. Every formula comes from an existing source (named
+//! in `source`); every log is a repo fixture or an agreed excerpt (a prefix of
+//! a Wikimedia excerpt, the permuted Nokia stream). The self-check test reads
+//! each formula's routed evaluation plan and asserts that it contains the
+//! builders the entry claims.
+//!
+//! Gaps (reported, not invented):
+//! - no existing formula over an existing signature is a GROUPED
+//!   non-temporal aggregation; the only one, `c <- CNT x; y P(x,y)` in
+//!   evaluation_plan_generator.rs, uses a predicate no signature declares;
+//!   `agg-1` covers the ungrouped one;
+//! - no existing formula reaches `since_agg_let_past` ([`GAPS`]): the SINCE
+//!   aggregations under LETPAST in the sources do not recurse, so the planner
+//!   makes them a plain LET over `since_agg`, and the recursive one
+//!   (regression_replays.sh:277) negates its SINCE, which is never fused.
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use crate::dataflow_constructor::dataflow_constructor::lazy_neg_since_shape;
+use crate::dataflow_constructor::evaluation_plan_generator::{
+    optimize_evaluation_plan, route_merged, variable_ordering, Expr,
+};
+use crate::tools::external_inputs::{InputRef, Root};
+use crate::tools::verify::plan::Subject;
+use crate::tools::verify::{DelayModel, MonitorFlags, OracleTpBase, ScheduleKnobs, TraceFormat, TraceSource};
+use crate::{generate_evaluation_plan, parse_formula};
+
+pub use crate::tools::verify::oracle::OracleChoice;
+
+/// The operator builders, named by the constructor's trait methods.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Builder {
+    OnceFinite,
+    OnceInfinite,
+    OnceAgg,
+    OnceAggLetPast,
+    SinceFinite,
+    SinceInfinite,
+    SinceAgg,
+    SinceAggLetPast,
+    NegSince,
+    LazyNegSinceJoin,
+    UntilFinite,
+    UntilInfinite,
+    UntilAgg,
+    NegUntil,
+    EventuallyFinite,
+    EventuallyInfinite,
+    EventuallyAgg,
+    Prev,
+    Next,
+    Aggregation,
+    Join,
+    AntiJoin,
+    AntiJoinLetPast,
+    Union,
+    Projection,
+    CrossProduct,
+    CrossProductLetPast,
+    LetPast,
+    MergedConnective,
+}
+
+impl Builder {
+    pub const ALL: &'static [Builder] = &[
+        Builder::OnceFinite,
+        Builder::OnceInfinite,
+        Builder::OnceAgg,
+        Builder::OnceAggLetPast,
+        Builder::SinceFinite,
+        Builder::SinceInfinite,
+        Builder::SinceAgg,
+        Builder::SinceAggLetPast,
+        Builder::NegSince,
+        Builder::LazyNegSinceJoin,
+        Builder::UntilFinite,
+        Builder::UntilInfinite,
+        Builder::UntilAgg,
+        Builder::NegUntil,
+        Builder::EventuallyFinite,
+        Builder::EventuallyInfinite,
+        Builder::EventuallyAgg,
+        Builder::Prev,
+        Builder::Next,
+        Builder::Aggregation,
+        Builder::Join,
+        Builder::AntiJoin,
+        Builder::AntiJoinLetPast,
+        Builder::Union,
+        Builder::Projection,
+        Builder::CrossProduct,
+        Builder::CrossProductLetPast,
+        Builder::LetPast,
+        Builder::MergedConnective,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Builder::OnceFinite => "once_finite",
+            Builder::OnceInfinite => "once_infinite",
+            Builder::OnceAgg => "once_agg",
+            Builder::OnceAggLetPast => "once_agg_let_past",
+            Builder::SinceFinite => "since_finite",
+            Builder::SinceInfinite => "since_infinite",
+            Builder::SinceAgg => "since_agg",
+            Builder::SinceAggLetPast => "since_agg_let_past",
+            Builder::NegSince => "neg_since",
+            Builder::LazyNegSinceJoin => "lazy_neg_since_join",
+            Builder::UntilFinite => "until_finite",
+            Builder::UntilInfinite => "until_infinite",
+            Builder::UntilAgg => "until_agg",
+            Builder::NegUntil => "neg_until",
+            Builder::EventuallyFinite => "eventually_finite",
+            Builder::EventuallyInfinite => "eventually_infinite",
+            Builder::EventuallyAgg => "eventually_agg",
+            Builder::Prev => "prev",
+            Builder::Next => "next",
+            Builder::Aggregation => "aggregation",
+            Builder::Join => "join",
+            Builder::AntiJoin => "anti_join",
+            Builder::AntiJoinLetPast => "anti_join_let_past",
+            Builder::Union => "union",
+            Builder::Projection => "projection",
+            Builder::CrossProduct => "cross_product",
+            Builder::CrossProductLetPast => "cross_product_let_past",
+            Builder::LetPast => "let_past",
+            Builder::MergedConnective => "merged_connective",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Builder> {
+        Builder::ALL.iter().copied().find(|b| b.name() == s.trim())
+    }
+
+    /// `--operator` patterns: a name, `<prefix>*` (e.g. `since_*`) or `all`.
+    pub fn matching(pattern: &str) -> Result<Vec<Builder>, String> {
+        let p = pattern.trim();
+        let found: Vec<Builder> = if p == "all" {
+            Builder::ALL.to_vec()
+        } else if let Some(prefix) = p.strip_suffix('*') {
+            Builder::ALL.iter().copied().filter(|b| b.name().starts_with(prefix)).collect()
+        } else {
+            Builder::parse(p).into_iter().collect()
+        };
+        if found.is_empty() {
+            let known: Vec<&str> = Builder::ALL.iter().map(|b| b.name()).collect();
+            return Err(format!("--operator `{p}` matches no builder; known: {}, or a prefix*, or all", known.join(", ")));
+        }
+        Ok(found)
+    }
+}
+
+/// Builders no existing source formula reaches (see the module doc).
+pub const GAPS: &[Builder] = &[Builder::SinceAggLetPast];
+
+/// Where an entry's formula comes from.
+#[derive(Clone, Copy, Debug)]
+pub enum FormulaSource {
+    Inline(&'static str),
+    File(InputRef),
+}
+
+/// A signature or log: a repo fixture (relative to the repo root, verify's
+/// working directory) or an agreed input outside the repo.
+#[derive(Clone, Copy, Debug)]
+pub enum LogRef {
+    Repo(&'static str),
+    External(InputRef),
+}
+
+impl LogRef {
+    pub fn path(&self) -> PathBuf {
+        match self {
+            LogRef::Repo(rel) => PathBuf::from(rel),
+            LogRef::External(r) => r.path(),
+        }
+    }
+
+    fn external(&self) -> Option<InputRef> {
+        match self {
+            LogRef::Repo(_) => None,
+            LogRef::External(r) => Some(*r),
+        }
+    }
+}
+
+/// One matrix row.
+#[derive(Clone, Copy, Debug)]
+pub struct MatrixEntry {
+    pub id: &'static str,
+    /// The builders the formula's plan uses (checked by the self-test).
+    pub builders: &'static [Builder],
+    pub formula: FormulaSource,
+    pub sig: LogRef,
+    pub log: LogRef,
+    pub format: TraceFormat,
+    pub prefix_lines: Option<usize>,
+    pub flag_sets: &'static [MonitorFlags],
+    pub unbounded_as: Option<&'static str>,
+    pub delay: DelayModel,
+    pub oracle: OracleChoice,
+    pub tp_base: OracleTpBase,
+    /// Where the formula comes from (file:line).
+    pub source: &'static str,
+}
+
+const PLAIN_FLAGS: MonitorFlags = MonitorFlags { tp_eq_ts: false, eager_neg_since: false, merged_connectives: false };
+const PLAIN: &[MonitorFlags] = &[PLAIN_FLAGS];
+const WIKIMEDIA_FLAGS: &[MonitorFlags] = &[PLAIN_FLAGS, MonitorFlags { tp_eq_ts: true, ..PLAIN_FLAGS }];
+const EAGER: &[MonitorFlags] = &[MonitorFlags { eager_neg_since: true, ..PLAIN_FLAGS }];
+const MERGED: &[MonitorFlags] = &[MonitorFlags { merged_connectives: true, ..PLAIN_FLAGS }];
+/// verify's historical delay model.
+const NORMAL: DelayModel = DelayModel::Normal { mean: 2.0, std: 5.0 };
+/// The Nokia disorder (disorder.py).
+const SPARSE: DelayModel = DelayModel::Sparse { fraction: 0.1, bound: 300 };
+
+const S: LogRef = LogRef::Repo("data/Linear/sig.sig");
+const T11: LogRef = LogRef::Repo("data/OpenBugs/t11_rand.csv");
+const T3: LogRef = LogRef::Repo("data/OpenBugs/t3_ties.csv");
+const AGG: LogRef = LogRef::Repo("data/Aggregation/agg_ab_small.csv");
+const LPC: LogRef = LogRef::Repo("data/Regression/letpast_cov.csv");
+const SF: LogRef = LogRef::Repo("data/OpenBugs/soak_flake_168.csv");
+
+const fn ext(root: Root, rel: &'static str, sha256: &'static str) -> InputRef {
+    InputRef { root, rel, sha256 }
+}
+
+const RC: InputRef = ext(Root::RcExcerpts, "rc_1M.log", "5b7cffb63297ad6fc8e7f9293599023dc4626af6e5842a250540edb89cc9cab2");
+const RCA: InputRef = ext(Root::RcExcerpts, "rc_a600_1M.log", "2f800395559b433ffb152249d6e8d2a8c7dbdaa7cbf79f490409cb4e26984dec");
+const RSIG: InputRef = ext(Root::WikimediaLive, "recentchange.sig", "261ac0f1e9848632f52bcd59f14a4d0f521f6bfc979ec633b17f3a90bdf601d8");
+const NK: InputRef = ext(Root::NokiaSynthetic, "stream.prefixed", "a0bc0508d6e32addb0e2b4e2abaa0be94e28eed11ef087b349b70697dc46ab98");
+const NSIG: InputRef = ext(Root::NokiaSynthetic, "nokia.sig", "3072014afb0029e9c5c0a6beeedfa823f450a399f172be7465d48467fe2a9624");
+/// Prefixes of the Wikimedia excerpts (agreed data): RC 20,000 lines; RCA
+/// 40,000 lines, which reach past its first WATERMARK at line 26,738.
+const RC_LINES: usize = 20_000;
+const RCA_LINES: usize = 40_000;
+
+/// A formula over repo fixtures, compared with VeriMon and by invariance.
+const fn repo(id: &'static str, builders: &'static [Builder], formula: &'static str, sig: LogRef, log: LogRef, source: &'static str) -> MatrixEntry {
+    MatrixEntry {
+        id,
+        builders,
+        formula: FormulaSource::Inline(formula),
+        sig,
+        log,
+        format: TraceFormat::Csv,
+        prefix_lines: None,
+        flag_sets: PLAIN,
+        unbounded_as: None,
+        delay: NORMAL,
+        oracle: OracleChoice::Auto,
+        tp_base: OracleTpBase::Zero,
+        source,
+    }
+}
+
+/// A Wikimedia formula over a prefix of an excerpt: plain and --tp-eq-ts,
+/// invariance only (VeriMon is too slow), MonPoly line 0 = the first tp.
+const fn wikimedia(id: &'static str, builders: &'static [Builder], dir: &'static str, sha256: &'static str, log: InputRef, lines: usize, source: &'static str) -> MatrixEntry {
+    MatrixEntry {
+        id,
+        builders,
+        formula: FormulaSource::File(ext(Root::WikimediaLive, dir, sha256)),
+        sig: LogRef::External(RSIG),
+        log: LogRef::External(log),
+        format: TraceFormat::Csv,
+        prefix_lines: Some(lines),
+        flag_sets: WIKIMEDIA_FLAGS,
+        unbounded_as: None,
+        delay: NORMAL,
+        oracle: OracleChoice::InvarianceOnly,
+        tp_base: OracleTpBase::Min,
+        source,
+    }
+}
+
+/// A Nokia policy over the permuted stream, with disorder.py's delay model.
+const fn nokia(id: &'static str, builders: &'static [Builder], rel: &'static str, sha256: &'static str) -> MatrixEntry {
+    MatrixEntry {
+        id,
+        builders,
+        formula: FormulaSource::File(ext(Root::NokiaSynthetic, rel, sha256)),
+        sig: LogRef::External(NSIG),
+        log: LogRef::External(NK),
+        format: TraceFormat::Prefixed,
+        prefix_lines: None,
+        flag_sets: PLAIN,
+        unbounded_as: None,
+        delay: SPARSE,
+        oracle: OracleChoice::Auto,
+        tp_base: OracleTpBase::Zero,
+        source: "tacas_submission/scripts/nokia/run.py",
+    }
+}
+
+use Builder::*;
+
+pub const MATRIX: &[MatrixEntry] = &[
+    // ONCE, finite
+    repo("once-1", &[OnceFinite, Join], "(ONCE [1,4] A(x0,x1)) AND B(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:23"),
+    repo(
+        "once-2",
+        &[OnceFinite, AntiJoin],
+        "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))",
+        LogRef::Repo("data/Regression/pf_straggler.sig"),
+        LogRef::Repo("data/Regression/pf_straggler.csv"),
+        "tests/tp_eq_ts_binary.rs:24; DECISIONS.md:24-26 (KI3)",
+    ),
+    repo("once-3", &[OnceFinite, Join], "B(x0,x1) AND ONCE [1,3] (ONCE [0,20] A(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:41"),
+    wikimedia("wm-R1", &[OnceFinite, Join, Projection], "progress_free_week/formulas/R1_bot_like_editing.mfotl", "08bbe414f60071b80eb94913469f0a98f4e097be3bf7c5768ec0a216127f8374", RC, RC_LINES, "measure.sh (R1)"),
+    wikimedia("wm-R2", &[OnceFinite, Join], "progress_free_week/formulas/R2_move_war.mfotl", "a73cbb6b545fe44e83bf4b76605e0800f6a0d50034d84821a50232ede6ee63cb", RC, RC_LINES, "measure.sh (R2)"),
+    wikimedia("wm-R3", &[OnceFinite, Join, Projection], "progress_free_week/formulas/R3_delete_recreate.mfotl", "cdf16604f87c6924e960e2a997922666ce69ecc0e5a958a883adfee62a4694bb", RC, RC_LINES, "measure.sh (R3)"),
+    wikimedia("wm-R4", &[OnceFinite, Join, Projection], "progress_free_week/formulas/R4_crosswiki_burst.mfotl", "97f503c3ae94ca3065846dc40d9731415a71775e148961fda8b2fd4e39b5fa8f", RC, RC_LINES, "measure.sh (R4)"),
+    nokia("nk-N5", &[OnceFinite, Join, Projection], "policies/N5_provenance.mfotl", "66c10ccb7ad8514b23bb70d5c19b5ec3419766c159cead69b918b9ece37fd660"),
+    nokia("nk-N6", &[OnceFinite, Join, Projection], "policies/N6_participant_burst.mfotl", "b944b155357210d855d9eda1a2e85f41699404ddb3dc3c4edaaf2b12ef1fc534"),
+    // ONCE, unbounded
+    MatrixEntry {
+        unbounded_as: Some("auto"),
+        ..repo("oinf-1", &[OnceInfinite, EventuallyFinite, Join], "(ONCE [0,*) A(x0,x1)) AND (EVENTUALLY [2,5] B(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:40")
+    },
+    repo("oinf-2", &[OnceInfinite], "ONCE [2,*) A(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:219"),
+    // ONCE aggregation
+    repo("oagg-1", &[OnceAgg], "z <- SUM x; y (ONCE [2,6] A(x,y))", S, AGG, "regression_replays.sh:77"),
+    repo("oagg-2", &[OnceAgg], "z <- SUM x; y (ONCE [2,6] A(x,y))", S, SF, "regression_replays.sh:77 + DECISIONS.md:19 (KI1)"),
+    repo("oagg-3", &[OnceAgg], "c <- CNT x0; x1 ONCE [0,3] A(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:240"),
+    wikimedia("wm-R7", &[OnceAgg, Projection], "open_loop_both_week/formulas/R8_mass_deletion.mfotl", "c5c9e0c0e6789ae4a9d3c0820d7e240c94a54b7b563e751cd75f50d7177d914d", RCA, RCA_LINES, "measure.sh (R7)"),
+    // A LETPAST whose definition does not mention itself is planned as a
+    // plain LET: oaggl-1 runs once_agg, not its LETPAST twin; oaggl-2 recurses.
+    repo("oaggl-1", &[OnceAgg], "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:174"),
+    repo(
+        "oaggl-2",
+        &[OnceAggLetPast, AntiJoinLetPast, LetPast],
+        "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT rec(x,y))))) IN rec(z,y)",
+        S,
+        LPC,
+        "regression_replays.sh:238",
+    ),
+    // SINCE, finite
+    repo("since-1", &[SinceFinite], "A(x0,x1) SINCE [0,7] B(x0,x1)", S, T11, "tests/monitorability_gate.rs:210"),
+    repo("since-2", &[SinceFinite], "A(x0,x1) SINCE [1,4] B(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:224"),
+    wikimedia("wm-D11", &[SinceFinite, Projection], "open_loop_both_week/formulas/D11_since_0_b_sustained.mfotl", "a144bf32f7de28de24d2b2f5fb6f1e464ef722a8325a473041bb87167bea0c6b", RC, RC_LINES, "open_loop_both_week/formulas/D11"),
+    // SINCE, unbounded
+    MatrixEntry {
+        unbounded_as: Some("auto"),
+        ..repo("sinf-1", &[SinceInfinite], "A(x0,x1) SINCE [2,*) B(x0,x1)", S, T11, "regression_replays.sh:51")
+    },
+    repo("sinf-2", &[SinceInfinite], "A(x0,x1) SINCE [0,*) B(x0,x1)", S, T11, "tests/monitorability_gate.rs:211"),
+    // SINCE aggregation
+    repo("sagg-1", &[SinceAgg], "z <- SUM x; y (B(x,y) SINCE [2,6] A(x,y))", S, AGG, "regression_replays.sh:80"),
+    repo("sagg-2", &[SinceAgg], "z <- SUM x; y (B(x,y) SINCE [2,6] A(x,y))", S, SF, "regression_replays.sh:80 + DECISIONS.md:19 (KI1)"),
+    repo("sagg-3", &[SinceAgg], "z <- SUM x; y (B(y,x) SINCE [2,6] A(x,y))", S, LogRef::Repo("data/Regression/since_agg_perm_lhs.csv"), "data/OpenBugs/README.md:272"),
+    repo("sagg-4", &[SinceAgg, Projection], "z <- SUM y; x ((EXISTS w. B(w,y)) SINCE [2,6] A(x,y))", S, LogRef::Repo("data/Regression/since_agg_short_lhs.csv"), "data/OpenBugs/README.md:274"),
+    // Non-recursive, so planned as a LET over since_agg (see GAPS).
+    repo("saggl-1", &[SinceAgg], "LETPAST rec(z,y) = (z <- SUM x; y (B(x,y) SINCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:170"),
+    repo("saggl-2", &[SinceAgg], "LETPAST rec(z,y) = (z <- MED x; y (B(x,y) SINCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:178"),
+    // negated SINCE
+    repo("nsince-1", &[NegSince], "(NOT A(x0,x1)) SINCE [0,7] B(x0,x1)", S, LogRef::Repo("data/OpenBugs/t12_min.csv"), "regression_replays.sh:66"),
+    repo("nsince-2", &[NegSince], "(NOT A(x0,x1)) SINCE [0,7] B(x0,x1)", S, T11, "regression_replays.sh:70"),
+    repo("nsince-3", &[NegSince], "(NOT A(x0,x1)) SINCE [2,*) B(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:228"),
+    MatrixEntry {
+        flag_sets: EAGER,
+        ..repo("nsince-eager", &[NegSince, Join], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/lazy_neg_since_undated.rs:15")
+    },
+    repo("lazy-1", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/lazy_neg_since_undated.rs:15"),
+    repo("lazy-2", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, SF, "tests/lazy_neg_since_undated.rs:15"),
+    wikimedia("wm-R5", &[LazyNegSinceJoin], "open_loop_both_week/formulas/R6_block_evasion.mfotl", "3e28d8df2aacf2de42afbf628c1a2713cbf2e837842e386c1f209fe53b7ab351", RCA, RCA_LINES, "measure.sh (R5; KI4 under tp-eq-ts, -w 2)"),
+    wikimedia("wm-D17", &[LazyNegSinceJoin], "open_loop_both_week/formulas/D17_negsince_block_24h.mfotl", "31b137d3725190fd4aab93b62119fdafde45f32d3a2db6f9cc29d3fcc0fa5adf", RC, RC_LINES, "open_loop_both_week/formulas/D17"),
+    // UNTIL, finite
+    repo("until-1", &[UntilFinite], "A(x0,x1) UNTIL [1,7] B(x0,x1)", S, T3, "regression_replays.sh:27"),
+    repo("until-2", &[UntilFinite], "A(x0,x1) UNTIL [2,5] B(x0,x1)", S, T3, "regression_replays.sh:39"),
+    wikimedia("wm-D14", &[UntilFinite, Projection], "open_loop_both_week/formulas/D14_until_0_b_sustained.mfotl", "271eb02069fe3707b0299d0330ffdabb11fc3aca79d67f37e6c8eb69cd4a743f", RC, RC_LINES, "open_loop_both_week/formulas/D14"),
+    // UNTIL, unbounded
+    MatrixEntry {
+        unbounded_as: Some("auto"),
+        ..repo("uinf-1", &[UntilInfinite], "A(x0,x1) UNTIL [1,*) B(x0,x1)", S, LogRef::Repo("data/OpenBugs/q0.csv"), "regression_replays.sh:30")
+    },
+    // UNTIL aggregation
+    repo("uagg-1", &[UntilAgg], "z <- SUM x; y (B(x,y) UNTIL [2,6] A(x,y))", S, AGG, "regression_replays.sh:83"),
+    repo("uagg-2", &[UntilAgg], "z <- CNT x; y (B(x,y) UNTIL [0,6] A(x,y))", S, T11, "regression_replays.sh:354"),
+    // negated UNTIL
+    repo("nuntil-1", &[NegUntil], "(NOT A(x0,x1)) UNTIL [3,7] B(x0,x1)", S, LogRef::Repo("data/Regression/neguntil_straddle_ooo.csv"), "regression_replays.sh:160"),
+    repo("nuntil-2", &[NegUntil, OnceFinite], "(NOT A(x0,x1)) UNTIL [0,4] (ONCE [1,2] B(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:38"),
+    nokia("nk-N3", &[NegUntil, Join, Projection], "policies/N3_first_copy.mfotl", "d4ed3fe5c79d8fd5fa8c15387e3c0f6aa4dc9efe06f02fdb663866552f1aca69"),
+    wikimedia("wm-D18", &[NegUntil, Join], "open_loop_both_week/formulas/D18_neguntil_patrol_before_delete.mfotl", "9162819fcdcf02c38ddf4ba19b5f4f5ea5c3428977b45df0bf5b64351a531f46", RC, RC_LINES, "open_loop_both_week/formulas/D18"),
+    // EVENTUALLY, finite
+    repo("ev-1", &[EventuallyFinite, Join], "B(x0,x1) AND EVENTUALLY [2,5] A(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:27"),
+    repo("ev-2", &[EventuallyFinite, AntiJoin], "B(x0,x1) AND NOT EVENTUALLY [1,3] A(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:26"),
+    wikimedia("wm-R6", &[EventuallyFinite, AntiJoin, Union], "open_loop_both_week/formulas/R7_patrol_latency.mfotl", "e3e6a031635f0b03ac19085a43db29c0b5f5e1a47581bd988adbd2a12a012fb8", RCA, RCA_LINES, "measure.sh (R6)"),
+    nokia("nk-N1", &[EventuallyFinite], "policies/N1_copy.mfotl", "af8150a407022472fa847326b95150677db64c02fa28fb73384336f38e04813c"),
+    nokia("nk-N2", &[EventuallyFinite], "policies/N2_participant_returns.mfotl", "4c35d5cd694963c776bac5240ee9e46f8f75e692d5083a333149bf3b9e0aadc0"),
+    nokia("nk-N4", &[EventuallyFinite, AntiJoin], "policies/N4_no_recopy.mfotl", "cbc6ae4d81f6771431fa68b814c997ee8d916fa0f07d33980786cb2f583192e8"),
+    // EVENTUALLY, unbounded
+    MatrixEntry {
+        unbounded_as: Some("auto"),
+        ..repo("evinf-1", &[EventuallyInfinite, EventuallyFinite, AntiJoin], "(EVENTUALLY [0,*) B(x0,x1)) AND NOT (EVENTUALLY [2,5] A(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:32")
+    },
+    // EVENTUALLY aggregation
+    repo("evagg-1", &[EventuallyAgg], "z <- SUM x; y (EVENTUALLY [2,6] A(x,y))", S, T11, "regression_replays.sh:358"),
+    repo("evagg-2", &[EventuallyAgg, OnceFinite], "z <- SUM x; y (EVENTUALLY [0,3] (ONCE [0,2] A(x,y)))", S, T11, "tests/tp_eq_ts_binary.rs:36"),
+    // PREVIOUS, NEXT
+    repo("prev-1", &[Prev], "PREVIOUS [0,2] A(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:221"),
+    repo("prev-2", &[Prev, EventuallyAgg], "PREVIOUS [0,5] (z <- CNT x; y (EVENTUALLY [2,6] A(x,y)))", S, T11, "regression_replays.sh:350"),
+    repo("next-1", &[Next], "NEXT [0,2] A(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:233"),
+    repo("next-2", &[Next, OnceFinite], "NEXT [0,3] (ONCE [2,4] A(x0,x1))", S, T11, "tp_eq_ts_equivalence_test.rs:271"),
+    // non-temporal aggregation (ungrouped; see the gap above)
+    repo("agg-1", &[Aggregation], "s <- SUM x (A(x,y))", S, AGG, "dataflow_constructor_test.rs:1438"),
+    // relational
+    repo("join-1", &[Join, OnceFinite], "(ONCE [0,20] A(x0,x1)) AND (ONCE [1,3] B(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:39"),
+    repo("join-2", &[Join, OnceFinite], "((ONCE [0,10) A(a,b)) AND B(b,c)) AND (ONCE [0,10) C(c,d))", S, T11, "verify.rs:212 (preset Linear)"),
+    repo("join-3", &[Join, OnceFinite], "((ONCE [0,10) A(a,b)) AND B(b,c)) AND (ONCE [0,10) C(c,a))", S, T11, "verify.rs:214 (preset Triangle)"),
+    repo("anti-1", &[AntiJoin], "A(x0,x1) AND NOT B(x0,x1)", S, T11, "tests/relational_island_claims.rs:189"),
+    repo(
+        "anti-2",
+        &[AntiJoin],
+        "A(x0,x1,x2) AND NOT B(x1,x2,x0)",
+        LogRef::Repo("data/Regression/sig3_cycle.sig"),
+        LogRef::Repo("data/Regression/anti_join_3cycle_rich.csv"),
+        "regression_replays.sh:132",
+    ),
+    repo("anti-3", &[AntiJoin, Projection], "A(x0,x1) AND NOT (EXISTS x2. B(x0,x2))", S, T11, "tests/relational_island_claims.rs:197"),
+    repo("anti-4", &[AntiJoin, EventuallyFinite], "A(x0,x1) AND NOT (EVENTUALLY [0,3] B(x0,x1))", S, T11, "regression_replays.sh:385"),
+    nokia("nk-N7", &[AntiJoin, OnceFinite], "policies/N7_fresh_insert.mfotl", "16e06637b7ff136da533bcc909fc6d9b6b2af061c11bea129b76b9a874372662"),
+    nokia("nk-N8", &[AntiJoin, OnceFinite], "policies/N8_fresh_copy.mfotl", "2e6002d03137a80b7e703e6e83dfe53861af7414cca81f8de384e633c8c971e1"),
+    repo("union-1", &[Union, OnceFinite], "(ONCE[0,5] A(x0,x1)) OR B(x0,x1)", S, T11, "regression_replays.sh:320"),
+    repo("union-2", &[Union, OnceFinite, EventuallyFinite], "B(x0,x1) AND ((ONCE [0,2] A(x0,x1)) OR (EVENTUALLY [1,2] A(x0,x1)))", S, T11, "tp_eq_ts_equivalence_test.rs:254"),
+    repo("proj-1", &[Projection, AntiJoin], "EXISTS x0. EXISTS x1. (A(x0,x1) AND NOT B(x0,x1))", S, T11, "tests/relational_island_claims.rs:207"),
+    repo("cross-1", &[CrossProduct, EventuallyFinite], "A(x0,x1) AND (EVENTUALLY [0,3] B(x2,x3))", S, T11, "regression_replays.sh:389"),
+    repo("cross-2", &[CrossProduct, Projection], "EXISTS x1. EXISTS x3. (A(x0,x1) AND B(x2,x3))", S, T11, "tests/relational_island_claims.rs:231"),
+    // LETPAST
+    repo("lp-1", &[LetPast, AntiJoinLetPast, OnceFinite], "LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT B(x,y)))) IN rec(x,y)", S, LPC, "regression_replays.sh:194"),
+    repo("lp-2", &[LetPast, CrossProductLetPast], "LETPAST rec(x,y) = (ONCE[1,5] (EXISTS u. (EXISTS v. ((rec(x,y) OR A(x,y)) AND B(u,v))))) IN rec(x,y)", S, LPC, "regression_replays.sh:202"),
+    repo("lp-3", &[LetPast, NegSince], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,5] rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:265"),
+    repo(
+        "lp-4",
+        &[LetPast, Prev, AntiJoinLetPast],
+        "LETPAST rec(x,y) = (B(x,y)) OR (LET q(x,y) = ((PREVIOUS [1,5] rec(x,y)) OR (BB(x,y))) IN ((A(x,y)) AND (NOT q(x,y)))) IN rec(x,y)",
+        S,
+        LPC,
+        "regression_replays.sh:300",
+    ),
+    repo("lp-5", &[LetPast, NegSince], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,*) rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:273"),
+    // merged connectives
+    MatrixEntry {
+        flag_sets: MERGED,
+        ..repo("merged-1", &[MergedConnective], "(ONCE[0,3] A(x0,x1)) AND NOT (ONCE[0,3] B(x1,x0))", S, LogRef::Repo("data/Regression/merged_swap.csv"), "regression_replays.sh:143")
+    },
+    MatrixEntry {
+        flag_sets: MERGED,
+        ..repo("merged-2", &[MergedConnective], "(ONCE[0,3] A(x0,x1)) OR (ONCE[0,3] B(x1,x0))", S, LogRef::Repo("data/Regression/merged_swap.csv"), "regression_replays.sh:147")
+    },
+];
+
+/// The entries that claim one of `operator`, or whose id is in `entries`, in
+/// matrix order.
+pub fn select(operator: &[Builder], entries: &[&str]) -> Vec<&'static MatrixEntry> {
+    MATRIX
+        .iter()
+        .filter(|e| e.builders.iter().any(|b| operator.contains(b)) || entries.contains(&e.id))
+        .collect()
+}
+
+pub fn entry(id: &str) -> Option<&'static MatrixEntry> {
+    MATRIX.iter().find(|e| e.id == id)
+}
+
+impl MatrixEntry {
+    /// The agreed inputs outside the repo (formula file, signature, log).
+    pub fn external_inputs(&self) -> Vec<InputRef> {
+        let formula = match self.formula {
+            FormulaSource::File(r) => Some(r),
+            FormulaSource::Inline(_) => None,
+        };
+        formula.into_iter().chain(self.sig.external()).chain(self.log.external()).collect()
+    }
+
+    /// The files the entry needs that do not exist.
+    pub fn missing_inputs(&self) -> Vec<PathBuf> {
+        let formula = match self.formula {
+            FormulaSource::File(r) => Some(r.path()),
+            FormulaSource::Inline(_) => None,
+        };
+        formula.into_iter().chain([self.sig.path(), self.log.path()]).filter(|p| !p.is_file()).collect()
+    }
+
+    /// The formula text (a file's, trimmed).
+    pub fn formula_text(&self) -> Result<String, String> {
+        match self.formula {
+            FormulaSource::Inline(f) => Ok(f.to_string()),
+            FormulaSource::File(r) => std::fs::read_to_string(r.path())
+                .map(|t| t.trim().to_string())
+                .map_err(|e| format!("cannot read {}: {e}", r.path().display())),
+        }
+    }
+
+    /// The subject verify runs; `knobs` are the command line's, with the
+    /// entry's delay model. `Err` names the missing inputs.
+    pub fn subject(&self, knobs: &ScheduleKnobs) -> Result<Subject, Vec<PathBuf>> {
+        let missing = self.missing_inputs();
+        if !missing.is_empty() {
+            return Err(missing);
+        }
+        let formula = self.formula_text().map_err(|_| vec![PathBuf::from(self.id)])?;
+        Ok(Subject {
+            id: self.id.to_string(),
+            monpoly_formula: formula.clone(),
+            formula,
+            sig: self.sig.path(),
+            source: TraceSource { path: self.log.path(), format: self.format, prefix_lines: self.prefix_lines },
+            flag_sets: self.flag_sets.to_vec(),
+            unbounded_as: self.unbounded_as.map(str::to_string),
+            knobs: ScheduleKnobs { delay: self.delay, ..*knobs },
+            oracle: self.oracle,
+            tp_base: self.tp_base,
+            verimon_log: None,
+            origin: self.source.to_string(),
+            external: self.external_inputs(),
+        }
+        .validated())
+    }
+}
+
+/// The builders a routed evaluation plan uses under `flags`, read off the
+/// plan: finite vs unbounded from the interval; `*LetPast` for a node inside
+/// a LETPAST definition; a lazy negated SINCE join for a join of the shape
+/// `lazy_neg_since_shape` accepts (when the flags keep it lazy and it is not
+/// inside a LETPAST definition); a cross product for a join whose operands
+/// share no free variable.
+pub fn plan_builders(plan: &Expr, flags: &MonitorFlags) -> BTreeSet<Builder> {
+    fn walk(e: &Expr, lazy: bool, in_let_past: bool, out: &mut BTreeSet<Builder>) {
+        let mut add = |plain: Builder, let_past: Builder| {
+            out.insert(if in_let_past { let_past } else { plain });
+        };
+        match e {
+            Expr::Once(_, i) => {
+                let b = if i.is_infinite() { OnceInfinite } else { OnceFinite };
+                add(b, b)
+            }
+            Expr::Eventually(_, i) => {
+                let b = if i.is_infinite() { EventuallyInfinite } else { EventuallyFinite };
+                add(b, b)
+            }
+            Expr::Since(_, _, i) => {
+                let b = if i.is_infinite() { SinceInfinite } else { SinceFinite };
+                add(b, b)
+            }
+            Expr::Until(_, _, i) => {
+                let b = if i.is_infinite() { UntilInfinite } else { UntilFinite };
+                add(b, b)
+            }
+            Expr::NegSince(..) => add(NegSince, NegSince),
+            Expr::NegUntil(..) => add(NegUntil, NegUntil),
+            Expr::OnceAgg(..) => add(OnceAgg, OnceAggLetPast),
+            Expr::SinceAgg(..) => add(SinceAgg, SinceAggLetPast),
+            Expr::UntilAgg(..) => add(UntilAgg, UntilAgg),
+            Expr::EventuallyAgg(..) => add(EventuallyAgg, EventuallyAgg),
+            Expr::Aggregation(..) => add(Aggregation, Aggregation),
+            Expr::Prev(..) => add(Prev, Prev),
+            Expr::Next(..) => add(Next, Next),
+            Expr::UnionJoin(..) => add(Union, Union),
+            Expr::Antijoin(..) => add(AntiJoin, AntiJoinLetPast),
+            Expr::Project(..) => add(Projection, Projection),
+            Expr::LetPast(..) => add(LetPast, LetPast),
+            Expr::TemporalConnectiveJoin(..) | Expr::TemporalConnectiveUnion(..) | Expr::TemporalConnectiveAntiJoin(..) => {
+                add(MergedConnective, MergedConnective)
+            }
+            Expr::Join(a, b) => {
+                if lazy && !in_let_past {
+                    if let Some((b_plan, alpha, beta, _, _)) = lazy_neg_since_shape(a, b) {
+                        out.insert(LazyNegSinceJoin);
+                        for child in [b_plan, alpha, beta] {
+                            walk(child, lazy, in_let_past, out);
+                        }
+                        return;
+                    }
+                }
+                let left: BTreeSet<String> = variable_ordering(*a.clone()).into_iter().collect();
+                let right: BTreeSet<String> = variable_ordering(*b.clone()).into_iter().collect();
+                if left.is_disjoint(&right) {
+                    add(CrossProduct, CrossProductLetPast)
+                } else {
+                    add(Join, Join)
+                }
+            }
+            _ => {}
+        }
+        match e {
+            Expr::LetPast(_, _, alpha, beta) => {
+                walk(alpha, lazy, true, out);
+                walk(beta, lazy, in_let_past, out);
+            }
+            _ => {
+                for child in children(e) {
+                    walk(child, lazy, in_let_past, out);
+                }
+            }
+        }
+    }
+    let mut out = BTreeSet::new();
+    walk(plan, !flags.eager_neg_since, false, &mut out);
+    out
+}
+
+/// The direct sub-plans of a node.
+fn children(e: &Expr) -> Vec<&Expr> {
+    match e {
+        Expr::FULL | Expr::EMPTY | Expr::Fact(..) | Expr::Equals(..) | Expr::VarEquals(..) | Expr::Error(_) => Vec::new(),
+        Expr::Not(a)
+        | Expr::Once(a, _)
+        | Expr::Eventually(a, _)
+        | Expr::Next(a, _)
+        | Expr::Prev(a, _)
+        | Expr::Project(_, a)
+        | Expr::ExtendVar(_, _, a)
+        | Expr::ExtendVal(_, _, a)
+        | Expr::Filter(_, _, a, _)
+        | Expr::NegFilter(_, _, a)
+        | Expr::Aggregation(_, _, _, _, a)
+        | Expr::OnceAgg(_, _, _, _, a, _)
+        | Expr::EventuallyAgg(_, _, _, _, a, _)
+        | Expr::MultiTemporal(_, a) => vec![a],
+        Expr::Join(a, b)
+        | Expr::UnionJoin(a, b)
+        | Expr::Antijoin(a, b)
+        | Expr::Since(a, b, _)
+        | Expr::Until(a, b, _)
+        | Expr::NegSince(a, b, _)
+        | Expr::NegUntil(a, b, _)
+        | Expr::SinceAgg(_, _, _, _, a, b, _)
+        | Expr::UntilAgg(_, _, _, _, a, b, _)
+        | Expr::LetSimple(_, _, a, b)
+        | Expr::LetPast(_, _, a, b)
+        | Expr::TemporalConnectiveJoin(_, _, a, b)
+        | Expr::TemporalConnectiveUnion(_, _, a, b)
+        | Expr::TemporalConnectiveAntiJoin(_, _, a, b) => vec![a, b],
+    }
+}
+
+/// The routed plan the constructor builds for `formula` under `flags`.
+pub fn routed_plan(formula: &str, flags: &MonitorFlags, sig: &std::path::Path) -> Expr {
+    route_merged(optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(formula))), &flags.options(sig))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check_monitorable;
+
+    #[test]
+    fn ids_are_unique_and_names_round_trip() {
+        let mut ids = BTreeSet::new();
+        for e in MATRIX {
+            assert!(ids.insert(e.id), "duplicate id {}", e.id);
+            assert!(!e.builders.is_empty() && !e.flag_sets.is_empty(), "{}", e.id);
+        }
+        for &b in Builder::ALL {
+            assert_eq!(Builder::parse(b.name()), Some(b));
+        }
+        assert_eq!(Builder::matching("since_*").unwrap(), vec![SinceFinite, SinceInfinite, SinceAgg, SinceAggLetPast]);
+        assert_eq!(Builder::matching("all").unwrap().len(), Builder::ALL.len());
+        assert!(Builder::matching("sinse").is_err());
+        let picked: Vec<&str> = select(&[UntilAgg], &["agg-1"]).iter().map(|e| e.id).collect();
+        assert_eq!(picked, vec!["uagg-1", "uagg-2", "agg-1"]);
+        // Every builder has an entry, except the reported gaps.
+        for &b in Builder::ALL {
+            assert_eq!(select(&[b], &[]).is_empty(), GAPS.contains(&b), "{}", b.name());
+        }
+    }
+
+    /// For every entry whose files exist: the formula parses and is
+    /// monitorable, the sig and log exist (external formula and signature
+    /// files have their recorded digests), and the routed plan of every flag
+    /// set contains each claimed builder.
+    #[test]
+    fn every_entry_exercises_its_builders() {
+        let mut skipped = Vec::new();
+        let mut wrong = Vec::new();
+        let mut checked = 0;
+        for e in MATRIX {
+            let missing = e.missing_inputs();
+            if !missing.is_empty() {
+                skipped.push(format!("{} ({})", e.id, missing.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")));
+                continue;
+            }
+            for r in e.external_inputs() {
+                if r.rel.ends_with(".mfotl") || r.rel.ends_with(".sig") {
+                    r.check_digest().unwrap_or_else(|err| panic!("{}: {err}", e.id));
+                }
+            }
+            let formula = e.formula_text().unwrap();
+            check_monitorable(&parse_formula(&formula)).unwrap_or_else(|err| panic!("{}: not monitorable: {err}", e.id));
+            for flags in e.flag_sets {
+                let plan = routed_plan(&formula, flags, &e.sig.path());
+                let found = plan_builders(&plan, flags);
+                for b in e.builders.iter().filter(|b| !found.contains(b)) {
+                    wrong.push(format!(
+                        "{} ({}): the plan has no {} under {}; it has {:?}\n  plan: {plan:?}",
+                        e.id,
+                        e.source,
+                        b.name(),
+                        flags.label(),
+                        found.iter().map(|b| b.name()).collect::<Vec<_>>()
+                    ));
+                }
+            }
+            checked += 1;
+        }
+        if !skipped.is_empty() {
+            eprintln!("verify_matrix: skipped (inputs absent): {}", skipped.join("; "));
+        }
+        assert!(wrong.is_empty(), "{} claim(s) the plans do not hold:\n{}", wrong.len(), wrong.join("\n"));
+        assert!(checked >= MATRIX.len() - skipped.len());
+        assert!(checked > 0);
+    }
+}

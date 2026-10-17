@@ -16,6 +16,7 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::parser::csv_parser::parse_verimon_results;
 use crate::parser::formula_syntax_tree::{Arg, Constant, Formula};
 use crate::tools::shared_functions::write_data_file;
+use crate::tools::verdicts::{Normalize, VerdictMultiset};
 
 /// Which trace tp the MonPoly log's first line is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,85 @@ impl OracleTpBase {
             OracleTpBase::Zero => 0,
             OracleTpBase::Min => trace.min_tp().unwrap_or(0),
         }
+    }
+}
+
+/// Which oracles a subject allows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OracleChoice {
+    /// VeriMon when the trace is small enough and the binary exists, and the
+    /// invariance oracle.
+    Auto,
+    /// Only permutation invariance (VeriMon is too slow on the trace).
+    InvarianceOnly,
+}
+
+/// The oracles the command line asks for (`--oracle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OracleMode {
+    /// Invariance always; VeriMon when the subject allows it, the trace has at
+    /// most `--oracle-max-facts` facts and the binary exists.
+    Auto,
+    /// VeriMon only (verify's historical oracle).
+    VeriMon,
+    Invariance,
+    /// Both; VeriMon is required.
+    Both,
+    /// Neither: only the run's own checks (exit, settled, guard).
+    None,
+}
+
+/// The oracles one subject runs with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OracleUse {
+    pub verimon: bool,
+    pub invariance: bool,
+}
+
+impl OracleMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            OracleMode::Auto => "auto",
+            OracleMode::VeriMon => "verimon",
+            OracleMode::Invariance => "invariance",
+            OracleMode::Both => "both",
+            OracleMode::None => "none",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<OracleMode> {
+        [OracleMode::Auto, OracleMode::VeriMon, OracleMode::Invariance, OracleMode::Both, OracleMode::None]
+            .into_iter()
+            .find(|m| m.name() == s.trim())
+    }
+
+    /// The oracles for a subject with `facts` facts; `available`: the VeriMon
+    /// binary exists or a pre-computed oracle file is given. An explicit
+    /// VeriMon request without it is an error; `auto` falls back to invariance.
+    pub fn resolve(self, choice: OracleChoice, facts: usize, max_facts: usize, available: bool) -> Result<OracleUse, String> {
+        let required = |what: &str| -> Result<(), String> {
+            if available {
+                Ok(())
+            } else {
+                Err(format!("--oracle {what} needs VeriMon, which is not available (pass --verimon or --oracle-file)"))
+            }
+        };
+        Ok(match self {
+            OracleMode::None => OracleUse { verimon: false, invariance: false },
+            OracleMode::Invariance => OracleUse { verimon: false, invariance: true },
+            OracleMode::VeriMon => {
+                required("verimon")?;
+                OracleUse { verimon: true, invariance: false }
+            }
+            OracleMode::Both => {
+                required("both")?;
+                OracleUse { verimon: true, invariance: true }
+            }
+            OracleMode::Auto => OracleUse {
+                verimon: choice == OracleChoice::Auto && facts <= max_facts && available,
+                invariance: true,
+            },
+        })
     }
 }
 
@@ -195,7 +275,7 @@ pub fn write_monpoly_log(trace: &Trace, base: OracleTpBase, out: &Path) -> Resul
 pub fn ensure_oracle(spec: &OracleSpec, given: Option<&Path>) -> Result<PathBuf, String> {
     if let Some(p) = given {
         if !p.exists() {
-            return Err(format!("--oracle file {} does not exist", p.display()));
+            return Err(format!("--oracle-file {} does not exist", p.display()));
         }
         return Ok(p.to_path_buf());
     }
@@ -253,7 +333,7 @@ pub fn ensure_oracle(spec: &OracleSpec, given: Option<&Path>) -> Result<PathBuf,
                 "oracle timed out: VeriMon did not finish within {}s and was killed.\n\
                  Nothing was cached, so this is safe to retry. Raise the limit with \
                  --oracle-timeout <secs> (0 = no limit), or pass a pre-computed \
-                 --oracle file.\n\
+                 --oracle-file.\n\
                  formula: {}\n\
                  log:     {}",
                 spec.timeout.map_or(0, |t| t.as_secs()),
@@ -263,7 +343,7 @@ pub fn ensure_oracle(spec: &OracleSpec, given: Option<&Path>) -> Result<PathBuf,
         } else {
             format!(
                 "cannot run VeriMon at {verimon}: {e}\n\
-                 (pass --verimon <path>, adjust src/tools/paths.rs or pass a pre-computed --oracle file)"
+                 (pass --verimon <path>, adjust src/tools/paths.rs or pass a pre-computed --oracle-file)"
             )
         }
     })?;
@@ -290,25 +370,29 @@ pub fn ensure_oracle(spec: &OracleSpec, given: Option<&Path>) -> Result<PathBuf,
     Ok(cache)
 }
 
-/// The oracle's verdicts per trace tp.
-pub fn load_oracle(path: &Path, base: OracleTpBase, trace: &Trace) -> HashMap<usize, Vec<Vec<Constant>>> {
-    let parsed = parse_verimon_results(path.to_string_lossy().to_string(), (false, 0));
+/// The oracle's verdicts per trace tp, numerically normalized (VeriMon's
+/// printer is lossy on floats).
+pub fn load_oracle(path: &Path, base: OracleTpBase, trace: &Trace) -> VerdictMultiset {
+    let parsed: HashMap<usize, Vec<Vec<Constant>>> = parse_verimon_results(path.to_string_lossy().to_string(), (false, 0));
     let origin = base.origin(trace);
-    if origin == 0 {
-        return parsed;
+    let mut expected = VerdictMultiset::default();
+    for (tp, vals) in parsed {
+        for val in vals {
+            expected.insert(tp + origin, &val, Normalize::Numeric);
+        }
     }
-    parsed.into_iter().map(|(tp, v)| (tp + origin, v)).collect()
+    expected
 }
 
 /// An empty oracle makes every comparison vacuous — historically several
 /// bundled configurations "passed" this way for years. Make it unmissable.
-pub fn warn_if_vacuous(expected: &HashMap<usize, Vec<Vec<Constant>>>) {
+pub fn warn_if_vacuous(expected: &VerdictMultiset) {
     // Count TUPLES, not timepoint keys. A parse failure inside a verdict line
     // leaves the tp key bound to an EMPTY vector, so a fully degraded oracle
     // used to report "N timepoints with verdicts" and look healthy -- exactly
-    // how the float-blind parser hid a 100% oracle loss (Defect A).
-    let tuples: usize = expected.values().map(|v| v.len()).sum();
-    if expected.is_empty() || tuples == 0 {
+    // how the float-blind parser hid a 100% oracle loss (Defect A). The
+    // multiset holds tuples only.
+    if expected.total() == 0 {
         println!(
             "\n  ⚠ WARNING: the oracle contains ZERO verdict TUPLES — every run\n\
              below passes vacuously. Widen the intervals, change the log, check\n\

@@ -16,7 +16,7 @@ use super::schedule::{Delivery, Schedule};
 use super::trace::Trace;
 use crate::progress::{release_drain, InputFeeder, SourceCounters};
 use crate::tools::claims::ClaimLine;
-use crate::types::{default_options, OperatorOptions, TDataTime, TransmissionType};
+use crate::types::{default_options, OperatorOptions, TDataTime, TransmissionType, Valuation};
 use crate::{create_dataflow, parse_formula};
 
 /// The monitor flags verify varies; their verdicts are documented equal.
@@ -37,6 +37,12 @@ impl MonitorFlags {
         options.set_tp_eq_ts(self.tp_eq_ts);
         options.set_lazy_neg_since(!self.eager_neg_since);
         options
+    }
+
+    /// Whether a cell applies under these flags: with `--tp-eq-ts` the facts
+    /// carry ts = tp, so only the placements `first` and `with-facts` remain.
+    pub fn admits(&self, cell: &Cell) -> bool {
+        !self.tp_eq_ts || matches!(cell.placement, TsPlacement::First | TsPlacement::WithFacts)
     }
 
     /// `plain`, or the set flags joined with `+`.
@@ -92,13 +98,23 @@ pub struct CapturedRun {
 
 impl CapturedRun {
     /// Every verdict, as (tp, valuation) per time point of each payload range.
-    pub fn verdicts(&self) -> impl Iterator<Item = (usize, &crate::types::Valuation)> {
-        self.events.iter().flatten().flat_map(|e| match e {
-            Event::Messages(_, data) => data.as_slice(),
-            Event::Progress(_) => &[],
-        })
-        .flat_map(|(val, ranges)| crate::types::flatten_transmission_ranges(ranges.clone()).into_iter().map(move |tp| (tp, val)))
+    pub fn verdicts(&self) -> impl Iterator<Item = (usize, &Valuation)> {
+        self.events
+            .iter()
+            .flatten()
+            .flat_map(|e| match e {
+                Event::Messages(_, data) => data.as_slice(),
+                Event::Progress(_) => &[],
+            })
+            .flat_map(|record| record_verdicts(record))
     }
+}
+
+/// The verdicts of one output record: its valuation at every time point of
+/// its ranges.
+pub fn record_verdicts(record: &TransmissionType) -> impl Iterator<Item = (usize, &Valuation)> {
+    let (val, ranges) = record;
+    ranges.iter().flat_map(move |r| (r.start()..=r.end()).map(move |tp| (tp, val)))
 }
 
 /// The capture sink of one worker: tags each event with the worker.

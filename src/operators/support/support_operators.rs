@@ -386,15 +386,12 @@ pub(crate) fn route_broadcast_all<'scope>(
 }
 
 pub fn format_record(rec: Vec<Constant>) -> String {
-    let str_arg = rec
-        .into_iter()
-        .map(|arg| arg.to_string())
-        .collect::<Vec<String>>()
-        .join(",");
-    format!("({})", str_arg)
+    format_record_ref(&rec)
 }
 
-pub fn format_record_ref(rec: &Vec<Constant>) -> String {
+/// `(c1,c2,...)`, each constant in its Display spelling: the valuation text
+/// of a `-m 1` verdict line (and of verify's canonical verdicts).
+pub fn format_record_ref(rec: &[Constant]) -> String {
     let str_arg = rec
         .into_iter()
         .map(|arg| arg.to_string())
