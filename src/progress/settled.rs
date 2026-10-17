@@ -265,6 +265,20 @@ pub enum Prefix {
     Below(usize),
 }
 
+impl Prefix {
+    /// The highest time point a prefix reader may act on: the one below the
+    /// floor, or `when_drained` (the reader's highest registered time point)
+    /// once nothing is live. Nothing while blocked or below time point 0,
+    /// which has no settled predecessor.
+    pub fn last_settled(self, when_drained: Option<usize>) -> Option<usize> {
+        match self {
+            Prefix::Drained => when_drained,
+            Prefix::Blocked | Prefix::Below(0) => None,
+            Prefix::Below(floor) => Some(floor - 1),
+        }
+    }
+}
+
 /// A [`SettledView`] whose selection always includes the TIME input: the
 /// only view the due core accepts (COND2 G3, I11), so "data inputs without
 /// time" cannot be expressed.
@@ -679,28 +693,26 @@ mod tests {
         }
     }
 
-    /// The readings of end of input and of the prefix, against the live
+    /// The readings of end of input and of the prefix, against the frozen
     /// readers they replace, over the one-, two- and three-input domains:
-    /// `at_top` is the all-at-Top predicate the operators spell inline,
+    /// `at_top` is the all-at-Top predicate the operators spelled inline,
     /// `drained` every input empty, `floor` and `prefix(Ignore)` are
-    /// `settled_floor`, `prefix(Block)` is `NotificatorWithMemory::highest_tp`
-    /// and `prefix(AsZero)` the special cleaners' fold, both read on the
-    /// frontiers' scalars. The two stateful readers are asked from a fresh
-    /// state with time point 1000 registered, so `Drained` shows as 1000.
+    /// `settled_floor`; read through `last_settled`, `prefix(Block)` is the
+    /// frozen `NotificatorWithMemory::highest_tp` (asked from a fresh state
+    /// with time point 1000 registered, so `Drained` shows as 1000) and
+    /// `prefix(AsZero)` the special cleaners' frozen fold, both of which read
+    /// the frontiers' scalars.
     #[test]
     fn top_readings_are_the_legacy_readers() {
-        use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
-        use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::get_new_highest_special;
+        use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::{
+            legacy::highest_tp, NotificatorWithMemory,
+        };
+        use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::legacy::get_new_highest_special;
         use crate::types::{settled_floor, FrontierScalar};
 
         let top_chain = Antichain::from_elem(TDataTime::Top);
         let all_at_top = |fs: &[AntichainRef<'_, TDataTime>]| {
             fs.iter().all(|f| !f.less_equal(&TDataTime::Top) || *f == top_chain.borrow())
-        };
-        let below_reader = |prefix: Prefix| match prefix {
-            Prefix::Drained => Some(1000),
-            Prefix::Blocked | Prefix::Below(0) => None,
-            Prefix::Below(f) => Some(f - 1),
         };
         let mut view = SettledView::new();
         let mut check = |fs: &[AntichainRef<'_, TDataTime>]| {
@@ -714,10 +726,12 @@ mod tests {
             let scalars: Vec<Option<TDataTime>> = fs.iter().map(|f| f.scalar()).collect();
             let mut notificator = NotificatorWithMemory::init();
             notificator.register_time_point(1000);
-            let block = notificator.highest_tp(scalars.clone());
-            assert_eq!(below_reader(view.prefix(TopRule::Block)), block, "Block of {at:?}");
-            let as_zero = get_new_highest_special(scalars, Some(1000));
-            assert_eq!(below_reader(view.prefix(TopRule::AsZero)), as_zero, "AsZero of {at:?}");
+            let block = highest_tp(&mut notificator, scalars.clone());
+            assert_eq!(view.prefix(TopRule::Block).last_settled(Some(1000)), block, "Block of {at:?}");
+            for drained in [None, Some(0), Some(3), Some(1000)] {
+                let as_zero = get_new_highest_special(scalars.clone(), drained);
+                assert_eq!(view.prefix(TopRule::AsZero).last_settled(drained), as_zero, "AsZero of {at:?}");
+            }
             assert_ne!(view.prefix(TopRule::AsZero), Prefix::Blocked);
         };
         for a in &antichains(8, 3) {

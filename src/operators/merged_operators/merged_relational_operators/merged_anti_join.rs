@@ -33,6 +33,8 @@
 use crate::types::FrontierScalar;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
+use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::settled::{TimedView, TopRule};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::{
@@ -112,6 +114,8 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                 let mut cap = Some(capability);
                 let top_chain = Antichain::from_elem(Top);
                 let mut notificator = NotificatorWithMemory::init();
+                // The time and data frontiers, read once per activation.
+                let mut all = TimedView::new();
 
                 let mut beta_frontier = NoneElapsed;
 
@@ -239,6 +243,8 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                         }
                     });
 
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     let eos = [&lhs_frontier, &rhs_frontier, &time_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
@@ -306,24 +312,8 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                     // co-side's bound). Skipped on the EOS activation so still-parked
                     // state survives to the flush below.
                     if !eos {
-                        let lhs_fr = lhs_frontier.frontier();
-                        let rhs_fr = rhs_frontier.frontier();
-                        let time_fr = time_frontier.frontier();
-                        let clean_basis = vec![
-                            lhs_fr.scalar(),
-                            rhs_fr.scalar(),
-                            time_fr.scalar(),
-                        ];
-                        let lhs_opt = lhs_state_cleaner.highest_tp(
-                            clean_basis.clone(),
-                            lhs_interval,
-                            &mut obs_seq,
-                        );
-                        let rhs_opt = rhs_state_cleaner.highest_tp(
-                            clean_basis,
-                            rhs_interval,
-                            &mut obs_seq,
-                        );
+                        let lhs_opt = lhs_state_cleaner.highest_tp(&all, lhs_interval, &mut obs_seq);
+                        let rhs_opt = rhs_state_cleaner.highest_tp(&all, rhs_interval, &mut obs_seq);
                         // Parked-alpha safety: the beta side must keep
                         // coverage for every tp that can still be parked
                         // (anything above the finality frontier), so the
@@ -429,11 +419,7 @@ impl<'scope> MergedAntiJoinOperator<'scope, TDataTime> for MonitorStream<'scope,
                     // between activations even though the notificator's frontier is
                     // monotone; downgrading backwards panics in timely. Skipping a
                     // downgrade is always safe (same guard as until_finite/until_agg).
-                    if let Some(tp) = notificator.highest_tp(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                        time_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = notificator.highest_tp(all.prefix(TopRule::Block)) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             // Parked-floor clamp (Bug 8): every future unpark
                             // emits at a tp strictly above the current finality

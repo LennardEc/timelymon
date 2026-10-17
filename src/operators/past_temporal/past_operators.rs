@@ -1,4 +1,3 @@
-use crate::types::FrontierScalar;
 use std::cmp::max;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::collections::BTreeSet;
@@ -40,7 +39,7 @@ use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated
 use crate::core::run::Run;
 use crate::progress::cycle::CycleInputs;
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet};
-use crate::progress::settled::{SettledView, TimedView, EOS_UNBOUNDED};
+use crate::progress::settled::{Prefix, SettledView, TimedView, TopRule, EOS_UNBOUNDED};
 
 /// The owed hull of a bounded input island under a past window: everything in
 /// `[a, last_tp_with_ts <= ts(b) + window_end]` is undetermined by it (the
@@ -1502,11 +1501,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().scalar(),
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = notifier.highest_tp(all.prefix(TopRule::Block)) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
@@ -2026,22 +2021,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     }
 
                     // One position per quiescent round; see once_agg_let_past.
-                    let gate: Vec<Option<TDataTime>> =
-                        match (quiescent, parked_before, loop_floor) {
-                            (true, Some(p), Some(f)) if f >= p => {
-                                vec![Some(TDataTime::TimePoint(p + 1))]
-                            }
-                            // ON THE CYCLE, release ONLY at quiescence; see
-                            // once_agg_let_past. An aggregate is final once
-                            // emitted, but a recursive operand converges only
-                            // after every contributing feedback round lands.
-                            _ if !cycle.feedback_inputs().is_empty() => Vec::new(),
-                            _ => vec![
-                                time_frontier.frontier().scalar(),
-                                lhs_frontier.frontier().scalar(),
-                                rhs_frontier.frontier().scalar(),
-                            ],
-                        };
+                    let gate = match (quiescent, parked_before, loop_floor) {
+                        (true, Some(p), Some(f)) if f >= p => Prefix::Below(p + 1),
+                        // ON THE CYCLE, release ONLY at quiescence; see
+                        // once_agg_let_past. An aggregate is final once
+                        // emitted, but a recursive operand converges only
+                        // after every contributing feedback round lands.
+                        _ if !cycle.feedback_inputs().is_empty() => Prefix::Blocked,
+                        _ => all.prefix(TopRule::Block),
+                    };
                     if let Some(tp) = notifier.highest_tp(gate) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
@@ -2284,10 +2272,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
 
-                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
-                        time_frontier.frontier().scalar(),
-                        data_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(all.prefix(TopRule::AsZero)) {
                         betas.retain(|_, beta| {
                             Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
                         });
@@ -3188,12 +3173,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // a live time-point is ever final and the whole pass is
                     // skipped -- the same reason `once_infinite` publishes no
                     // bounded claims.
+                    // One reading of the time and data frontiers, for this
+                    // erosion and the due pass below (finite windows only) and
+                    // the prefix release (every window). The erosion's cut has
+                    // no end of stream (D5).
+                    let ports = [data_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() {
-                        // One reading of the time and data frontiers, for this
-                        // erosion and the due pass below (finite windows only).
-                        // The erosion's cut has no end of stream (D5).
-                        let ports = [data_frontier.frontier()];
-                        all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                         for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
                             let Some(ts_lo) = erosion_anchor_ts(&mut obs_seq, stretch_lo) else {
                                 continue;
@@ -3221,10 +3207,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
 
-                    if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().scalar(),
-                        data_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = notifier.highest_tp(all.prefix(TopRule::Block)) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
                         });
@@ -3597,23 +3580,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // and p + 1 is not. `f >= p` acts only while we hold the
                     // cycle's global minimum, so two deferred operators on one
                     // cycle cannot retire past each other.
-                    let gate: Vec<Option<TDataTime>> =
-                        match (quiescent, parked_before, loop_floor) {
-                            (true, Some(p), Some(f)) if f >= p => {
-                                vec![Some(TDataTime::TimePoint(p + 1))]
-                            }
-                            // ON THE CYCLE, release ONLY at quiescence. An
-                            // aggregate is FINAL once emitted, but rec(q)
-                            // converges only after every feedback round that
-                            // contributes to q has landed, and no input
-                            // frontier reports that. The eager paths therefore
-                            // publish a partially-converged count.
-                            _ if on_cycle => Vec::new(),
-                            _ => vec![
-                                time_frontier.frontier().scalar(),
-                                data_frontier.frontier().scalar(),
-                            ],
-                        };
+                    let gate = match (quiescent, parked_before, loop_floor) {
+                        (true, Some(p), Some(f)) if f >= p => Prefix::Below(p + 1),
+                        // ON THE CYCLE, release ONLY at quiescence. An
+                        // aggregate is FINAL once emitted, but rec(q)
+                        // converges only after every feedback round that
+                        // contributes to q has landed, and no input
+                        // frontier reports that. The eager paths therefore
+                        // publish a partially-converged count.
+                        _ if on_cycle => Prefix::Blocked,
+                        _ => all.prefix(TopRule::Block),
+                    };
                     if let Some(tp) = notifier.highest_tp(gate) {
                         aggreg.retain(|tup, agg| {
                             CleanUp::Keep == agg.release(tp, tup.clone(), &mut results)
@@ -3648,10 +3625,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // satisfactions and their obs_seq entries live forever (mirrors
                     // once_infinite, which runs no state cleaner).
                     if !interval.is_infinite() {
-                        if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(vec![
-                            time_frontier.frontier().scalar(),
-                            data_frontier.frontier().scalar(),
-                        ]) {
+                        if let Some(tp) = state_cleaner.highest_tp_to_clean_up_past(all.prefix(TopRule::AsZero)) {
                             betas.retain(|_, beta| {
                                 CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
                             });

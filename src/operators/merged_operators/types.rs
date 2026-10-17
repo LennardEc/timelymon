@@ -3,6 +3,7 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo;
 use crate::operators::data_structures::types::CleanUp;
+use crate::progress::settled::{SettledView, TopRule};
 use crate::timeunits::TimeInterval;
 use crate::types::{TDataTime, TransmissionRange};
 use std::ops::Range;
@@ -82,9 +83,13 @@ impl StateCleaner {
         }
     }
 
+    /// The clean-up bound of this side over `inputs`, read as each cleaner
+    /// reads the frontiers: the relational one blocks while some input is
+    /// at `{Top}` (`TopRule::Block`), the temporal ones read `{Top}` as time
+    /// point 0 (`TopRule::AsZero`).
     pub fn highest_tp(
         &mut self,
-        frontier: Vec<Option<TDataTime>>,
+        inputs: &SettledView,
         interval: TimeInterval,
         obs_seq: &mut ObservationSequence,
     ) -> Option<usize> {
@@ -92,12 +97,14 @@ impl StateCleaner {
             return None;
         }
         match self {
-            StateCleaner::RelationalCleaner(x) => x.highest_tp_to_clean_up(frontier),
+            StateCleaner::RelationalCleaner(x) => x.highest_tp_to_clean_up(inputs.prefix(TopRule::Block)),
             StateCleaner::TemporalCleaner(x, direction) => match direction {
-                CleanUpMode::Past => x.highest_tp_to_clean_up_past(frontier),
-                CleanUpMode::Future => {
-                    x.highest_tp_to_clean_up_future(frontier, interval.get_raw_end(), obs_seq)
-                }
+                CleanUpMode::Past => x.highest_tp_to_clean_up_past(inputs.prefix(TopRule::AsZero)),
+                CleanUpMode::Future => x.highest_tp_to_clean_up_future(
+                    inputs.prefix(TopRule::AsZero),
+                    interval.get_raw_end(),
+                    obs_seq,
+                ),
             },
         }
     }

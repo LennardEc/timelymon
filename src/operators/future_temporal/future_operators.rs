@@ -1,4 +1,3 @@
-use crate::types::FrontierScalar;
 use crate::operators::quantifiers::dedup_sequence::DedupSequence;
 use std::collections::BTreeSet;
 use std::cmp::{max};
@@ -30,7 +29,7 @@ use crate::operators::future_temporal::future_shared_functionalities::{eventuall
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
-use crate::progress::settled::{SettledView, TimedView, EOS_UNBOUNDED};
+use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 
@@ -1071,11 +1070,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
-                    if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().scalar(),
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = notifier.highest_tp(all.prefix(TopRule::Block)) {
                         if interval.is_infinite() {
                             // [a,∞): a position is final once every key's alpha sequence has a
                             // confirmed gap above it — alpha continuity to any future beta is
@@ -1407,6 +1402,8 @@ let owed: Vec<TDataTime>;
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // Forward-only floor high-water mark; see future_owed_hulls.
                 let mut floor_hwm: usize = 0;
+                // The time and data frontiers, read once per activation.
+                let mut all = TimedView::new();
 
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
@@ -1491,14 +1488,11 @@ let owed: Vec<TDataTime>;
                     // up timestamps the notificator below had already pruned (it
                     // prunes to tp - 1): it answered None, and a bounded NEXT
                     // never cleaned up.
-                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up_future(
-                        vec![
-                            time_frontier.frontier().scalar(),
-                            data_frontier.frontier().scalar(),
-                        ],
-                        0,
-                        &mut obs_seq,
-                    ) {
+                    let ports = [data_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
+                    if let Some(tp) =
+                        state_cleaner.highest_tp_to_clean_up_future(all.prefix(TopRule::AsZero), 0, &mut obs_seq)
+                    {
                         betas.retain(|_, beta| {
                             CleanUp::Keep == beta.clean_up(tp, &mut state_cleaner)
                         });
@@ -2333,10 +2327,7 @@ let owed: Vec<TDataTime>;
                         }
                     }
 
-                    if let Some(tp) = notifier.highest_tp(vec![
-                        time_frontier.frontier().scalar(),
-                        data_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = notifier.highest_tp(all.prefix(TopRule::Block)) {
                         if !interval.is_infinite() {
                             if let Some(a) =
                                 safe_cut_off(tp, interval.get_raw_end(), &mut obs_seq)

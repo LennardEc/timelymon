@@ -26,9 +26,10 @@
 //!   BEFORE any downgrade (the notificator's all-None EOS answer is the
 //!   highest registered tp); GC is skipped on the EOS activation so parked
 //!   state survives to the flush.
-use crate::types::FrontierScalar;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
+use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::settled::{TimedView, TopRule};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::merged_operators::merged_relational_operators::shared_functions::{
@@ -124,6 +125,8 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                 let mut cap = Some(capability);
                 let top_chain = Antichain::from_elem(Top);
                 let mut notificator = NotificatorWithMemory::init();
+                // The time and data frontiers, read once per activation.
+                let mut all = TimedView::new();
 
                 let mut highest_tp = 0usize;
                 let mut lhs_state_cleaner =
@@ -293,6 +296,8 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     });
 
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     let eos = [&lhs_frontier, &rhs_frontier, &time_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
@@ -307,24 +312,8 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     // on the EOS activation so still-parked state survives to the
                     // flush below.
                     if !eos {
-                        let lhs_fr = lhs_frontier.frontier();
-                        let rhs_fr = rhs_frontier.frontier();
-                        let time_fr = time_frontier.frontier();
-                        let clean_basis = vec![
-                            lhs_fr.scalar(),
-                            rhs_fr.scalar(),
-                            time_fr.scalar(),
-                        ];
-                        let lhs_opt = lhs_state_cleaner.highest_tp(
-                            clean_basis.clone(),
-                            lhs_interval,
-                            &mut obs_seq,
-                        );
-                        let rhs_opt = rhs_state_cleaner.highest_tp(
-                            clean_basis,
-                            rhs_interval,
-                            &mut obs_seq,
-                        );
+                        let lhs_opt = lhs_state_cleaner.highest_tp(&all, lhs_interval, &mut obs_seq);
+                        let rhs_opt = rhs_state_cleaner.highest_tp(&all, rhs_interval, &mut obs_seq);
                         if let Some(cut) = joint_clean_up_cut(lhs_opt, rhs_opt) {
                             lhs_state.retain(|_, inner| {
                                 inner.retain(|_, seq| {
@@ -437,11 +426,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     // safe_cut_off's first-carrier lookup can move backwards under
                     // partially resolved timestamp ties even though the notificator is
                     // monotone; a backwards downgrade panics in timely.
-                    if let Some(tp) = notificator.highest_tp(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                        time_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = notificator.highest_tp(all.prefix(TopRule::Block)) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
                                 crate::types::advance_held_tp(capability, tp);
@@ -491,6 +476,8 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                 let mut cap = Some(capability);
                 let top_chain = Antichain::from_elem(Top);
                 let mut notificator = NotificatorWithMemory::init();
+                // The time and data frontiers, read once per activation.
+                let mut all = TimedView::new();
 
                 let mut highest_tp = 0usize;
                 let mut lhs_state_cleaner =
@@ -602,6 +589,8 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                         }
                     });
 
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     let eos = [&lhs_frontier, &rhs_frontier, &time_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
@@ -611,24 +600,8 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     // vetoes GC of both). Skipped at EOS so parked state survives to
                     // the flush.
                     if !eos {
-                        let lhs_fr = lhs_frontier.frontier();
-                        let rhs_fr = rhs_frontier.frontier();
-                        let time_fr = time_frontier.frontier();
-                        let clean_basis = vec![
-                            lhs_fr.scalar(),
-                            rhs_fr.scalar(),
-                            time_fr.scalar(),
-                        ];
-                        let lhs_opt = lhs_state_cleaner.highest_tp(
-                            clean_basis.clone(),
-                            lhs_interval,
-                            &mut obs_seq,
-                        );
-                        let rhs_opt = rhs_state_cleaner.highest_tp(
-                            clean_basis,
-                            rhs_interval,
-                            &mut obs_seq,
-                        );
+                        let lhs_opt = lhs_state_cleaner.highest_tp(&all, lhs_interval, &mut obs_seq);
+                        let rhs_opt = rhs_state_cleaner.highest_tp(&all, rhs_interval, &mut obs_seq);
                         if let Some(cut) = joint_clean_up_cut(lhs_opt, rhs_opt) {
                             lhs_state.retain(|_, seq| {
                                 CleanUp::Keep
@@ -695,11 +668,7 @@ impl<'scope> MergedJoinOperator<'scope, TDataTime> for MonitorStream<'scope, TDa
                     }
 
                     // Forward-only downgrade — see the non-eq variant.
-                    if let Some(tp) = notificator.highest_tp(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                        time_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = notificator.highest_tp(all.prefix(TopRule::Block)) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
                                 crate::types::advance_held_tp(capability, tp);

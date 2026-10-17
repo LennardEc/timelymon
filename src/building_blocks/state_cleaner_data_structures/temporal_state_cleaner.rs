@@ -3,6 +3,7 @@ use crate::building_blocks::stats_data_structures::range_stats::RangeStats;
 
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
+use crate::progress::settled::Prefix;
 use crate::types::TDataTime;
 
 /// Where a clean-up rule reports what it did: the statistics trigger of the
@@ -151,9 +152,13 @@ impl TemporalStateCleanerSpecial {
         }
     }
 
+    /// The future clean-up bound: from the highest settled time point of
+    /// `prefix` (read with `TopRule::AsZero`; drained, the highest registered
+    /// one), when it moved past the last one tried, the window-safe bound
+    /// below it once the statistics say a clean-up pays.
     pub fn highest_tp_to_clean_up_future(
         self: &mut Self,
-        frontier: Vec<Option<TDataTime>>,
+        prefix: Prefix,
         upper_bound: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Option<usize> {
@@ -164,15 +169,7 @@ impl TemporalStateCleanerSpecial {
             }
         }
 
-        if frontier.is_empty() {
-            return None;
-        }
-        let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point)
-        {
-            val
-        } else {
-            return None;
-        };
+        let new_high = prefix.last_settled(self.highest_time_point)?;
 
         if _inner(self.notified_until, new_high) {
             None
@@ -198,10 +195,11 @@ impl TemporalStateCleanerSpecial {
         }
     }
 
-    pub fn highest_tp_to_clean_up_past(
-        self: &mut Self,
-        frontier: Vec<Option<TDataTime>>,
-    ) -> Option<usize> {
+    /// The past clean-up bound: the highest settled time point of `prefix`
+    /// (read with `TopRule::AsZero`; drained, the highest registered one),
+    /// when it moved past the last one tried and the statistics say a
+    /// clean-up pays.
+    pub fn highest_tp_to_clean_up_past(self: &mut Self, prefix: Prefix) -> Option<usize> {
         fn _inner(nu: Option<usize>, new: usize) -> bool {
             match nu {
                 None => false,
@@ -209,12 +207,7 @@ impl TemporalStateCleanerSpecial {
             }
         }
 
-        let new_high = if let Some(val) = get_new_highest_special(frontier, self.highest_time_point)
-        {
-            val
-        } else {
-            return None;
-        };
+        let new_high = prefix.last_settled(self.highest_time_point)?;
 
         if _inner(self.notified_until, new_high) {
             None
@@ -227,30 +220,6 @@ impl TemporalStateCleanerSpecial {
                 Some(new_high)
             }
         }
-    }
-}
-
-/// The frontier fold of the special cleaners: every input empty gives the
-/// highest registered time point, otherwise the lowest scalar minus one, with
-/// `Top` read as 0 (`TDataTime::unwrap`). Also the oracle of
-/// `SettledView::prefix(TopRule::AsZero)`.
-pub(crate) fn get_new_highest_special(
-    frontier: Vec<Option<TDataTime>>,
-    highest_time_point: Option<usize>,
-) -> Option<usize> {
-    if frontier.iter().all(|x| x.is_none()) {
-        highest_time_point
-    } else {
-        let tps = frontier
-            .iter()
-            .filter(|opt| opt.is_some())
-            .map(|front| front.as_ref().unwrap().unwrap())
-            .collect::<Vec<usize>>();
-        let new_min = *tps.iter().min().unwrap();
-        if new_min == 0 {
-            return None;
-        }
-        Some(new_min - 1)
     }
 }
 
@@ -295,4 +264,34 @@ fn verdict_range_stats(state_aggregator: &mut RangeStats, highest_elapsed: usize
     let outdated_fraction =
         ((highest_elapsed - mean_min_val) / (mean_max_val - mean_min_val)).clamp(0.0, 1.0);
     outdated_fraction > state_aggregator.get_minimal_percentage()
+}
+
+/// The special cleaners' frontier fold as it read the inputs' scalars
+/// itself before reading a `Prefix`, frozen: every input empty gives the
+/// highest registered time point, otherwise the lowest scalar minus one, with
+/// `Top` read as 0 (`TDataTime::unwrap`). The oracle of
+/// `SettledView::prefix(TopRule::AsZero)` read through `Prefix::last_settled`.
+#[cfg(test)]
+pub(crate) mod legacy {
+    use crate::types::TDataTime;
+
+    pub(crate) fn get_new_highest_special(
+        frontier: Vec<Option<TDataTime>>,
+        highest_time_point: Option<usize>,
+    ) -> Option<usize> {
+        if frontier.iter().all(|x| x.is_none()) {
+            highest_time_point
+        } else {
+            let tps = frontier
+                .iter()
+                .filter(|opt| opt.is_some())
+                .map(|front| front.as_ref().unwrap().unwrap())
+                .collect::<Vec<usize>>();
+            let new_min = *tps.iter().min().unwrap();
+            if new_min == 0 {
+                return None;
+            }
+            Some(new_min - 1)
+        }
+    }
 }

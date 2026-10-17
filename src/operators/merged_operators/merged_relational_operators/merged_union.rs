@@ -18,9 +18,10 @@
 //! - EOS: a full-range update_time converts still-parked satisfactions on
 //!   both sides, routes them through the dedupe stash and emits BEFORE the
 //!   capability is dropped and BEFORE any downgrade.
-use crate::types::FrontierScalar;
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
+use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::settled::{TimedView, TopRule};
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::satisfaction_sequence::satisfaction_sequence::{
     init_satisfaction_sequence, SatisfactionSequence,
@@ -92,6 +93,8 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut cap = Some(capability);
                 let top_chain = Antichain::from_elem(Top);
                 let mut notificator = NotificatorWithMemory::init();
+                // The time and data frontiers, read once per activation.
+                let mut all = TimedView::new();
 
                 let mut highest_tp = 0usize;
                 let mut lhs_state_cleaner =
@@ -219,6 +222,8 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
                     });
 
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     let eos = [&lhs_frontier, &rhs_frontier, &time_frontier]
                         .iter()
                         .all(|f| !f.less_equal(&Top) || f.frontier() == top_chain.borrow());
@@ -230,11 +235,7 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                     // activation so still-parked state survives to the flush below.
                     if !eos {
                         if let Some(tp) = lhs_state_cleaner.highest_tp(
-                            vec![
-                                lhs_frontier.frontier().scalar(),
-                                rhs_frontier.frontier().scalar(),
-                                time_frontier.frontier().scalar(),
-                            ],
+                            &all,
                             lhs_interval,
                             &mut obs_seq,
                         ) {
@@ -245,11 +246,7 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
 
                         if let Some(tp) = rhs_state_cleaner.highest_tp(
-                            vec![
-                                lhs_frontier.frontier().scalar(),
-                                rhs_frontier.frontier().scalar(),
-                                time_frontier.frontier().scalar(),
-                            ],
+                            &all,
                             rhs_interval,
                             &mut obs_seq,
                         ) {
@@ -329,11 +326,7 @@ impl<'scope> MergedUnionOperator<'scope, TDataTime> for MonitorStream<'scope, TD
                     // safe_cut_off's first-carrier lookup can move backwards under
                     // partially resolved timestamp ties even though the notificator is
                     // monotone; a backwards downgrade panics in timely.
-                    if let Some(tp) = notificator.highest_tp(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                        time_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = notificator.highest_tp(all.prefix(TopRule::Block)) {
                         if let Some(tp) = safe_clean_up.safe_clean_up(tp, &mut obs_seq) {
                             if let Some(capability) = cap.as_mut() {
                                 crate::types::advance_held_tp(capability, tp);

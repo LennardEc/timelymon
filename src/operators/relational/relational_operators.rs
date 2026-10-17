@@ -33,7 +33,7 @@ use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier
 use crate::core::run::Run;
 use crate::progress::cycle::CycleInputs;
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet};
-use crate::progress::settled::SettledView;
+use crate::progress::settled::{SettledView, TopRule};
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Timestamp;
@@ -209,6 +209,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 option.get_relational_clean_up(),
                 option.get_clean_up_step(),
             );
+            // The lhs and rhs frontiers, read once per activation.
+            let mut data = SettledView::new();
 
             move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 lhs_input.for_each_time(|time, data| {
@@ -238,11 +240,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     }
                     lhs_state_cleaner.register_time(time.time().clone());
                 });
+                data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
-                if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                    lhs_frontier.frontier().scalar(),
-                    rhs_frontier.frontier().scalar(),
-                ]) {
+                if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
                     lhs_stash.retain(|_, inner_map| {
                         inner_map.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner)
@@ -280,10 +280,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     rhs_state_cleaner.register_time(time.time().clone());
                 });
 
-                if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                    lhs_frontier.frontier().scalar(),
-                    rhs_frontier.frontier().scalar(),
-                ]) {
+                if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
                     rhs_stash.retain(|_, inner_map| {
                         inner_map.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner)
@@ -322,6 +319,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_relational_clean_up(),
                     option.get_clean_up_step(),
                 );
+                // The lhs and rhs frontiers, read once per activation.
+                let mut data = SettledView::new();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     lhs_input.for_each_time(|time, data| {
                         for (key, sats) in data.flat_map(|d| d.drain(..)) {
@@ -338,11 +337,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
                         lhs_state_cleaner.register_time(time.time().clone());
                     });
+                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
-                    if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
                         lhs_stash.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut lhs_state_cleaner)
                         });
@@ -365,10 +362,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         rhs_state_cleaner.register_time(time.time().clone());
                     });
 
-                    if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]) {
+                    if let Some(tp) = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
                         rhs_stash.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut rhs_state_cleaner)
                         });
@@ -398,6 +392,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_relational_clean_up(),
                     option.get_clean_up_step(),
                 );
+                // The lhs and rhs frontiers, read once per activation.
+                let mut data = SettledView::new();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     lhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
@@ -430,10 +426,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         state_cleaner.register_time(time.time().clone());
                     });
 
-                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]) {
+                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
+                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
                         stash.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut state_cleaner)
                         });
@@ -464,6 +458,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_relational_clean_up(),
                     option.get_clean_up_step(),
                 );
+                // The lhs and rhs frontiers, read once per activation.
+                let mut data = SettledView::new();
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     lhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
@@ -495,10 +491,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         state_cleaner.register_time(time.time().clone());
                     });
 
-                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]) {
+                    data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
+                    if let Some(tp) = state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block)) {
                         stash.retain(|_, inner| {
                             CleanUp::Keep == inner.clean_up_to(tp, &mut state_cleaner)
                         });
@@ -694,14 +688,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         );
                     }
 
-                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]);
-                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]);
+                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
+                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
                     match (lhs_opt, rhs_opt) {
                         (Some(lhs_tp), Some(rhs_tp)) => {
                             let tp = min(lhs_tp, rhs_tp);
@@ -932,14 +920,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // unparked alphas are strictly above it), and parked alphas are
                     // protected by the stash-aware clean_up_to. Runs after the unpark
                     // block, so the stash holds only positions above the rhs frontier.
-                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]);
-                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]);
+                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
+                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
                     match (lhs_opt, rhs_opt) {
                         (Some(lhs_tp), Some(rhs_tp)) => {
                             let tp = min(lhs_tp, rhs_tp);
@@ -1559,14 +1541,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         }
                     }
 
-                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]);
-                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]);
+                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
+                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
                     match (lhs_opt, rhs_opt) {
                         (Some(lhs_tp), Some(rhs_tp)) => {
                             let tp = min(lhs_tp, rhs_tp);
@@ -1889,14 +1865,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // unparked alphas are strictly above it), and parked alphas are
                     // protected by the stash-aware clean_up_to. Runs after the unpark
                     // block, so the stash holds only positions above the rhs frontier.
-                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]);
-                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(vec![
-                        lhs_frontier.frontier().scalar(),
-                        rhs_frontier.frontier().scalar(),
-                    ]);
+                    let lhs_opt = lhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
+                    let rhs_opt = rhs_state_cleaner.highest_tp_to_clean_up(data.prefix(TopRule::Block));
                     match (lhs_opt, rhs_opt) {
                         (Some(lhs_tp), Some(rhs_tp)) => {
                             let tp = min(lhs_tp, rhs_tp);
