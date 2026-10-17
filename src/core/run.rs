@@ -87,6 +87,13 @@ impl RunSet {
         self.runs.get(self.first_reaching(tp)).copied()
     }
 
+    /// The highest time point `< x` in the set: the top of the last run
+    /// starting below `x`, cut at `x - 1`.
+    pub fn last_below(&self, x: usize) -> Option<usize> {
+        let starting_below = self.runs.partition_point(|r| r.lo < x);
+        starting_below.checked_sub(1).map(|i| self.runs[i].hi.min(x - 1))
+    }
+
     /// The least time point `>= x` that is not in the set (formal `min_unc`),
     /// saturating at `usize::MAX` (see the module doc).
     pub fn first_absent_from(&self, x: usize) -> usize {
@@ -306,6 +313,8 @@ mod tests {
             assert_eq!(set.first_absent_from(x), absent, "first_absent_from({x}) of {model:?}");
             let succ = runs.iter().find(|r| r.hi >= x).copied();
             assert_eq!(set.successor(x), succ, "successor({x}) of {model:?}");
+            let below = model.range(..x).next_back().copied();
+            assert_eq!(set.last_below(x), below, "last_below({x}) of {model:?}");
         }
     }
 
@@ -428,6 +437,8 @@ mod tests {
         assert_eq!(set.first_absent_from(MAX - 1), MAX - 1);
         assert_eq!(set.first_absent_from(MAX), MAX);
         assert_eq!(set.successor(5), Some(Run::point(MAX)));
+        assert_eq!(set.last_below(MAX), Some(4));
+        assert_eq!(set.last_below(0), None);
         assert_eq!(set.gaps_in(0, MAX).collect::<Vec<_>>(), [Run::new(5, MAX - 1)]);
         assert_eq!(set.gaps_in(MAX - 3, MAX).collect::<Vec<_>>(), [Run::new(MAX - 3, MAX - 1)]);
         set.insert(Run::point(MAX - 1));
