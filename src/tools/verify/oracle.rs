@@ -288,9 +288,77 @@ fn binomial(n: u64, k: u64) -> Option<u64> {
     Some(r as u64)
 }
 
+/// The largest interval bound of a formula, when every interval of it has
+/// an upper bound.
+///
+/// The rule it carries: a formula whose every interval has an upper bound,
+/// the largest of all its bounds being B, cannot tell two timestamp
+/// differences above B apart. A difference d > B lies in none of its
+/// intervals, and every temporal operator reads the timestamps only through
+/// whether the difference of two of them lies in its interval; whether a
+/// window has closed (VeriMon emits a future verdict once a later timestamp
+/// lies beyond it) is such a test too. So the verdicts, VeriMon's output
+/// included, depend on a completion only through min(ts(q) - ts(p), B + 1)
+/// for every pair of time points p <= q.
+///
+/// Lowering every gap between two consecutive time points that is above
+/// B + 1 to B + 1 keeps all of these: a difference across a lowered gap is
+/// at least that gap, above B before and at least B + 1 after, and every
+/// other difference is unchanged. Lowering the gaps of an open run at an end
+/// of the trace gives another completion: after the last timestamp T, a run
+/// of `len` time points then ends by T + len (B + 1); before the first
+/// timestamp F, it starts at F - len (B + 1) or higher (timestamps there
+/// only rise, so they stay at least 0). Every completion thus has one with
+/// the same verdicts inside these bounds, and the completions inside them
+/// have exactly the verdict sets of all completions: the same intersection
+/// and the same union. A formula with an unbounded interval keeps the open
+/// bounds (from 0 below the first timestamp, none above the last).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntervalHorizon {
+    /// Every interval has an upper bound, and B is the largest bound (0
+    /// without intervals).
+    Bounded(usize),
+    /// An interval without an upper bound, or a formula verify does not read
+    /// (an oracle formula other than the monitor's).
+    Unbounded,
+}
+
+impl IntervalHorizon {
+    pub fn of(formula: &Formula) -> IntervalHorizon {
+        fn largest(f: &Formula) -> Option<usize> {
+            use Formula::*;
+            match f {
+                True | False | VALUE | CstFact(..) | Fact(..) | Equals(..) => Some(0),
+                Not(a) | Exists(_, a) | Aggregation(_, _, _, _, a) => largest(a),
+                Conj(a, b) | Disj(a, b) | AntiConj(a, b) | LetSimple(_, _, a, b) | LetPast(_, _, a, b) => {
+                    Some(largest(a)?.max(largest(b)?))
+                }
+                Since(a, b, i) | Until(a, b, i) | NegSince(a, b, i) | NegUntil(a, b, i) => {
+                    Some(i.get_end()?.max(largest(a)?).max(largest(b)?))
+                }
+                Once(a, i) | Eventually(a, i) | Next(a, i) | Prev(a, i) => Some(i.get_end()?.max(largest(a)?)),
+                FormulaError(_) => None,
+            }
+        }
+        largest(formula).map_or(IntervalHorizon::Unbounded, IntervalHorizon::Bounded)
+    }
+
+    /// How far the timestamps of an open run of `len` time points at an end
+    /// of the trace need to reach from its timestamped neighbour, len (B + 1);
+    /// `None` when unbounded (or beyond `usize`).
+    fn reach(self, len: usize) -> Option<usize> {
+        match self {
+            IntervalHorizon::Bounded(b) => b.checked_add(1)?.checked_mul(len),
+            IntervalHorizon::Unbounded => None,
+        }
+    }
+}
+
 /// Consecutive time points the trace gives no timestamp, and the timestamps
-/// they can take: from the timestamp before them (0 when there is none) up to
-/// the one after them (no bound when there is none), never decreasing.
+/// they can take, never decreasing: from the timestamp before them up to the
+/// one after them. Before the first timestamp they start at 0, after the
+/// last they have no bound, unless the formula's [`IntervalHorizon`] bounds
+/// how far they need to reach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct OpenRun {
     /// Where the first of them is in [`Completions::timestamps`].
@@ -346,16 +414,20 @@ impl Completion {
 }
 
 /// Every completion of a trace: each time point the trace gives no timestamp
-/// takes every timestamp between its nearest timestamped neighbours (0 below
-/// the first timestamp, no bound above the last), timestamps never
-/// decreasing along tps, in all combinations. The time points are those of
-/// the oracle's MonPoly log, from the base's origin to the largest tp; a time
-/// point only a claim names, one whose fact lines carry no `ts=` and a tp the
-/// trace skips have no timestamp. A trace whose every time point has one has
-/// exactly one completion.
+/// takes every timestamp between its nearest timestamped neighbours,
+/// timestamps never decreasing along tps, in all combinations. Below the
+/// first timestamp and above the last, the formula's [`IntervalHorizon`]
+/// bounds the timestamps where it can (and only there do the completions
+/// leave some out: each left out has the verdicts of one kept); without a
+/// bound they start at 0 below the first timestamp and have no bound above
+/// the last. The time points are those of the oracle's MonPoly log, from the
+/// base's origin to the largest tp; a time point only a claim names, one
+/// whose fact lines carry no `ts=` and a tp the trace skips have no
+/// timestamp. A trace whose every time point has one has exactly one
+/// completion.
 ///
-/// An iterator, the latest time point varying fastest. Iterating a trace
-/// whose last time points have no timestamp panics: check [`Self::number`].
+/// An iterator, the latest time point varying fastest. Iterating
+/// completions whose number is unbounded panics: check [`Self::number`].
 #[derive(Clone, Debug)]
 pub struct Completions {
     origin: usize,
@@ -368,23 +440,24 @@ pub struct Completions {
 }
 
 impl Completions {
-    pub fn of(trace: &Trace, base: OracleTpBase) -> Completions {
+    pub fn of(trace: &Trace, base: OracleTpBase, horizon: IntervalHorizon) -> Completions {
         let origin = base.origin(trace);
         let last = trace.max_tp().unwrap_or(origin).max(origin);
         let known: Vec<Option<usize>> =
             (origin..=last).map(|tp| trace.point_of_tp(tp).and_then(|p| trace.points()[p].ts)).collect();
-        Completions::over(origin, &known)
+        Completions::over(origin, &known, horizon)
     }
 
     /// The completions of `known[i]`, the timestamp of tp `origin + i` or
-    /// `None`. The known timestamps never decrease.
-    fn over(origin: usize, known: &[Option<usize>]) -> Completions {
+    /// `None`, for a formula with `horizon`. The known timestamps never
+    /// decrease.
+    fn over(origin: usize, known: &[Option<usize>], horizon: IntervalHorizon) -> Completions {
         let mut open = Vec::new();
-        let mut below = 0;
+        let mut below = None;
         let mut i = 0;
         while i < known.len() {
             if let Some(ts) = known[i] {
-                below = ts;
+                below = Some(ts);
                 i += 1;
                 continue;
             }
@@ -392,7 +465,16 @@ impl Completions {
             while i < known.len() && known[i].is_none() {
                 i += 1;
             }
-            open.push(OpenRun { start, len: i - start, lo: below, hi: known.get(i).copied().flatten() });
+            let len = i - start;
+            let above = known.get(i).copied().flatten();
+            let reach = horizon.reach(len);
+            let lo = match (below, above, reach) {
+                (Some(ts), _, _) => ts,
+                (None, Some(first), Some(reach)) => first.saturating_sub(reach),
+                (None, _, _) => 0,
+            };
+            let hi = above.or_else(|| lo.checked_add(reach?));
+            open.push(OpenRun { start, len, lo, hi });
         }
         let mut timestamps: Vec<usize> = known.iter().map(|t| t.unwrap_or(0)).collect();
         for run in &open {
@@ -658,7 +740,7 @@ impl CertainVerdicts {
         if !path.exists() {
             return Err(format!("--oracle-file {} does not exist", path.display()));
         }
-        let open = Completions::of(trace, base).open_time_points().len();
+        let open = Completions::of(trace, base, IntervalHorizon::Unbounded).open_time_points().len();
         if open > 0 {
             println!(
                 "  note: the trace leaves {open} time point(s) without a timestamp; --oracle-file is taken as \
@@ -801,7 +883,7 @@ mod tests {
         )
         .unwrap();
         let trace = Trace::read(&TraceSource::new(csv), &[]).unwrap();
-        let completions: Vec<Completion> = Completions::of(&trace, OracleTpBase::Zero).collect();
+        let completions: Vec<Completion> = Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded).collect();
         assert_eq!(completions.len(), 6, "the skipped tp 1 takes 0..=5");
         assert_eq!(write_monpoly_log(&trace, &completions[0], &out), Ok(1));
         // tp 0: tuples grouped per predicate in first-appearance order,
@@ -822,7 +904,7 @@ mod tests {
         let out = dir.join(format!("verify_converter_min_{}.mlog", std::process::id()));
         fs::write(&csv, "A, tp=10, ts=100, x0=1\n>ELAPSED 12<\nA, tp=14, ts=150, x0=2\n").unwrap();
         let trace = Trace::read(&TraceSource::new(csv), &[]).unwrap();
-        let mut completions = Completions::of(&trace, OracleTpBase::Min);
+        let mut completions = Completions::of(&trace, OracleTpBase::Min, IntervalHorizon::Unbounded);
         assert_eq!(completions.open_time_points(), vec![11, 12, 13]);
         // three non-decreasing timestamps in 100..=150: 53 choose 3
         assert_eq!(completions.number(), CompletionCount::Finite(23_426));
@@ -831,7 +913,7 @@ mod tests {
         assert_eq!(write_monpoly_log(&trace, &first, &out), Ok(2));
         assert_eq!(fs::read_to_string(&out).unwrap(), "@100 A(1)\n@100\n@100\n@100\n@150 A(2)\n");
         assert_eq!(completions.next().unwrap().open(), &[(11, 100), (12, 100), (13, 101)], "the latest varies fastest");
-        assert_eq!(Completions::of(&trace, OracleTpBase::Zero).open_time_points().len(), 13, "tps 0..10 too");
+        assert_eq!(Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded).open_time_points().len(), 13, "tps 0..10 too");
     }
 
     /// The completions are exactly the non-decreasing fillings of the open
@@ -840,7 +922,7 @@ mod tests {
     #[test]
     fn completions_enumerate_every_non_decreasing_filling_once() {
         let known = [Some(1), None, None, Some(3), None, Some(4), Some(4)];
-        let completions = Completions::over(0, &known);
+        let completions = Completions::over(0, &known, IntervalHorizon::Unbounded);
         assert_eq!(completions.open_time_points(), vec![1, 2, 4]);
         // 3 - 1 + 2 choose 2 for tps 1 and 2, 4 - 3 + 1 choose 1 for tp 4
         assert_eq!(completions.number(), CompletionCount::Finite(12));
@@ -866,22 +948,22 @@ mod tests {
 
     #[test]
     fn completion_counts_at_the_edges() {
-        let one = Completions::over(0, &[Some(2), Some(2), Some(7)]);
+        let one = Completions::over(0, &[Some(2), Some(2), Some(7)], IntervalHorizon::Unbounded);
         assert_eq!(one.number(), CompletionCount::Finite(1));
         let only: Vec<Completion> = one.collect();
         assert_eq!((only.len(), only[0].open()), (1, &[][..]), "a fully timestamped trace is its one completion");
         assert_eq!(timestamps(&only[0]), [2, 2, 7]);
-        let leading: Vec<Vec<usize>> = Completions::over(0, &[None, Some(2)]).map(|c| timestamps(&c)).collect();
+        let leading: Vec<Vec<usize>> = Completions::over(0, &[None, Some(2)], IntervalHorizon::Unbounded).map(|c| timestamps(&c)).collect();
         assert_eq!(leading, [[0, 2], [1, 2], [2, 2]], "no timestamp below: from 0");
-        let tied: Vec<Vec<usize>> = Completions::over(5, &[Some(4), None, Some(4)]).map(|c| timestamps(&c)).collect();
+        let tied: Vec<Vec<usize>> = Completions::over(5, &[Some(4), None, Some(4)], IntervalHorizon::Unbounded).map(|c| timestamps(&c)).collect();
         assert_eq!(tied, [[4, 4, 4]], "equal neighbours leave one timestamp");
-        let trailing = Completions::over(0, &[Some(1), None]);
+        let trailing = Completions::over(0, &[Some(1), None], IntervalHorizon::Unbounded);
         assert_eq!(trailing.number(), CompletionCount::Unbounded, "no timestamp above: no bound");
         assert!(!trailing.number().within(usize::MAX));
         let mut wide = vec![Some(0)];
         wide.extend(std::iter::repeat(None).take(100));
         wide.push(Some(1_000_000));
-        assert_eq!(Completions::over(0, &wide).number(), CompletionCount::Unbounded, "beyond 64 bits");
+        assert_eq!(Completions::over(0, &wide, IntervalHorizon::Unbounded).number(), CompletionCount::Unbounded, "beyond 64 bits");
         assert!(CompletionCount::Finite(64).within(64) && !CompletionCount::Finite(65).within(64));
         assert_eq!((CompletionCount::Finite(4).render(), CompletionCount::Unbounded.render()), ("4".into(), "unbounded".into()));
         assert_eq!(binomial(53, 3), Some(23_426));
@@ -895,17 +977,183 @@ mod tests {
     /// gives.
     #[test]
     fn the_translation_bound_covers_every_completion() {
-        let leading = Completions::over(0, &[None, None, Some(10), Some(14)]);
+        let leading = Completions::over(0, &[None, None, Some(10), Some(14)], IntervalHorizon::Unbounded);
         assert_eq!(leading.timestamp_bounds(), Some((0, 14)), "a completion gives tp 0 timestamp 0");
         // `[1,16)` reaches 15, above the span 14 of every completion
         assert_eq!(apply_unbounded_translation("EVENTUALLY [1,*) A()", Some("auto"), leading.timestamp_bounds()), Ok("EVENTUALLY [1,16) A()".to_string()));
-        let interior = Completions::over(3, &[Some(4), None, Some(9)]);
+        let interior = Completions::over(3, &[Some(4), None, Some(9)], IntervalHorizon::Unbounded);
         assert_eq!(interior.timestamp_bounds(), Some((4, 9)));
         assert_eq!(apply_unbounded_translation("ONCE [0,*) A()", Some("auto"), interior.timestamp_bounds()), Ok("ONCE [0,7) A()".to_string()));
-        assert_eq!(Completions::over(0, &[Some(1), None]).timestamp_bounds(), None, "no bound above the last timestamp");
+        assert_eq!(Completions::over(0, &[Some(1), None], IntervalHorizon::Unbounded).timestamp_bounds(), None, "no bound above the last timestamp");
         assert!(apply_unbounded_translation("ONCE [0,*) A()", Some("auto"), None).is_err());
         assert_eq!(apply_unbounded_translation("ONCE [0,*) A()", Some("5"), None), Ok("ONCE [0,5) A()".to_string()));
         assert_eq!(apply_unbounded_translation("ONCE [0,3] A()", Some("auto"), None), Ok("ONCE [0,3] A()".to_string()), "no `*`");
+    }
+
+    /// The horizon is the largest interval bound, as the parser normalizes
+    /// it (an open bound moves inward); one unbounded interval, also one the
+    /// parser fills in, leaves none.
+    #[test]
+    fn the_horizon_is_the_largest_interval_bound() {
+        let of = |f: &str| IntervalHorizon::of(&crate::parse_formula(f));
+        assert_eq!(of("(ONCE [1,4] A(x0,x1)) AND B(x0,x1)"), IntervalHorizon::Bounded(4));
+        assert_eq!(of("z <- SUM x; y (B(x,y) SINCE [2,6] A(x,y))"), IntervalHorizon::Bounded(6));
+        assert_eq!(of("A(x0,x1) AND NOT B(x0,x1)"), IntervalHorizon::Bounded(0), "no interval");
+        assert_eq!(of("EVENTUALLY (1,5) A(x0,x1)"), IntervalHorizon::Bounded(4));
+        assert_eq!(of("LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT B(x,y)))) IN rec(x,y)"), IntervalHorizon::Bounded(5));
+        assert_eq!(of("(ONCE [0,20] A(x0,x1)) AND (NEXT [1,3] B(x0,x1))"), IntervalHorizon::Bounded(20));
+        assert_eq!(of("A(x0,x1) SINCE [2,*) B(x0,x1)"), IntervalHorizon::Unbounded);
+        assert_eq!(of("(ONCE [0,3] A(x0,x1)) AND PREVIOUS B(x0,x1)"), IntervalHorizon::Unbounded, "PREVIOUS is [0,*)");
+    }
+
+    /// With a horizon B, a run after the last timestamp T reaches T + len
+    /// (B + 1), one before the first timestamp F starts at F - len (B + 1)
+    /// but not below 0, and a run between two timestamps keeps them.
+    #[test]
+    fn a_horizon_bounds_the_runs_at_the_ends() {
+        let bounded = IntervalHorizon::Bounded(2);
+        let trailing: Vec<Vec<usize>> = Completions::over(0, &[Some(5), None], bounded).map(|c| timestamps(&c)).collect();
+        assert_eq!(trailing, (5..=8).map(|ts| vec![5, ts]).collect::<Vec<_>>());
+        let two = Completions::over(0, &[Some(5), None, None], bounded);
+        assert_eq!((two.number(), two.timestamp_bounds()), (CompletionCount::Finite(28), Some((5, 11))), "6 + 2 choose 2");
+        let leading = Completions::over(0, &[None, None, Some(20), Some(21)], bounded);
+        assert_eq!((leading.number(), leading.timestamp_bounds()), (CompletionCount::Finite(28), Some((14, 21))));
+        let near_zero = Completions::over(0, &[None, None, Some(3)], bounded);
+        assert_eq!(near_zero.timestamp_bounds(), Some((0, 3)), "not below 0");
+        assert_eq!(near_zero.number(), CompletionCount::Finite(10), "the leading run is the unbounded one");
+        let interior = Completions::over(0, &[Some(0), None, Some(100)], bounded);
+        assert_eq!(interior.number(), CompletionCount::Finite(101), "a run between two timestamps keeps them");
+        let all_open = Completions::over(0, &[None, None], IntervalHorizon::Bounded(0));
+        assert_eq!((all_open.number(), all_open.timestamp_bounds()), (CompletionCount::Finite(6), Some((0, 2))));
+        let huge = Completions::over(0, &[Some(1), None], IntervalHorizon::Bounded(usize::MAX));
+        assert_eq!(huge.number(), CompletionCount::Unbounded, "a reach beyond usize");
+        assert_eq!(Completions::over(0, &[Some(5), None], IntervalHorizon::Unbounded).number(), CompletionCount::Unbounded);
+    }
+
+    /// A propositional formula over the atoms p and q, evaluated by its
+    /// definition: the brute-force side of the horizon rule.
+    enum Prop {
+        P,
+        Q,
+        Not(Box<Prop>),
+        And(Box<Prop>, Box<Prop>),
+        Or(Box<Prop>, Box<Prop>),
+        Prev(usize, usize, Box<Prop>),
+        Next(usize, usize, Box<Prop>),
+        Once(usize, usize, Box<Prop>),
+        Eventually(usize, usize, Box<Prop>),
+        Since(usize, usize, Box<Prop>, Box<Prop>),
+        Until(usize, usize, Box<Prop>, Box<Prop>),
+    }
+
+    impl Prop {
+        /// Whether the formula holds at `i` of the trace with `facts` (p, q)
+        /// and timestamps `ts`, the future ones reading only up to its end.
+        fn holds(&self, i: usize, facts: &[(bool, bool)], ts: &[usize]) -> bool {
+            let within = |lo: usize, hi: usize, d: usize| lo <= d && d <= hi;
+            let n = ts.len();
+            match self {
+                Prop::P => facts[i].0,
+                Prop::Q => facts[i].1,
+                Prop::Not(a) => !a.holds(i, facts, ts),
+                Prop::And(a, b) => a.holds(i, facts, ts) && b.holds(i, facts, ts),
+                Prop::Or(a, b) => a.holds(i, facts, ts) || b.holds(i, facts, ts),
+                Prop::Prev(lo, hi, a) => i > 0 && within(*lo, *hi, ts[i] - ts[i - 1]) && a.holds(i - 1, facts, ts),
+                Prop::Next(lo, hi, a) => i + 1 < n && within(*lo, *hi, ts[i + 1] - ts[i]) && a.holds(i + 1, facts, ts),
+                Prop::Once(lo, hi, a) => (0..=i).any(|j| within(*lo, *hi, ts[i] - ts[j]) && a.holds(j, facts, ts)),
+                Prop::Eventually(lo, hi, a) => (i..n).any(|j| within(*lo, *hi, ts[j] - ts[i]) && a.holds(j, facts, ts)),
+                Prop::Since(lo, hi, a, b) => (0..=i).any(|j| {
+                    within(*lo, *hi, ts[i] - ts[j]) && b.holds(j, facts, ts) && (j + 1..=i).all(|k| a.holds(k, facts, ts))
+                }),
+                Prop::Until(lo, hi, a, b) => (i..n).any(|j| {
+                    within(*lo, *hi, ts[j] - ts[i]) && b.holds(j, facts, ts) && (i..j).all(|k| a.holds(k, facts, ts))
+                }),
+            }
+        }
+
+        /// What a monitor emits on the trace: at every time point whose
+        /// windows have closed (a later timestamp more than `b` past it, as
+        /// VeriMon waits for), whether the formula holds.
+        fn verdicts(&self, b: usize, facts: &[(bool, bool)], ts: &[usize]) -> BTreeSet<(usize, bool)> {
+            (0..ts.len()).filter(|&i| ts[ts.len() - 1] - ts[i] > b).map(|i| (i, self.holds(i, facts, ts))).collect()
+        }
+    }
+
+    /// Every non-decreasing filling of `known` with timestamps up to `top`.
+    fn fillings(known: &[Option<usize>], top: usize) -> Vec<Vec<usize>> {
+        fn go(known: &[Option<usize>], top: usize, prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            let i = prefix.len();
+            if i == known.len() {
+                out.push(prefix.clone());
+                return;
+            }
+            let from = prefix.last().copied().unwrap_or(0);
+            let choices: Vec<usize> = match known[i] {
+                Some(ts) => (ts >= from).then_some(ts).into_iter().collect(),
+                None => (from..=top).collect(),
+            };
+            for ts in choices {
+                prefix.push(ts);
+                go(known, top, prefix, out);
+                prefix.pop();
+            }
+        }
+        let mut out = Vec::new();
+        go(known, top, &mut Vec::new(), &mut out);
+        out
+    }
+
+    /// The horizon rule against brute force: on traces with runs without a
+    /// timestamp before the first timestamp, between two and after the last,
+    /// the completions a formula's horizon keeps give exactly the verdict sets
+    /// of every filling with timestamps up to well beyond the horizon's
+    /// bounds, so their intersection and union are the same. Each formula's
+    /// horizon is read off its TimelyMon spelling.
+    #[test]
+    fn the_horizon_keeps_every_verdict_set_of_all_completions() {
+        use Prop::*;
+        let b = Box::new;
+        let formulas: Vec<(&str, Prop)> = vec![
+            ("ONCE [1,2] p()", Once(1, 2, b(P))),
+            ("EVENTUALLY [0,2] q()", Eventually(0, 2, b(Q))),
+            ("p() SINCE [1,2] q()", Since(1, 2, b(P), b(Q))),
+            ("p() UNTIL [0,2] q()", Until(0, 2, b(P), b(Q))),
+            ("PREVIOUS [1,2] p()", Prev(1, 2, b(P))),
+            ("NEXT [2,2] q()", Next(2, 2, b(Q))),
+            ("(ONCE [0,1] p()) AND NOT (EVENTUALLY [2,2] q())", And(b(Once(0, 1, b(P))), b(Not(b(Eventually(2, 2, b(Q))))))),
+            ("EVENTUALLY [1,1] (ONCE [2,2] p())", Eventually(1, 1, b(Once(2, 2, b(P))))),
+            ("ONCE [0,0] p()", Once(0, 0, b(P))),
+            ("(PREVIOUS [0,0] q()) OR (NEXT [1,1] p())", Or(b(Prev(0, 0, b(Q))), b(Next(1, 1, b(P))))),
+        ];
+        let traces: Vec<(Vec<Option<usize>>, Vec<(bool, bool)>)> = vec![
+            (
+                vec![None, None, Some(9), None, Some(11), None, None],
+                vec![(true, false), (false, true), (true, true), (false, true), (true, false), (true, false), (false, true)],
+            ),
+            (
+                vec![None, Some(4), Some(4), None, None],
+                vec![(false, true), (true, false), (false, false), (true, true), (false, true)],
+            ),
+            (vec![Some(2), None, None, None], vec![(true, false), (false, true), (true, false), (true, true)]),
+        ];
+        for (spelled, formula) in &formulas {
+            let IntervalHorizon::Bounded(horizon) = IntervalHorizon::of(&crate::parse_formula(spelled)) else {
+                panic!("{spelled}: unbounded");
+            };
+            for (known, facts) in &traces {
+                let completions = Completions::over(0, known, IntervalHorizon::Bounded(horizon));
+                let kept: Vec<Vec<usize>> = completions.map(|c| timestamps(&c)).collect();
+                let last = known.iter().flatten().max().unwrap();
+                let top = last + (known.len() + 1) * (horizon + 1);
+                let all = fillings(known, top);
+                assert!(kept.iter().all(|k| all.contains(k)), "{spelled} on {known:?}: kept a filling that is no completion");
+                assert!(kept.len() < all.len(), "{spelled} on {known:?}: the horizon left nothing out");
+                let sets = |seqs: &[Vec<usize>]| -> BTreeSet<BTreeSet<(usize, bool)>> {
+                    seqs.iter().map(|ts| formula.verdicts(horizon, facts, ts)).collect()
+                };
+                assert_eq!(sets(&kept), sets(&all), "{spelled} on {known:?}");
+            }
+        }
     }
 
     /// soak_flake_168's tp 37 exists only through its claim: it lies between
@@ -915,7 +1163,7 @@ mod tests {
     fn soak_flake_168_has_four_completions() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv");
         let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
-        let completions = Completions::of(&trace, OracleTpBase::Zero);
+        let completions = Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded);
         assert_eq!((completions.open_time_points(), completions.number()), (vec![37], CompletionCount::Finite(4)));
         let given: Vec<Vec<(usize, usize)>> = completions.map(|c| c.open().to_vec()).collect();
         assert_eq!(given, [[(37, 47)], [(37, 48)], [(37, 49)], [(37, 50)]]);
@@ -977,7 +1225,7 @@ mod tests {
             timeout: Some(Duration::from_secs(60)),
             base: OracleTpBase::Zero,
         };
-        let certain = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero), 64).unwrap();
+        let certain = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded), 64).unwrap();
         assert_eq!(certain.completions(), CompletionCount::Finite(4));
         let files: BTreeSet<&PathBuf> = certain.files().iter().collect();
         assert_eq!(files.len(), 4, "one cached oracle per completion");
@@ -989,9 +1237,9 @@ mod tests {
         assert_eq!(expected.count(&CanonicalVerdict { tp: 37, valuation: "(0)".into() }), 1);
         // A second generation reads the cache.
         fs::remove_file(&verimon).unwrap();
-        let again = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero), 64).unwrap();
+        let again = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded), 64).unwrap();
         assert_eq!((again.files(), again.expected()), (certain.files(), certain.expected()));
-        let over = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero), 3).unwrap();
+        let over = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded), 3).unwrap();
         assert_eq!((over.expected(), over.completions()), (None, CompletionCount::Finite(4)));
         let _ = fs::remove_dir_all(&dir);
     }

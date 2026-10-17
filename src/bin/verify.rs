@@ -44,7 +44,9 @@ use ooomonitor::tools::verify::cell::parse_list;
 use ooomonitor::tools::verify::check::ExitClass;
 use ooomonitor::tools::verify::child::{ChildJob, ChildPool, ChildResult, ChildRunner, PoolJob};
 use ooomonitor::tools::verify::ledger::{CellVerdict, Expectation, Ledger, LedgerKey};
-use ooomonitor::tools::verify::oracle::{apply_unbounded_translation, warn_if_vacuous, CertainVerdicts, Completions};
+use ooomonitor::tools::verify::oracle::{
+    apply_unbounded_translation, warn_if_vacuous, CertainVerdicts, Completions, IntervalHorizon,
+};
 use ooomonitor::tools::verify::plan::{sample_cells, PlanCell, PlanDims, PlannedRun, Repeats, RunPlan, Subject};
 use ooomonitor::tools::verify::process::RunWatchdog;
 use ooomonitor::tools::verify::report::{
@@ -133,8 +135,10 @@ pub struct ProgArgs {
 
     /// VeriMon runs once per completion of a trace that leaves time points
     /// without a timestamp (each such time point given every timestamp its
-    /// neighbours allow, in all combinations); the expected verdicts are
-    /// those every completion has. A trace with more completions has no
+    /// neighbours allow, in all combinations; before the first and after the
+    /// last timestamp only as far as differences up to the formula's largest
+    /// interval bound reach, when every interval has one); the expected
+    /// verdicts are those every completion has. A trace with more completions has no
     /// VeriMon oracle and its runs fail with no-oracle.
     #[structopt(long, default_value = "64")]
     oracle_max_completions: usize,
@@ -727,9 +731,15 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
     }
     // P6 gate: reject an unmonitorable formula here (exit 2) instead of in
     // every child.
-    if let Err(reason) = check_monitorable(&parse_formula(&subject.formula)) {
+    let formula = parse_formula(&subject.formula);
+    if let Err(reason) = check_monitorable(&formula) {
         die(&format!("{}: formula is not monitorable: {reason}", subject.id));
     }
+    // The open runs at the ends of the trace reach as far as the intervals
+    // of the formula VeriMon evaluates need; verify reads them off the
+    // monitor's formula when VeriMon evaluates the same one.
+    let horizon =
+        if subject.monpoly_formula == subject.formula { IntervalHorizon::of(&formula) } else { IntervalHorizon::Unbounded };
     let available = verimon.is_file() || args.oracle_file.is_some();
     let oracles = mode
         .resolve(subject.oracle, trace.fact_count(), args.oracle_max_facts, available)
@@ -743,7 +753,7 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
                 subject.id
             ));
         }
-        let completions = Completions::of(&trace, subject.tp_base);
+        let completions = Completions::of(&trace, subject.tp_base, horizon);
         let certain = match args.oracle_file.as_deref() {
             Some(given) => CertainVerdicts::given(given, subject.tp_base, &trace),
             None => {
