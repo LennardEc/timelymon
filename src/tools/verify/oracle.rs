@@ -5,8 +5,9 @@
 //! such time point given one timestamp its neighbours allow, all
 //! combinations, see [`Completions`]), every run cached on disk by
 //! (MonPoly formula, signature, trace, completion); the expected verdicts are
-//! those every completion agrees on ([`CertainVerdicts`]). The MonPoly logs
-//! are written from the [`Trace`].
+//! those every completion agrees on ([`CertainVerdicts`]); over
+//! `--oracle-max-completions` VeriMon does not apply ([`VeriMonOracle`]).
+//! The MonPoly logs are written from the [`Trace`].
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -691,18 +692,76 @@ fn ensure_completion(spec: &OracleSpec, completion: &Completion) -> Result<PathB
     Ok(cache)
 }
 
+/// What VeriMon gives a subject.
+#[derive(Clone, Debug)]
+pub enum VeriMonOracle {
+    /// The verdicts every completion agrees on.
+    Certain(CertainVerdicts),
+    /// The trace has more completions than `--oracle-max-completions` (this
+    /// many): VeriMon does not apply, and the subject is checked by
+    /// invariance only.
+    NotApplicable(CompletionCount),
+}
+
+impl VeriMonOracle {
+    /// The verdicts a run must emit; `None` when VeriMon does not apply.
+    pub fn certain(&self) -> Option<&CertainVerdicts> {
+        match self {
+            VeriMonOracle::Certain(c) => Some(c),
+            VeriMonOracle::NotApplicable(_) => None,
+        }
+    }
+
+    pub fn status(&self) -> VeriMonStatus {
+        match self {
+            VeriMonOracle::Certain(c) => VeriMonStatus::Checked(c.completions()),
+            VeriMonOracle::NotApplicable(n) => VeriMonStatus::NotApplicable(*n),
+        }
+    }
+}
+
+/// What the reports say about a run and VeriMon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VeriMonStatus {
+    /// The subject has no VeriMon oracle: not asked for, too many facts or
+    /// no binary.
+    NotUsed,
+    /// Judged against the verdicts this many completions agree on.
+    Checked(CompletionCount),
+    /// The trace has this many completions, more than the cap.
+    NotApplicable(CompletionCount),
+}
+
+impl VeriMonStatus {
+    /// The `oracle` column of the run and cell files.
+    pub fn label(self) -> &'static str {
+        match self {
+            VeriMonStatus::NotUsed => "-",
+            VeriMonStatus::Checked(_) => "verimon",
+            VeriMonStatus::NotApplicable(_) => "VeriMon not applicable",
+        }
+    }
+
+    /// The completions VeriMon ran on, or would have run on over the cap.
+    pub fn completions(self) -> Option<CompletionCount> {
+        match self {
+            VeriMonStatus::NotUsed => None,
+            VeriMonStatus::Checked(n) | VeriMonStatus::NotApplicable(n) => Some(n),
+        }
+    }
+}
+
 /// The verdicts a run must emit by VeriMon: those that hold whatever
 /// timestamps the trace's time points without one still get. VeriMon runs on
 /// every completion of the trace, and a verdict is expected exactly when
 /// every completion has it. A verdict beyond these is unsound (a timestamp
 /// the time point can still get refutes it), one of these the run lacks is
-/// lost. A trace with more completions than the cap has no VeriMon oracle:
-/// its runs fail with `no-oracle`.
+/// lost.
 #[derive(Clone, Debug)]
 pub struct CertainVerdicts {
     completions: CompletionCount,
-    /// What every completion has; `None` when there are too many completions.
-    agreed: Option<VerdictMultiset>,
+    /// What every completion has.
+    agreed: VerdictMultiset,
     /// What some completion has.
     any: VerdictMultiset,
     /// VeriMon's output on each completion, in completion order.
@@ -710,19 +769,11 @@ pub struct CertainVerdicts {
 }
 
 impl CertainVerdicts {
-    /// VeriMon on each of `completions`, the completions of `spec`'s trace,
-    /// when there are at most `cap` of them; otherwise none runs.
-    pub fn generate(spec: &OracleSpec, completions: Completions, cap: usize) -> Result<CertainVerdicts, String> {
-        let count = completions.number();
-        if let Some(open) = completions.describe() {
-            println!("oracle: {open}");
-            if spec.verimon_log.is_some() {
-                println!("  note: the MonPoly twin of the log is one completion only; the trace is converted instead");
-            }
-        }
-        if !count.within(cap) {
-            println!("oracle: {} completions exceed --oracle-max-completions {cap}: no VeriMon oracle", count.render());
-            return Ok(CertainVerdicts::over_cap(count));
+    /// VeriMon on each of `completions`, the completions of `spec`'s trace
+    /// (finitely many: check [`Completions::number`] first).
+    pub fn generate(spec: &OracleSpec, completions: Completions) -> Result<CertainVerdicts, String> {
+        if !completions.open_time_points().is_empty() && spec.verimon_log.is_some() {
+            println!("  note: the MonPoly twin of the log is one completion only; the trace is converted instead");
         }
         let mut outcomes = Vec::new();
         let mut files = Vec::new();
@@ -734,20 +785,25 @@ impl CertainVerdicts {
         Ok(CertainVerdicts::agreed_by(outcomes, files))
     }
 
-    /// A pre-computed VeriMon output (`--oracle-file`), taken as the
-    /// expected verdicts as it is.
-    pub fn given(path: &Path, base: OracleTpBase, trace: &Trace) -> Result<CertainVerdicts, String> {
+    /// A pre-computed VeriMon output (`--oracle-file`) for a trace with
+    /// `completions`. One VeriMon run is one completion, so the file is taken
+    /// as the expected verdicts only when every time point has a timestamp,
+    /// or when `declared_certain` (`--oracle-file-is-certain`) says it holds
+    /// exactly the verdicts every completion agrees on.
+    pub fn given(path: &Path, base: OracleTpBase, trace: &Trace, completions: &Completions, declared_certain: bool) -> Result<CertainVerdicts, String> {
         if !path.exists() {
             return Err(format!("--oracle-file {} does not exist", path.display()));
         }
-        let open = Completions::of(trace, base, IntervalHorizon::Unbounded).open_time_points().len();
-        if open > 0 {
-            println!(
-                "  note: the trace leaves {open} time point(s) without a timestamp; --oracle-file is taken as \
-                 the expected verdicts as it is"
-            );
+        if let Some(open) = completions.describe().filter(|_| !declared_certain) {
+            return Err(format!(
+                "--oracle-file {}: the trace leaves {open}, and one VeriMon output is one completion, not the \
+                 verdicts every completion agrees on. Drop --oracle-file to run VeriMon on every completion, \
+                 or pass --oracle-file-is-certain if the file holds exactly those verdicts",
+                path.display()
+            ));
         }
-        Ok(CertainVerdicts::agreed_by(vec![load_oracle(path, base, trace)], vec![path.to_path_buf()]))
+        let agreed = load_oracle(path, base, trace);
+        Ok(CertainVerdicts { completions: completions.number(), any: agreed.clone(), agreed, files: vec![path.to_path_buf()] })
     }
 
     /// The verdicts of each completion's VeriMon run (at least one), and the
@@ -762,17 +818,12 @@ impl CertainVerdicts {
             any = any.union(&outcome);
             completions += 1;
         }
-        CertainVerdicts { completions: CompletionCount::Finite(completions), agreed: Some(agreed), any, files }
+        CertainVerdicts { completions: CompletionCount::Finite(completions), agreed, any, files }
     }
 
-    /// No oracle: the trace has `completions` completions, more than the cap.
-    pub fn over_cap(completions: CompletionCount) -> CertainVerdicts {
-        CertainVerdicts { completions, agreed: None, any: VerdictMultiset::default(), files: Vec::new() }
-    }
-
-    /// The expected verdicts; `None` when there were too many completions.
-    pub fn expected(&self) -> Option<&VerdictMultiset> {
-        self.agreed.as_ref()
+    /// The expected verdicts.
+    pub fn expected(&self) -> &VerdictMultiset {
+        &self.agreed
     }
 
     pub fn completions(&self) -> CompletionCount {
@@ -782,7 +833,7 @@ impl CertainVerdicts {
     /// The verdicts some completion has and another lacks: a run must not
     /// emit them.
     pub fn uncertain(&self) -> usize {
-        self.any.distinct() - self.agreed.as_ref().map_or(0, VerdictMultiset::distinct)
+        self.any.distinct() - self.agreed.distinct()
     }
 
     pub fn files(&self) -> &[PathBuf] {
@@ -1156,6 +1207,28 @@ mod tests {
         }
     }
 
+    /// An `--oracle-file` is one VeriMon output: on a trace that leaves time
+    /// points without a timestamp it is refused, unless declared to hold the
+    /// verdicts every completion agrees on.
+    #[test]
+    fn an_oracle_file_is_refused_where_completions_differ() {
+        let dir = scratch("given");
+        let file = dir.join("oracle.txt");
+        fs::write(&file, "@0 (time point 0): (1,1)\n").unwrap();
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv");
+        let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
+        let completions = Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded);
+        let err = CertainVerdicts::given(&file, OracleTpBase::Zero, &trace, &completions, false).unwrap_err();
+        assert!(err.contains("1 time point(s) without a timestamp (tp 37)") && err.contains("--oracle-file-is-certain"), "{err}");
+        let certain = CertainVerdicts::given(&file, OracleTpBase::Zero, &trace, &completions, true).unwrap();
+        assert_eq!((certain.expected().total(), certain.completions(), certain.uncertain()), (1, CompletionCount::Finite(4), 0));
+        let full = Trace::read(&TraceSource::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/t11_rand.csv")), &[]).unwrap();
+        let one = Completions::of(&full, OracleTpBase::Zero, IntervalHorizon::Unbounded);
+        assert_eq!(CertainVerdicts::given(&file, OracleTpBase::Zero, &full, &one, false).unwrap().completions(), CompletionCount::Finite(1));
+        assert!(CertainVerdicts::given(&dir.join("absent.txt"), OracleTpBase::Zero, &full, &one, true).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// soak_flake_168's tp 37 exists only through its claim: it lies between
     /// tp 36 (timestamp 47) and tp 38 (timestamp 50), so it has four
     /// completions.
@@ -1174,26 +1247,33 @@ mod tests {
     }
 
     /// The expected verdicts are those every completion has; the others are
-    /// uncertain, and too many completions leave no expected verdicts.
+    /// uncertain. Over the cap VeriMon does not apply.
     #[test]
     fn certain_verdicts_are_the_intersection_of_the_completions() {
         let a = verdicts("(1): Time point(s) 0-2\n(2): Time point(s) 3\n");
         let b = verdicts("(1): Time point(s) 0-2\n(3): Time point(s) 3\n");
         let c = verdicts("(1): Time point(s) 0-1\n(2): Time point(s) 3\n(9): Time point(s) 4\n");
         let certain = CertainVerdicts::agreed_by(vec![a.clone(), b, c], vec![PathBuf::from("a"), PathBuf::from("b"), PathBuf::from("c")]);
-        assert_eq!(certain.expected(), Some(&verdicts("(1): Time point(s) 0-1\n")));
+        assert_eq!(certain.expected(), &verdicts("(1): Time point(s) 0-1\n"));
         assert_eq!(certain.completions(), CompletionCount::Finite(3));
         // (1) at tp 2, (2) and (3) at tp 3, (9) at tp 4
         assert_eq!(certain.uncertain(), 4);
         assert_eq!(certain.files().len(), 3);
         let single = CertainVerdicts::agreed_by(vec![a.clone()], Vec::new());
-        assert_eq!((single.expected(), single.uncertain()), (Some(&a), 0), "one completion: its verdicts");
-        let over = CertainVerdicts::over_cap(CompletionCount::Finite(65));
-        assert_eq!((over.expected(), over.completions(), over.uncertain()), (None, CompletionCount::Finite(65), 0));
+        assert_eq!((single.expected(), single.uncertain()), (&a, 0), "one completion: its verdicts");
+        let over = VeriMonOracle::NotApplicable(CompletionCount::Finite(65));
+        assert!(over.certain().is_none());
+        assert_eq!(over.status(), VeriMonStatus::NotApplicable(CompletionCount::Finite(65)));
+        assert_eq!(VeriMonOracle::Certain(single).status(), VeriMonStatus::Checked(CompletionCount::Finite(1)));
+        assert_eq!(
+            [VeriMonStatus::NotUsed.label(), over.status().label()],
+            ["-", "VeriMon not applicable"],
+            "reported, not a failure"
+        );
     }
 
     /// `generate` runs VeriMon once per completion, caches each run under
-    /// its own key and intersects them; over the cap it runs nothing. The
+    /// its own key and intersects them. The
     /// stand-in VeriMon prints, at every time point, `(0)` and 1000 plus the
     /// time point's timestamp, so only soak_flake_168's tp 37 has uncertain
     /// verdicts, one per timestamp it can take.
@@ -1225,11 +1305,11 @@ mod tests {
             timeout: Some(Duration::from_secs(60)),
             base: OracleTpBase::Zero,
         };
-        let certain = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded), 64).unwrap();
+        let certain = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded)).unwrap();
         assert_eq!(certain.completions(), CompletionCount::Finite(4));
         let files: BTreeSet<&PathBuf> = certain.files().iter().collect();
         assert_eq!(files.len(), 4, "one cached oracle per completion");
-        let expected = certain.expected().unwrap();
+        let expected = certain.expected();
         assert_eq!(expected.time_points(), 44);
         assert_eq!(expected.distinct(), 2 * 44 - 1, "tp 37 keeps only (0)");
         assert_eq!(certain.uncertain(), 4, "tp 37 with 1047, 1048, 1049 and 1050");
@@ -1237,10 +1317,8 @@ mod tests {
         assert_eq!(expected.count(&CanonicalVerdict { tp: 37, valuation: "(0)".into() }), 1);
         // A second generation reads the cache.
         fs::remove_file(&verimon).unwrap();
-        let again = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded), 64).unwrap();
+        let again = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded)).unwrap();
         assert_eq!((again.files(), again.expected()), (certain.files(), certain.expected()));
-        let over = CertainVerdicts::generate(&spec, Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded), 3).unwrap();
-        assert_eq!((over.expected(), over.completions()), (None, CompletionCount::Finite(4)));
         let _ = fs::remove_dir_all(&dir);
     }
 }
