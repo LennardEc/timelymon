@@ -3,12 +3,18 @@
 //! every case in every input mode. Skipped unless `TIMELYMON_BASELINE_BIN`
 //! names the baseline `timelymon` (e.g. a build of 292eba6d).
 //!
-//! The baseline reads ELAPSED claims spelled `>ELAPSED tp @ ts<`, this binary
-//! `>ELAPSED tp<`; each gets the spelling it reads, the timestamp written back
-//! from the fact line that gave it before the claim. A case with a claim no
-//! such fact line precedes is not compared: the old claim was its time point's
-//! only timestamp, so the two binaries do not get the same input. Those cases
-//! are listed in [`NOT_COMPARABLE`], and any other such case fails the test.
+//! `TIMELYMON_BASELINE_SPELLING` says how the baseline spells ELAPSED claims:
+//! - unset or `old`: `>ELAPSED tp @ ts<`, as a baseline before the claims
+//!   lost their timestamp (292eba6d) reads them, while this binary reads
+//!   `>ELAPSED tp<`. Each gets the spelling it reads, the timestamp written
+//!   back from the fact line that gave it before the claim. A case with a
+//!   claim no such fact line precedes is not compared: the old claim was its
+//!   time point's only timestamp, so the two binaries do not get the same
+//!   input. Those cases are listed in [`NOT_COMPARABLE`], and any other such
+//!   case fails the test.
+//! - `current`: `>ELAPSED tp<`, as this binary (a baseline built at or after
+//!   the claims lost their timestamp). The baseline gets every input
+//!   unchanged, and every case is compared, those in [`NOT_COMPARABLE`] too.
 //!
 //! Each case runs the baseline twice; a case whose baseline is not
 //! self-identical is reported, not compared. Left out on purpose:
@@ -69,9 +75,43 @@ fn baseline_spelling(text: &str) -> Result<String, Vec<usize>> {
     }
 }
 
+/// How the baseline spells ELAPSED claims (`TIMELYMON_BASELINE_SPELLING`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BaselineSpelling {
+    /// `>ELAPSED tp @ ts<` (unset or `old`).
+    Old,
+    /// `>ELAPSED tp<`, as this binary (`current`).
+    Current,
+}
+
+impl BaselineSpelling {
+    fn from_env() -> BaselineSpelling {
+        match std::env::var("TIMELYMON_BASELINE_SPELLING").as_deref() {
+            Err(_) | Ok("") | Ok("old") => BaselineSpelling::Old,
+            Ok("current") => BaselineSpelling::Current,
+            Ok(other) => panic!("TIMELYMON_BASELINE_SPELLING is `old` or `current`, not `{other}`"),
+        }
+    }
+
+    /// The cases this spelling leaves out of the comparison.
+    fn not_comparable(self) -> Vec<(&'static str, Vec<usize>)> {
+        match self {
+            BaselineSpelling::Old => NOT_COMPARABLE.iter().map(|(name, tps)| (*name, tps.to_vec())).collect(),
+            BaselineSpelling::Current => Vec::new(),
+        }
+    }
+}
+
 /// The baseline's input for `input`: the same lines in its spelling, in a
 /// temporary file (listed in `made`) where the input is a file with claims.
-fn baseline_input(input: &Input, name: &str, made: &mut Vec<PathBuf>) -> Result<Input, Vec<usize>> {
+/// In the current spelling, the input as it is.
+fn baseline_input(input: &Input, name: &str, spelling: BaselineSpelling, made: &mut Vec<PathBuf>) -> Result<Input, Vec<usize>> {
+    if spelling == BaselineSpelling::Current {
+        return Ok(match input {
+            Input::File(p) => Input::File(p.clone()),
+            Input::Text(bytes) => Input::Text(bytes.clone()),
+        });
+    }
     match input {
         Input::Text(bytes) => {
             Ok(Input::Text(baseline_spelling(std::str::from_utf8(bytes).unwrap())?.into_bytes()))
@@ -92,7 +132,8 @@ fn baseline_input(input: &Input, name: &str, made: &mut Vec<PathBuf>) -> Result<
 }
 
 /// The cases with a claimed time point no fact line gives a timestamp before
-/// its claim, and those time points: they are not compared.
+/// its claim, and those time points: they are not compared in the old
+/// spelling.
 const NOT_COMPARABLE: &[(&str, &[usize])] = &[("lazy neg-since soak_flake_168 (ELAPSED without facts)", &[37])];
 
 struct Case {
@@ -242,13 +283,14 @@ fn main_input_loops_are_byte_identical_to_the_baseline() {
         return;
     };
     let candidate = env!("CARGO_BIN_EXE_timelymon");
+    let spelling = BaselineSpelling::from_env();
     let mut compared = 0;
     let mut unstable = Vec::new();
     let mut lost = Vec::new();
     let mut differ = Vec::new();
     let mut made = Vec::new();
     for case in cases() {
-        let old = match baseline_input(&case.input, case.name, &mut made) {
+        let old = match baseline_input(&case.input, case.name, spelling, &mut made) {
             Ok(old) => old,
             Err(tps) => {
                 lost.push((case.name, tps));
@@ -286,7 +328,10 @@ fn main_input_loops_are_byte_identical_to_the_baseline() {
     for path in made {
         let _ = std::fs::remove_file(path);
     }
-    eprintln!("compared {compared} case/mode pairs; baseline not self-identical: {}", unstable.len());
+    eprintln!(
+        "compared {compared} case/mode pairs (baseline spelling {spelling:?}); baseline not self-identical: {}",
+        unstable.len()
+    );
     for u in &unstable {
         eprintln!("  not compared (baseline unstable): {u}");
     }
@@ -294,7 +339,6 @@ fn main_input_loops_are_byte_identical_to_the_baseline() {
         eprintln!("  not compared (a claim was the only timestamp of its time point): {name}: tp {tps:?}");
     }
     assert!(differ.is_empty(), "candidate differs from the baseline:\n{}", differ.join("\n"));
-    let known: Vec<(&str, Vec<usize>)> = NOT_COMPARABLE.iter().map(|(name, tps)| (*name, tps.to_vec())).collect();
-    assert_eq!(lost, known, "the cases left out of the comparison are not the known ones");
+    assert_eq!(lost, spelling.not_comparable(), "the cases left out of the comparison are not the known ones");
     assert!(compared > 0, "nothing compared");
 }
