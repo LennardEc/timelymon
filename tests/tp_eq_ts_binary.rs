@@ -1,4 +1,4 @@
-//! `--tp-eq-ts` through the binary: every time point of the identity stretch
+//! `--tp-eq-ts` through the binary: every time point of the identity range
 //! (from the lowest to the highest time point a fact, an ELAPSED claim or a
 //! WATERMARK names while it is live) has its number as its timestamp. The
 //! verdicts are those of the run without the flag on the same input with a
@@ -9,17 +9,19 @@
 //! (to check that it changes nothing); the binary is built without it and
 //! skips the sweep, which is what this covers.
 //!
-//! Each case feeds a straggler fixture on stdin (`-w 1 -m 1 -S 1`): as it is,
-//! closed by a WATERMARK above the trace, and moved up to start at 10 with and
-//! without a leading WATERMARK; with a gap of ten time points that no line
-//! names, left pending, closed by a WATERMARK, and without claims; and once
-//! without its ELAPSED claims at the default step. The formulas answer by
+//! Each case feeds a late-fact fixture (`pf_straggler.csv`,
+//! `pf_straggler_mid.csv`) on stdin (`-w 1 -m 1 -S 1`): as it is, closed by a
+//! WATERMARK above the trace, and moved up to start at 10 with and without a
+//! leading WATERMARK; with a gap of ten time points that no line names, left
+//! pending, closed by a WATERMARK, and without claims; and once without its
+//! ELAPSED claims at the default step. The formulas answer by
 //! arithmetic (a window joined with, or negated under, a fact) or by the
 //! time stream (a window alone, over another window or next to one).
 
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 /// (time point, rendered valuation)
 type Verdicts = BTreeSet<(usize, String)>;
@@ -77,8 +79,9 @@ fn shifted(text: &str, by: usize) -> String {
     out
 }
 
-/// The fixture without a line at the time points `lo..=hi`, which no line then
-/// dates; with `watermark`, a WATERMARK above them right after them.
+/// The fixture without a line at the time points `lo..=hi`, to which no line
+/// then gives a timestamp; with `watermark`, a WATERMARK above them right
+/// after them.
 fn gapped(text: &str, lo: usize, hi: usize, watermark: bool) -> String {
     let tp_of = |line: &str| -> usize {
         match line.strip_prefix(">ELAPSED ") {
@@ -108,8 +111,8 @@ fn gapped(text: &str, lo: usize, hi: usize, watermark: bool) -> String {
 /// settled by an earlier claim): a fact its own, an ELAPSED claim the one it
 /// settles, a WATERMARK w the highest one it settles, w - 1. A WATERMARK
 /// that does not advance is ignored.
-fn identity_stretch(text: &str) -> Option<(usize, usize)> {
-    let mut stretch: Option<(usize, usize)> = None;
+fn identity_range(text: &str) -> Option<(usize, usize)> {
+    let mut range: Option<(usize, usize)> = None;
     let mut claimed = BTreeSet::new();
     let mut watermark = 0usize;
     for line in text.lines() {
@@ -134,19 +137,19 @@ fn identity_stretch(text: &str) -> Option<(usize, usize)> {
             (tp >= watermark && !claimed.contains(&tp)).then_some(tp)
         };
         if let Some(tp) = named {
-            stretch = Some(stretch.map_or((tp, tp), |(lo, hi)| (lo.min(tp), hi.max(tp))));
+            range = Some(range.map_or((tp, tp), |(lo, hi)| (lo.min(tp), hi.max(tp))));
         }
     }
-    stretch
+    range
 }
 
-/// `text` with a line first for every time point of its identity stretch,
-/// which gives the time point its number as its timestamp: `Z` holds in no
-/// formula, so the line gives the run without the flag the timestamps the
-/// flag gives.
+/// `text` with a line first for every time point of its identity range,
+/// which gives the time point its number as its timestamp: `Z` (declared in
+/// [`signature`]) holds in no formula, so the line gives the run without the
+/// flag the timestamps the flag gives.
 fn with_identity_timestamps(text: &str) -> String {
     let mut out = String::new();
-    if let Some((lo, hi)) = identity_stretch(text) {
+    if let Some((lo, hi)) = identity_range(text) {
         for tp in lo..=hi {
             out.push_str(&format!("Z, tp={tp}, ts={tp}\n"));
         }
@@ -154,10 +157,21 @@ fn with_identity_timestamps(text: &str) -> String {
     out + text
 }
 
+/// The fixtures' signature and `Z()`, the predicate of the lines that give
+/// the run without the flag the timestamps the flag gives: declared, a `Z`
+/// line is a record like any other, not one the signature check drops.
+fn signature() -> &'static str {
+    static SIGNATURE: OnceLock<String> = OnceLock::new();
+    SIGNATURE.get_or_init(|| {
+        let path = std::env::temp_dir().join(format!("tp_eq_ts_binary_{}.sig", std::process::id()));
+        std::fs::write(&path, format!("{}\nZ()\n", fixture("pf_straggler.sig").trim_end())).unwrap();
+        path.to_string_lossy().into_owned()
+    })
+}
+
 /// Every verdict of `policy` on `input`, with or without the flag.
 fn run(policy: &str, input: &str, step: &str, tp_eq_ts: bool) -> Verdicts {
-    let sig = format!("{}/data/Regression/pf_straggler.sig", env!("CARGO_MANIFEST_DIR"));
-    let mut args = vec![policy, "--sig-file", &sig, "-w", "1", "-m", "1", "-S", step];
+    let mut args = vec![policy, "--sig-file", signature(), "-w", "1", "-m", "1", "-S", step];
     if tp_eq_ts {
         args.push("--tp-eq-ts");
     }
@@ -187,7 +201,7 @@ fn run(policy: &str, input: &str, step: &str, tp_eq_ts: bool) -> Verdicts {
 }
 
 /// Every formula on `input` gives the same verdicts with the flag as without
-/// it on the input whose identity stretch has its timestamps, and most give
+/// it on the input whose identity range has its timestamps, and most give
 /// some.
 fn same_verdicts(case: &str, input: &str, step: &str) {
     let completed = with_identity_timestamps(input);
@@ -207,7 +221,7 @@ fn same_verdicts(case: &str, input: &str, step: &str) {
 }
 
 #[test]
-fn tp_eq_ts_binary_on_the_straggler_fixtures() {
+fn tp_eq_ts_binary_on_the_late_fact_fixtures() {
     for name in ["pf_straggler.csv", "pf_straggler_mid.csv"] {
         same_verdicts(name, &fixture(name), "1");
     }

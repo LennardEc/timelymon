@@ -788,7 +788,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     )
                 } else {
                     let mut once_options = options.clone();
-                    once_options.set_tp_eq_ts(dates_by_identity(&plan, cut, let_map));
+                    once_options.set_tp_eq_ts(answers_by_arithmetic(&plan, cut, let_map));
                     (
                         sig,
                         at.clone(),
@@ -823,7 +823,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     )
                 } else {
                     let mut eventually_options = options.clone();
-                    eventually_options.set_tp_eq_ts(dates_by_identity(&plan, cut, let_map));
+                    eventually_options.set_tp_eq_ts(answers_by_arithmetic(&plan, cut, let_map));
                     (
                         sig,
                         at.clone(),
@@ -1350,7 +1350,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         // input names.
         let mut join_options = options.clone();
         join_options.set_tp_eq_ts(
-            options.tp_eq_ts() && delivered_only(b_plan, let_map) && delivered_only(beta_plan, let_map),
+            options.tp_eq_ts()
+                && holds_only_at_fact_time_points(b_plan, let_map)
+                && holds_only_at_fact_time_points(beta_plan, let_map),
         );
         let stream = lazy_neg_since_join(
             b_stream,
@@ -1443,15 +1445,15 @@ fn operand_cuts<V>(
         Join(a, b) => {
             if cut {
                 (true, true)
-            } else if reaches_window(b) && delivered_only(a, let_map) {
+            } else if reaches_window(b) && holds_only_at_fact_time_points(a, let_map) {
                 (false, true)
-            } else if reaches_window(a) && delivered_only(b, let_map) {
+            } else if reaches_window(a) && holds_only_at_fact_time_points(b, let_map) {
                 (true, false)
             } else {
                 (false, false)
             }
         }
-        Antijoin(a, _) => (cut, cut || delivered_only(a, let_map)),
+        Antijoin(a, _) => (cut, cut || holds_only_at_fact_time_points(a, let_map)),
         UnionJoin(_, _)
         | Project(_, _)
         | ExtendVar(_, _, _)
@@ -1468,10 +1470,10 @@ fn operand_cuts<V>(
 /// window the time stream gives it. Every other bounded ONCE and EVENTUALLY,
 /// among them one over another window, keeps the observation sequence the
 /// time stream fills.
-fn dates_by_identity<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize), V>) -> bool {
+fn answers_by_arithmetic<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize), V>) -> bool {
     match plan {
         Once(a, interval) | Eventually(a, interval) => {
-            cut && !interval.is_infinite() && delivered_only(a, let_map)
+            cut && !interval.is_infinite() && holds_only_at_fact_time_points(a, let_map)
         }
         _ => false,
     }
@@ -1483,18 +1485,18 @@ fn dates_by_identity<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize
 /// operator: a window also holds at a time point no fact names (in a gap, at
 /// one only a claim settles, after the last fact), and TRUE or
 /// `EVENTUALLY [0,*)` also before the first one. Nor a let-bound name.
-fn delivered_only<V>(e: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
+fn holds_only_at_fact_time_points<V>(e: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
     match e {
         EMPTY => true,
         Fact(name, args) => !let_map.contains_key(&(name.clone(), args.len())),
-        Join(a, b) => delivered_only(a, let_map) || delivered_only(b, let_map),
-        UnionJoin(a, b) => delivered_only(a, let_map) && delivered_only(b, let_map),
-        Antijoin(a, _) => delivered_only(a, let_map),
+        Join(a, b) => holds_only_at_fact_time_points(a, let_map) || holds_only_at_fact_time_points(b, let_map),
+        UnionJoin(a, b) => holds_only_at_fact_time_points(a, let_map) && holds_only_at_fact_time_points(b, let_map),
+        Antijoin(a, _) => holds_only_at_fact_time_points(a, let_map),
         Project(_, a)
         | ExtendVar(_, _, a)
         | ExtendVal(_, _, a)
         | Filter(_, _, a, _)
-        | NegFilter(_, _, a) => delivered_only(a, let_map),
+        | NegFilter(_, _, a) => holds_only_at_fact_time_points(a, let_map),
         _ => false,
     }
 }
@@ -1504,7 +1506,7 @@ fn delivered_only<V>(e: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
 #[cfg(test)]
 pub(crate) fn identity_windows(policy: &str) -> Vec<Expr> {
     fn walk(e: &Expr, cut: bool, bound: &mut HashMap<(String, usize), ()>, out: &mut Vec<Expr>) {
-        if dates_by_identity(e, cut, bound) {
+        if answers_by_arithmetic(e, cut, bound) {
             out.push(e.clone());
         }
         let (cut1, cut2) = operand_cuts(e, cut, true, bound);

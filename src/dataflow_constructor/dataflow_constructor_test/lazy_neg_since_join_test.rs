@@ -100,7 +100,7 @@ mod tests {
                     }
                 }
                 if !ts_is_tp {
-                    check_undated(policy, &rounds, seed, skipped);
+                    check_missing_timestamps(policy, &rounds, seed, skipped);
                 }
             }
         }
@@ -127,20 +127,20 @@ mod tests {
     }
 
     /// Time points without a timestamp. The plain plan is no reference there
-    /// on this line: its negated SINCE answers a bounded window at an undated
-    /// time point once a later timestamp bounds it, after its owed set has
-    /// passed that time point, so the verdict leaves relabelled upward (the
-    /// waiver) and the join has closed the time point already, at one worker
-    /// always, at two on some schedules; and its [a,b] clean-up panics (see
-    /// `plain_unless_it_panics`). Development fixed both in the plain operator
-    /// (7ac6301d). So the lazy join must give the same verdicts at one and two
-    /// workers, and with the time points (dates included) in a random order,
-    /// those of the plain SINCE alone (whose verdicts keep their time points
-    /// through the relabelling) joined with B where the formula is a plain
-    /// shape, and every verdict the plain plan keeps where the formula is
-    /// monotone in them (not under CNT).
-    fn check_undated(policy: &str, rounds: &[Round], seed: u64, skipped: &mut usize) {
-        let feed = Feed::Undated(seed);
+    /// on this line: its negated SINCE answers a bounded window at a time
+    /// point without a timestamp once a later timestamp bounds it, after its
+    /// owed set has passed that time point, so the verdict leaves relabelled
+    /// upward (the waiver) and the join has closed the time point already, at
+    /// one worker always, at two on some schedules; and its [a,b] clean-up
+    /// panics (see `plain_unless_it_panics`). Development fixed both in the
+    /// plain operator (7ac6301d). So the lazy join must give the same
+    /// verdicts at one and two workers, and with the time points (timestamps
+    /// included) in a random order, those of the plain SINCE alone (whose
+    /// verdicts keep their time points through the relabelling) joined with B
+    /// where the formula is a plain shape, and every verdict the plain plan
+    /// keeps where the formula is monotone in them (not under CNT).
+    fn check_missing_timestamps(policy: &str, rounds: &[Round], seed: u64, skipped: &mut usize) {
+        let feed = Feed::MissingTimestamps(seed);
         let worker_counts: &[usize] = if policy == ONE_WORKER_ONLY { &[1] } else { &[1, 2] };
         let lazy = run(policy, rounds, 1, feed, true, false);
         if worker_counts.contains(&2) {
@@ -152,15 +152,16 @@ mod tests {
                 lazy2.difference(&lazy).collect::<Vec<_>>()
             );
         }
-        // Dates out of order: a bounded window at an undated time point is
-        // answered only once no nearer date after it can still come.
+        // Timestamps out of order: a bounded window at a time point without a
+        // timestamp is answered only once no nearer timestamp after it can
+        // still come.
         for order in [seed * 7, seed * 13] {
-            let shuffled = Feed::UndatedShuffled(seed, order);
+            let shuffled = Feed::MissingTimestampsShuffled(seed, order);
             for &workers in worker_counts {
                 let got = run(policy, rounds, workers, shuffled, true, false);
                 assert_eq!(
                     lazy, got,
-                    "`{policy}`, seed {seed}, {workers} worker(s), {shuffled:?}: against the dates in order, \
+                    "`{policy}`, seed {seed}, {workers} worker(s), {shuffled:?}: against the timestamps in order, \
                      lazy misses {:?}, adds {:?}",
                     lazy.difference(&got).collect::<Vec<_>>(),
                     got.difference(&lazy).collect::<Vec<_>>()
@@ -221,7 +222,7 @@ mod tests {
         for policy in FORMULAS {
             check(policy, &mut nonempty, &mut skipped);
         }
-        eprintln!("note: the plain plan panicked on {skipped} runs with undated time points");
+        eprintln!("note: the plain plan panicked on {skipped} runs with time points without a timestamp");
         // Not vacuous: most references hold verdicts.
         assert!(nonempty > FORMULAS.len() * 4, "only {nonempty} references had verdicts");
     }

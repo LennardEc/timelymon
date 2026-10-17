@@ -94,7 +94,7 @@ fn check(formula: &str, input: &str, want: &[(usize, &str)], by: &[(usize, &str,
 /// window. 66's timestamp (line 8) reached it only through the run at 60,
 /// which the watermark's due windows remove.
 #[test]
-fn a_date_above_an_undated_beta_extends_its_run() {
+fn a_timestamp_above_a_beta_without_one_extends_its_run() {
     let input = "C, tp=65, ts=96, x0=2, x1=1
 B, tp=60, ts=89, x0=1, x1=3
 A, tp=71, ts=103, x0=2, x1=3

@@ -12,9 +12,11 @@
 //! own), where each time point's timestamp reaches the monitor (first, with
 //! the facts, late or shuffled) and which truthful completeness claims it
 //! gets (none, the file's, watermarks, ELAPSED claims for every time point,
-//! those without a timestamp too, both, or ELAPSED claims with islands). Every schedule runs at 1, 2, 4 and 6 workers by default. Against
-//! the ledger (data/Regression/verify_ledger.tsv), a one-worker cell is
-//! judged by equality (the digest of its verdict multisets and its failure
+//! those without a timestamp too, both, or ELAPSED claims that hold some
+//! time points back and so leave live stretches below settled ones,
+//! `islands`). Every schedule runs at 1, 2, 4 and 6 workers by default.
+//! Against the ledger (data/Regression/verify_ledger.tsv), a one-worker cell
+//! is judged by equality (the digest of its verdict multisets and its failure
 //! counts); the multi-worker cells, whose scheduling cannot be seeded, by
 //! their failure rate.
 //!

@@ -2,7 +2,7 @@
 //!
 //! These tests feed the dataflow directly, a timestamp for each time point
 //! they list and none for the others. (The monitor's source gives under the
-//! flag every time point of the identity stretch its number as its timestamp,
+//! flag every time point of the identity range its number as its timestamp,
 //! gaps and time points only a claim settles included; `progress::input` and
 //! `tests/tp_eq_ts_binary.rs` cover that.) Under the flag a bounded ONCE or
 //! EVENTUALLY knows every timestamp before it arrives (ts = tp), answers
@@ -19,14 +19,15 @@
 //! the stream holds there once the interval of their timestamps guarantees
 //! it, so a window over a window, or next to one, keeps the stream's sequence.
 //!
-//! The same holds under ELAPSED islands: on the straggler fixtures, fed claim by
-//! claim with one time point left pending to the end (in file order, and with
-//! the straggler's facts and timestamp held back until after every other
-//! claim), closed by a WATERMARK above the last time point, and shifted to
-//! start at 10 with and without a leading WATERMARK, the tp = ts run agrees
-//! with the run without the flag in file order; with a gap of ten time points,
-//! left pending, closed by a WATERMARK or without any claim, it agrees with
-//! the run without the flag on the same lines.
+//! The same holds while ELAPSED claims leave a live stretch below settled
+//! ones: on the late-fact fixtures, fed claim by claim with one time point
+//! left pending to the end (in file order, and with the late fact and its
+//! timestamp held back until after every other claim), closed by a WATERMARK
+//! above the last time point, and shifted to start at 10 with and without a
+//! leading WATERMARK, the tp = ts run agrees with the run without the flag in
+//! file order; with a gap of ten time points, left pending, closed by a
+//! WATERMARK or without any claim, it agrees with the run without the flag on
+//! the same lines.
 #[cfg(test)]
 mod tests {
     use crate::dataflow_constructor::dataflow_constructor::identity_windows;
@@ -46,7 +47,8 @@ mod tests {
     /// (rendered valuation, time point)
     type Verdicts = BTreeSet<(String, usize)>;
 
-    /// Time points of a trace, every one dated, the last ones possibly empty.
+    /// Time points of a trace, every one with a timestamp, the last ones
+    /// possibly empty.
     const LEN: usize = 36;
 
     #[derive(Clone, Copy, Debug)]
@@ -74,10 +76,11 @@ mod tests {
         }
     }
 
-    /// `LEN` time points from `start` on: nothing before `start` is dated.
-    /// With `gaps`, the time points `start + 8` and `start + 17 ..= start + 22`
-    /// are left out (neither dated nor holding a fact): under the promise they
-    /// are empty, and the dated run dates them only by an interval.
+    /// `LEN` time points from `start` on: nothing before `start` has a
+    /// timestamp. With `gaps`, the time points `start + 8` and
+    /// `start + 17 ..= start + 22` are left out (neither a timestamp nor a
+    /// fact): under the promise they are empty, and the run without the flag
+    /// bounds their timestamps only by an interval.
     fn trace(seed: u64, start: usize, gaps: bool) -> Vec<Round> {
         let mut rng = XorShift(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         (start..start + LEN)
@@ -202,14 +205,14 @@ mod tests {
     /// Every temporal operator family, bounded and unbounded, past and future,
     /// plain, negated, aggregated, nested, recursive and under the relational
     /// connectives, with extra weight on bounded ONCE and EVENTUALLY, the
-    /// operators the flag changes: alone and nested (they stay dated), and
-    /// joined, negated, projected and united (they date by the identity), also
-    /// next to a side that holds before the first time point. The merged
-    /// connectives are left out: the flag does not touch them, and their dated
-    /// runs already disagree across feeds. The last ones put a window next to,
-    /// or over, a window wide enough to hold across the traces' gaps (they stay
-    /// dated), and windows over facts across the gaps (they date by the
-    /// identity).
+    /// operators the flag changes: alone and nested (they keep the stream's
+    /// sequence), and joined, negated, projected and united (they answer by
+    /// arithmetic), also next to a side that holds before the first time
+    /// point. The merged connectives are left out: the flag does not touch
+    /// them, and their runs without the flag already disagree across feeds.
+    /// The last ones put a window next to, or over, a window wide enough to
+    /// hold across the traces' gaps (they keep the stream's sequence), and
+    /// windows over facts across the gaps (they answer by arithmetic).
     const FORMULAS: [&str; 68] = [
         "ONCE [0,3] A(x0,x1)",
         "ONCE [2,5] A(x0,x1)",
@@ -264,10 +267,11 @@ mod tests {
         "ONCE [0,3] (EVENTUALLY [2,5] A(x0,x1))",
         "(ONCE [0,3] (EVENTUALLY [2,5] A(x0,x1))) AND B(x0,x1)",
         // [1,3], not [0,3]: a negated ONCE [0,b] races at two workers (an
-        // open tp-interval defect, spurious anti-join verdicts dated or not);
-        // the island test below runs [0,3] at one worker, as it runs
-        // `(NOT A) UNTIL [0,4] (ONCE [1,2] B)`, whose dated two-worker runs
-        // here lose verdicts at the last time points under load.
+        // open tp-interval defect, spurious anti-join verdicts with the flag
+        // or without); the claim-by-claim test below runs [0,3] at one
+        // worker, as it runs `(NOT A) UNTIL [0,4] (ONCE [1,2] B)`, whose
+        // two-worker runs without the flag here lose verdicts at the last
+        // time points under load.
         "A(x0,x1) AND NOT (ONCE [1,3] (EVENTUALLY [2,5] B(x0,x1)))",
         "B(x0,x1) AND EVENTUALLY [0,3] (B(x0,x1) AND ONCE [2,4] A(x0,x1))",
         "c <- SUM x0; x1 EVENTUALLY [0,3] (ONCE [0,2] A(x0,x1))",

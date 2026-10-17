@@ -29,35 +29,35 @@ pub struct FactFed {
     /// `--tp-eq-ts`, keeping the promise ts = tp.
     pub admitted: bool,
     /// The record gave a time point its first timestamp: its own, or under
-    /// `--tp-eq-ts` one of the time points it adds to the identity stretch.
+    /// `--tp-eq-ts` one of the time points it adds to the identity range.
     pub gave_ts: bool,
 }
 
 /// Under `--tp-eq-ts`: the time points the source has given their timestamp,
-/// which is their own number. They form one stretch, from the lowest to the
+/// which is their own number. They form one range, from the lowest to the
 /// highest time point the input names while it is live: a fact names its time
 /// point, an ELAPSED claim the one it settles, a WATERMARK w the highest one
 /// it settles, w - 1.
 ///
 /// The promise fixes the timestamp of every time point, also of one that only
 /// a claim settles or that no line names (a gap). The source gives it to each
-/// time point that joins the stretch, one message per time point, so every
+/// time point that joins the range, one message per time point, so every
 /// operator reads it exactly like a timestamp a fact line gives, and the time
 /// domain ends at the highest time point the input names, not at the last
-/// fact. A time point between a live one and the stretch is live too (a claim
-/// that settled one would have grown the stretch over it, and a WATERMARK
-/// settles a prefix), so every time point of the stretch gets its timestamp.
-/// The time points below the stretch keep none, as without the flag: giving
+/// fact. A time point between a live one and the range is live too (a claim
+/// that settled one would have grown the range over it, and a WATERMARK
+/// settles a prefix), so every time point of the range gets its timestamp.
+/// The time points below the range keep none, as without the flag: giving
 /// each its own would take one message per time point from 0 on (1.8e9 for a
-/// feed numbered by the epoch second). A time point far above the stretch
+/// feed numbered by the epoch second). A time point far above the range
 /// costs one message for each time point it adds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct IdentityStretch {
+struct IdentityRange {
     /// The lowest and the highest time point given its timestamp.
     bounds: Option<(usize, usize)>,
 }
 
-impl IdentityStretch {
+impl IdentityRange {
     /// Nothing joins.
     const NONE: RangeInclusive<usize> = 1..=0;
 
@@ -65,7 +65,7 @@ impl IdentityStretch {
         self.bounds.is_some_and(|(lo, hi)| lo <= tp && tp <= hi)
     }
 
-    /// The stretch grown to `tp`, from below or from above: the time points
+    /// The range grown to `tp`, from below or from above: the time points
     /// that join it, in increasing order. `usize::MAX` never joins: it is
     /// the stamp of the open element, read as live from there on, so no
     /// time point can carry a timestamp there.
@@ -95,7 +95,7 @@ pub struct InputFeeder {
     /// `tp_to_ts`; std HashMap, as there).
     timestamps: HashMap<usize, usize>,
     /// `Some` under `--tp-eq-ts`.
-    identity: Option<IdentityStretch>,
+    identity: Option<IdentityRange>,
     /// Applied to each fact given by [`InputFeeder::fact`]; empty = no
     /// signature (or one already applied by the caller).
     signature: Vec<PredSig>,
@@ -116,7 +116,7 @@ impl InputFeeder {
             islands: IslandInputs::new(data_cap, time_cap),
             guard: SourceGuard::new(tp_eq_ts),
             timestamps: HashMap::with_capacity(8),
-            identity: tp_eq_ts.then(IdentityStretch::default),
+            identity: tp_eq_ts.then(IdentityRange::default),
             signature,
         }
     }
@@ -133,18 +133,18 @@ impl InputFeeder {
     }
 
     /// The input names `tp`. Under `--tp-eq-ts`, if `tp` is live, it joins
-    /// the [`IdentityStretch`], and each time point that joins with it is given
+    /// the [`IdentityRange`], and each time point that joins with it is given
     /// its timestamp, its own number. Returns whether a timestamp was given;
     /// without the flag none is.
     fn join_identity(&mut self, tp: usize) -> bool {
-        let Some(stretch) = self.identity.as_mut() else {
+        let Some(range) = self.identity.as_mut() else {
             return false;
         };
-        if stretch.contains(tp) || self.islands.settled().contains(tp) {
+        if range.contains(tp) || self.islands.settled().contains(tp) {
             return false;
         }
         let mut gave = false;
-        for t in stretch.reach(tp) {
+        for t in range.reach(tp) {
             gave |= self.give_timestamp_if_new(t, t);
         }
         gave
@@ -185,7 +185,7 @@ impl InputFeeder {
     /// The admission and timestamp steps a fact and a segment share: the
     /// timestamp belongs to the tp and is given even if the record is dropped
     /// later. Under `--tp-eq-ts` the record's time point joins the identity
-    /// stretch first.
+    /// range first.
     fn admit_and_timestamp(&mut self, tp: usize, ts: Option<usize>) -> Option<FactFed> {
         let ts = self.admit(tp, ts)?;
         let mut fed = FactFed { admitted: true, gave_ts: self.join_identity(tp) };
@@ -200,7 +200,7 @@ impl InputFeeder {
     /// `check_ts`), as in the warm-up. The time point must not have elapsed.
     /// Under `--tp-eq-ts` the timestamp is `tp` itself, whatever `ts` says
     /// (a sampled record that breaks the promise is dropped when it is fed),
-    /// and `tp` joins the identity stretch.
+    /// and `tp` joins the identity range.
     pub fn prefeed_timestamp(&mut self, tp: usize, ts: usize) {
         if self.timestamps.contains_key(&tp) {
             return;
@@ -247,7 +247,7 @@ impl InputFeeder {
     }
 
     /// A timestamp on its own (verify). Returns whether a timestamp was given:
-    /// this one, or under `--tp-eq-ts` one of the identity stretch's.
+    /// this one, or under `--tp-eq-ts` one of the identity range's.
     pub fn timestamp(&mut self, tp: usize, ts: usize) -> bool {
         assert!(self.identity.is_none() || ts == tp, "timestamp {ts} for tp {tp} under --tp-eq-ts");
         let joined = self.join_identity(tp);
@@ -274,7 +274,7 @@ impl InputFeeder {
     /// line gave before stays, and without `--tp-eq-ts` a time point without
     /// one stays without (a fact line arriving later is refused, its timestamp
     /// with it). Under the flag the claim names `tp` first, so a live `tp`
-    /// joins the identity stretch and has its timestamp by the promise.
+    /// joins the identity range and has its timestamp by the promise.
     pub fn elapsed(&mut self, tp: usize) {
         self.join_identity(tp);
         self.islands.elapse(Run::point(tp));
@@ -314,7 +314,7 @@ pub fn release_drain(worker: &mut Worker) {
 
 #[cfg(test)]
 mod tests {
-    use super::{FactFed, IdentityStretch, InputFeeder};
+    use super::{FactFed, IdentityRange, InputFeeder};
     use crate::parser::formula_syntax_tree::{Arg, Constant, Formula};
     use crate::parser::signature_parser::{PredSig, SigType};
     use crate::types::TDataTime;
@@ -428,7 +428,7 @@ mod tests {
     /// Without `--tp-eq-ts` the timestamp of a time point comes from its fact
     /// lines only: an elapse keeps the one a fact gave. Under the flag the
     /// claim gives none either, but the time point it settles joins the
-    /// identity stretch, so it is given its number, and so is the gap below it.
+    /// identity range, so it is given its number, and so is the gap below it.
     #[test]
     fn an_elapse_keeps_the_timestamp_a_fact_gave() {
         let got = run(false, Vec::new(), |f| {
@@ -448,28 +448,28 @@ mod tests {
     }
 
     #[test]
-    fn the_identity_stretch_grows_from_below_and_from_above() {
-        let mut s = IdentityStretch::default();
+    fn the_identity_range_grows_from_below_and_from_above() {
+        let mut s = IdentityRange::default();
         assert_eq!(s.reach(5), 5..=5);
-        assert_eq!(s.reach(5), IdentityStretch::NONE);
+        assert_eq!(s.reach(5), IdentityRange::NONE);
         assert_eq!(s.reach(8), 6..=8);
         assert_eq!(s.reach(3), 3..=4);
-        assert_eq!(s.reach(7), IdentityStretch::NONE);
+        assert_eq!(s.reach(7), IdentityRange::NONE);
         assert_eq!(s.reach(10), 9..=10);
-        assert_eq!(s.reach(usize::MAX), IdentityStretch::NONE);
+        assert_eq!(s.reach(usize::MAX), IdentityRange::NONE);
         assert_eq!(s.bounds, Some((3, 10)));
         assert!(s.contains(3) && s.contains(10) && !s.contains(2) && !s.contains(11));
-        assert_eq!(IdentityStretch::NONE.count(), 0);
+        assert_eq!(IdentityRange::NONE.count(), 0);
     }
 
     /// Under `--tp-eq-ts` every live time point the input names joins the
-    /// stretch, and each time point that joins is given its number as its
-    /// timestamp, in the order the stretch grows: the gap between two facts,
-    /// a time point only a claim settles, one below the first fact that a
-    /// later fact names, and the time points up to a WATERMARK's highest. A
-    /// claim of a settled time point adds none.
+    /// identity range, and each time point that joins is given its number as
+    /// its timestamp, in the order the range grows: the gap between two
+    /// facts, a time point only a claim settles, one below the first fact
+    /// that a later fact names, and the time points up to a WATERMARK's
+    /// highest. A claim of a settled time point adds none.
     #[test]
-    fn tp_eq_ts_gives_every_time_point_of_the_stretch_its_number() {
+    fn tp_eq_ts_gives_every_time_point_of_the_range_its_number() {
         let got = run(true, Vec::new(), |f| {
             assert_eq!(f.fact(4, None, fact("A", &[1, 1])), FactFed { admitted: true, gave_ts: true });
             assert_eq!(f.fact(7, Some(7), fact("A", &[2, 2])), FactFed { admitted: true, gave_ts: true });
@@ -478,7 +478,7 @@ mod tests {
             assert_eq!(f.fact(2, None, fact("A", &[4, 4])), FactFed { admitted: true, gave_ts: true });
             assert!(f.watermark(13));
             f.elapsed(1);
-            assert!(!f.timestamp(8, 8), "inside the stretch already");
+            assert!(!f.timestamp(8, 8), "inside the range already");
         });
         let given: Vec<usize> = got
             .time
@@ -493,8 +493,8 @@ mod tests {
     }
 
     /// A WATERMARK names the highest time point it settles: before any fact
-    /// it starts the stretch there, below the stretch it grows it down to
-    /// there. Nothing below the stretch is given a timestamp.
+    /// it starts the range there, below the range it grows it down to
+    /// there. Nothing below the range is given a timestamp.
     #[test]
     fn tp_eq_ts_a_watermark_names_its_highest_time_point() {
         let got = run(true, Vec::new(), |f| {
