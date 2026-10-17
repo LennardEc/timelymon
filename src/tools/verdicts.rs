@@ -1,14 +1,18 @@
-//! Canonical verdicts: the `(tp, valuation)` pairs a run emits, with their
-//! duplicate counts, in the form `canon.sh` writes them (one `tp\tvaluation`
-//! per time point of a verdict line, ranges expanded). In-process verdicts
-//! and parsed `-m 1` text give the same keys, because both render the
-//! valuation with `format_record_ref`, the `-m 1` sink's own printer.
+//! Canonical verdicts: the `(time point, valuation)` pairs a run produced, with
+//! duplicate counts, in the form `canon.sh` writes them
+//! (`TR/harness/base_scripts/canon.sh`): one `tp\tvaluation` line per distinct
+//! pair, sorted as bytes. The valuation text is what `-m 1` prints before
+//! `: Time point(s)`, rendered with `format_record_ref`, so verdicts collected
+//! in-process and verdicts parsed from `-m 1` text give the same keys.
 
+use std::cmp::Ordering;
+use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 
 use crate::operators::support::support_operators::format_record_ref;
 use crate::parser::formula_syntax_tree::{Constant, Decimal, DecimalOrInf};
+use crate::types::TransmissionRange;
 
 /// One verdict as canon.sh writes it: a time point and the valuation rendered
 /// with `format_record_ref` (the text `-m 1` prints before `: Time point(s)`).
@@ -18,23 +22,23 @@ pub struct CanonicalVerdict {
     pub valuation: String,
 }
 
-/// How valuations are rendered before they become keys.
+/// How a valuation's constants are rendered into its key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Normalize {
-    /// As the monitor prints them.
+    /// The constants as they are.
     Exact,
-    /// [`normalize_constant`] on every column (VeriMon's lossy float printer).
+    /// `normalize_constant` on every column (MonPoly's lossy float printer).
     Numeric,
 }
 
-/// Verdicts with duplicate counts. Invariant (asserted wherever a count
-/// changes): no zero counts.
+/// Verdicts with duplicate counts. Invariant (asserted in every `&mut` method):
+/// no zero counts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VerdictMultiset {
     counts: BTreeMap<CanonicalVerdict, u32>,
 }
 
-/// What [`VerdictMultiset::from_m1_text`] saw besides verdicts.
+/// What `from_m1_text` read besides the verdicts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct M1Stats {
     pub verdict_lines: u64,
@@ -42,101 +46,138 @@ pub struct M1Stats {
     pub other_lines: u64,
 }
 
-/// `left.diff(right)`.
+/// The difference of two multisets.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MultisetDiff {
-    /// Distinct keys present on the left only.
+    /// Distinct keys present on the left side only.
     pub only_left: u64,
-    /// Distinct keys present on the right only.
+    /// Distinct keys present on the right side only.
     pub only_right: u64,
     /// Keys on both sides with different counts.
     pub count_differs: u64,
-    /// `<tp>\t<valuation>\t<left count>\t<right count>`, at most the cap.
+    /// `"<tp>\t<valuation>\t<left>\t<right>"`, capped.
     pub samples: Vec<String>,
 }
 
-/// The suffix of a `-m 1` verdict line before its time point range.
-const VERDICT_SUFFIX: &str = ": Time point(s) ";
-/// canon.sh skips (and reports) a range wider than this.
-const HUGE_RANGE: usize = 10_000_000;
+/// The text between a valuation and its time points in a `-m 1` verdict line.
+const VERDICT_SEPARATOR: &str = ": Time point(s) ";
+/// The valuation of the `-m 1` printer's progress lines.
+const SETTLED: &str = "SETTLED";
+/// canon.sh refuses to expand a range wider than this (`hi - lo > 10000000`).
+const MAX_RANGE_WIDTH: usize = 10_000_000;
 
-/// A `-m 1` line, classified by canon.sh's rules.
+/// One line of `-m 1` output, classified by canon.sh's rules.
 enum M1Line<'a> {
-    Verdict { valuation: &'a str, lo: usize, hi: usize },
+    Verdict { valuation: &'a str, range: TransmissionRange },
     Settled,
     Other,
 }
 
 impl<'a> M1Line<'a> {
-    /// `^(.*): Time point\(s\) (\d+)(-(\d+))?$`; the valuation `SETTLED` is a
-    /// settled line, one starting with `#` (progress notes) is other.
+    /// canon.sh's `match($0, /: Time point\(s\) [0-9]+(-[0-9]+)?$/)`: the last
+    /// separator followed by `lo` or `lo-hi` up to the end of the line.
     fn classify(line: &'a str) -> M1Line<'a> {
-        let Some(at) = line.rfind(VERDICT_SUFFIX) else { return M1Line::Other };
-        let valuation = &line[..at];
-        let range = &line[at + VERDICT_SUFFIX.len()..];
-        let number = |s: &str| (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<usize>().ok()).flatten();
-        let bounds = match range.split_once('-') {
-            None => number(range).map(|tp| (tp, tp)),
-            Some((lo, hi)) => number(lo).zip(number(hi)),
+        let Some(at) = line.rfind(VERDICT_SEPARATOR) else {
+            return M1Line::Other;
         };
-        let Some((lo, hi)) = bounds else { return M1Line::Other };
-        if valuation == "SETTLED" {
+        let (valuation, range) = (&line[..at], &line[at + VERDICT_SEPARATOR.len()..]);
+        let Ok(range) = range.parse::<TransmissionRange>() else {
+            return M1Line::Other;
+        };
+        if valuation == SETTLED {
             M1Line::Settled
         } else if valuation.starts_with('#') {
             M1Line::Other
         } else {
-            M1Line::Verdict { valuation, lo, hi }
+            M1Line::Verdict { valuation, range }
         }
     }
+}
+
+/// One key of a merge walk over two multisets, with its count on each side
+/// (0 = absent).
+struct KeyCounts<'a> {
+    key: &'a CanonicalVerdict,
+    left: u32,
+    right: u32,
+}
+
+/// The keys of two count maps in order, each once, with both counts.
+fn merge_counts<'a>(
+    left: &'a BTreeMap<CanonicalVerdict, u32>,
+    right: &'a BTreeMap<CanonicalVerdict, u32>,
+) -> impl Iterator<Item = KeyCounts<'a>> {
+    let mut left = left.iter().peekable();
+    let mut right = right.iter().peekable();
+    std::iter::from_fn(move || {
+        let order = match (left.peek(), right.peek()) {
+            (None, None) => return None,
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (Some((l, _)), Some((r, _))) => l.cmp(r),
+        };
+        Some(match order {
+            Ordering::Less => left.next().map(|(key, &left)| KeyCounts { key, left, right: 0 })?,
+            Ordering::Greater => right.next().map(|(key, &right)| KeyCounts { key, left: 0, right })?,
+            Ordering::Equal => {
+                let (key, &l) = left.next()?;
+                let (_, &r) = right.next()?;
+                KeyCounts { key, left: l, right: r }
+            }
+        })
+    })
 }
 
 impl VerdictMultiset {
     /// Adds one copy of `(tp, valuation)`.
     pub fn insert(&mut self, tp: usize, valuation: &[Constant], normalize: Normalize) {
-        let rendered = match normalize {
-            Normalize::Exact => format_record_ref(valuation),
-            Normalize::Numeric => {
-                let normalized: Vec<Constant> = valuation.iter().map(normalize_constant).collect();
-                format_record_ref(&normalized)
-            }
+        let columns: Vec<Constant> = match normalize {
+            Normalize::Exact => valuation.to_vec(),
+            Normalize::Numeric => valuation.iter().map(normalize_constant).collect(),
         };
-        self.add(CanonicalVerdict { tp, valuation: rendered }, 1);
+        self.insert_rendered(tp, &format_record_ref(&columns), 1);
     }
 
-    /// Adds `copies` copies of an already rendered valuation.
+    /// Adds `copies` copies of a valuation that is already rendered.
     pub fn insert_rendered(&mut self, tp: usize, valuation: &str, copies: u32) {
-        self.add(CanonicalVerdict { tp, valuation: valuation.to_string() }, copies);
-    }
-
-    fn add(&mut self, key: CanonicalVerdict, copies: u32) {
-        assert!(copies > 0, "a verdict is added with at least one copy ({key:?})");
+        assert!(copies > 0, "VerdictMultiset: zero copies of ({tp}, {valuation})");
+        let key = CanonicalVerdict { tp, valuation: valuation.to_string() };
         let count = self.counts.entry(key).or_insert(0);
-        *count = count.checked_add(copies).expect("verdict count overflows u32");
-        assert!(*count > 0);
+        *count = count
+            .checked_add(copies)
+            .unwrap_or_else(|| panic!("VerdictMultiset: count overflow at ({tp}, {valuation})"));
     }
 
-    /// canon.sh's rules: a line matching `^(.*): Time point\(s\) (\d+)(-(\d+))?$`
+    /// canon.sh rules: a line matching `^(.*): Time point\(s\) (\d+)(-(\d+))?$`
     /// whose valuation is not `SETTLED` and does not start with `#` adds one
     /// copy per tp in the range; SETTLED lines are counted; everything else
-    /// ("Event count", "#progress", notes, and a range wider than canon.sh's
-    /// limit) is counted as other.
+    /// ("Event count", "#progress", notes) is counted as other. A range wider
+    /// than canon.sh's limit (10,000,000 time points), which canon.sh skips with
+    /// a warning, is an `InvalidData` error here, so it cannot go unnoticed.
     pub fn from_m1_text<R: BufRead>(r: R) -> io::Result<(Self, M1Stats)> {
-        let mut set = VerdictMultiset::default();
+        let mut verdicts = VerdictMultiset::default();
         let mut stats = M1Stats::default();
         for line in r.lines() {
             let line = line?;
             match M1Line::classify(&line) {
-                M1Line::Verdict { valuation, lo, hi } if hi >= lo && hi - lo <= HUGE_RANGE => {
-                    stats.verdict_lines += 1;
-                    for tp in lo..=hi {
-                        set.insert_rendered(tp, valuation, 1);
+                M1Line::Verdict { valuation, range } => {
+                    let (lo, hi) = (range.start(), range.end());
+                    if hi > lo && hi - lo > MAX_RANGE_WIDTH {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("verdict range wider than {MAX_RANGE_WIDTH} time points: {line}"),
+                        ));
                     }
+                    for tp in lo..=hi {
+                        verdicts.insert_rendered(tp, valuation, 1);
+                    }
+                    stats.verdict_lines += 1;
                 }
                 M1Line::Settled => stats.settled_lines += 1,
-                M1Line::Verdict { .. } | M1Line::Other => stats.other_lines += 1,
+                M1Line::Other => stats.other_lines += 1,
             }
         }
-        Ok((set, stats))
+        Ok((verdicts, stats))
     }
 
     /// Raw pairs, duplicates included (canon.sh's first number).
@@ -149,111 +190,95 @@ impl VerdictMultiset {
         self.counts.len()
     }
 
-    /// Distinct time points with a verdict.
+    /// Distinct time points with a verdict. Keys are ordered by tp first, so
+    /// equal tps are adjacent.
     pub fn time_points(&self) -> usize {
-        let mut tps: Vec<usize> = self.counts.keys().map(|k| k.tp).collect();
-        tps.dedup();
-        tps.len()
+        let mut last = None;
+        self.counts.keys().filter(|k| last.replace(k.tp) != Some(k.tp)).count()
     }
 
     pub fn is_empty(&self) -> bool {
         self.counts.is_empty()
     }
 
+    /// The copies of one verdict (0 when absent).
     pub fn count(&self, key: &CanonicalVerdict) -> u32 {
         self.counts.get(key).copied().unwrap_or(0)
     }
 
-    /// Both maps are sorted by key, so one merge walk compares them.
+    /// Compares `self` (left) with `other` (right) key by key.
     pub fn diff(&self, other: &Self, sample_cap: usize) -> MultisetDiff {
-        let mut d = MultisetDiff::default();
-        let sample = |d: &mut MultisetDiff, k: &CanonicalVerdict, l: u32, r: u32| {
-            if d.samples.len() < sample_cap {
-                d.samples.push(format!("{}\t{}\t{l}\t{r}", k.tp, k.valuation));
+        let mut diff = MultisetDiff::default();
+        for KeyCounts { key, left, right } in merge_counts(&self.counts, &other.counts) {
+            if left == right {
+                continue;
             }
-        };
-        let mut left = self.counts.iter().peekable();
-        let mut right = other.counts.iter().peekable();
-        loop {
-            match (left.peek(), right.peek()) {
-                (None, None) => break,
-                (Some(&(k, &l)), None) => {
-                    d.only_left += 1;
-                    sample(&mut d, k, l, 0);
-                    left.next();
-                }
-                (None, Some(&(k, &r))) => {
-                    d.only_right += 1;
-                    sample(&mut d, k, 0, r);
-                    right.next();
-                }
-                (Some(&(lk, &l)), Some(&(rk, &r))) => match lk.cmp(rk) {
-                    std::cmp::Ordering::Less => {
-                        d.only_left += 1;
-                        sample(&mut d, lk, l, 0);
-                        left.next();
-                    }
-                    std::cmp::Ordering::Greater => {
-                        d.only_right += 1;
-                        sample(&mut d, rk, 0, r);
-                        right.next();
-                    }
-                    std::cmp::Ordering::Equal => {
-                        if l != r {
-                            d.count_differs += 1;
-                            sample(&mut d, lk, l, r);
-                        }
-                        left.next();
-                        right.next();
-                    }
-                },
+            if right == 0 {
+                diff.only_left += 1;
+            } else if left == 0 {
+                diff.only_right += 1;
+            } else {
+                diff.count_differs += 1;
+            }
+            if diff.samples.len() < sample_cap {
+                diff.samples.push(format!("{}\t{}\t{left}\t{right}", key.tp, key.valuation));
             }
         }
-        d
+        diff
     }
 
     /// `tp\tvaluation\n` per distinct key, sorted as bytes (canon.sh's
-    /// `LC_ALL=C sort -u`), so the output is byte-comparable with canon.sh's.
-    pub fn write_canon<W: Write>(&self, mut w: W) -> io::Result<()> {
-        let mut lines: Vec<String> = self.counts.keys().map(|k| format!("{}\t{}\n", k.tp, k.valuation)).collect();
-        lines.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
-        for line in lines {
+    /// `LC_ALL=C` order), so the output is byte-comparable with
+    /// `TR/harness/base_canon/R*_a`.
+    pub fn write_canon<W: Write>(&self, w: W) -> io::Result<()> {
+        let mut lines: Vec<String> = self
+            .counts
+            .keys()
+            .map(|k| format!("{}\t{}\n", k.tp, k.valuation))
+            .collect();
+        lines.sort_unstable();
+        let mut w = io::BufWriter::new(w);
+        for line in &lines {
             w.write_all(line.as_bytes())?;
         }
-        Ok(())
+        w.flush()
     }
 
-    /// Reads canon.sh's output (`tp\tvaluation` lines); every count is 1.
+    /// Reads `write_canon`'s format; every key gets count 1.
     pub fn read_canon<R: BufRead>(r: R) -> io::Result<Self> {
-        let mut set = VerdictMultiset::default();
-        for (no, line) in r.lines().enumerate() {
+        let mut verdicts = VerdictMultiset::default();
+        for line in r.lines() {
             let line = line?;
-            if line.is_empty() {
-                continue;
-            }
-            let bad = || io::Error::new(io::ErrorKind::InvalidData, format!("canon line {}: `{line}`", no + 1));
-            let (tp, valuation) = line.split_once('\t').ok_or_else(bad)?;
-            let tp: usize = tp.parse().map_err(|_| bad())?;
-            let key = CanonicalVerdict { tp, valuation: valuation.to_string() };
-            if set.count(&key) == 0 {
-                set.add(key, 1);
+            let key = line.split_once('\t').and_then(|(tp, valuation)| match tp.parse() {
+                Ok(TransmissionRange::Single(tp)) => Some(CanonicalVerdict { tp, valuation: valuation.to_string() }),
+                _ => None,
+            });
+            let Some(key) = key else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("not a canonical verdict line (tp<TAB>valuation): {line}"),
+                ));
+            };
+            if let Entry::Vacant(slot) = verdicts.counts.entry(key) {
+                slot.insert(1);
             }
         }
-        Ok(set)
+        Ok(verdicts)
     }
 
+    /// Every distinct verdict with its count, in key order.
     pub fn iter(&self) -> impl Iterator<Item = (&CanonicalVerdict, u32)> {
         self.counts.iter().map(|(k, &c)| (k, c))
     }
 }
 
 impl MultisetDiff {
-    /// The same distinct pairs on both sides.
+    /// Equal as sets: every key on one side is on the other.
     pub fn set_equal(&self) -> bool {
         self.only_left == 0 && self.only_right == 0
     }
 
-    /// The same pairs with the same counts.
+    /// Equal as multisets: equal as sets and every count equal.
     pub fn multiset_equal(&self) -> bool {
         self.set_equal() && self.count_differs == 0
     }
@@ -264,8 +289,8 @@ impl MultisetDiff {
 /// even carry both renderings in the SAME column (e.g. "(4,2) (4.5,1)"), which
 /// proves the column is float-typed and that integral floats print without a
 /// point. The oracle text therefore cannot carry the Int/Flt distinction, so
-/// verdicts must be compared by numeric value, not by constructor. (Moved from
-/// verify's `norm_cst`.)
+/// verdicts must be compared by numeric value, not by constructor.
+/// (Moved verbatim from `src/bin/verify.rs`'s `norm_cst`.)
 pub fn normalize_constant(c: &Constant) -> Constant {
     match c {
         Constant::Flt(DecimalOrInf::Decimal(d)) => {
@@ -294,81 +319,138 @@ pub fn normalize_constant(c: &Constant) -> Constant {
 mod tests {
     use super::*;
 
-    fn text(s: &str) -> (VerdictMultiset, M1Stats) {
-        VerdictMultiset::from_m1_text(s.as_bytes()).unwrap()
+    fn parse(text: &str) -> (VerdictMultiset, M1Stats) {
+        VerdictMultiset::from_m1_text(text.as_bytes()).expect("in-memory text reads")
+    }
+
+    fn flt(f: f64) -> Constant {
+        Constant::Flt(DecimalOrInf::Decimal(Decimal::new(f)))
     }
 
     #[test]
-    fn ranges_expand_and_other_lines_are_counted() {
-        let (set, stats) = text(
-            "('A',1): Time point(s) 3-5\n\
-             SETTLED: Time point(s) 0-5\n\
-             #progress 12 events\n\
-             Event count: 7\n\
-             ('B',2): Time point(s) 9\n\
-             note without a verdict\n",
+    fn ranges_expand_to_one_copy_per_time_point() {
+        let (v, stats) = parse("('A',1): Time point(s) 3-5\n('B',2): Time point(s) 7\n");
+        let pairs: Vec<(usize, &str, u32)> =
+            v.iter().map(|(k, c)| (k.tp, k.valuation.as_str(), c)).collect();
+        assert_eq!(
+            pairs,
+            vec![(3, "('A',1)", 1), (4, "('A',1)", 1), (5, "('A',1)", 1), (7, "('B',2)", 1)]
         );
-        assert_eq!(stats, M1Stats { verdict_lines: 2, settled_lines: 1, other_lines: 3 });
-        let keys: Vec<(usize, &str)> = set.iter().map(|(k, _)| (k.tp, k.valuation.as_str())).collect();
-        assert_eq!(keys, vec![(3, "('A',1)"), (4, "('A',1)"), (5, "('A',1)"), (9, "('B',2)")]);
-        assert_eq!((set.total(), set.distinct(), set.time_points()), (4, 4, 4));
+        assert_eq!(stats, M1Stats { verdict_lines: 2, settled_lines: 0, other_lines: 0 });
+        assert_eq!((v.total(), v.distinct(), v.time_points()), (4, 4, 4));
+    }
+
+    #[test]
+    fn settled_progress_and_event_count_lines_are_counted_not_verdicts() {
+        let text = "SETTLED: Time point(s) 0-9\n#progress 12\nEvent count 3\n\
+                    #note: Time point(s) 4\n('A'): Time point(s) 2\nSETTLED: Time point(s) 10\n\
+                    ('A'): Time point(s) x\n";
+        let (v, stats) = parse(text);
+        assert_eq!(stats, M1Stats { verdict_lines: 1, settled_lines: 2, other_lines: 4 });
+        assert_eq!((v.total(), v.distinct()), (1, 1));
     }
 
     #[test]
     fn duplicates_are_counted() {
-        let (set, _) = text("('A'): Time point(s) 1\n('A'): Time point(s) 1-2\n");
-        assert_eq!(set.total(), 3);
-        assert_eq!(set.distinct(), 2);
-        assert_eq!(set.count(&CanonicalVerdict { tp: 1, valuation: "('A')".into() }), 2);
+        let (v, _) = parse("('A'): Time point(s) 1\n('A'): Time point(s) 1-2\n('B'): Time point(s) 1\n");
+        let counts: Vec<u32> = v.iter().map(|(_, c)| c).collect();
+        assert_eq!(counts, vec![2, 1, 1]);
+        assert_eq!((v.total(), v.distinct()), (4, 3));
+        assert_eq!(v.count(&CanonicalVerdict { tp: 1, valuation: "('A')".into() }), 2);
+        assert_eq!((v.time_points(), v.is_empty(), VerdictMultiset::default().is_empty()), (2, false, true));
     }
 
     #[test]
-    fn write_canon_sorts_as_bytes_and_reads_back() {
-        let (set, _) = text("('B'): Time point(s) 9-10\n('A'): Time point(s) 10\n");
+    fn write_canon_sorts_as_bytes_like_sort_under_lc_all_c() {
+        let (v, _) = parse("('B'): Time point(s) 9\n('A'): Time point(s) 10\n('A'): Time point(s) 9\n");
         let mut out = Vec::new();
-        set.write_canon(&mut out).unwrap();
-        // LC_ALL=C sort: "10\t..." before "9\t...".
-        assert_eq!(String::from_utf8(out.clone()).unwrap(), "10\t('A')\n10\t('B')\n9\t('B')\n");
+        v.write_canon(&mut out).unwrap();
+        assert_eq!(String::from_utf8(out.clone()).unwrap(), "10\t('A')\n9\t('A')\n9\t('B')\n");
         let back = VerdictMultiset::read_canon(out.as_slice()).unwrap();
-        assert_eq!(back, set);
+        assert!(back.diff(&v, 4).set_equal());
+        assert_eq!(back.total(), 3);
     }
 
     #[test]
-    fn diff_separates_counts_from_set_differences() {
-        let (left, _) = text("('A'): Time point(s) 1\n('A'): Time point(s) 1\n('B'): Time point(s) 2\n");
-        let (right, _) = text("('A'): Time point(s) 1\n('C'): Time point(s) 3\n");
+    fn read_canon_rejects_lines_without_a_time_point() {
+        assert!(VerdictMultiset::read_canon("('A')\n".as_bytes()).is_err());
+        assert!(VerdictMultiset::read_canon("3-4\t('A')\n".as_bytes()).is_err());
+    }
+
+    #[test]
+    fn diff_reports_count_differences_apart_from_set_differences() {
+        let (left, _) = parse("('A'): Time point(s) 1\n('A'): Time point(s) 1\n('B'): Time point(s) 2\n");
+        let (right, _) = parse("('A'): Time point(s) 1\n('B'): Time point(s) 3\n");
         let d = left.diff(&right, 10);
         assert_eq!((d.only_left, d.only_right, d.count_differs), (1, 1, 1));
-        assert!(!d.set_equal());
-        assert_eq!(d.samples, vec!["1\t('A')\t2\t1", "2\t('B')\t1\t0", "3\t('C')\t0\t1"]);
-        let (dup, _) = text("('A'): Time point(s) 1\n('A'): Time point(s) 1\n");
-        let (one, _) = text("('A'): Time point(s) 1\n");
-        let d = dup.diff(&one, 0);
+        assert!(!d.set_equal() && !d.multiset_equal());
+        assert_eq!(d.samples, vec!["1\t('A')\t2\t1", "2\t('B')\t1\t0", "3\t('B')\t0\t1"]);
+
+        let (twice, _) = parse("('A'): Time point(s) 1\n('A'): Time point(s) 1\n");
+        let (once, _) = parse("('A'): Time point(s) 1\n");
+        let d = twice.diff(&once, 0);
         assert!(d.set_equal() && !d.multiset_equal());
-        assert!(d.samples.is_empty());
-        assert!(one.diff(&one, 5).multiset_equal());
+        assert_eq!((d.count_differs, d.samples.len()), (1, 0));
+        assert!(once.diff(&once, 0).multiset_equal());
     }
 
     #[test]
-    fn insert_renders_as_the_m1_sink() {
-        let mut set = VerdictMultiset::default();
-        set.insert(4, &[Constant::Str("A".into()), Constant::Int(2)], Normalize::Exact);
-        let (m1, _) = text("('A',2): Time point(s) 4\n");
-        assert_eq!(set, m1);
-        let mut num = VerdictMultiset::default();
-        num.insert(4, &[Constant::Flt(DecimalOrInf::Decimal(Decimal::new(2.0)))], Normalize::Numeric);
-        num.insert(4, &[Constant::Int(2)], Normalize::Numeric);
-        assert_eq!((num.total(), num.distinct()), (2, 1));
+    fn insert_renders_like_the_m1_printer() {
+        let mut v = VerdictMultiset::default();
+        v.insert(4, &[Constant::Str("A".into()), Constant::Int(2)], Normalize::Exact);
+        let (parsed, _) = parse("('A',2): Time point(s) 4\n");
+        assert!(v.diff(&parsed, 0).multiset_equal());
+
+        let mut numeric = VerdictMultiset::default();
+        numeric.insert(1, &[flt(7.0)], Normalize::Numeric);
+        assert_eq!(numeric.iter().next().unwrap().0.valuation, "(7)");
     }
 
-    /// The constants verify's old `norm_cst` was written for.
     #[test]
-    fn normalize_constant_matches_the_old_norm_cst() {
-        let flt = |f: f64| Constant::Flt(DecimalOrInf::Decimal(Decimal::new(f)));
+    #[should_panic(expected = "zero copies")]
+    fn zero_copies_are_refused() {
+        VerdictMultiset::default().insert_rendered(1, "('A')", 0);
+    }
+
+    #[test]
+    fn time_point_ranges_parse_what_the_printer_writes() {
+        for range in [TransmissionRange::Single(7), TransmissionRange::Multiple(3, 1_789_247_519)] {
+            assert_eq!(range.clone().stringify().parse::<TransmissionRange>(), Ok(range));
+        }
+        for bad in ["", "-", "3-", "-3", "a", "3-4-5", " 3", "+3"] {
+            assert!(bad.parse::<TransmissionRange>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn too_wide_ranges_are_an_error() {
+        assert!(VerdictMultiset::from_m1_text("('A'): Time point(s) 0-10000001\n".as_bytes()).is_err());
+    }
+
+    /// `src/bin/verify.rs`'s `norm_cst` as it was before the move (292eba6d),
+    /// kept as the frozen reference.
+    fn old_norm_cst(c: &Constant) -> Constant {
+        match c {
+            Constant::Flt(DecimalOrInf::Decimal(d)) => {
+                let f = d.clone().reverse();
+                if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
+                    Constant::Int(f as i64)
+                } else {
+                    let r = (f * 10_000.0).round() / 10_000.0;
+                    Constant::Flt(DecimalOrInf::Decimal(Decimal::new(r)))
+                }
+            }
+            _ => c.clone(),
+        }
+    }
+
+    #[test]
+    fn normalize_constant_equals_the_old_norm_cst() {
+        for c in [flt(7.0), flt(10.0 / 3.0), flt(-0.0), Constant::Int(3), Constant::Str("A".into())] {
+            assert_eq!(normalize_constant(&c), old_norm_cst(&c), "{c:?}");
+        }
         assert_eq!(normalize_constant(&flt(7.0)), Constant::Int(7));
         assert_eq!(normalize_constant(&flt(-0.0)), Constant::Int(0));
         assert_eq!(normalize_constant(&flt(10.0 / 3.0)), flt(3.3333));
-        assert_eq!(normalize_constant(&Constant::Str("x".into())), Constant::Str("x".into()));
-        assert_eq!(normalize_constant(&Constant::Int(-4)), Constant::Int(-4));
     }
 }
