@@ -9,7 +9,7 @@ mod test {
     use crate::operators::past_temporal::past_shared_functionalities::mem_since;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{
-        new_order_reverse, new_order_shuffle, permutations, sampled_perms, print_operator_result_t,
+        ArrivalOrder, test_seeds, sampled_perms, print_operator_result_t,
         sort_operator_result, StreamData, NUMBER_OF_ROUNDS, NUM_WORKERS,
     };
     use crate::parser::formula_syntax_tree::Constant;
@@ -415,6 +415,7 @@ mod test {
 
     #[test]
     fn one_one_interval_once_different_ts_tp() {
+        let seeds = test_seeds!();
         let data_lhs = vec![
             vec![StreamData::D(10, vec![])],
             vec![StreamData::D(11, vec![])],
@@ -462,7 +463,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -473,7 +474,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -498,7 +499,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -509,7 +510,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -528,7 +529,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -539,7 +540,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -547,6 +548,7 @@ mod test {
 
     #[test]
     fn one_one_interval_once_different_ts_tp1() {
+        let seeds = test_seeds!();
         let data_lhs = vec![
             vec![StreamData::D(10, vec![])],
             vec![StreamData::D(11, vec![])],
@@ -582,7 +584,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -593,7 +595,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -613,7 +615,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -624,7 +626,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -640,7 +642,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -651,7 +653,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -659,6 +661,7 @@ mod test {
 
     #[test]
     fn reorder_once_since() {
+        let seeds = test_seeds!();
         //alphas
         let data_lhs = vec![
             vec![StreamData::D(0, vec![])],
@@ -727,7 +730,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -738,7 +741,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -776,7 +779,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
 
@@ -787,7 +790,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -806,7 +809,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -817,7 +820,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -825,6 +828,7 @@ mod test {
 
     #[test]
     fn reorder_once_since1() {
+        let seeds = test_seeds!();
         //alphas
         let data_lhs = vec![
             vec![StreamData::D(0, vec![])],
@@ -868,7 +872,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -879,7 +883,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -887,6 +891,7 @@ mod test {
 
     #[test]
     fn mult_worker_since() {
+        let seeds = test_seeds!();
         //alphas
         let data_lhs = vec![
             vec![
@@ -989,7 +994,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1000,7 +1005,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1008,6 +1013,7 @@ mod test {
 
     #[test]
     fn reorder_since() {
+        let seeds = test_seeds!();
         /*
         alpha: P(x:int)
         beta:  Q(x:int, y:int)
@@ -1098,7 +1104,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1109,7 +1115,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1162,7 +1168,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1173,7 +1179,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1195,7 +1201,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
 
@@ -1206,7 +1212,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1226,7 +1232,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1237,7 +1243,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1245,6 +1251,7 @@ mod test {
 
     #[test]
     fn reorder_since_clean() {
+        let seeds = test_seeds!();
         /*
         alpha: P(x:int)
         beta:  Q(x:int, y:int)
@@ -1335,7 +1342,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1346,7 +1353,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1354,6 +1361,7 @@ mod test {
 
     #[test]
     fn reorder_since_iso() {
+        let seeds = test_seeds!();
         /*
         alpha: P(x:int)
         beta:  Q(x:int, y:int)
@@ -1410,7 +1418,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
             test_temporal_reordered(
@@ -1420,7 +1428,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
         }
@@ -1437,7 +1445,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
             test_temporal_reordered(
@@ -1447,7 +1455,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
         }
@@ -1455,6 +1463,7 @@ mod test {
 
     #[test]
     fn reorder_since_1() {
+        let seeds = test_seeds!();
         /*
         alpha: P(x:int)
         beta:  Q(x:int, y:int)
@@ -1525,7 +1534,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
             test_temporal_reordered(
@@ -1535,7 +1544,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
         }
@@ -1556,7 +1565,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
             test_temporal_reordered(
@@ -1566,7 +1575,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
         }
@@ -1583,7 +1592,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
             test_temporal_reordered(
@@ -1593,7 +1602,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
         }
@@ -1601,6 +1610,7 @@ mod test {
 
     #[test]
     fn reorder_since_2() {
+        let seeds = test_seeds!();
         /*
         alpha: P(x:int)
         beta:  Q(x:int, y:int)
@@ -1681,7 +1691,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1692,7 +1702,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1708,7 +1718,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1719,7 +1729,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1736,7 +1746,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1747,7 +1757,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1772,7 +1782,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1783,7 +1793,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1791,6 +1801,7 @@ mod test {
 
     #[test]
     fn reorder_since_3() {
+        let seeds = test_seeds!();
         /*
         @0
         P(1)
@@ -1881,7 +1892,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1892,7 +1903,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1900,6 +1911,7 @@ mod test {
 
     #[test]
     fn reorder_since_4() {
+        let seeds = test_seeds!();
         /*
         @0
         P(1)
@@ -1957,7 +1969,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -1968,7 +1980,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1976,6 +1988,7 @@ mod test {
 
     #[test]
     fn since_test_1() {
+        let seeds = test_seeds!();
         /*
         @0 (time point 0): (1,1) (1,100) (2,100) (3,100)
         @1 (time point 1): (1,1) (1,100) (2,100)
@@ -2043,7 +2056,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -2054,7 +2067,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -2062,6 +2075,7 @@ mod test {
 
     #[test]
     fn since_test_2() {
+        let seeds = test_seeds!();
         /*
         @1 (time point 1): (1,1) (1,100) (2,100)
         @2 (time point 2): (1,1) (1,100)
@@ -2115,7 +2129,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -2126,7 +2140,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -2134,6 +2148,7 @@ mod test {
 
     #[test]
     fn since_test_2_1() {
+        let seeds = test_seeds!();
         /*
         @1 (time point 1): (1,1) (1,100) (2,100)
         @2 (time point 2): (1,1) (1,100)
@@ -2169,7 +2184,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -2180,7 +2195,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -2188,6 +2203,7 @@ mod test {
 
     #[test]
     fn since_test_3() {
+        let seeds = test_seeds!();
         /*
         @1 (time point 1): (1,1) (1,100) (2,100)
         @2 (time point 2): (1,1) (1,100)
@@ -2234,7 +2250,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -2245,7 +2261,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -2386,7 +2402,7 @@ mod test {
         rhs_attrs: Vec<String>,
         times: Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
-        new_order: fn(Vec<usize>) -> Vec<usize>,
+        new_order: ArrivalOrder,
         time_interval: TimeInterval,
     ) {
         let (send, recv) = std::sync::mpsc::channel();
@@ -2463,17 +2479,9 @@ mod test {
 
             if worker.index() == 0 {
                 // New order
-                let mut lhs_inds = Vec::new();
-                for i in 0..data_lhs.len() {
-                    lhs_inds.push(i);
-                }
-                let new_order_lhs = new_order(lhs_inds.clone());
+                let new_order_lhs = new_order.apply(0, data_lhs.len());
 
-                let mut rhs_inds = Vec::new();
-                for i in 0..data_rhs.len() {
-                    rhs_inds.push(i);
-                }
-                let new_order_rhs = new_order(rhs_inds.clone());
+                let new_order_rhs = new_order.apply(1, data_rhs.len());
 
                 // give a list of pairs tp -> ts
                 let max_length = max(data_rhs.len(), data_lhs.len());

@@ -6,7 +6,7 @@ mod test {
     use crate::operators::past_temporal::past_operators::PastOperators;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{
-        new_order_reverse, new_order_shuffle, permutations, sampled_perms, print_operator_result_t,
+        ArrivalOrder, test_seeds, sampled_perms, print_operator_result_t,
         sort_operator_result, StreamData, NUMBER_OF_ROUNDS, NUM_WORKERS,
     };
     use crate::parser::formula_syntax_tree::Constant;
@@ -143,6 +143,7 @@ mod test {
 
     #[test]
     fn prev_test() {
+        let seeds = test_seeds!();
         let data_lhs = vec![
             vec![StreamData::M(0, true)],
             vec![StreamData::D(10, vec![1, 2])],
@@ -163,7 +164,7 @@ mod test {
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -172,7 +173,7 @@ mod test {
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -188,7 +189,7 @@ mod test {
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -197,7 +198,7 @@ mod test {
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -213,7 +214,7 @@ mod test {
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -222,7 +223,7 @@ mod test {
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -246,7 +247,7 @@ mod test {
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -255,7 +256,7 @@ mod test {
                 lhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -474,7 +475,7 @@ mod test {
         lhs_attrs: Vec<String>,
         times: Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
-        new_order: fn(Vec<usize>) -> Vec<usize>,
+        new_order: ArrivalOrder,
         time_interval: TimeInterval,
     ) {
         let (send, recv) = std::sync::mpsc::channel();
@@ -510,11 +511,7 @@ mod test {
                 });
 
             // New order
-            let mut lhs_inds = Vec::new();
-            for i in 0..data_lhs.len() {
-                lhs_inds.push(i);
-            }
-            let new_order_lhs = new_order(lhs_inds.clone());
+            let new_order_lhs = new_order.apply(0, data_lhs.len());
 
             // give a list of pairs tp -> ts
             let max_length = data_lhs.len();

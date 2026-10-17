@@ -4,6 +4,7 @@ pub mod external_inputs;
 pub mod paths;
 pub mod prefixed;
 pub mod scale;
+pub mod seed;
 pub mod shared_functions;
 pub mod shared_types;
 pub mod stable_hash;

@@ -9,7 +9,7 @@ mod test {
     use crate::operators::future_temporal::future_shared_functionalities::mem_until;
     use crate::operators::support::support_operators::SupportOperators;
     use crate::operators::test_infrastructure::{
-        new_order_reverse, new_order_shuffle, permutations, sampled_perms, print_operator_result_t,
+        ArrivalOrder, test_seeds, sampled_perms, print_operator_result_t,
         sort_operator_result, StreamData, NUMBER_OF_ROUNDS, NUM_WORKERS,
     };
     use crate::parser::formula_syntax_tree::Constant;
@@ -568,6 +568,7 @@ mod test {
 
     #[test]
     fn test_until_1() {
+        let seeds = test_seeds!();
         //alphas
         let data_lhs = vec![
             vec![StreamData::D(0, vec![1])],
@@ -608,7 +609,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -619,7 +620,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -627,6 +628,7 @@ mod test {
 
     #[test]
     fn test_until_2() {
+        let seeds = test_seeds!();
         /*
             Data set: {
             @0
@@ -700,7 +702,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -711,7 +713,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -719,6 +721,7 @@ mod test {
 
     #[test]
     fn test_until_3() {
+        let seeds = test_seeds!();
         let expected = vec![
             (0, vec![(0, vec![1, 20])]),
             (1, vec![(1, vec![1, 10]), (1, vec![1, 20])]),
@@ -762,7 +765,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
             test_temporal_reordered(
@@ -772,7 +775,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -780,6 +783,7 @@ mod test {
 
     #[test]
     fn t() {
+        let seeds = test_seeds!();
         let data_lhs = vec![
             vec![StreamData::D(0, vec![])],
             vec![StreamData::D(1, vec![])],
@@ -824,7 +828,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -835,7 +839,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -843,6 +847,7 @@ mod test {
 
     #[test]
     fn one_one_interval_eventually() {
+        let seeds = test_seeds!();
         let data_lhs = vec![
             vec![StreamData::D(0, vec![])],
             vec![StreamData::D(1, vec![])],
@@ -887,7 +892,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -898,7 +903,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -923,7 +928,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -934,7 +939,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -950,7 +955,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_shuffle,
+                seeds.shuffled(),
                 time_interval.clone(),
             );
 
@@ -961,7 +966,7 @@ mod test {
                 rhs_attrs.clone(),
                 times.clone(),
                 expected.clone(),
-                new_order_reverse,
+                ArrivalOrder::Reverse,
                 time_interval.clone(),
             );
         }
@@ -1138,7 +1143,7 @@ mod test {
         rhs_attrs: Vec<String>,
         times: Vec<(usize, usize)>,
         expected: Vec<(usize, Vec<(usize, Vec<i32>)>)>,
-        new_order: fn(Vec<usize>) -> Vec<usize>,
+        new_order: ArrivalOrder,
         time_interval: TimeInterval,
     ) {
         let (send, recv) = std::sync::mpsc::channel();
@@ -1187,17 +1192,9 @@ mod test {
             });
 
             // New order
-            let mut lhs_inds = Vec::new();
-            for i in 0..data_lhs.len() {
-                lhs_inds.push(i);
-            }
-            let new_order_lhs = new_order(lhs_inds.clone());
+            let new_order_lhs = new_order.apply(0, data_lhs.len());
 
-            let mut rhs_inds = Vec::new();
-            for i in 0..data_rhs.len() {
-                rhs_inds.push(i);
-            }
-            let new_order_rhs = new_order(rhs_inds.clone());
+            let new_order_rhs = new_order.apply(1, data_rhs.len());
 
             // give a list of pairs tp -> ts
             let max_length = max(data_rhs.len(), data_lhs.len());
