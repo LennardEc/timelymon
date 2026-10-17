@@ -83,7 +83,8 @@ use crate::operators::data_structures::overlap_free_partial_sequences::partial_s
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::due_clean::{finish_by_ts, start_by_ts, ts_bounds, DueClean, DueSeq, UNDATED};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::types::{SettledCut, Valuation};
+use crate::progress::settled::SettledCut;
+use crate::types::Valuation;
 
 /// The first time point that can carry a timestamp at least ts(tp) - b, `tp`
 /// read at its least timestamp: positions below it are out of the reach of

@@ -10,7 +10,7 @@ use crate::operators::future_temporal::until_due::{
     retain_unsettled_a, until_item_window,
 };
 use crate::operators::due_clean::waiting;
-use crate::types::SettledCut;
+use crate::progress::settled::SettledCut;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
     FutureSats0, FutureSatsA,
 };

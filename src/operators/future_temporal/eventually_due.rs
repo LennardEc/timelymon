@@ -84,7 +84,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::due_clean::{finish_by_ts, start_by_ts, waiting, DueClean, DueSeq, UNDATED};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::types::SettledCut;
+use crate::progress::settled::SettledCut;
 use std::collections::BTreeMap;
 
 /// The least timestamp `tp` can carry: its own when dated, otherwise that of
@@ -323,6 +323,7 @@ mod eventually_due_tests {
     use crate::operators::data_structures::types::CleanUp;
     use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open, view_of};
     use crate::operators::due_clean::{DueClean, DueSeq, HistoryCut};
+    use crate::progress::settled::TimedView;
     use crate::operators::future_temporal::future_shared_functionalities::eventually_relevant_range_a_b;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
     use crate::timeunits::{TimeInterval, TS};
@@ -535,7 +536,8 @@ mod eventually_due_tests {
                 }
             }
             let f = frontier(&[(0, 0), open(tp + 1)]);
-            if let Some(cut) = due.clean(&[f.borrow()], &mut store, None, &mut obs) {
+            let view = TimedView::read(&[f.borrow()]);
+            if let Some(cut) = due.clean(&view, &mut store, None, &mut obs) {
                 assert!(history.bound_open(None, &cut, &mut obs).is_none(), "the island keeps the history");
             }
             assert_eq!(due.len(), store.len());
@@ -564,7 +566,8 @@ mod eventually_due_tests {
         assert_eq!(got, want);
         // the island settles: the history goes as far as no window reads it
         let f = frontier(&[open(3_000)]);
-        let cut = due.clean(&[f.borrow()], &mut store, None, &mut obs).unwrap();
+        let view = TimedView::read(&[f.borrow()]);
+        let cut = due.clean(&view, &mut store, None, &mut obs).unwrap();
         let bound = history.bound_open(None, &cut, &mut obs).expect("the history moves");
         assert!(bound > 2_000, "pruned to {bound} only");
         // with no input left, what stays waits for a date past the last one:
@@ -725,7 +728,8 @@ mod eventually_due_tests {
                 }
             }
             let f = frontier(&[open(tp + 1)]);
-            if let Some(cut) = due.clean(&[f.borrow()], &mut store, None, &mut obs) {
+            let view = TimedView::read(&[f.borrow()]);
+            if let Some(cut) = due.clean(&view, &mut store, None, &mut obs) {
                 if let Some(bound) = history.bound_open(parked.lowest(), &cut, &mut obs) {
                     obs.clean_up_tp(bound);
                 }
@@ -779,7 +783,8 @@ mod eventually_due_tests {
         obs.insert(62, 108);
         obs.insert(63, 115);
         let f = frontier(&[open(67)]);
-        let cut = due.clean(&[f.borrow()], &mut store, None, &mut obs).expect("a pass");
+        let view = TimedView::read(&[f.borrow()]);
+        let cut = due.clean(&view, &mut store, None, &mut obs).expect("a pass");
         assert_eq!(store.len(), 1, "a parked beta is never due");
         // input from 67 on reads back to ts 110, the parked beta to ts 100
         assert_eq!(HistoryCut::new(interval).unwrap().bound_open(None, &cut, &mut obs), Some(62));

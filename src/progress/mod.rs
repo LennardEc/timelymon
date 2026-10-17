@@ -3,6 +3,8 @@
 //! the one reader of an activation's input frontiers (`frontiers`) as
 //! settled sets (`settled`).
 
+#[cfg(test)]
+pub(crate) mod frontier_domain;
 pub mod frontiers;
 pub mod input;
 pub mod island_inputs;

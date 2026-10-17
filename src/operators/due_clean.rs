@@ -134,10 +134,10 @@ use crate::operators::data_structures::observation_sequence::{
 };
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
+use crate::progress::settled::{SettledCut, TimedView};
 use crate::timeunits::TimeInterval;
-use crate::types::{SettledCut, TDataTime};
+use crate::types::TDataTime;
 use std::collections::BTreeSet;
-use timely::progress::frontier::AntichainRef;
 
 /// What a due-window visit needs from a key's state.
 pub(crate) trait DueSeq {
@@ -636,31 +636,14 @@ impl DueClean {
     }
 
     /// Visit the keys whose window the settled set of the operator's inputs
-    /// covers, with the TIME input's frontier apart from the data inputs'
-    /// (see `clean`).
-    pub(crate) fn clean_with_time<S: DueSeq + ?Sized>(
-        &mut self,
-        time: AntichainRef<'_, TDataTime>,
-        data: &[AntichainRef<'_, TDataTime>],
-        alphas: &mut HashMap<Vec<Constant>, Box<S>>,
-        key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
-        obs_seq: &mut ObservationSequence,
-    ) -> Option<SettledCut> {
-        let mut frontiers = Vec::with_capacity(data.len() + 1);
-        frontiers.push(time);
-        frontiers.extend_from_slice(data);
-        self.clean(&frontiers, alphas, key_index, obs_seq)
-    }
-
-    /// Visit the keys whose window the settled set of the inputs
-    /// (`frontiers`) covers: apply the clean-up rule, drop emptied keys (also
-    /// from the time-path index, when there is one) and file the survivors
-    /// under their next window. Returns the settled set when a pass ran.
+    /// (`view`) covers: apply the clean-up rule, drop emptied keys (also from
+    /// the time-path index, when there is one) and file the survivors under
+    /// their next window. Returns the settled set when a pass ran.
     ///
-    /// `frontiers` holds the TIME input's frontier together with every data
-    /// input's (`clean_with_time` takes them apart): a time point settled on
-    /// the data inputs can still be dated, or still owe its verdict, and the
-    /// state a window protects is read then.
+    /// `view` reads the TIME input together with every data input (I11, by
+    /// its type): a time point settled on the data inputs can still be dated,
+    /// or still owe its verdict, and the state a window protects is read
+    /// then.
     ///
     /// Call it after the operator's own resolution in the activation (the
     /// pending-beta sweeps of NOT SINCE and NOT UNTIL, an aggregation's
@@ -672,14 +655,14 @@ impl DueClean {
     /// that grew since (a merge lowered its start) can reach a live time
     /// point the filed window does not. Such a key is filed under its current
     /// window instead.
-    pub(crate) fn clean<S: DueSeq + ?Sized>(
+    pub(crate) fn clean<'v, S: DueSeq + ?Sized>(
         &mut self,
-        frontiers: &[AntichainRef<'_, TDataTime>],
+        view: &'v TimedView,
         alphas: &mut HashMap<Vec<Constant>, Box<S>>,
         mut key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
         obs_seq: &mut ObservationSequence,
-    ) -> Option<SettledCut> {
-        let cut = self.index.settled(frontiers)?;
+    ) -> Option<SettledCut<'v>> {
+        let cut = self.index.settled(view)?;
         self.settled_to = self.settled_to.max(cut.bound_from(0));
         let mut ids = std::mem::take(&mut self.ids);
         self.index.take_due(&cut, &mut ids);
@@ -756,12 +739,12 @@ impl DueClean {
     #[cfg(test)]
     pub(crate) fn clean_frontiers<S: DueSeq + ?Sized>(
         &mut self,
-        fs: &[AntichainRef<'_, TDataTime>],
+        fs: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
         alphas: &mut HashMap<Vec<Constant>, Box<S>>,
         key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
         obs_seq: &mut ObservationSequence,
     ) -> bool {
-        self.clean(fs, alphas, key_index, obs_seq).is_some()
+        self.clean(&TimedView::read(fs), alphas, key_index, obs_seq).is_some()
     }
 
     /// The last time point whose date no stored state reads any more: the
@@ -803,8 +786,9 @@ mod due_clean_tests {
     };
     use crate::operators::data_structures::types::CleanUp;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
+    use crate::progress::settled::SettledCut;
     use crate::timeunits::{TimeInterval, TS};
-    use crate::types::{SettledCut, TDataTime};
+    use crate::types::TDataTime;
     use std::collections::BTreeSet;
     use timely::progress::Antichain;
 

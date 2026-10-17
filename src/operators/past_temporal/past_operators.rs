@@ -37,6 +37,8 @@ use crate::operators::past_temporal::past_shared_functionalities::{
     once_relevant_range_a_b_special, relevant_range_since_a_b
 };
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
+use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::settled::TimedView;
 
 /// The owed hull of a bounded input island under a past window: everything in
 /// `[a, last_tp_with_ts <= ts(b) + window_end]` is undetermined by it (the
@@ -530,6 +532,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             move |capability, _| {
                 // Clean-up: every key filed under its due window (since_due).
                 let mut due = SinceDue::new(interval);
+                let mut all = TimedView::new();
                 // The owed-islands capability set, hulls form: downgraded
                 // after every emission of an activation to the owed antichain
                 // of `owed_hulls` (bounded per-island claims plus the open
@@ -802,13 +805,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // whose due window the settled set of the inputs, the time
                     // input's included, covers. A visit keeps the visited key's
                     // agenda slot (I1) in step.
-                    due.clean(
-                        time_frontier.frontier(),
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        &mut alphas,
-                        Some(&mut key_index),
-                        &mut obs_seq,
-                    );
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    due.clean(&all, &mut alphas, Some(&mut key_index), &mut obs_seq);
 
                     // Downgrade after every emission of this activation. The
                     // open tail deliberately EXCLUDES the rhs: with
@@ -925,6 +924,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             move |capability, _| {
                 // Clean-up: every key filed under its due window (since_due).
                 let mut due = SinceDue::new(interval);
+                let mut all = TimedView::new();
                 // The owed-islands capability set, hulls form: downgraded
                 // after every emission of an activation to the owed antichain
                 // of `owed_hulls` (bounded per-island claims plus the open
@@ -1108,13 +1108,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // Clean-up, after this activation's emissions: the keys
                     // whose due window the settled set of the inputs, the time
                     // input's included, covers.
-                    due.clean(
-                        time_frontier.frontier(),
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        &mut alphas,
-                        None,
-                        &mut obs_seq,
-                    );
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    due.clean(&all, &mut alphas, None, &mut obs_seq);
 
                     // Downgrade after every emission of this activation. The
                     // open tail deliberately EXCLUDES the rhs: with
@@ -1241,6 +1237,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // Clean-up of the SINCE state: every key filed under its due
                 // window (since_due). The aggregates are released apart.
                 let mut due = SinceDue::new(interval);
+                let mut all = TimedView::new();
                 // Owed-islands capability set (aggregation plane, step 3): the
                 // old single `cap` was notification-advanced to a scalar and
                 // min-stamped every batch, so no gap could leave this operator.
@@ -1559,13 +1556,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // settled set of the inputs, the time input's included,
                     // covers. A visit keeps the visited key's agenda slot (I1)
                     // in step.
-                    due.clean(
-                        time_frontier.frontier(),
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        &mut alphas,
-                        if agenda_on { Some(&mut key_index) } else { None },
-                        &mut obs_seq,
-                    );
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    due.clean(&all, &mut alphas, if agenda_on { Some(&mut key_index) } else { None }, &mut obs_seq);
 
                     let settled = crate::types::settled_floor([
                         time_frontier.frontier(),
@@ -1706,6 +1699,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // the feedback input's included. The aggregates are released
                 // apart.
                 let mut due = SinceDue::new(interval);
+                let mut all = TimedView::new();
                 // The owed-islands capability set: per-activation islands
                 // minted at arrival on the feedback-capable input, plus an open
                 // tail over the deadlock-safe inputs that FREEZES (never
@@ -2125,13 +2119,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // settled set of the inputs, the time input's included,
                     // covers. A visit keeps the visited key's agenda slot (I1)
                     // in step.
-                    due.clean(
-                        time_frontier.frontier(),
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        &mut alphas,
-                        if agenda_on { Some(&mut key_index) } else { None },
-                        &mut obs_seq,
-                    );
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    due.clean(&all, &mut alphas, if agenda_on { Some(&mut key_index) } else { None }, &mut obs_seq);
 
                     // Tail over time+lhs only (the rhs can carry the LETPAST
                     // feedback; a tail waiting on the loop's own output
@@ -2494,6 +2484,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut notifier = NotificatorWithMemory::init();
                 // Clean-up through due windows (see once_due).
                 let mut due = OnceDue::new(interval);
+                let mut all = TimedView::new();
                 // The owed-islands capability set, tail-only form: downgraded
                 // after every emission of an activation to the open tail at the
                 // settled floor over BOTH inputs, and emptied once neither input
@@ -2735,13 +2726,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // Clean-up at the keys whose due window is settled; the
                     // agenda index follows each visited key's slot (only the
                     // sweep reads it).
-                    due.clean(
-                        time_frontier.frontier(),
-                        &[data_frontier.frontier()],
-                        &mut betas,
-                        sweeps.then_some(&mut key_index),
-                        &mut obs_seq,
-                    );
+                    let ports = [data_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
+                    due.clean(&all, &mut betas, sweeps.then_some(&mut key_index), &mut obs_seq);
 
                     // Downgrade after every emission of this activation. The tail
                     // deliberately EXCLUDES the data input: a `ONCE` whose
@@ -3114,6 +3101,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // Clean-up through due windows, for finite windows only (see
                 // once_due).
                 let mut due = (!interval.is_infinite()).then(|| OnceDue::new(interval));
+                let mut all = TimedView::new();
                 // Owed-islands capability set (aggregation plane, step 3). The
                 // old single `cap` was advanced by `advance_held_tp` to a scalar
                 // and stamped every batch at its MINIMUM, so this operator's
@@ -3321,13 +3309,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // nothing back; the history prune keeps every date the release
                     // passes and the owed hulls above read (see once_due).
                     if let Some(due) = due.as_mut() {
-                        due.clean(
-                            time_frontier.frontier(),
-                            &[data_frontier.frontier()],
-                            &mut betas,
-                            None,
-                            &mut obs_seq,
-                        );
+                        let ports = [data_frontier.frontier()];
+                        all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
+                        due.clean(&all, &mut betas, None, &mut obs_seq);
                     }
 
                     // Publish the owed HULLS as the last statement of the
@@ -3882,6 +3866,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // paced by one timestamp, since the sweep below walks every
                 // pending beta at every activation.
                 let mut due = SinceDue::swept(interval);
+                let mut all = TimedView::new();
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(
                     if interval.get_start() == 0 {
                         capability
@@ -4145,13 +4130,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // the visits keep the agenda in step (I1) per visited key.
                     // Keys with no pending subscriber stay OUT of the index by
                     // design.
-                    due.clean(
-                        time_frontier.frontier(),
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        &mut alphas,
-                        Some(&mut key_index),
-                        &mut obs_seq,
-                    );
+                    let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
+                    all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    due.clean(&all, &mut alphas, Some(&mut key_index), &mut obs_seq);
 
                     // Last statement on purpose: every emission above minted
                     // from the pre-downgrade set. The tail spans all THREE

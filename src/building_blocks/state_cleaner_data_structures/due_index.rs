@@ -44,9 +44,9 @@
 
 use crate::core::run::{Run, RunSet};
 use crate::parser::formula_syntax_tree::Constant;
-use crate::types::{SettledCut, TDataTime};
+use crate::progress::settled::{SettledCut, SettledView};
+use crate::types::TDataTime;
 use std::collections::{BTreeMap, BTreeSet};
-use timely::progress::frontier::AntichainRef;
 
 /// Where a due window ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,12 +138,40 @@ const READY: usize = usize::MAX - 1;
 /// finish must be known). Agrees with `DueWindow::settled_in`: past the
 /// highest registered time point nothing counts as settled.
 fn latest_live(cut: &SettledCut, start: usize, finish: usize) -> Option<usize> {
-    if finish >= cut.ceiling() {
+    if finish >= cut.scan_end() {
         return Some(finish);
     }
-    // below the ceiling only the islands are live
+    // below the scan end only the live stretches are live
     let low = cut.settled_down_from(finish + 1);
     (low > start).then(|| low - 1)
+}
+
+/// The settled set a pass ran under, as the pass decision compares it (D7):
+/// the non-open elements of every input read (`stretch_elements`: sorted,
+/// duplicates kept, those above or across another input's tail included),
+/// the tail and the eos. That is the equality of the cut the due index
+/// built before it read views: a snapshot of the merged live stretches would
+/// skip passes and one of every element would add passes, and either moves
+/// the history prunes that follow a pass. Its buffer is reused.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+struct RawCut {
+    elements: Vec<Run>,
+    tail: Option<usize>,
+    eos: usize,
+}
+
+impl RawCut {
+    /// Whether `view`, read against `eos`, is the settled set captured.
+    fn matches(&self, view: &SettledView, eos: usize) -> bool {
+        self.eos == eos && self.tail == view.tail() && self.elements.iter().eq(view.stretch_elements())
+    }
+
+    fn capture(&mut self, view: &SettledView, eos: usize) {
+        self.elements.clear();
+        self.elements.extend(view.stretch_elements());
+        self.tail = view.tail();
+        self.eos = eos;
+    }
 }
 
 pub struct DueIndex {
@@ -172,13 +200,15 @@ pub struct DueIndex {
     /// one its pacing counts from when it was filed).
     changed: Vec<usize>,
     /// Highest time point registered: with no input tail left, every time
-    /// point up to it is settled outside the remaining islands.
+    /// point up to it is settled outside the remaining live stretches.
     highest: Option<usize>,
-    /// The settled set of the last pass, and its settled stretches.
-    last_cut: Option<SettledCut>,
-    /// The highest ceiling a pass has seen: once no tail is left, everything
-    /// below it stays settled outside the islands, even past `highest`.
-    ceiling: usize,
+    /// The settled set the last pass ran under, as the pass decision
+    /// compares it (D7).
+    last_cut: Option<RawCut>,
+    /// The highest scan end a pass has seen: once no tail is left, everything
+    /// below it stays settled outside the live stretches, even past
+    /// `highest`.
+    highest_scan_end: usize,
     /// The settled stretches of the last pass.
     last_settled: RunSet,
     /// A pass's own settled stretches; it becomes `last_settled` at the end
@@ -208,7 +238,7 @@ impl DueIndex {
             changed: Vec::new(),
             highest: None,
             last_cut: None,
-            ceiling: 0,
+            highest_scan_end: 0,
             last_settled: RunSet::new(),
             settled_now: RunSet::new(),
             newly_settled: RunSet::new(),
@@ -251,32 +281,39 @@ impl DueIndex {
         }
     }
 
-    /// The settled set of the inputs whose frontiers are given, when a key can
-    /// have become due since the last pass: the set changed, or a key was
-    /// filed since. With no input tail left, every registered time point
-    /// outside the islands is settled.
+    /// The settled set `view` reads, when a key can have become due since the
+    /// last pass: the set changed, or a key was filed since. With no input
+    /// tail left, every registered time point outside the live stretches is
+    /// settled. A cut returned is a pass: the caller hands it to `take_due`.
     ///
-    /// `frontiers` holds the frontier of every input the state depends on,
-    /// and the TIME input's whenever a window or the clean-up rule reads a
-    /// timestamp or the operator still answers time points the time input
-    /// delivers (every temporal operator, see `DueClean`): a time point the
+    /// `view` reads every input the state depends on, and the TIME input
+    /// whenever a window or the clean-up rule reads a timestamp or the
+    /// operator still answers time points the time input delivers (every
+    /// temporal operator: `DueClean` takes a `TimedView`): a time point the
     /// data inputs have settled can still be dated, or still owe its verdict,
     /// and state a window protects can be read then. Only state whose window
     /// is its own time point and reads no timestamp needs no time input: the
     /// projection's dedup records (`RelDue`), whose operator has none.
-    pub fn settled(&mut self, frontiers: &[AntichainRef<'_, TDataTime>]) -> Option<SettledCut> {
-        let tail = frontiers
-            .iter()
-            .any(|f| f.iter().any(|t| matches!(t.bounds(), Some((_, usize::MAX)))));
-        // The bound past the last island counts only when no tail is left;
-        // fixing it otherwise keeps equal settled sets equal.
-        let eos = if tail { 0 } else { self.highest.map_or(0, |h| h + 1).max(self.ceiling) };
-        let cut = SettledCut::from_frontiers(frontiers, eos);
-        let unchanged = self.last_cut.as_ref() == Some(&cut);
+    pub fn settled<'v>(&mut self, view: &'v SettledView) -> Option<SettledCut<'v>> {
+        let eos = self.eos(view);
+        let unchanged = self.last_cut.as_ref().is_some_and(|last| last.matches(view, eos));
         if unchanged && self.fresh.is_empty() && self.ready.is_empty() {
             return None;
         }
-        Some(cut)
+        self.last_cut.get_or_insert_with(RawCut::default).capture(view, eos);
+        Some(view.cut(eos))
+    }
+
+    /// The pass's end of stream (proposed D43, the due index's own shape):
+    /// 0 while a tail is left, so that equal settled sets stay equal; with
+    /// none, past the highest time point registered, and never below the
+    /// highest scan end a pass has seen.
+    fn eos(&self, view: &SettledView) -> usize {
+        if view.has_tail() {
+            0
+        } else {
+            self.highest.map_or(0, |h| h + 1).max(self.highest_scan_end)
+        }
     }
 
     /// File a new key under `window`. `since` is the time point its pacing
@@ -395,12 +432,11 @@ impl DueIndex {
             self.filed[id as usize] = OUT;
             out.push(id);
         }
-        let regions = cut.settled_regions();
         self.settled_now.clear();
-        self.settled_now.extend_sorted(regions.iter().map(|&(lo, hi)| Run::new(lo, hi)));
+        self.settled_now.extend_sorted(cut.settled_stretches());
         self.settled_now.subtract_into(&self.last_settled, &mut self.newly_settled);
         #[cfg(any(test, debug_assertions, feature = "checks"))]
-        self.check_against_legacy(&regions);
+        self.check_against_legacy(cut);
         let mut look = Vec::new();
         for run in self.newly_settled.as_slice() {
             look.extend(self.blocked.range((run.lo, 0)..=(run.hi, u32::MAX)).copied());
@@ -411,8 +447,7 @@ impl DueIndex {
                 look.push((blocker, id));
             }
         }
-        self.ceiling = self.ceiling.max(cut.ceiling());
-        self.last_cut = Some(cut.clone());
+        self.highest_scan_end = self.highest_scan_end.max(cut.scan_end());
         std::mem::swap(&mut self.last_settled, &mut self.settled_now);
         for (blocker, id) in look {
             // a fresh key can also lie in a newly settled range
@@ -442,7 +477,9 @@ impl DueIndex {
     /// list of `settled_now` unchanged, and `newly_settled` is what the
     /// frozen range subtraction gives for them.
     #[cfg(any(test, debug_assertions, feature = "checks"))]
-    fn check_against_legacy(&self, regions: &[(usize, usize)]) {
+    fn check_against_legacy(&self, cut: &SettledCut) {
+        let regions: Vec<(usize, usize)> = cut.settled_stretches().map(|r| (r.lo, r.hi)).collect();
+        let regions = regions.as_slice();
         let tuples = |set: &RunSet| -> Vec<(usize, usize)> { set.as_slice().iter().map(|r| (r.lo, r.hi)).collect() };
         assert_eq!(tuples(&self.settled_now), regions, "due index: settled regions are not normalised");
         assert!(
@@ -516,16 +553,19 @@ impl DueIndex {
 
 #[cfg(test)]
 mod due_index_tests {
-    use super::{DueIndex, DueWindow, Finish};
+    use super::{DueIndex, DueWindow, Finish, RawCut};
     use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open, view_of};
     use crate::parser::formula_syntax_tree::Constant::Int;
-    use crate::types::TDataTime;
+    use crate::progress::frontier_domain::antichains;
+    use crate::progress::settled::SettledView;
+    use crate::types::{SettledCut as LegacyCut, TDataTime};
+    use std::collections::HashMap;
     use timely::progress::Antichain;
 
     fn pass(d: &mut DueIndex, live: &[(usize, usize)]) -> Vec<u32> {
-        let f = frontier(live);
+        let view = view_of(live);
         let mut out = Vec::new();
-        if let Some(cut) = d.settled(&[f.borrow()]) {
+        if let Some(cut) = d.settled(&view) {
             d.take_due(&cut, &mut out);
         }
         out.sort();
@@ -697,10 +737,12 @@ mod due_index_tests {
         let top = Antichain::from_elem(TDataTime::Top);
         let tail = frontier(&[open(5)]);
         let mut out = Vec::new();
-        let cut = d.settled(&[top.borrow(), tail.borrow()]).unwrap();
+        let view = SettledView::read(&[top.borrow(), tail.borrow()]);
+        let cut = d.settled(&view).unwrap();
         d.take_due(&cut, &mut out);
         assert_eq!(out, vec![a]);
-        let cut = d.settled(&[top.borrow()]).unwrap();
+        let view = SettledView::read(&[top.borrow()]);
+        let cut = d.settled(&view).unwrap();
         d.take_due(&cut, &mut out);
         assert_eq!(out, vec![a, b]);
     }
@@ -755,6 +797,45 @@ mod due_index_tests {
         assert_eq!(pass(&mut d, &[open(21)]), vec![a]);
         let _ = d.release(a);
         assert_eq!(d.lowest_start(), Some(12));
+    }
+
+    /// The pass decision is the legacy cut's equality: over every pair of
+    /// inputs of at most two elements on 0..=6 (B3's two-input domain,
+    /// 119,025 pairs) at eos 0, 5, 11 and MAX, two readings are the same
+    /// `RawCut` exactly when their legacy cuts are equal (the classes are
+    /// grouped by the legacy cut's derived `Debug`, which spells the fields
+    /// its derived `PartialEq` compares), and `matches` answers that equality
+    /// against the reading before and against the class's first reading.
+    #[test]
+    fn the_pass_decision_is_the_legacy_cut_equality() {
+        let all = antichains(6, 2);
+        assert_eq!(all.len(), 345);
+        let mut legacy_class: HashMap<String, (RawCut, LegacyCut)> = HashMap::new();
+        let mut raw_class: HashMap<RawCut, String> = HashMap::new();
+        let mut view = SettledView::new();
+        let mut before: Option<(RawCut, LegacyCut)> = None;
+        let mut raw = RawCut::default();
+        for a in &all {
+            for b in &all {
+                let fs = [a.borrow(), b.borrow()];
+                view.reread(fs);
+                for eos in [0, 5, 11, usize::MAX] {
+                    let legacy = LegacyCut::from_frontiers(&fs, eos);
+                    raw.capture(&view, eos);
+                    assert!(raw.matches(&view, eos));
+                    if let Some((raw_before, legacy_before)) = &before {
+                        assert_eq!(raw_before.matches(&view, eos), *legacy_before == legacy, "{fs:?} at {eos}");
+                    }
+                    let key = format!("{legacy:?}");
+                    let (first_raw, first_legacy) =
+                        legacy_class.entry(key.clone()).or_insert_with(|| (raw.clone(), legacy.clone()));
+                    assert!(first_raw.matches(&view, eos) && *first_legacy == legacy, "{fs:?} at {eos}");
+                    assert_eq!(raw_class.entry(raw.clone()).or_insert_with(|| key.clone()), &key, "{fs:?} at {eos}");
+                    before = Some((raw.clone(), legacy));
+                }
+            }
+        }
+        assert_eq!(legacy_class.len(), raw_class.len());
     }
 
     #[test]

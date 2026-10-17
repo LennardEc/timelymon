@@ -6,7 +6,7 @@ use crate::operators::future_temporal::until_due::{
     retain_unsettled_0, retain_unsettled_a,
 };
 use crate::operators::due_clean::waiting;
-use crate::types::SettledCut;
+use crate::progress::settled::SettledCut;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
     AntiPartialSequence, AntiSatisfactionDs,
 };

@@ -29,8 +29,8 @@
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_index::{DueIndex, DueWindow, Finish};
 use crate::operators::data_structures::types::CleanUp;
-use crate::types::{SettledCut, TDataTime, Valuation};
-use timely::progress::frontier::AntichainRef;
+use crate::progress::settled::{SettledCut, SettledView};
+use crate::types::{TDataTime, Valuation};
 
 /// The outcome of a due-window visit.
 pub(crate) enum Visit {
@@ -79,19 +79,19 @@ impl RelDue {
     }
 
     /// Visit the due keys of a store keyed like the index, under the settled
-    /// set of the inputs whose frontiers are given (every input of the store;
-    /// per-time-point records need no time input, see the module doc). Call
+    /// set `view` reads (every input of the store; per-time-point records
+    /// need no time input, see the module doc). Call
     /// it after the activation's outputs are given. `visit` applies the
     /// clean-up rule under the settled set and reports whether the key may go,
     /// whether it freed a whole range and the window of its earliest remaining
     /// range; a key that may go is removed from the store.
     pub(crate) fn clean<V>(
         &mut self,
-        frontiers: &[AntichainRef<'_, TDataTime>],
+        view: &SettledView,
         store: &mut HashMap<Valuation, V>,
         mut visit: impl FnMut(&mut V, &SettledCut) -> (CleanUp, bool, Option<DueWindow>),
     ) {
-        self.clean_with(frontiers, |key, cut| {
+        self.clean_with(view, |key, cut| {
             let Some(entry) = store.get_mut(key) else {
                 return Visit::Missing;
             };
@@ -109,10 +109,10 @@ impl RelDue {
     /// rule and removes the entry itself when the rule lets it go.
     pub(crate) fn clean_with(
         &mut self,
-        frontiers: &[AntichainRef<'_, TDataTime>],
+        view: &SettledView,
         mut visit: impl FnMut(&Valuation, &SettledCut) -> Visit,
     ) {
-        let Some(cut) = self.index.settled(frontiers) else {
+        let Some(cut) = self.index.settled(view) else {
             return;
         };
         let mut ids = std::mem::take(&mut self.ids);
@@ -151,11 +151,11 @@ impl RelDue {
     #[cfg(test)]
     pub(crate) fn clean_frontiers<V>(
         &mut self,
-        fs: &[AntichainRef<'_, TDataTime>],
+        fs: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
         store: &mut HashMap<Valuation, V>,
         visit: impl FnMut(&mut V, &SettledCut) -> (CleanUp, bool, Option<DueWindow>),
     ) {
-        self.clean(fs, store, visit);
+        self.clean(&SettledView::read(fs), store, visit);
     }
 }
 

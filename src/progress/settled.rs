@@ -94,6 +94,13 @@ impl SettledView {
         &self.elements
     }
 
+    /// The non-open elements read, sorted, duplicates kept: the live
+    /// stretches as the inputs spell them, unmerged and uncut, also where they
+    /// lie above or across another input's tail.
+    pub fn stretch_elements(&self) -> impl Iterator<Item = &Run> + '_ {
+        self.elements.iter().filter(|e| e.hi != usize::MAX)
+    }
+
     /// The live stretches below the tail, merged.
     pub fn live_stretches(&self) -> &RunSet {
         &self.live_stretches
@@ -242,6 +249,24 @@ impl TimedView {
     }
 }
 
+#[cfg(test)]
+impl TimedView {
+    /// A view of `fs` for the tests: the first is the time input, the rest
+    /// (at most two) the data ports.
+    pub(crate) fn read(fs: &[AntichainRef<'_, TDataTime>]) -> TimedView {
+        let (time, data) = fs.split_first().expect("a timed view reads the time input");
+        let ports = match data.len() {
+            0 => InputSet::TIME,
+            1 => InputSet::ALPHA,
+            2 => InputSet::DATA,
+            n => panic!("{n} data inputs"),
+        };
+        let mut view = TimedView::new();
+        view.reread(Frontiers { time: *time, data }, ports);
+        view
+    }
+}
+
 impl std::ops::Deref for TimedView {
     type Target = SettledView;
 
@@ -331,60 +356,16 @@ impl Iterator for SettledStretches<'_> {
 mod tests {
     use super::{Prefix, SettledView, TimedView, TopRule};
     use crate::core::run::Run;
+    use crate::progress::frontier_domain::antichains;
     use crate::progress::frontiers::{Frontiers, InputSet};
     use crate::operators::relational::relational_operators::settled_set_of;
     use crate::types::{SettledCut as LegacyCut, TDataTime};
     use std::fmt;
-    use timely::order::PartialOrder;
     use timely::progress::frontier::AntichainRef;
     use timely::progress::Antichain;
 
     const MAX: usize = usize::MAX;
     const EOS: [usize; 4] = [0, 5, 11, MAX];
-
-    /// Every frontier element with its bounds in `0..=max`: each time point,
-    /// each interval and each open element.
-    fn elements_on(max: usize) -> Vec<TDataTime> {
-        let mut out = Vec::new();
-        for lo in 0..=max {
-            out.push(TDataTime::TimePoint(lo));
-            out.extend((lo + 1..=max).map(|hi| TDataTime::Interval(lo, hi)));
-            out.push(TDataTime::open(lo));
-        }
-        out
-    }
-
-    /// Every antichain of at most `n` elements on `0..=max` (pairwise not
-    /// nested), the empty one first and `{Top}` last.
-    fn antichains(max: usize, n: usize) -> Vec<Antichain<TDataTime>> {
-        let els = elements_on(max);
-        let apart = |a: &TDataTime, b: &TDataTime| !a.less_equal(b) && !b.less_equal(a);
-        let mut sets: Vec<Vec<TDataTime>> = vec![Vec::new()];
-        let mut grown = 0;
-        for _ in 0..n {
-            let from = grown;
-            grown = sets.len();
-            for s in from..grown {
-                // extend by elements after the set's last, so each set is built once
-                let start = sets[s].last().map_or(0, |l| els.iter().position(|e| e == l).unwrap() + 1);
-                for e in &els[start..] {
-                    if sets[s].iter().all(|m| apart(m, e)) {
-                        let mut next = sets[s].clone();
-                        next.push(e.clone());
-                        sets.push(next);
-                    }
-                }
-            }
-        }
-        sets.push(vec![TDataTime::Top]);
-        sets.into_iter()
-            .map(|s| {
-                let a = Antichain::from(s.clone());
-                assert_eq!(a.len(), s.len(), "{s:?} is not an antichain");
-                a
-            })
-            .collect()
-    }
 
     /// The inputs of a failing case, for the assertion messages.
     struct Inputs<'a>(&'a [AntichainRef<'a, TDataTime>]);

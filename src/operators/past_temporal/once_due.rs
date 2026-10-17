@@ -79,10 +79,10 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::overla
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::due_clean::{ts_bounds, DueClean, DueSeq, PastHistoryCut};
 use crate::parser::formula_syntax_tree::Constant;
+use crate::progress::settled::{SettledCut, TimedView};
 use crate::timeunits::TimeInterval;
-use crate::types::{SettledCut, TDataTime};
+use crate::types::TDataTime;
 use std::collections::BTreeSet;
-use timely::progress::frontier::AntichainRef;
 
 /// The last dated time point at or below `tp`.
 fn last_dated(obs_seq: &ObservationSequence, tp: usize) -> Option<usize> {
@@ -283,17 +283,16 @@ impl OnceDue {
     }
 
     /// Visit the keys whose window the settled set of the inputs covers, the
-    /// time input's (`time`) and the data inputs' (`data`), then prune the
-    /// timestamp history below what any window or live time point still reads.
+    /// time input's and the data input's (`view`), then prune the timestamp
+    /// history below what any window or live time point still reads.
     pub(crate) fn clean(
         &mut self,
-        time: AntichainRef<'_, TDataTime>,
-        data: &[AntichainRef<'_, TDataTime>],
+        view: &TimedView,
         betas: &mut HashMap<Vec<Constant>, Box<dyn OnceSeq>>,
         key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
         obs_seq: &mut ObservationSequence,
     ) {
-        let Some(cut) = self.due.clean_with_time(time, data, betas, key_index, obs_seq) else {
+        let Some(cut) = self.due.clean(view, betas, key_index, obs_seq) else {
             return;
         };
         if let Some(bound) = self.history.bound(&self.due, &cut, obs_seq) {
@@ -306,12 +305,12 @@ impl OnceDue {
     #[cfg(test)]
     pub(crate) fn clean_frontiers(
         &mut self,
-        fs: &[AntichainRef<'_, TDataTime>],
+        fs: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
         betas: &mut HashMap<Vec<Constant>, Box<dyn OnceSeq>>,
         key_index: Option<&mut BTreeSet<(usize, Vec<Constant>)>>,
         obs_seq: &mut ObservationSequence,
     ) {
-        self.clean(fs[0], &fs[1..], betas, key_index, obs_seq);
+        self.clean(&TimedView::read(fs), betas, key_index, obs_seq);
     }
 
     /// Number of keys held; equals the operator's key count between cleans.

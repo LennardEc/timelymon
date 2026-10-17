@@ -6,11 +6,11 @@ use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::operators::relational::rel_due::RelDue;
 use crate::operators::relational::relational_operators::ends_sooner;
 use crate::parser::formula_syntax_tree::Constant;
+use crate::progress::settled::SettledView;
 use crate::types::{TDataTime, TransmissionRange, TransmissionType, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use timely::dataflow::channels::pact::Exchange;
 use timely::dataflow::operators::Operator;
-use timely::progress::frontier::AntichainRef;
 use timely::progress::Timestamp;
 use crate::operators::data_structures::types::CleanUp;
 
@@ -43,6 +43,7 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             // projection emits within the activation, under the incoming
             // message's time, and cleans its store at due windows.
             let mut store = ProjectionStore::new();
+            let mut data = SettledView::new();
             move |(input, frontier), output| {
                 input.for_each(|time, data| {
                     for transmission_type in data.iter() {
@@ -57,7 +58,8 @@ impl<'scope> QuantifierOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     store.register_time(time.time());
                 });
 
-                store.clean(&[frontier.frontier()]);
+                data.reread([frontier.frontier()]);
+                store.clean(&data);
             }
         });
         (new_attrs, stream)
@@ -118,12 +120,12 @@ impl ProjectionStore {
         }
     }
 
-    /// Visit the keys whose window the settled set of the input (`frontiers`)
+    /// Visit the keys whose window the settled set of the input (`view`)
     /// covers. A visit applies the store's clean-up rule below the first live
     /// time point at or after the earliest interval: everything from the
     /// interval up to there is settled.
-    pub(crate) fn clean(&mut self, frontiers: &[AntichainRef<'_, TDataTime>]) {
-        self.due.clean(frontiers, &mut self.stash, |seqs, cut| {
+    pub(crate) fn clean(&mut self, view: &SettledView) {
+        self.due.clean(view, &mut self.stash, |seqs, cut| {
             let before = seqs.len();
             let verdict = match seqs.first_range() {
                 Some((start, _)) => seqs.clean_up(cut.bound_from(start)),
@@ -137,8 +139,8 @@ impl ProjectionStore {
     /// `clean` under the frontiers `fs`, for the tests, which drive the
     /// passes from raw frontiers.
     #[cfg(test)]
-    pub(crate) fn clean_frontiers(&mut self, fs: &[AntichainRef<'_, TDataTime>]) {
-        self.clean(fs);
+    pub(crate) fn clean_frontiers(&mut self, fs: &[timely::progress::frontier::AntichainRef<'_, TDataTime>]) {
+        self.clean(&SettledView::read(fs));
     }
 
     #[cfg(test)]
