@@ -124,3 +124,31 @@ fn neg_since_loops_exit_when_the_input_ends() {
         run(formula, &sig, &log, 1, false);
     }
 }
+
+/// The fused ONCE aggregation on the loop releases a parked position only
+/// once nothing still to come on the cycle can reach it, so by the end of the
+/// input it must have released every one. The letpast-agg replays of
+/// tools/regression_replays.sh (the first is oaggl-2 of the verify matrix),
+/// whose differential against VeriMon covers the verdicts: here every run
+/// exits, and two and four workers, on both inputs, give the one-worker
+/// verdicts.
+#[test]
+fn once_aggregation_loops_exit_with_every_position_released() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    let (sig, log) = (data.join("Linear/sig.sig"), data.join("Regression/letpast_cov.csv"));
+    for formula in [
+        "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT rec(x,y))))) IN rec(z,y)",
+        "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT (PREVIOUS [1,5] rec(x,y)))))) IN rec(z,y)",
+    ] {
+        let mut want = run(formula, &sig, &log, 1, false);
+        want.sort();
+        assert!(!want.is_empty(), "{formula}: no verdicts at one worker");
+        for workers in [2, 4] {
+            for stdin in [false, true] {
+                let mut got = run(formula, &sig, &log, workers, stdin);
+                got.sort();
+                assert_eq!(got, want, "{formula} at {workers} worker(s), stdin: {stdin}");
+            }
+        }
+    }
+}
