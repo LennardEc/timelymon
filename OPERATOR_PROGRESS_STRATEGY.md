@@ -11,7 +11,7 @@ must not be relied on.
 streamed over stdin with the input's per-time-point elapses, the prefix gate withholds every one
 of its 719 verdict lines until the input closes, while `--settled-set-antijoin` streams 789 lines
 out with the straggler still live (6 residual at close) -- verdict SETS identical at 795 pairs.
-Gaps originate at the input (`>ELAPSED tp @ ts<` lines held as an island-list complement over
+Gaps originate at the input (`>ELAPSED tp<` lines held as an island-list complement over
 both input handles), travel timely's native progress plane through the transparent source into
 the anti-join, and are released through by `settled_set_of`. No shadow plane, no side channel.
 Watermark-only traces are bit-identical to before (6/6 differential): the island list degrades to
@@ -3417,7 +3417,7 @@ branching not worth a one-position gap can revert to pure scalar without losing 
 
 ## Elapse/watermark now RELEASE immediately, without needing a higher point
 
-A completeness signal (`>ELAPSED tp @ ts<` or a watermark) settles a time-point, but the release of
+A completeness signal (`>ELAPSED tp<` or a watermark) settles a time-point, but the release of
 the verdicts it unblocks was deferred: interactively, elapsing the highest point produced no output
 until a LATER point was completed or the stream ended. Root cause was NOT the gap machinery -- the
 source frontier is correct after an elapse (`live_islands` gives `{covering(0,2), open(4)}` for a
@@ -3444,8 +3444,8 @@ never wrong, just later.
 
 Changes only WHEN a verdict appears, never WHICH: batch runs end-of-stream identically, VeriMon 3/3
 at w1 and w4 on the anti-join / neg-until / aggregation shapes, suite 575/0, flake 12x, replays
-39/0. Measured: `A AND NOT B` with `A@3` then `>ELAPSED 3 @ 3<` now prints `(7,8): Time point(s) 3`
-immediately, and a following `>ELAPSED 5 @ 5<` prints `(9,9): Time point(s) 5`, each on its own
+39/0. Measured: `A AND NOT B` with `A@3` then `>ELAPSED 3<` now prints `(7,8): Time point(s) 3`
+immediately, and a following `>ELAPSED 5<` prints `(9,9): Time point(s) 5`, each on its own
 elapse. LETPAST still terminates (0s on the 70-tp trace), i.e. the bound holds.
 
 ## The bare (non-temporal) Aggregation converted to gap-aware release
@@ -3455,7 +3455,7 @@ the bare `Aggregation` operator (`src/operators/aggregation/aggregation.rs`), wh
 the SCALAR PREFIX FLOOR: it took the highest delivered notification, clamped to `floor_tp() - 1`, and
 released a prefix. So a verdict at a settled time-point sitting above a live gap (predecessors still
 pending) was dropped -- permanently, since the floor never advances past the gap, and not even at EOF
-(the source still holds the live gap islands there). Demonstrated: `A@3` + `>ELAPSED 3 @ 3<` with
+(the source still holds the live gap islands there). Demonstrated: `A@3` + `>ELAPSED 3<` with
 0-2 pending produced NOTHING; the anti-join and every temporal aggregation release such an island.
 
 TWO fixes tried. The first was a planner rewrite of bare `Aggregation` to `OnceAgg` with interval
@@ -3516,11 +3516,14 @@ verdict-set comparisons unaffected -- confirmed: suite 575/0, flake 12x, replays
 Demonstrated (`A AND NOT B`, interactive):
 ```
 A, tp=3, ts=3, x0=7, x1=8
->ELAPSED 3 @ 3<     ->  (7,8): Time point(s) 3   and   SETTLED: Time point(s) 3
-A, tp=5 ; >ELAPSED 5 @ 5<  ->  (9,9): Time point(s) 5   and   SETTLED: Time point(s) 5
->ELAPSED 4 @ 4<    ->  SETTLED: Time point(s) 4          (the gap fills)
+>ELAPSED 3<         ->  (7,8): Time point(s) 3   and   SETTLED: Time point(s) 3
+A, tp=5 ; >ELAPSED 5<      ->  (9,9): Time point(s) 5   and   SETTLED: Time point(s) 5
+>ELAPSED 4<        ->  SETTLED: Time point(s) 4          (the gap fills)
 <EOF>              ->  SETTLED: Time point(s) 0-2        (the trailing prefix, as a RANGE)
 ```
+(Recorded with claims that still carried a timestamp, `>ELAPSED tp @ ts<`, which also gave tps 4
+and 5 theirs. Since 2026-10-18 a claim carries none and tps 4 and 5 stay without one; rerun with
+the claims above, the output is the same line for line: `A AND NOT B` reads no timestamp.)
 
 Scope, stated honestly: this is the ROOT formula's advancement -- the observable one the output
 stream carries -- not the formalisation's per-subformula `S`, which would need a probe per operator

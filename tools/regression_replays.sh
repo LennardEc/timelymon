@@ -655,7 +655,7 @@ def gen(n, path):
         for k in range(2):
             L.append(f"C, tp={tp}, ts={tp}, x0={(tp + k) % 5}, x1={k}")
         if tp > 0:                      # tp 0 never elapses: permanent straggler
-            L.append(f">ELAPSED {tp} @ {tp}<")
+            L.append(f">ELAPSED {tp}<")
     open(path, "w").write("\n".join(L) + "\n")
 SHAPES = [
     ("antijoin",        "A(x0,x1) AND (NOT B(x0,x1))"),

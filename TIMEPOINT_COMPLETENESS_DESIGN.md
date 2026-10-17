@@ -84,12 +84,14 @@ Semantics of `ELAPSED x`:
 
 1. `D_x` is final: no fact for tp x will ever arrive (SourceGuard drops + warns,
    like today's below-watermark facts, main.rs:939).
-2. `tau_x` is final and KNOWN: the marker carries the timestamp
-   (`>ELAPSED x @ ts<`) unless a time record for x was already fed. For a
-   data-empty tp the marker is the only carrier of tau_x. This mirrors the trace
-   model: settledness of i finalizes the PAIR (D_i, tau_i).
-3. A range marker `ELAPSED a..b @ ts_a..ts_b` finalizes every index in [a,b]
-   (empty relations, ts interpolated monotonically), closing the gap problem:
+2. The marker carries no timestamp (decided 2026-10-18; the earlier spelling
+   `>ELAPSED x @ ts<` is now refused with a parse error). `tau_x` comes only
+   from x's fact lines, and a settled time point may stay without one: a
+   data-empty tp always does, and so does a tp whose facts arrive after its
+   marker (they are dropped). Settledness of i finalizes D_i; an unknown tau_i
+   stays bounded by the timestamps of its neighbours (monotonicity).
+3. A range marker `ELAPSED a..b` finalizes every index in [a,b] (empty
+   relations, no timestamps), closing the gap problem:
 
 ### 3.2 The gap problem (C3, the one real protocol blocker)
 
@@ -501,6 +503,7 @@ pass-through operators (FrontierInterest::Never family), obs_seq internals.
   **DONE 2026-07-24 on branch `prefix_free`.** Delivered: `ElapsedSet`
   (building_blocks/progress_data_structures/elapsed_set.rs, islands + floor,
   7 unit tests); `>ELAPSED x[@ts]<` / `>ELAPSED a..b[@tsa..tsb]<` grammar
+  (since 2026-10-18 only `>ELAPSED x<`: a marker carries no timestamp, see §3.1)
   (csv_parser.rs, `ParserReturn::Elapsed` + `Segment::Elapsed`, EOF-anchored,
   malformed shapes reject); SourceGuard on the elapsed set (floor() replaces
   the scalar; watermark = prefix insert; `admit_elapsed` with endpoint-ts
