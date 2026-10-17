@@ -11,6 +11,7 @@ use timely::dataflow::operators::ActivateCapability;
 use timely::worker::Worker;
 
 use super::island_inputs::IslandInputs;
+use crate::core::run::Run;
 use super::source_guard::{SourceCounters, SourceGuard};
 use crate::parser::csv_parser::apply_signature_to_fact;
 use crate::parser::formula_syntax_tree::Formula;
@@ -177,7 +178,7 @@ impl InputFeeder {
             self.guard.check_ts(tp, ts);
             self.give_timestamp_if_new(tp, ts);
         }
-        self.islands.elapse(tp, tp);
+        self.islands.elapse(Run::point(tp));
     }
 
     pub fn counters(&self) -> SourceCounters {
