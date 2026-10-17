@@ -28,6 +28,7 @@ use crate::operators::due_clean::{DueClean, HistoryCut};
 use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks, ParkedReads};
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, release_cut_off, safe_cut_off};
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
+use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
 use crate::progress::settled::TimedView;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
@@ -1889,13 +1890,9 @@ let owed: Vec<TDataTime>;
                     // in the same activation, so the entitlement never releases
                     // a position with anything left to emit.
                     {
-                        let rc = crate::types::SettledCut::from_frontiers(
-                            &[time_frontier.frontier(), data_frontier.frontier()],
-                            fin_max_tp.map_or(0, |m| m + 1),
-                        );
-                        let rdrained = time_frontier.frontier().is_empty()
-                            && data_frontier.frontier().is_empty();
-                        for (lo, hi) in rc.settled_regions() {
+                        // `all` as the due pass read it; eos time-fed (D5).
+                        let rdrained = all.drained();
+                        for Run { lo, hi } in all.cut(fin_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
                             let Some(a) =
                                 release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                             else {

@@ -24,6 +24,11 @@ use crate::progress::frontiers::{Frontiers, InputSet};
 use crate::types::{Intervals, TDataTime};
 use timely::progress::frontier::AntichainRef;
 
+/// The end of stream of the erosion cuts: once nothing is live, everything
+/// up to the top of the domain is settled (D5; only `eventually_agg`'s
+/// erosion reads a finite one).
+pub const EOS_UNBOUNDED: usize = usize::MAX;
+
 /// What a selection of input frontiers settles: the complement of the union
 /// of their live sets, with no end of stream (the caller's `cut(eos)` adds
 /// it). Reread once per activation; lent by reference.
@@ -461,6 +466,42 @@ mod tests {
                     for eos in [0, 5, 8, MAX] {
                         assert_cut_is_legacy(&view, &fs, eos, &xs);
                     }
+                }
+            }
+        }
+    }
+
+    /// The settled stretches the region readers loop over (the erosions, the
+    /// rule floors, `relational_owed`) are the legacy regions at every eos
+    /// they pass, time-fed ones at and between the element bounds included:
+    /// one input on 0..=10 at eos 0..=12, two and three inputs on 0..=6 at eos
+    /// 0..=8, each also at `MAX - 1` and `MAX`.
+    #[test]
+    fn settled_stretches_are_the_legacy_regions_at_every_eos() {
+        let mut view = SettledView::new();
+        let mut check = |fs: &[AntichainRef<'_, TDataTime>], eos_to: usize| {
+            view.reread(fs.iter().copied());
+            for eos in (0..=eos_to).chain([MAX - 1, MAX]) {
+                let legacy = LegacyCut::from_frontiers(fs, eos);
+                let stretches: Vec<(usize, usize)> =
+                    view.cut(eos).settled_stretches().map(|r| (r.lo, r.hi)).collect();
+                assert_eq!(stretches, legacy.settled_regions(), "{:?}, eos {eos}", Inputs(fs));
+            }
+        };
+        for a in &antichains(10, 3) {
+            check(&[a.borrow()], 12);
+        }
+        let pairs = antichains(6, 2);
+        for a in &pairs {
+            for b in &pairs {
+                check(&[a.borrow(), b.borrow()], 8);
+            }
+        }
+        let ones = antichains(6, 1);
+        for a in &ones {
+            for b in &ones {
+                for c in &ones {
+                    check(&[a.borrow(), b.borrow(), c.borrow()], 8);
                 }
             }
         }

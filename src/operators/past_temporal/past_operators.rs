@@ -37,8 +37,9 @@ use crate::operators::past_temporal::past_shared_functionalities::{
     once_relevant_range_a_b_special, relevant_range_since_a_b
 };
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
+use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
-use crate::progress::settled::TimedView;
+use crate::progress::settled::{TimedView, EOS_UNBOUNDED};
 
 /// The owed hull of a bounded input island under a past window: everything in
 /// `[a, last_tp_with_ts <= ts(b) + window_end]` is undetermined by it (the
@@ -3242,12 +3243,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // skipped -- the same reason `once_infinite` publishes no
                     // bounded claims.
                     if !interval.is_infinite() {
-                        let cut = crate::types::SettledCut::from_frontiers(
-                            &[time_frontier.frontier(), data_frontier.frontier()],
-                            usize::MAX,
-                        );
-                        for (region_lo, region_hi) in cut.settled_regions() {
-                            let Some(ts_lo) = erosion_anchor_ts(&mut obs_seq, region_lo) else {
+                        // One reading of the time and data frontiers, for this
+                        // erosion and the due pass below (finite windows only).
+                        // The erosion's cut has no end of stream (D5).
+                        let ports = [data_frontier.frontier()];
+                        all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
+                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
+                            let Some(ts_lo) = erosion_anchor_ts(&mut obs_seq, stretch_lo) else {
                                 continue;
                             };
                             let bound = ts_lo
@@ -3258,13 +3260,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             else {
                                 continue;
                             };
-                            let first = first.max(region_lo);
-                            if first <= region_hi {
+                            let first = first.max(stretch_lo);
+                            if first <= stretch_hi {
                                 aggreg.retain(|tup, agg| {
                                     CleanUp::Keep
                                         == agg.release_range(
                                             first,
-                                            region_hi,
+                                            stretch_hi,
                                             tup.clone(),
                                             &mut results,
                                         )
@@ -3307,10 +3309,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // once_infinite, which runs no state cleaner). A key is cleaned
                     // once its due window is settled, a live island below it holding
                     // nothing back; the history prune keeps every date the release
-                    // passes and the owed hulls above read (see once_due).
+                    // passes and the owed hulls above read (see once_due). `all`
+                    // was read before the erosion: `due` is set exactly for a
+                    // finite window.
                     if let Some(due) = due.as_mut() {
-                        let ports = [data_frontier.frontier()];
-                        all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                         due.clean(&all, &mut betas, None, &mut obs_seq);
                     }
 
