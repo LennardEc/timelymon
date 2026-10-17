@@ -79,9 +79,37 @@ impl SettledView {
                 .filter(|e| e.hi != usize::MAX && e.lo < below)
                 .map(|e| Run { lo: e.lo, hi: e.hi.min(below - 1) }),
         );
+        if crate::core::diag::diag().clamp_hit {
+            if let (Some(lo), Some(tail)) = (self.clamp_hit(), self.tail) {
+                eprintln!(
+                    "[CLAMP-HIT] live stretch lo={lo} would have claimed up to {} but tail={tail} caps it at {}",
+                    lo - 1,
+                    tail - 1
+                );
+            }
+        }
         #[cfg(any(test, debug_assertions, feature = "checks"))]
         self.check();
     }
+
+    /// What the `TIMELYMON_CLAMPHIT` probe reports (stderr only, at reread):
+    /// the `lo` of the first live stretch element starting at or above the
+    /// tail, when it starts strictly above it with a gap below it, the gap a
+    /// reader would have reported settled past the tail had it not stopped
+    /// there. Read against the tail alone, so a stretch above a caller's eos
+    /// is not reported.
+    fn clamp_hit(&self) -> Option<usize> {
+        let tail = self.tail.filter(|t| *t > 0)?;
+        let mut covered_to = 0usize;
+        for e in self.stretch_elements() {
+            if e.lo >= tail {
+                return (e.lo > covered_to && e.lo > tail).then_some(e.lo);
+            }
+            covered_to = covered_to.max(e.hi.saturating_add(1));
+        }
+        None
+    }
+
 
     /// The lowest open element's `lo`: every time point from there on is live.
     pub fn tail(&self) -> Option<usize> {
@@ -720,6 +748,151 @@ mod tests {
         assert_eq!(view.prefix(TopRule::Ignore), Prefix::Drained);
         assert_eq!(view.prefix(TopRule::Block), Prefix::Blocked);
         assert_eq!(view.prefix(TopRule::AsZero), Prefix::Below(0));
+    }
+
+    fn view_of(elements: Vec<TDataTime>) -> SettledView {
+        SettledView::read(&[Antichain::from(elements).borrow()])
+    }
+
+    fn stretches(cut: super::SettledCut<'_>) -> Vec<(usize, usize)> {
+        cut.settled_stretches().map(|r| (r.lo, r.hi)).collect()
+    }
+
+    /// A settled stretch never reaches past the tail: a live stretch of one
+    /// input can lie above another input's tail, and the gap below it is
+    /// settled only up to that tail.
+    #[test]
+    fn a_settled_stretch_never_reaches_past_the_tail() {
+        let a = Antichain::from(vec![TDataTime::covering(150, 150), TDataTime::open(300)]);
+        let b = Antichain::from_elem(TDataTime::open(100));
+        let view = SettledView::read(&[a.borrow(), b.borrow()]);
+        for (lo, hi) in stretches(view.cut(1000)) {
+            assert!(hi < 100, "settled stretch ({lo},{hi}) reaches the tail 100");
+        }
+    }
+
+    /// With no live stretch the cut answers the single frontier value for
+    /// every query: a reader threading it through is the scalar reader. An
+    /// open tail alone is that cut, whatever the eos.
+    #[test]
+    fn an_open_tail_answers_its_lo_everywhere_below_it() {
+        let scalar = SettledView::scalar(9);
+        let open = view_of(vec![TDataTime::open(9)]);
+        for (cut, eos) in [(scalar.cut(9), 9), (open.cut(100), 100)] {
+            for from in 0..=9 {
+                assert_eq!(cut.bound_from(from), 9, "bound_from({from}), eos {eos}");
+            }
+            assert_eq!(cut.scan_end(), 9);
+            assert_eq!(cut.floor(), 9);
+        }
+    }
+
+    /// A straggler blocks only the records whose window starts inside it,
+    /// not everything above it.
+    #[test]
+    fn a_straggler_blocks_only_itself() {
+        let view = view_of(vec![TDataTime::TimePoint(0), TDataTime::open(96)]);
+        let cut = view.cut(300);
+        assert_eq!(cut.bound_from(0), 0, "tp 0 is live, so a window opening there is empty");
+        for from in 1..=96 {
+            assert_eq!(cut.bound_from(from), 96.max(from), "from={from}");
+        }
+        assert_eq!(cut.floor(), 0);
+        assert_eq!(cut.scan_end(), 96);
+    }
+
+    /// Several live stretches: each query lands on the next live time point.
+    #[test]
+    fn live_stretches_cut_at_the_next_live_point() {
+        let view = view_of(vec![TDataTime::TimePoint(5), TDataTime::Interval(20, 22), TDataTime::open(40)]);
+        let cut = view.cut(300);
+        for (from, bound) in [(0, 5), (5, 5), (6, 20), (21, 21), (23, 40), (50, 50)] {
+            assert_eq!(cut.bound_from(from), bound, "bound_from({from})");
+        }
+        assert_eq!(cut.floor(), 5);
+        assert_eq!(cut.scan_end(), 40);
+    }
+
+    /// A drained input settles everything observed; `{Top}` carries no
+    /// bounds and reads the same.
+    #[test]
+    fn drained_and_top_fall_through_to_eos() {
+        for view in [view_of(vec![]), view_of(vec![TDataTime::Top])] {
+            let cut = view.cut(42);
+            assert_eq!((cut.bound_from(0), cut.scan_end(), cut.floor()), (42, 42, 42));
+        }
+    }
+
+    /// Several inputs are settled only where all are: the lowest tail binds,
+    /// and a drained input constrains nothing.
+    #[test]
+    fn several_inputs_union_their_live_sets() {
+        let a = Antichain::from(vec![TDataTime::TimePoint(2), TDataTime::open(50)]);
+        let b = Antichain::from(vec![TDataTime::TimePoint(7), TDataTime::open(40)]);
+        let view = SettledView::read(&[a.borrow(), b.borrow()]);
+        assert_eq!(view.cut(999).scan_end(), 40, "the lowest tail binds");
+        assert_eq!(stretches(view.cut(999)), [(0, 1), (3, 6), (8, 39)]);
+        let view = SettledView::read(&[a.borrow(), Antichain::new().borrow()]);
+        assert_eq!(stretches(view.cut(999)), [(0, 1), (3, 49)]);
+    }
+
+    /// Without a tail everything outside the live stretches is settled up to
+    /// `eos`: a straggler must not hold back what lies above it.
+    #[test]
+    fn a_drained_input_is_settled_up_to_eos() {
+        assert_eq!(stretches(view_of(vec![]).cut(42)), [(0, 41)], "everything observed is settled");
+        let straggler = view_of(vec![TDataTime::TimePoint(0)]);
+        assert_eq!(stretches(straggler.cut(300)), [(1, 299)], "everything above the straggler is settled");
+        let abutting = view_of(vec![TDataTime::TimePoint(0), TDataTime::open(1)]);
+        assert!(stretches(abutting.cut(9)).is_empty(), "a live stretch abutting the tail leaves nothing");
+    }
+
+    /// Downward reads: `[settled_down_from(x), x)` is settled, `x` itself may
+    /// be live, and a live stretch below `x` stops the read just above it.
+    #[test]
+    fn settled_down_from_reads_below_the_record() {
+        let view = view_of(vec![TDataTime::TimePoint(2), TDataTime::TimePoint(7), TDataTime::open(40)]);
+        let cut = view.cut(999);
+        assert_eq!(cut.settled_down_from(2), 0, "[0, 2) settled although 2 is live");
+        assert_eq!(cut.settled_down_from(3), 3, "2 live: nothing below 3 can be read");
+        assert_eq!(cut.settled_down_from(7), 3, "[3, 7) settled, 7 itself live");
+        assert_eq!(cut.settled_down_from(20), 8);
+        assert_eq!(cut.settled_down_from(40), 8, "the tail's first time point is the record");
+        assert_eq!(cut.settled_down_from(41), 41, "40 live: nothing below 41");
+        let prefix = view_of(vec![TDataTime::open(10)]);
+        assert_eq!(prefix.cut(999).settled_down_from(10), 0);
+        assert_eq!(prefix.cut(999).settled_down_from(11), 11);
+        assert_eq!(view_of(vec![]).cut(42).settled_down_from(42), 0);
+    }
+
+    /// A permanent skip cursor may only use the floor: a live stretch above
+    /// it settles later.
+    #[test]
+    fn the_floor_never_passes_the_first_live_stretch() {
+        let view = view_of(vec![TDataTime::TimePoint(3), TDataTime::open(80)]);
+        assert_eq!(view.cut(300).floor(), 3);
+        assert!(view.cut(300).floor() <= view.cut(300).scan_end());
+    }
+
+    /// The clamp probe reports a live stretch strictly above the tail with a
+    /// gap below it, and nothing else.
+    #[test]
+    fn the_clamp_probe_reports_a_stretch_above_the_tail() {
+        let hit = |inputs: &[Vec<TDataTime>]| {
+            let chains: Vec<Antichain<TDataTime>> = inputs.iter().map(|e| Antichain::from(e.clone())).collect();
+            let fs: Vec<AntichainRef<'_, TDataTime>> = chains.iter().map(|a| a.borrow()).collect();
+            SettledView::read(&fs).clamp_hit()
+        };
+        let p = TDataTime::TimePoint;
+        let open = TDataTime::open;
+        assert_eq!(hit(&[vec![p(150), open(300)], vec![open(100)]]), Some(150));
+        assert_eq!(hit(&[vec![TDataTime::Interval(3, 4), open(5)]]), None, "reaches the tail, not above it");
+        assert_eq!(hit(&[vec![p(5)], vec![open(5)]]), None, "starts at the tail");
+        let wide = vec![TDataTime::Interval(2, 9), open(30)];
+        assert_eq!(hit(&[wide.clone(), vec![p(6)], vec![open(5)]]), None, "no gap below 6");
+        assert_eq!(hit(&[wide, vec![p(11)], vec![open(5)]]), Some(11));
+        assert_eq!(hit(&[vec![p(4)], vec![open(0)]]), None, "a tail at 0 settles nothing to clip");
+        assert_eq!(hit(&[vec![p(4), p(9)]]), None, "no tail");
     }
 
     /// No input, or only empty and `{Top}` inputs: nothing is live.

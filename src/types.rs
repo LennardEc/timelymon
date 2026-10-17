@@ -1046,16 +1046,6 @@ pub fn advance_held_tp(cap: &mut timely::dataflow::operators::Capability<TDataTi
     }
 }
 
-/// The settled prefix implied by a set of input frontiers: every time-point
-/// strictly below this is settled on ALL of them.
-///
-/// Use this to clamp anything a NOTIFICATION time drives. A notification at `tp`
-/// fires when no frontier element is `<= TimePoint(tp)`, which under the interval
-/// order is a claim about `tp` alone; distinct time-points are incomparable, so a
-/// frontier of `{TimePoint(3), TimePoint(7)}` delivers 5 while 3 is still live.
-/// Under a total order the notified time was always below the floor, so
-/// `min(notified, floor)` is a no-op on gapless input and the correction only
-/// binds once a frontier actually has gaps.
 /// The settled cut a consumer offers a sequence structure: which time-points
 /// are COMPLETE, as the complement of a live antichain.
 ///
@@ -1068,6 +1058,11 @@ pub fn advance_held_tp(cap: &mut timely::dataflow::operators::Capability<TDataTi
 /// `SettledCut::scalar(f)` reproduces the pre-gap behaviour EXACTLY: with no
 /// islands, `bound_from(x)` is `f` for every `x <= f`, and `ceiling`/`floor`
 /// are both `f`. That is a structural equivalence, not a contingent one.
+///
+/// Replaced by `progress::settled::{SettledView, SettledCut}`, and frozen as
+/// their oracle. Its only production readers left are the owed sets of the
+/// three LETPAST relational operators (`from_frontiers` and
+/// `settled_regions`); every other query compiles for the tests only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettledCut {
     /// Bounded live islands, sorted ascending.
@@ -1081,6 +1076,7 @@ pub struct SettledCut {
 
 impl SettledCut {
     /// The legacy scalar cut: `[0, frontier)` settled, `frontier` and up live.
+    #[cfg(test)]
     pub fn scalar(frontier: usize) -> Self {
         Self { islands: Vec::new(), tail: Some(frontier), eos: frontier }
     }
@@ -1088,6 +1084,7 @@ impl SettledCut {
     /// Read a live antichain. `eos` is the bound once nothing is live at all.
     /// `Top` carries no bounds and covers no time-point, so it contributes
     /// neither an island nor a tail, matching `scalar()`'s fall-through.
+    #[cfg(test)]
     pub fn from_frontier(
         frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
         eos: usize,
@@ -1111,6 +1108,7 @@ impl SettledCut {
     /// first LIVE time-point at or above `from`, so `[from, bound)` is settled
     /// and a reader may consume exactly that window. Equals `from` when `from`
     /// is itself live, which yields an empty window and blocks the record.
+    #[cfg(test)]
     pub fn bound_from(&self, from: usize) -> usize {
         let mut best: Option<usize> = None;
         for (lo, hi) in self.islands.iter() {
@@ -1188,7 +1186,7 @@ impl SettledCut {
             // AND promised their completion.
             if *lo > cur {
                 let hi_clamped = (lo - 1).min(tail.saturating_sub(1));
-                if std::env::var_os("TIMELYMON_CLAMPHIT").is_some() && lo - 1 > hi_clamped {
+                if crate::core::diag::diag().clamp_hit && lo - 1 > hi_clamped {
                     eprintln!(
                         "[CLAMP-HIT] island lo={lo} would have claimed up to {} but tail={tail} caps it at {hi_clamped}",
                         lo - 1
@@ -1212,6 +1210,7 @@ impl SettledCut {
     /// Scan ceiling: no record whose evidence starts at or above this can ever
     /// make progress, because the open tail is live all the way up. Records are
     /// visited in ascending order, so a scan may STOP here.
+    #[cfg(test)]
     pub fn ceiling(&self) -> usize {
         self.tail.unwrap_or(self.eos)
     }
@@ -1225,6 +1224,7 @@ impl SettledCut {
     /// time-points BELOW a record and not the record's own position, such as a
     /// witness of `NOT a UNTIL b`, which needs `a` absent only strictly before
     /// it.
+    #[cfg(test)]
     pub fn settled_down_from(&self, x: usize) -> usize {
         if self.tail.is_some_and(|t| t < x) {
             return x;
@@ -1241,6 +1241,7 @@ impl SettledCut {
     /// change again, which is the only thing a PERMANENT skip cursor may rely
     /// on: a record capped at an island can still progress once that island
     /// clears, so a cursor must not advance past the first island.
+    #[cfg(test)]
     pub fn floor(&self) -> usize {
         self.islands
             .iter()
@@ -1279,6 +1280,16 @@ pub fn min_stamp_clamped(
     cap.delayed(&TDataTime::TimePoint(floor.max(lowest_tp)))
 }
 
+/// The settled prefix implied by a set of input frontiers: every time-point
+/// strictly below this is settled on ALL of them.
+///
+/// Use this to clamp anything a NOTIFICATION time drives. A notification at `tp`
+/// fires when no frontier element is `<= TimePoint(tp)`, which under the interval
+/// order is a claim about `tp` alone; distinct time-points are incomparable, so a
+/// frontier of `{TimePoint(3), TimePoint(7)}` delivers 5 while 3 is still live.
+/// Under a total order the notified time was always below the floor, so
+/// `min(notified, floor)` is a no-op on gapless input and the correction only
+/// binds once a frontier actually has gaps.
 pub fn settled_floor<'a, I>(frontiers: I) -> Option<usize>
 where
     I: IntoIterator<Item = timely::progress::frontier::AntichainRef<'a, TDataTime>>,
@@ -1935,177 +1946,4 @@ pub fn emit_cover_partitioned(
         }
     }
     out
-}
-
-#[cfg(test)]
-mod settled_cut {
-    /// A region must never extend past the TAIL. `from_frontiers` unions the
-    /// islands of all frontiers but takes the MIN of their tails, so an island
-    /// contributed by one frontier can sit ABOVE the tail contributed by
-    /// another; the gap below that island is then only settled up to the tail.
-    #[test]
-    fn a_region_never_reaches_past_the_tail() {
-        // Frontier A: live island at 150, open tail at 300.
-        // Frontier B: open tail at 100 -> nothing at or above 100 is settled.
-        let a = Antichain::from(vec![TDataTime::covering(150, 150), TDataTime::open(300)]);
-        let b = Antichain::from(vec![TDataTime::open(100)]);
-        let cut = SettledCut::from_frontiers(&[a.borrow(), b.borrow()], 1000);
-        for (lo, hi) in cut.settled_regions() {
-            assert!(
-                hi < 100,
-                "region ({lo},{hi}) claims settledness at or above the tail 100"
-            );
-        }
-    }
-
-    use super::{SettledCut, TDataTime};
-    use timely::progress::Antichain;
-
-    fn cut_of(elems: Vec<TDataTime>, eos: usize) -> SettledCut {
-        let a = Antichain::from(elems);
-        SettledCut::from_frontier(a.borrow(), eos)
-    }
-
-    /// The equivalence the whole per-record change rests on: with no bounded
-    /// island the cut answers the single frontier value for every query, so a
-    /// reader threading it through is bit-identical to the scalar reader.
-    #[test]
-    fn scalar_answers_the_frontier_everywhere_below_it() {
-        let c = SettledCut::scalar(9);
-        for from in 0..=9 {
-            assert_eq!(c.bound_from(from), 9, "bound_from({from})");
-        }
-        assert_eq!(c.ceiling(), 9);
-        assert_eq!(c.floor(), 9);
-    }
-
-    /// An open tail alone is exactly the scalar cut, whatever the eos.
-    #[test]
-    fn open_tail_matches_scalar() {
-        let c = cut_of(vec![TDataTime::open(9)], 100);
-        for from in 0..=9 {
-            assert_eq!(c.bound_from(from), SettledCut::scalar(9).bound_from(from));
-        }
-        assert_eq!(c.ceiling(), 9);
-        assert_eq!(c.floor(), 9);
-    }
-
-    /// The point of the type: a straggler blocks only the records whose
-    /// evidence window starts inside it, not everything above it.
-    #[test]
-    fn a_straggler_blocks_only_itself() {
-        let c = cut_of(vec![TDataTime::TimePoint(0), TDataTime::open(96)], 300);
-        assert_eq!(c.bound_from(0), 0, "tp 0 is live, so a window opening there is empty");
-        for from in 1..=96 {
-            assert_eq!(c.bound_from(from), 96.max(from), "from={from}");
-        }
-        // The scalar reader collapses all of this to 0.
-        assert_eq!(c.floor(), 0);
-        assert_eq!(c.ceiling(), 96);
-    }
-
-    /// Several islands: each query lands on the next live point above it.
-    #[test]
-    fn islands_cut_at_the_next_live_point() {
-        let c = cut_of(
-            vec![TDataTime::TimePoint(5), TDataTime::Interval(20, 22), TDataTime::open(40)],
-            300,
-        );
-        assert_eq!(c.bound_from(0), 5);
-        assert_eq!(c.bound_from(5), 5);
-        assert_eq!(c.bound_from(6), 20);
-        assert_eq!(c.bound_from(21), 21);
-        assert_eq!(c.bound_from(23), 40);
-        assert_eq!(c.bound_from(50), 50);
-        assert_eq!(c.floor(), 5);
-        assert_eq!(c.ceiling(), 40);
-    }
-
-    /// A drained input settles everything observed; `Top` carries no bounds and
-    /// must behave the same, matching `scalar()`'s fall-through.
-    #[test]
-    fn drained_and_top_fall_through_to_eos() {
-        let drained = cut_of(vec![], 42);
-        assert_eq!(drained.bound_from(0), 42);
-        assert_eq!(drained.ceiling(), 42);
-        assert_eq!(drained.floor(), 42);
-        let top = cut_of(vec![TDataTime::Top], 42);
-        assert_eq!(top.bound_from(0), 42);
-        assert_eq!(top.ceiling(), 42);
-        assert_eq!(top.floor(), 42);
-    }
-
-    /// The union rule: several inputs are settled only where ALL are.
-    #[test]
-    fn from_frontiers_unions_the_live_sets() {
-        use timely::progress::Antichain;
-        let a = Antichain::from(vec![TDataTime::TimePoint(2), TDataTime::open(50)]);
-        let b = Antichain::from(vec![TDataTime::TimePoint(7), TDataTime::open(40)]);
-        let c = SettledCut::from_frontiers(&[a.borrow(), b.borrow()], 999);
-        assert_eq!(c.ceiling(), 40, "the LOWEST tail binds");
-        assert_eq!(c.settled_regions(), vec![(0, 1), (3, 6), (8, 39)]);
-        // a drained input constrains nothing
-        let empty: Antichain<TDataTime> = Antichain::new();
-        let d = SettledCut::from_frontiers(&[a.borrow(), empty.borrow()], 999);
-        assert_eq!(d.settled_regions(), vec![(0, 1), (3, 49)]);
-    }
-
-    /// A DRAINED input settles everything outside its remaining islands, up to
-    /// `eos`. Returning empty here was a real defect: a straggler pins the
-    /// scalar release at its own position, so with no region reported nothing
-    /// above the straggler is released at all and it piles up for the
-    /// end-of-stream flush.
-    #[test]
-    fn settled_regions_covers_a_drained_input() {
-        use timely::progress::Antichain;
-        let empty: Antichain<TDataTime> = Antichain::new();
-        assert_eq!(
-            SettledCut::from_frontiers(&[empty.borrow()], 42).settled_regions(),
-            vec![(0, 41)],
-            "fully drained: everything observed is settled"
-        );
-        // drained except for a persistent straggler at 0
-        let f = Antichain::from(vec![TDataTime::TimePoint(0)]);
-        assert_eq!(
-            SettledCut::from_frontiers(&[f.borrow()], 300).settled_regions(),
-            vec![(1, 299)],
-            "the straggler stays live; everything above it is settled"
-        );
-        // an island abutting a LIVE tail still leaves no region above it
-        let g = Antichain::from(vec![TDataTime::TimePoint(0), TDataTime::open(1)]);
-        assert!(SettledCut::from_frontiers(&[g.borrow()], 9).settled_regions().is_empty());
-    }
-
-    /// Downward evidence: `[settled_down_from(x), x)` is settled, `x` itself
-    /// may be live, and an island below `x` stops the read just above it.
-    #[test]
-    fn settled_down_from_reads_below_the_record() {
-        use timely::progress::Antichain;
-        // islands {2} and {7}, tail from 40
-        let a = Antichain::from(vec![TDataTime::TimePoint(2), TDataTime::TimePoint(7), TDataTime::open(40)]);
-        let c = SettledCut::from_frontiers(&[a.borrow()], 999);
-        assert_eq!(c.settled_down_from(2), 0, "[0, 2) settled although 2 is live");
-        assert_eq!(c.settled_down_from(3), 3, "2 live: nothing below 3 can be read");
-        assert_eq!(c.settled_down_from(7), 3, "[3, 7) settled, 7 itself live");
-        assert_eq!(c.settled_down_from(20), 8);
-        assert_eq!(c.settled_down_from(40), 8, "the tail's first time-point is the record");
-        assert_eq!(c.settled_down_from(41), 41, "40 live: nothing below 41");
-        // prefix only: everything below the tail is settled
-        let p = Antichain::from(vec![TDataTime::open(10)]);
-        let q = SettledCut::from_frontiers(&[p.borrow()], 999);
-        assert_eq!(q.settled_down_from(10), 0);
-        assert_eq!(q.settled_down_from(11), 11);
-        // drained
-        let empty: Antichain<TDataTime> = Antichain::new();
-        assert_eq!(SettledCut::from_frontiers(&[empty.borrow()], 42).settled_down_from(42), 0);
-    }
-
-    /// A permanent skip cursor may only use `floor`: an island above it clears
-    /// later, so anything derived from the ceiling would skip live records.
-    #[test]
-    fn floor_never_passes_the_first_island() {
-        let c = cut_of(vec![TDataTime::TimePoint(3), TDataTime::open(80)], 300);
-        assert_eq!(c.floor(), 3);
-        assert!(c.floor() <= c.ceiling());
-    }
 }
