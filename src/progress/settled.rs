@@ -37,6 +37,8 @@ pub struct SettledView {
     live_stretches: RunSet,
     /// The lowest `lo` of an open element, if any input has one.
     tail: Option<usize>,
+    /// Some input read was exactly `{Top}` (non-empty, no bounded element).
+    any_top_only: bool,
 }
 
 impl SettledView {
@@ -55,8 +57,11 @@ impl SettledView {
     /// Reads `fs` afresh, reusing the buffers: no allocation once warm.
     pub fn reread<'f>(&mut self, fs: impl IntoIterator<Item = AntichainRef<'f, TDataTime>>) {
         self.elements.clear();
+        self.any_top_only = false;
         for f in fs {
+            let before = self.elements.len();
             self.elements.extend(f.iter().filter_map(TDataTime::bounds).map(|(lo, hi)| Run { lo, hi }));
+            self.any_top_only |= !f.is_empty() && self.elements.len() == before;
         }
         self.elements.sort_unstable();
         // sorted by `lo`, so the first open element is the lowest
@@ -99,6 +104,30 @@ impl SettledView {
     /// the tail, so it is the first stretch's start, else the tail.
     pub fn floor(&self) -> Option<usize> {
         self.live_stretches.as_slice().first().map(|r| r.lo).or(self.tail)
+    }
+
+    /// Every input read was EMPTY; an input at `{Top}` is not drained. (The
+    /// strict-empty reading of end of input: relational_owed, the rule
+    /// floors.)
+    pub fn drained(&self) -> bool {
+        self.elements.is_empty() && !self.any_top_only
+    }
+
+    /// Every input read was empty or `{Top}`: nothing is live (the all-at-Top
+    /// reading of end of input). Everything is at or below `Top`, so an
+    /// antichain holding `Top` holds nothing else.
+    pub fn at_top(&self) -> bool {
+        self.elements.is_empty()
+    }
+
+    /// The settled prefix `[0, floor)` under `rule`'s reading of `{Top}`.
+    pub fn prefix(&self, rule: TopRule) -> Prefix {
+        match (self.floor(), rule) {
+            (_, TopRule::AsZero) if self.any_top_only => Prefix::Below(0),
+            (Some(floor), _) => Prefix::Below(floor),
+            (None, TopRule::Block) if !self.drained() => Prefix::Blocked,
+            (None, _) => Prefix::Drained,
+        }
     }
 
     /// The view against one caller's end of stream: `eos` is the bound once
@@ -154,6 +183,7 @@ impl SettledView {
             }
         }
         assert_eq!(self.live_stretches, expected, "live stretches of {:?}", self.elements);
+        assert_eq!(self.floor().is_none(), self.elements.is_empty(), "floor of {:?}", self.elements);
     }
 }
 
@@ -165,6 +195,34 @@ impl SettledView {
         let open = timely::progress::Antichain::from_elem(TDataTime::open(f));
         SettledView::read(&[open.borrow()])
     }
+}
+
+/// How a prefix reader reads an input at `{Top}` (D26, proposed D42). Each
+/// reader keeps today's reading; with something live, all three give the
+/// floor, except `AsZero` when an input is at `{Top}`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TopRule {
+    /// `{Top}` holds nothing back: nothing live is `Drained`
+    /// (`settled_floor`, the cut, the all-at-Top reading).
+    Ignore,
+    /// Nothing live and some input at `{Top}`: no prefix yet, `Blocked`
+    /// (`NotificatorWithMemory`, `RelationalStateCleaner`).
+    Block,
+    /// `{Top}` reads as time point 0 (`TDataTime::unwrap`): `Below(0)`
+    /// (`TemporalStateCleanerSpecial`, `neg_until`, the merged registrations).
+    AsZero,
+}
+
+/// The settled prefix a scalar reader may act on.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Prefix {
+    /// Nothing live (under `Block` and `AsZero`: every input empty), so
+    /// everything observed is final.
+    Drained,
+    /// Nothing to report yet.
+    Blocked,
+    /// `[0, floor)` is settled.
+    Below(usize),
 }
 
 /// A [`SettledView`] whose selection always includes the TIME input: the
@@ -271,7 +329,7 @@ impl Iterator for SettledStretches<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SettledView, TimedView};
+    use super::{Prefix, SettledView, TimedView, TopRule};
     use crate::core::run::Run;
     use crate::progress::frontiers::{Frontiers, InputSet};
     use crate::operators::relational::relational_operators::settled_set_of;
@@ -569,6 +627,77 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The readings of end of input and of the prefix, against the live
+    /// readers they replace, over the one-, two- and three-input domains:
+    /// `at_top` is the all-at-Top predicate the operators spell inline,
+    /// `drained` every input empty, `floor` and `prefix(Ignore)` are
+    /// `settled_floor`, `prefix(Block)` is `NotificatorWithMemory::highest_tp`
+    /// and `prefix(AsZero)` the special cleaners' fold, both read on the
+    /// frontiers' scalars. The two stateful readers are asked from a fresh
+    /// state with time point 1000 registered, so `Drained` shows as 1000.
+    #[test]
+    fn top_readings_are_the_legacy_readers() {
+        use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
+        use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::get_new_highest_special;
+        use crate::types::{settled_floor, FrontierScalar};
+
+        let top_chain = Antichain::from_elem(TDataTime::Top);
+        let all_at_top = |fs: &[AntichainRef<'_, TDataTime>]| {
+            fs.iter().all(|f| !f.less_equal(&TDataTime::Top) || *f == top_chain.borrow())
+        };
+        let below_reader = |prefix: Prefix| match prefix {
+            Prefix::Drained => Some(1000),
+            Prefix::Blocked | Prefix::Below(0) => None,
+            Prefix::Below(f) => Some(f - 1),
+        };
+        let mut view = SettledView::new();
+        let mut check = |fs: &[AntichainRef<'_, TDataTime>]| {
+            view.reread(fs.iter().copied());
+            let at = Inputs(fs);
+            assert_eq!(view.at_top(), all_at_top(fs), "at_top of {at:?}");
+            assert_eq!(view.drained(), fs.iter().all(|f| f.is_empty()), "drained of {at:?}");
+            let floor = settled_floor(fs.iter().copied());
+            assert_eq!(view.floor(), floor, "floor of {at:?}");
+            assert_eq!(view.prefix(TopRule::Ignore), floor.map_or(Prefix::Drained, Prefix::Below), "{at:?}");
+            let scalars: Vec<Option<TDataTime>> = fs.iter().map(|f| f.scalar()).collect();
+            let mut notificator = NotificatorWithMemory::init();
+            notificator.register_time_point(1000);
+            let block = notificator.highest_tp(scalars.clone());
+            assert_eq!(below_reader(view.prefix(TopRule::Block)), block, "Block of {at:?}");
+            let as_zero = get_new_highest_special(scalars, Some(1000));
+            assert_eq!(below_reader(view.prefix(TopRule::AsZero)), as_zero, "AsZero of {at:?}");
+            assert_ne!(view.prefix(TopRule::AsZero), Prefix::Blocked);
+        };
+        for a in &antichains(8, 3) {
+            check(&[a.borrow()]);
+        }
+        let pairs = antichains(5, 2);
+        for a in &pairs {
+            for b in &pairs {
+                check(&[a.borrow(), b.borrow()]);
+            }
+        }
+        let ones = antichains(5, 1);
+        for a in &ones {
+            for b in &ones {
+                for c in &ones {
+                    check(&[a.borrow(), b.borrow(), c.borrow()]);
+                }
+            }
+        }
+        // the cases the fold tells apart: a Top input beside a live one
+        let (top, live) = (Antichain::from_elem(TDataTime::Top), Antichain::from_elem(TDataTime::open(4)));
+        let view = SettledView::read(&[top.borrow(), live.borrow()]);
+        assert_eq!(view.prefix(TopRule::Ignore), Prefix::Below(4));
+        assert_eq!(view.prefix(TopRule::Block), Prefix::Below(4));
+        assert_eq!(view.prefix(TopRule::AsZero), Prefix::Below(0));
+        let view = SettledView::read(&[top.borrow(), Antichain::new().borrow()]);
+        assert!(view.at_top() && !view.drained());
+        assert_eq!(view.prefix(TopRule::Ignore), Prefix::Drained);
+        assert_eq!(view.prefix(TopRule::Block), Prefix::Blocked);
+        assert_eq!(view.prefix(TopRule::AsZero), Prefix::Below(0));
     }
 
     /// No input, or only empty and `{Top}` inputs: nothing is live.

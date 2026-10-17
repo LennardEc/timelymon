@@ -230,7 +230,11 @@ impl TemporalStateCleanerSpecial {
     }
 }
 
-fn get_new_highest_special(
+/// The frontier fold of the special cleaners: every input empty gives the
+/// highest registered time point, otherwise the lowest scalar minus one, with
+/// `Top` read as 0 (`TDataTime::unwrap`). Also the oracle of
+/// `SettledView::prefix(TopRule::AsZero)`.
+pub(crate) fn get_new_highest_special(
     frontier: Vec<Option<TDataTime>>,
     highest_time_point: Option<usize>,
 ) -> Option<usize> {
