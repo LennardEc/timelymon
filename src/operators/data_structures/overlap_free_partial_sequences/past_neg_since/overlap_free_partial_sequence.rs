@@ -15,11 +15,12 @@ use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
+use crate::progress::settled::SettledCut;
 
 pub trait OverlapFreePartialSequencesPast {
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_alpha(
@@ -234,7 +235,7 @@ pub fn init_overlap_free_partial_neg_since(
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         _obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_0_inf::compute_beta(self, cut)
@@ -299,7 +300,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_0_b::compute_beta(self, cut, obs_seq)
@@ -371,7 +372,7 @@ fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, PastSats0>) -> Option<usi
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_b::compute_beta(self, cut, obs_seq)
@@ -436,7 +437,7 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_inf::compute_beta(self, cut, obs_seq)

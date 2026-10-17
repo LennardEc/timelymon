@@ -10,6 +10,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
+use crate::progress::settled::SettledCut;
 
 pub fn insert_alpha_variant_0_b(betas: &mut NegativeBetaAlphaSequence0A, alpha_tp: usize) {
     betas.satisfactions.insert(alpha_tp);
@@ -25,7 +26,7 @@ pub fn insert_beta_variant_0_b(
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequence0A,
-    cut: &crate::types::SettledCut,
+    cut: &SettledCut,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let interval = betas.interval;

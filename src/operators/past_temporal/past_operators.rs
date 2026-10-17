@@ -39,7 +39,7 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
-use crate::progress::settled::{TimedView, EOS_UNBOUNDED};
+use crate::progress::settled::{SettledView, TimedView, EOS_UNBOUNDED};
 
 /// The owed hull of a bounded input island under a past window: everything in
 /// `[a, last_tp_with_ts <= ts(b) + window_end]` is undetermined by it (the
@@ -3854,6 +3854,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // pending beta at every activation.
                 let mut due = SinceDue::swept(interval);
                 let mut all = TimedView::new();
+                // The lhs frontier alone, for the per-record sweep.
+                let mut alpha = SettledView::new();
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(
                     if interval.get_start() == 0 {
                         capability
@@ -4014,12 +4016,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // island's dilation, which is exactly the condition the
                     // claim calculus needs, so the hulls below are sound.
                     //
-                    // `SettledCut::scalar(f)` is the pre-gap behaviour exactly,
-                    // so an ungapped frontier reproduces the old bound for every
-                    // entry by construction rather than by measurement.
-                    let eos_bound = max_tp.unwrap_or(0) + 1;
-                    let cut =
-                        crate::types::SettledCut::from_frontier(lhs_frontier.frontier(), eos_bound);
+                    // A frontier `{open(f)}` cuts as the pre-gap scalar bound
+                    // exactly, so an ungapped frontier reproduces the old bound
+                    // for every entry by construction rather than by
+                    // measurement. The eos is fed by all three inputs (D5).
+                    alpha.reread([lhs_frontier.frontier()]);
+                    let cut = alpha.cut(max_tp.unwrap_or(0) + 1);
 
                     // Resolve only the HOT keys via the agenda instead of
                     // scanning every alpha. Keys with no pending subscriber
@@ -4034,7 +4036,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // is walked in place and only the keys whose slot moved are
                     // refiled afterwards.
                     for (old_min, tuple) in
-                        key_index.range(..(cut.ceiling().saturating_add(1), Vec::new()))
+                        key_index.range(..(cut.scan_end().saturating_add(1), Vec::new()))
                     {
                         let Some(betas) = alphas.get_mut(tuple) else {
                             // Stale agenda entry: the clean-up dropped the key.

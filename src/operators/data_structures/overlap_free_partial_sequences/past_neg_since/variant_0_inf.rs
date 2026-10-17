@@ -7,6 +7,7 @@ use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::alpha_clean_up;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::Valuation;
+use crate::progress::settled::SettledCut;
 
 pub fn insert_alpha_variant_0_inf(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_tp: usize) {
     betas.satisfactions.insert(alpha_tp);
@@ -25,7 +26,7 @@ pub fn insert_beta_variant_0_inf(
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequence0Inf,
-    cut: &crate::types::SettledCut,
+    cut: &SettledCut,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     compute_beta_neg_0(
         &mut betas.subscribers,

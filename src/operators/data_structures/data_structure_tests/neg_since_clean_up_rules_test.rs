@@ -14,7 +14,7 @@ mod neg_since_clean_up_rules_test {
     use crate::operators::data_structures::types::CleanUp;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::{TimeInterval, TS};
-    use crate::types::SettledCut;
+    use crate::progress::settled::SettledView;
 
     // One interval per NOT SINCE variant: [0,b], [a,b], [0,*), [a,*).
     fn intervals() -> [TimeInterval; 4] {
@@ -115,7 +115,7 @@ mod neg_since_clean_up_rules_test {
             let beta = vec![Int(7)];
             ds.insert_beta(&beta, 1, &mut obs);
             ds.insert_alpha(2, &mut obs);
-            ds.compute_sats(&SettledCut::scalar(16), &mut obs);
+            ds.compute_sats(&SettledView::scalar(16).cut(16), &mut obs);
             assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs), "{:?}", interval);
             assert_eq!(None, ds.min_tp(), "{:?}", interval);
         }
@@ -130,7 +130,7 @@ mod neg_since_clean_up_rules_test {
             let mut ds = init_overlap_free_partial_neg_since(interval);
             let mut obs = identity_obs(20);
             ds.insert_beta(&vec![Int(7)], 1, &mut obs);
-            ds.compute_sats(&SettledCut::scalar(16), &mut obs);
+            ds.compute_sats(&SettledView::scalar(16).cut(16), &mut obs);
             let expected = if interval.is_infinite() { CleanUp::Keep } else { CleanUp::CleanUp };
             assert_eq!(expected, ds.clean_up(15, &mut obs), "{:?}", interval);
         }
@@ -146,7 +146,7 @@ mod neg_since_clean_up_rules_test {
         ds.insert_beta(&beta, 1, &mut obs);
         ds.insert_alpha(5, &mut obs);
         let emitted: Vec<_> = ds
-            .compute_sats(&SettledCut::scalar(16), &mut obs)
+            .compute_sats(&SettledView::scalar(16).cut(16), &mut obs)
             .into_iter()
             .filter(|(_, v)| !v.is_empty())
             .collect();
@@ -165,12 +165,12 @@ mod neg_since_clean_up_rules_test {
         let beta = vec![Int(7)];
         ds.insert_alpha(0, &mut obs);
         ds.insert_beta(&beta, 1, &mut obs);
-        assert!(ds.compute_sats(&SettledCut::scalar(3), &mut obs).iter().all(|(_, v)| v.is_empty()));
+        assert!(ds.compute_sats(&SettledView::scalar(3).cut(3), &mut obs).iter().all(|(_, v)| v.is_empty()));
         assert_eq!(CleanUp::Keep, ds.clean_up(2, &mut obs));
 
         obs.insert(3, 3);
         let emitted: Vec<_> = ds
-            .compute_sats(&SettledCut::scalar(4), &mut obs)
+            .compute_sats(&SettledView::scalar(4).cut(4), &mut obs)
             .into_iter()
             .filter(|(_, v)| !v.is_empty())
             .collect();

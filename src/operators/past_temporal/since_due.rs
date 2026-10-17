@@ -636,7 +636,8 @@ mod since_due_tests {
         /// The sweep over the alpha input's settled set, then the visits.
         fn clean(&mut self, live: &[(usize, usize)]) {
             let f = frontier(live);
-            let cut = crate::types::SettledCut::from_frontier(f.borrow(), self.highest + 1);
+            let alpha = view_of(live);
+            let cut = alpha.cut(self.highest + 1);
             let lowers = self.interval.get_start() > 0;
             for (key, seq) in self.keys.iter_mut() {
                 for (val, vals) in seq.compute_sats(&cut, &mut self.obs) {

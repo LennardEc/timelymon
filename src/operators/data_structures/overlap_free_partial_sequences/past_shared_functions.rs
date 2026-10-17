@@ -16,6 +16,7 @@ use crate::operators::data_structures::shared_functionalities::{
 };
 use std::cmp::{max, min};
 use std::ops::Range;
+use crate::progress::settled::SettledCut;
 
 /// Merge loop shared by the past 0-family `insert_alpha_sats_update`s
 /// (variant_0_b and variant_0_inf had byte-identical copies of this loop).
@@ -604,7 +605,7 @@ pub fn update_loop_a(
 pub(crate) fn compute_beta_neg_0<T, F>(
     subscribers: &mut HashMap<Vec<Constant>, PastSats0>,
     alpha_sats: &mut AntiPartialSequence,
-    cut: &crate::types::SettledCut,
+    cut: &SettledCut,
     cursor: Option<&mut usize>,
     mut make_update: F,
     mut extract: impl FnMut(T) -> usize,
@@ -658,14 +659,14 @@ where
                 // PER-RECORD bound. This entry's evidence window starts at
                 // `lower + 1`, so its bound is the first live time-point at or
                 // above that, and only entries whose window actually crosses a
-                // gap are held back. `ceiling` is the tail: `lower` is monotone
+                // gap are held back. `scan_end` is the tail: `lower` is monotone
                 // ascending over the entries, so once it reaches the tail no
                 // later entry can progress either and the scan may stop. An
                 // entry whose window is empty (`bound == lower + 1`, i.e.
                 // `lower + 1` is itself live) is skipped by `past_from_to`
                 // returning None, which is how the old `lower >= frontier`
                 // guard already handled its boundary case.
-                if lower >= cut.ceiling() {
+                if lower >= cut.scan_end() {
                     break;
                 }
 
@@ -767,13 +768,13 @@ fn update_loop_neg_0<T: Clone>(
 
 /// Shared negative-Since compute_beta for the a-lower-bound variants (a_b / a_inf),
 /// parameterized by the variant-specific `compute_sats` window computation.
-/// The parked scan breaks early on `tp >= cut.ceiling()`: parked is sorted by
+/// The parked scan breaks early on `tp >= cut.scan_end()`: parked is sorted by
 /// tp (binary insertion in insert_into_park), so all later entries fail too.
 pub(crate) fn compute_beta_neg_a<F>(
     subscribers: &mut HashMap<Vec<Constant>, PastSatsA>,
     alpha_sats: &mut AntiPartialSequence,
     interval: TimeInterval,
-    cut: &crate::types::SettledCut,
+    cut: &SettledCut,
     obs_seq: &mut ObservationSequence,
     compute_sats: F,
 ) -> Vec<(Valuation, Vec<Range<usize>>)>
@@ -784,7 +785,7 @@ where
     for (tuple, beta) in subscribers.iter_mut() {
         let mut remove: Vec<(usize, usize, usize)> = Vec::new();
         for (index, b) in beta.parked.iter().enumerate() {
-            if b.tp >= cut.ceiling() {
+            if b.tp >= cut.scan_end() {
                 break;
             }
             let Some(intervals) = alpha_sats.past_from_to(b.tp + 1, cut.bound_from(b.tp + 1))
@@ -841,7 +842,7 @@ where
             let mut updates = Vec::new();
             for (index, b) in beta.satisfactions.iter().enumerate() {
                 let lower = max(b.current_tp, b.highest_out);
-                if lower >= cut.ceiling() {
+                if lower >= cut.scan_end() {
                     break;
                 }
                 let Some(intervals) = alpha_sats.past_from_to(lower + 1, cut.bound_from(lower + 1))
