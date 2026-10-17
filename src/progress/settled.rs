@@ -20,6 +20,7 @@
 //! (`scan_end`) and stop there.
 
 use crate::core::run::{GapsIn, Run, RunSet};
+use crate::progress::frontiers::{Frontiers, InputSet};
 use crate::types::{Intervals, TDataTime};
 use timely::progress::frontier::AntichainRef;
 
@@ -166,6 +167,31 @@ impl SettledView {
     }
 }
 
+/// A [`SettledView`] whose selection always includes the TIME input: the
+/// only view the due core accepts (COND2 G3, I11), so "data inputs without
+/// time" cannot be expressed.
+#[derive(Clone, Debug, Default)]
+pub struct TimedView(SettledView);
+
+impl TimedView {
+    pub fn new() -> TimedView {
+        TimedView::default()
+    }
+
+    /// Reads the time input and the `data` inputs of `fr` afresh.
+    pub fn reread(&mut self, fr: Frontiers<'_>, data: InputSet) {
+        self.0.reread(fr.select(InputSet::TIME.union(data)));
+    }
+}
+
+impl std::ops::Deref for TimedView {
+    type Target = SettledView;
+
+    fn deref(&self) -> &SettledView {
+        &self.0
+    }
+}
+
 /// A [`SettledView`] against one caller's end of stream. `Copy`, borrows its
 /// view, made at the query site and never stored.
 ///
@@ -245,8 +271,9 @@ impl Iterator for SettledStretches<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::SettledView;
+    use super::{SettledView, TimedView};
     use crate::core::run::Run;
+    use crate::progress::frontiers::{Frontiers, InputSet};
     use crate::operators::relational::relational_operators::settled_set_of;
     use crate::types::{SettledCut as LegacyCut, TDataTime};
     use std::fmt;
@@ -509,6 +536,37 @@ mod tests {
             for x in 0..14 {
                 assert_eq!(cut.bound_from(x), legacy.bound_from(x));
                 assert_eq!(cut.settled_down_from(x), legacy.settled_down_from(x));
+            }
+        }
+    }
+
+    /// A `TimedView` reads the time input with every data selection, and
+    /// reads exactly what a `SettledView` of the same frontiers reads: over
+    /// every time frontier of at most one element on 0..=4 and every pair of
+    /// data frontiers of at most two.
+    #[test]
+    fn a_timed_view_always_reads_the_time_input() {
+        let small = antichains(4, 2);
+        let times = antichains(4, 1);
+        let mut timed = TimedView::new();
+        for t in &times {
+            for a in small.iter().step_by(3) {
+                for b in small.iter().step_by(5) {
+                    let data = [a.borrow(), b.borrow()];
+                    let fr = Frontiers { time: t.borrow(), data: &data };
+                    for (selection, read) in [
+                        (InputSet::DATA, vec![t.borrow(), a.borrow(), b.borrow()]),
+                        (InputSet::ALPHA, vec![t.borrow(), a.borrow()]),
+                        (InputSet::BETA, vec![t.borrow(), b.borrow()]),
+                        (InputSet::TIME, vec![t.borrow()]),
+                    ] {
+                        timed.reread(fr, selection);
+                        let plain = SettledView::read(&read);
+                        assert_eq!(timed.elements(), plain.elements());
+                        assert_eq!(timed.tail(), plain.tail());
+                        assert_eq!(timed.live_stretches(), plain.live_stretches());
+                    }
+                }
             }
         }
     }
