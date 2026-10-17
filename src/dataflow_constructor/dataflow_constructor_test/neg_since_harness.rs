@@ -50,8 +50,10 @@ pub(super) enum Feed {
     /// neighbour yet.
     UndatedShuffled(u64, u64),
     /// In order, and the time points without facts get no timestamp: gaps.
-    /// Under `--tp-eq-ts` the readers date every fact with its time point, so
-    /// a time point without a timestamp is one the input never delivers.
+    /// Under `--tp-eq-ts` every fact has its time point as its timestamp, so
+    /// a time point without one is one no fact names; the harness feeds the
+    /// dataflow directly and gives it none (the monitor's source would give
+    /// it its number).
     Gaps,
 }
 

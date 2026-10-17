@@ -19,7 +19,10 @@ use crate::tools::claims::ClaimLine;
 use crate::types::{default_options, OperatorOptions, TDataTime, TransmissionType, Valuation};
 use crate::{create_dataflow, parse_formula};
 
-/// The monitor flags verify varies; their verdicts are documented equal.
+/// The monitor flags verify varies; their verdicts are documented equal, for
+/// `tp_eq_ts` where every time point the input names, and every one between
+/// them, has a timestamp from its facts (under the flag a gap and a time point
+/// only a claim names have their numbers as timestamps, without it none).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MonitorFlags {
     pub tp_eq_ts: bool,

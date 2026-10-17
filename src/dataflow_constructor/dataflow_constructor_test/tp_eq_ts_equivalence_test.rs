@@ -1,27 +1,32 @@
-//! `--tp-eq-ts` must not change a verdict on input that keeps its promise.
+//! `--tp-eq-ts` must not change a verdict on the same time stream.
 //!
-//! Under the flag a bounded ONCE or EVENTUALLY dates every time point before it
-//! arrives (ts = tp), answers window queries by arithmetic and skips the work
-//! that only grows a verdict range as timestamps arrive, wherever the formula
-//! discards its verdicts outside the delivered time domain; every other
-//! operator keeps the dated observation sequence. On a trace with ts = tp, the
-//! dated run and the tp = ts run must give the same verdicts, whatever the feed
+//! These tests feed the dataflow directly, a timestamp for each time point
+//! they list and none for the others. (The monitor's source gives under the
+//! flag every time point of the identity stretch its number as its timestamp,
+//! gaps and time points only a claim settles included; `progress::input` and
+//! `tests/tp_eq_ts_binary.rs` cover that.) Under the flag a bounded ONCE or
+//! EVENTUALLY knows every timestamp before it arrives (ts = tp), answers
+//! window queries by arithmetic and skips the work that only grows a verdict
+//! range as timestamps arrive, wherever the formula discards its verdicts at
+//! time points no fact names; every other operator keeps the observation
+//! sequence the time stream fills. On a trace with ts = tp, the run without the
+//! flag and the tp = ts run must give the same verdicts, whatever the feed
 //! order and the worker count. That includes the time points outside the
-//! trace: the time domain ends at the last time point the input dates, and
-//! before the first one no bounded window holds, so the traces carry no padding
-//! and may start above 0. It includes the time points of a gap too, which the
-//! input leaves undated (empty under the promise): a dated window holds there
-//! once the interval of their timestamps guarantees it, so a window over a
-//! window, or next to one, stays dated.
+//! trace: the time domain ends at the last time point the stream gives a
+//! timestamp, and before the first one no bounded window holds, so the traces
+//! carry no padding and may start above 0. It includes the time points of a
+//! gap too, which the stream here leaves without a timestamp: a window fed by
+//! the stream holds there once the interval of their timestamps guarantees
+//! it, so a window over a window, or next to one, keeps the stream's sequence.
 //!
 //! The same holds under ELAPSED islands: on the straggler fixtures, fed claim by
 //! claim with one time point left pending to the end (in file order, and with
-//! the straggler's facts and date held back until after every other claim),
-//! closed by a WATERMARK above the last time point, and shifted to start at 10
-//! with and without a leading WATERMARK, the tp = ts run agrees with the dated
-//! run in file order; with a gap of ten time points, left pending, closed by a
-//! WATERMARK or without any claim, it agrees with the dated run of the same
-//! lines.
+//! the straggler's facts and timestamp held back until after every other
+//! claim), closed by a WATERMARK above the last time point, and shifted to
+//! start at 10 with and without a leading WATERMARK, the tp = ts run agrees
+//! with the run without the flag in file order; with a gap of ten time points,
+//! left pending, closed by a WATERMARK or without any claim, it agrees with
+//! the run without the flag on the same lines.
 #[cfg(test)]
 mod tests {
     use crate::dataflow_constructor::dataflow_constructor::identity_windows;

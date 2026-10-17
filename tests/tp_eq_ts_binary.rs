@@ -1,17 +1,21 @@
-//! `--tp-eq-ts` through the binary: the same verdicts as without the flag on
-//! input that keeps the promise. The library's equivalence tests run in test
-//! builds, where a bounded ONCE or EVENTUALLY that dates by the identity still
-//! runs its per-time-event sweep (to check that it changes nothing); the binary
-//! is built without it and skips the sweep, which is what this covers.
+//! `--tp-eq-ts` through the binary: every time point of the identity stretch
+//! (from the lowest to the highest time point a fact, an ELAPSED claim or a
+//! WATERMARK names while it is live) has its number as its timestamp. The
+//! verdicts are those of the run without the flag on the same input with a
+//! line that gives each of these time points its number first, so the gaps
+//! and the time points only a claim settles have a timestamp there too. The
+//! library's equivalence tests run in test builds, where a bounded ONCE or
+//! EVENTUALLY that answers by arithmetic still runs its per-time-event sweep
+//! (to check that it changes nothing); the binary is built without it and
+//! skips the sweep, which is what this covers.
 //!
 //! Each case feeds a straggler fixture on stdin (`-w 1 -m 1 -S 1`): as it is,
 //! closed by a WATERMARK above the trace, and moved up to start at 10 with and
 //! without a leading WATERMARK; with a gap of ten time points that no line
-//! dates, left pending, closed by a WATERMARK, and without claims; and once
-//! without its ELAPSED claims at the default step. The formulas date by the
-//! identity (a window joined with, or negated under, a fact) or stay dated
-//! under the flag (a window alone, over another window or next to one, whose
-//! verdicts at undated time points would reach the output).
+//! names, left pending, closed by a WATERMARK, and without claims; and once
+//! without its ELAPSED claims at the default step. The formulas answer by
+//! arithmetic (a window joined with, or negated under, a fact) or by the
+//! time stream (a window alone, over another window or next to one).
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -99,6 +103,57 @@ fn gapped(text: &str, lo: usize, hi: usize, watermark: bool) -> String {
     out
 }
 
+/// The time points `--tp-eq-ts` gives their number as their timestamp: from
+/// the lowest to the highest time point a line names while it is live (not
+/// settled by an earlier claim): a fact its own, an ELAPSED claim the one it
+/// settles, a WATERMARK w the highest one it settles, w - 1. A WATERMARK
+/// that does not advance is ignored.
+fn identity_stretch(text: &str) -> Option<(usize, usize)> {
+    let mut stretch: Option<(usize, usize)> = None;
+    let mut claimed = BTreeSet::new();
+    let mut watermark = 0usize;
+    for line in text.lines() {
+        let named = if let Some(w) = line.strip_prefix(">WATERMARK ") {
+            let w: usize = w.trim_end_matches('<').trim().parse().unwrap();
+            if w < watermark {
+                continue;
+            }
+            let top = w.checked_sub(1);
+            if top.is_some_and(|t| t < watermark || claimed.contains(&t)) {
+                watermark = w;
+                continue;
+            }
+            watermark = w;
+            top
+        } else if let Some(claim) = line.strip_prefix(">ELAPSED ") {
+            let tp: usize = claim.trim_end_matches('<').trim().parse().unwrap();
+            let live = tp >= watermark && claimed.insert(tp);
+            live.then_some(tp)
+        } else {
+            let tp: usize = line.split(", ").find_map(|f| f.strip_prefix("tp=")).unwrap().parse().unwrap();
+            (tp >= watermark && !claimed.contains(&tp)).then_some(tp)
+        };
+        if let Some(tp) = named {
+            stretch = Some(stretch.map_or((tp, tp), |(lo, hi)| (lo.min(tp), hi.max(tp))));
+        }
+    }
+    stretch
+}
+
+/// `text` with a line first for every time point of its identity stretch,
+/// which gives the time point its number as its timestamp: `Z` holds in no
+/// formula, so the line gives the run without the flag the timestamps the
+/// flag gives.
+fn with_identity_timestamps(text: &str) -> String {
+    let mut out = String::new();
+    if let Some((lo, hi)) = identity_stretch(text) {
+        for tp in lo..=hi {
+            out.push_str(&format!("Z, tp={tp}, ts={tp}\n"));
+        }
+    }
+    out + text
+}
+
 /// Every verdict of `policy` on `input`, with or without the flag.
 fn run(policy: &str, input: &str, step: &str, tp_eq_ts: bool) -> Verdicts {
     let sig = format!("{}/data/Regression/pf_straggler.sig", env!("CARGO_MANIFEST_DIR"));
@@ -131,20 +186,22 @@ fn run(policy: &str, input: &str, step: &str, tp_eq_ts: bool) -> Verdicts {
     verdicts
 }
 
-/// Every formula on `input` gives the same verdicts with and without the flag,
-/// and most give some.
+/// Every formula on `input` gives the same verdicts with the flag as without
+/// it on the input whose identity stretch has its timestamps, and most give
+/// some.
 fn same_verdicts(case: &str, input: &str, step: &str) {
+    let completed = with_identity_timestamps(input);
     let mut nonempty = 0;
     for policy in FORMULAS {
-        let dated = run(policy, input, step, false);
+        let expected = run(policy, &completed, step, false);
         let tp_eq_ts = run(policy, input, step, true);
         assert_eq!(
-            dated, tp_eq_ts,
+            expected, tp_eq_ts,
             "`{policy}` on {case}: missing under --tp-eq-ts {:?}, extra {:?}",
-            dated.difference(&tp_eq_ts).collect::<Vec<_>>(),
-            tp_eq_ts.difference(&dated).collect::<Vec<_>>()
+            expected.difference(&tp_eq_ts).collect::<Vec<_>>(),
+            tp_eq_ts.difference(&expected).collect::<Vec<_>>()
         );
-        nonempty += !dated.is_empty() as usize;
+        nonempty += !expected.is_empty() as usize;
     }
     assert!(nonempty > FORMULAS.len() / 2, "{case}: only {nonempty} formulas had verdicts");
 }
@@ -156,14 +213,15 @@ fn tp_eq_ts_binary_on_the_straggler_fixtures() {
     }
 }
 
-/// The time points after the last one elapse undated: the time domain ends at
-/// tp 299 all the same.
+/// The WATERMARK names tp 309: tps 300-309, which no fact names, have their
+/// numbers as timestamps, and the time domain ends at 309.
 #[test]
 fn tp_eq_ts_binary_with_a_closing_watermark() {
     same_verdicts("pf_straggler_mid + WATERMARK 310", &(fixture("pf_straggler_mid.csv") + ">WATERMARK 310<\n"), "1");
 }
 
-/// No time point below 10 is ever dated.
+/// No time point below 10 has a timestamp, but for 9 where the leading
+/// WATERMARK names it.
 #[test]
 fn tp_eq_ts_binary_from_10() {
     let input = shifted(&fixture("pf_straggler_mid.csv"), 10);
@@ -171,8 +229,8 @@ fn tp_eq_ts_binary_from_10() {
     same_verdicts("pf_straggler_mid from 10 after WATERMARK 10", &(">WATERMARK 10<\n".to_string() + &input), "1");
 }
 
-/// Time points 100-109 have no line: the dated run dates them by an interval,
-/// on which a dated window can hold, while the identity dates them exactly.
+/// Time points 100-109 have no line: without the flag their timestamps lie in
+/// an interval, under it each has its number.
 #[test]
 fn tp_eq_ts_binary_with_a_gap() {
     let text = fixture("pf_straggler_mid.csv");
@@ -182,18 +240,20 @@ fn tp_eq_ts_binary_with_a_gap() {
     same_verdicts("pf_straggler_mid without claims, gap", &gapped(&facts, 100, 109, false), "1");
 }
 
-/// The smallest gap: tps 2-4 have no line, so their timestamps lie in [1,5].
-/// The dated ONCE [0,20] A holds there, the dated ONCE [1,3] B does not; by
-/// the identity the latter would, and the join would hold at 2-4.
+/// The smallest gap: tps 2-4 have no line. Without the flag their timestamps
+/// lie in [1,5], where ONCE [0,20] A holds and ONCE [1,3] B does not; under
+/// the flag each has its number, both hold, and so does the join.
 #[test]
 fn tp_eq_ts_binary_window_next_to_a_window_across_a_gap() {
     let input = "A, tp=0, ts=0, x0=1, x1=1\nB, tp=1, ts=1, x0=1, x1=1\nA, tp=5, ts=5, x0=9, x1=9\n";
     let policy = "(ONCE [0,20] A(x0,x1)) AND (ONCE [1,3] B(x0,x1))";
     assert_eq!(run(policy, input, "1", false), Verdicts::new());
-    assert_eq!(run(policy, input, "1", true), Verdicts::new());
+    let joined: Verdicts = (2..=4).map(|tp| (tp, "(1,1)".to_string())).collect();
+    assert_eq!(run(policy, input, "1", true), joined);
+    assert_eq!(run(policy, &with_identity_timestamps(input), "1", false), joined);
 }
 
-/// Facts alone date every time point; no claim, the default step.
+/// Facts alone give every time point its timestamp; no claim, the default step.
 #[test]
 fn tp_eq_ts_binary_without_claims() {
     let input: String = fixture("pf_straggler.csv")

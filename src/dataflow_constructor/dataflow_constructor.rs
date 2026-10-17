@@ -303,8 +303,8 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         {
             return self.stream_map.get(&plan).unwrap().clone();
         }
-        // tp = ts: does this node's consumer discard its verdicts outside the
-        // delivered time domain (see `domain_cut`)? The operands are judged
+        // tp = ts: does this node's consumer discard its verdicts at time
+        // points no fact names (see `domain_cut`)? The operands are judged
         // afresh: `cut1` / `cut2` for the arms that pass a cut on, none for
         // the others.
         let cut = options.tp_eq_ts() && options.domain_cut();
@@ -355,9 +355,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let mut new_options = options.clone();
                 new_options.set_is_in_let_past(true);
                 // The recursion unfolds one feedback round per time point the
-                // time stream dates. Under tp = ts the body would date every
-                // later time point at once and unfold the fixpoint ahead of the
-                // clock without end, so it keeps the dated sequence.
+                // time stream gives a timestamp. Answering by arithmetic, the
+                // body would know every later timestamp at once and unfold the
+                // fixpoint ahead of the clock without end, so it keeps the
+                // observation sequence the time stream fills.
                 new_options.set_tp_eq_ts(false);
 
                 let (alpha_sig, alpha_attrs, alpha_stream) =
@@ -1343,10 +1344,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let out_sig = merge_signature(at.clone(), sig, at1.clone(), sig1);
         let out_attrs = merge_variables_string(at, at1);
         // tp = ts: the window is arithmetic only where it measures between time
-        // points the input delivers, whose timestamps the flag fixes: B's (the
-        // question) and C's (the witness). A C that can hold in a gap (a
-        // window, TRUE) keeps the dated window, whose verdicts are those
-        // without the flag.
+        // points facts name: B's (the question) and C's (the witness). A C
+        // that can hold where no fact is (a window, TRUE) keeps the window the
+        // time stream gives, which has no timestamp below the time points the
+        // input names.
         let mut join_options = options.clone();
         join_options.set_tp_eq_ts(
             options.tp_eq_ts() && delivered_only(b_plan, let_map) && delivered_only(beta_plan, let_map),
@@ -1417,11 +1418,12 @@ pub fn assign_d_vars(f_args: &[Arg], d_args: Vec<Constant>) -> Option<Vec<Consta
 }
 
 /// tp = ts: the domain cuts (see `OperatorOptions::domain_cut`) the operands of
-/// `plan` are built under, given the cut on `plan` itself. The identity dates
-/// the time points the input never delivers too, before the first, after the
-/// last and in a gap, and a bounded ONCE or EVENTUALLY on it holds there where
-/// the dated one does not. A verdict there is harmless only once something
-/// meets it with a side that holds only at delivered time points: a join
+/// `plan` are built under, given the cut on `plan` itself. Arithmetic also
+/// answers for the time points outside the time domain, below the time points
+/// the input names and above them, which the time stream gives no timestamp,
+/// and a bounded ONCE or EVENTUALLY answering by it holds there where one the
+/// time stream feeds does not. A verdict there is harmless only once something
+/// meets it with a side that holds only at time points facts name: a join
 /// partner, or the positive side of an anti-join for its negated side.
 /// Projections, extensions, filters and unions keep their operands' time
 /// points, so a cut on them passes through; every other operator needs exact
@@ -1460,11 +1462,12 @@ fn operand_cuts<V>(
     }
 }
 
-/// tp = ts: does the bounded ONCE or EVENTUALLY `plan` date by the identity?
-/// Only under a cut, and only over an operand that holds at delivered time
-/// points alone: a beta there has, at every delivered time point, exactly the
-/// dated window. Every other bounded ONCE and EVENTUALLY, among them one over
-/// another window, keeps the dated sequence.
+/// tp = ts: does the bounded ONCE or EVENTUALLY `plan` answer by arithmetic?
+/// Only under a cut, and only over an operand that holds at time points facts
+/// name alone: a beta there has, at every time point a fact names, exactly the
+/// window the time stream gives it. Every other bounded ONCE and EVENTUALLY,
+/// among them one over another window, keeps the observation sequence the
+/// time stream fills.
 fn dates_by_identity<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize), V>) -> bool {
     match plan {
         Once(a, interval) | Eventually(a, interval) => {
@@ -1474,12 +1477,11 @@ fn dates_by_identity<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize
     }
 }
 
-/// tp = ts: does every verdict of `e` lie at a time point the input delivers?
+/// tp = ts: does every verdict of `e` lie at a time point a fact names?
 /// Conservative, true only where each verdict sits at a fact's time point:
-/// base predicates (a fact dates its own time point) and the relational
-/// connectives over them. Not a temporal operator: a dated ONCE or EVENTUALLY
-/// also holds at an undated time point inside the trace (a gap) once the
-/// time point's timestamp interval guarantees the window, and TRUE or
+/// base predicates and the relational connectives over them. Not a temporal
+/// operator: a window also holds at a time point no fact names (in a gap, at
+/// one only a claim settles, after the last fact), and TRUE or
 /// `EVENTUALLY [0,*)` also before the first one. Nor a let-bound name.
 fn delivered_only<V>(e: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
     match e {
@@ -1497,8 +1499,8 @@ fn delivered_only<V>(e: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
     }
 }
 
-/// tp = ts: the bounded ONCE and EVENTUALLY of `policy`'s plan that date by the
-/// identity, decided by the same rules as the constructor's walk.
+/// tp = ts: the bounded ONCE and EVENTUALLY of `policy`'s plan that answer by
+/// arithmetic, decided by the same rules as the constructor's walk.
 #[cfg(test)]
 pub(crate) fn identity_windows(policy: &str) -> Vec<Expr> {
     fn walk(e: &Expr, cut: bool, bound: &mut HashMap<(String, usize), ()>, out: &mut Vec<Expr>) {
@@ -1532,7 +1534,7 @@ pub(crate) fn identity_windows(policy: &str) -> Vec<Expr> {
                 walk(a, cut1, bound, out);
                 walk(b, cut2, bound, out);
             }
-            // A LETPAST body keeps the dated sequence; both bodies bind the
+            // A LETPAST body keeps the time stream's sequence; both bodies bind the
             // name for the IN part.
             LetPast(name, args, _, b) | LetSimple(name, args, _, b) => {
                 if let LetSimple(_, _, a, _) = e {

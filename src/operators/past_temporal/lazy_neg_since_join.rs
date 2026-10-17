@@ -13,7 +13,7 @@
 //! neg_since_state, and every fact of B asks once, at its own time point i, when
 //! A, B and C are complete at i (and the timestamps, where the window needs
 //! them); see neg_since_state for the answer and the clean-up. Under
-//! `--tp-eq-ts`, where B and C hold at delivered time points only, nothing
+//! `--tp-eq-ts`, where B and C hold at time points facts name only, nothing
 //! waits for the time stream.
 //!
 //! Questions come at time points >= P, the probe floor (B's frontier, or a B

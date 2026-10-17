@@ -562,20 +562,24 @@ pub struct OperatorOptions {
     samples: Option<usize>,
     /// The input promises tp = ts: one time point per timestamp unit, and every
     /// unit is a time point (`--tp-eq-ts`, read by the readers and the dataflow
-    /// constructor). A bounded ONCE or EVENTUALLY then dates every time point
-    /// before it arrives and answers window queries by arithmetic where the
+    /// constructor). The source gives every time point of the stretch the
+    /// input names its number as its timestamp, gaps and time points only a
+    /// claim settles included (`progress::input`), so the time stream carries
+    /// them all. A bounded ONCE or EVENTUALLY then knows every timestamp before
+    /// it arrives and answers window queries by arithmetic where the
     /// constructor leaves this set for it, which is only under a `domain_cut`,
     /// and so does the lazy negated SINCE join's window where B and C hold at
-    /// delivered time points only; every other operator keeps the dated
-    /// observation sequence.
+    /// time points facts name only; every other operator keeps the observation
+    /// sequence the time stream fills.
     tp_eq_ts: bool,
     /// Set per operand by the dataflow constructor under tp = ts: the consumer
     /// of the subformula being built discards every verdict it gives at a time
-    /// point the input does not date (before the first, after the last or in a
-    /// gap), because it meets the verdicts with a side that holds only at
-    /// delivered time points. Only there may a bounded ONCE or EVENTUALLY date
-    /// by the identity, which also dates those time points. Read and cleared on
-    /// entry to every plan node.
+    /// point no fact names (below or above the time points the input names,
+    /// in a gap, or one only a claim settles), because it meets the verdicts
+    /// with a side that holds only at time points facts name. Only there may a
+    /// bounded ONCE or EVENTUALLY answer by arithmetic, which also answers for
+    /// time points outside the time domain. Read and cleared on entry to every
+    /// plan node.
     domain_cut: bool,
     /// `B AND ((NOT A) SINCE C)` with B free of temporal operators: each fact
     /// of B asks the negated SINCE at its own time point instead of joining

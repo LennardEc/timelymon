@@ -148,19 +148,19 @@ pub struct ProgArgs {
 
     /// The input promises tp = ts: a time point's number is its timestamp and
     /// every timestamp unit is a time point (a feed numbered by the second with
-    /// every second populated). A bounded ONCE or EVENTUALLY over facts then
-    /// knows each time point's timestamp before it arrives and answers window
-    /// queries by arithmetic, wherever the formula meets its verdicts with facts
-    /// (joined with them, or negated under them). Arithmetic also dates the
-    /// time points the input does not date, before the first, after the last
-    /// and in a gap, and only such a meeting discards the verdicts there; every
-    /// other window (also one over a window) and operator stays dated, but for
-    /// the lazy negated SINCE join, whose window is arithmetic where B and C
-    /// hold at delivered time points only. The verdicts are those without the
-    /// flag: the time domain still ends at the last time point the input
-    /// dated. A fact without a timestamp is dated with its tp; a fact whose
-    /// timestamp differs from its tp breaks the promise and is dropped, with a
-    /// warning. An ELAPSED claim gives no timestamp, under the flag too
+    /// every second populated). Every time point from the lowest to the highest
+    /// one that a fact, an ELAPSED claim or a WATERMARK names (WATERMARK w names
+    /// w - 1, the highest it settles) then has its number as its timestamp,
+    /// also one that only a claim settles and one that no line names (a gap),
+    /// and the time domain ends at that highest time point. Time points below
+    /// the lowest one named have no timestamp, as without the flag. A bounded
+    /// ONCE or EVENTUALLY over facts whose verdicts the formula meets with
+    /// facts (joined with them, or negated under them) answers its window
+    /// queries by arithmetic, also outside the time domain, where that meeting
+    /// discards its verdicts; so does the lazy negated SINCE join where B and C
+    /// hold at time points facts name only. A fact without a timestamp gets its
+    /// tp; a fact whose timestamp differs from its tp breaks the promise and is
+    /// dropped, with a warning. An ELAPSED claim itself gives no timestamp
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
     /// Evaluate `B AND ((NOT A) SINCE C)` as a negated SINCE joined with B

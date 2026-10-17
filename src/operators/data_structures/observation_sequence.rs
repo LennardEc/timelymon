@@ -555,7 +555,9 @@ pub struct ObservationSequence {
     // tp = ts mode: the highest tp `insert` was called with (the time stream's
     // clock). `highest_resolved_tp` answers it instead of an unbounded tp: its
     // callers bound a range end by it and add one, and `time_domain_ceiling`
-    // closes the time domain there (the last delivered tp, as in dated mode).
+    // closes the time domain there (the highest tp the time stream gave a
+    // timestamp, as for the stored sequence; under `--tp-eq-ts` the source
+    // gives one to every tp up to the highest one the input names).
     identity_clock: Option<usize>,
     // ---- query caches --------------------------------------------------------
     // Everything below is DERIVED from `chunks`/`cleaned_up` and is thrown away by

@@ -130,7 +130,10 @@ impl<'a> Frontiers<'a> {
 /// only once the domain is closed: the past operators' highest time point
 /// with a timestamp in their observation sequence (the identity clock under
 /// `--tp-eq-ts`), the LETPAST relational operators' highest time point
-/// delivered on the time input.
+/// delivered on the time input. Both are the highest time point the time
+/// input gave a timestamp; under `--tp-eq-ts` the source gives one to every
+/// time point up to the highest one the input names, so a time point only a
+/// claim settles closes the domain as one a fact names does.
 /// The bound has to come from the time input: a data-derived one terminates
 /// too, but caps far too early, because a frontier legitimately runs ahead of
 /// every message delivered (measured with the anti-join's `rel_max_tp`
