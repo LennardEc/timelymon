@@ -9,6 +9,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::shared_lo
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
+use crate::progress::settled::SettledCut;
 
 pub fn insert_alpha_variant_a_inf(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_tp: usize) {
     betas.satisfactions.insert(alpha_tp);
@@ -24,7 +25,7 @@ pub fn insert_beta_variant_a_inf(
 
 pub fn compute_beta(
     betas: &mut NegativeBetaAlphaSequenceAInf,
-    cut: &crate::types::SettledCut,
+    cut: &SettledCut,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
@@ -83,7 +84,7 @@ pub fn compute_beta(
             } else {
                 b.lowest_out
             };
-            if lower > cut.ceiling() {
+            if lower > cut.scan_end() {
                 break;
             }
             let low = cut.settled_down_from(lower);

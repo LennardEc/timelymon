@@ -30,7 +30,7 @@ use crate::operators::future_temporal::future_shared_functionalities::{eventuall
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
-use crate::progress::settled::{TimedView, EOS_UNBOUNDED};
+use crate::progress::settled::{SettledView, TimedView, EOS_UNBOUNDED};
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 
@@ -2618,6 +2618,8 @@ let owed: Vec<TDataTime>;
         // one timestamp, and an arriving alpha moves a key's window to it.
         let mut due = DueClean::new(interval).swept();
         let mut all = TimedView::new();
+        // The lhs frontier alone, for the per-record sweep.
+        let mut alpha = SettledView::new();
         // Bounded windows and [0,*) drop the history below what is still read
         // after each pass.
         let mut prune = HistoryCut::new(interval);
@@ -2801,12 +2803,10 @@ let owed: Vec<TDataTime>;
                     // The old bound was the lhs frontier's global `scalar()`
                     // floor, which a straggler collapses to the straggler,
                     // stopping the sweep dead. With no islands the two are the
-                    // same number for every hot key.
-                    let eos_bound = max_tp.unwrap_or(0) + 1;
-                    let cut = crate::types::SettledCut::from_frontiers(
-                        &[lhs_frontier.frontier()],
-                        eos_bound,
-                    );
+                    // same number for every hot key. The eos is fed by the data
+                    // inputs only (D5).
+                    alpha.reread([lhs_frontier.frontier()]);
+                    let cut = alpha.cut(max_tp.unwrap_or(0) + 1);
                     {
                         // Hot keys: anchored below the open TAIL rather than
                         // below the collapsed floor, so a key above a straggler
@@ -2816,7 +2816,7 @@ let owed: Vec<TDataTime>;
                         // is walked in place and only the keys whose slot moved
                         // are refiled afterwards.
                         for (old_min, tuple) in
-                            key_index.range(..(cut.ceiling().saturating_add(1), Vec::new()))
+                            key_index.range(..(cut.scan_end().saturating_add(1), Vec::new()))
                         {
                             let Some(betas) = alphas.get_mut(tuple) else {
                                 moved_slots.push((*old_min, tuple.clone(), None));

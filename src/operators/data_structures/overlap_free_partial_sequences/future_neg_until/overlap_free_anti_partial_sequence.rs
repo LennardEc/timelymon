@@ -27,7 +27,7 @@ use std::ops::Range;
 pub trait OverlapFreePartialSequencesFuture {
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
     fn insert_alpha(
@@ -320,7 +320,7 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
 
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_0_b::compute_beta(self, cut, obs_seq)
@@ -413,7 +413,7 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
 
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         _obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_0_inf::compute_beta(self, cut)
@@ -513,7 +513,7 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
 
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_inf::compute_beta(self, cut, obs_seq)
@@ -603,7 +603,7 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
 
     fn compute_sats(
         self: &mut Self,
-        cut: &crate::types::SettledCut,
+        cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         variant_a_b::compute_beta(self, cut, obs_seq)

@@ -6,7 +6,7 @@ mod neg_until_clean_up_rules_test {
     use crate::operators::future_temporal::future_shared_functionalities::safe_cut_off;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::{TimeInterval, TS};
-    use crate::types::SettledCut;
+    use crate::progress::settled::SettledView;
 
     fn bounded() -> [TimeInterval; 2] {
         [TimeInterval::new(0, TS::new(10)), TimeInterval::new(2, TS::new(6))]
@@ -90,7 +90,7 @@ mod neg_until_clean_up_rules_test {
             let mut ds = init_overlap_free_future_neg_until(interval);
             let mut obs = identity_obs(40);
             ds.insert_beta(&vec![Int(7)], 15, &mut obs);
-            ds.compute_sats(&SettledCut::scalar(21), &mut obs);
+            ds.compute_sats(&SettledView::scalar(21).cut(21), &mut obs);
             assert_eq!(CleanUp::Keep, ds.clean_up(20, Some(10)), "{:?}", interval);
             assert!(ds.min_tp().is_some() || interval.get_start() == 0, "{:?}", interval);
             assert_eq!(CleanUp::CleanUp, ds.clean_up(35, Some(25)), "{:?}", interval);
@@ -106,7 +106,7 @@ mod neg_until_clean_up_rules_test {
         let mut ds = init_overlap_free_future_neg_until(interval);
         let mut obs = identity_obs(30);
         ds.insert_beta(&vec![Int(7)], 1, &mut obs);
-        assert!(ds.compute_sats(&SettledCut::scalar(21), &mut obs).iter().all(|(_, v)| v.is_empty()));
+        assert!(ds.compute_sats(&SettledView::scalar(21).cut(21), &mut obs).iter().all(|(_, v)| v.is_empty()));
         assert_eq!(Some(1), ds.min_tp());
         assert_eq!(CleanUp::CleanUp, ds.clean_up(20, Some(14)));
         assert_eq!(None, ds.min_tp());
@@ -129,7 +129,7 @@ mod neg_until_clean_up_rules_test {
             .into_iter()
             .flatten()
             .collect();
-        for (tuple, ranges) in ds.compute_sats(&SettledCut::scalar(26), &mut obs) {
+        for (tuple, ranges) in ds.compute_sats(&SettledView::scalar(26).cut(26), &mut obs) {
             assert_eq!(tuple, beta);
             emitted.extend(ranges.into_iter().flatten());
         }
@@ -151,7 +151,8 @@ mod neg_until_clean_up_rules_test {
         use timely::progress::Antichain;
         let interval = TimeInterval::new(0, TS::new(10));
         let island = Antichain::from(vec![TDataTime::covering(18, 19), TDataTime::open(34)]);
-        let with_island = SettledCut::from_frontiers(&[island.borrow()], 34);
+        let alpha = SettledView::read(&[island.borrow()]);
+        let with_island = alpha.cut(34);
         let mut emitted_by_mode = Vec::new();
         for clean in [false, true] {
             let mut ds = init_overlap_free_future_neg_until(interval);
@@ -173,7 +174,7 @@ mod neg_until_clean_up_rules_test {
                 assert_eq!(CleanUp::Keep, ds.clean_up(17, d));
                 assert_eq!(Some(21), ds.min_tp());
             }
-            for (_, ranges) in ds.compute_sats(&SettledCut::scalar(34), &mut obs) {
+            for (_, ranges) in ds.compute_sats(&SettledView::scalar(34).cut(34), &mut obs) {
                 emitted.extend(ranges.into_iter().flatten());
             }
             emitted.sort();

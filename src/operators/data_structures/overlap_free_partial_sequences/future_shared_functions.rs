@@ -11,6 +11,7 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, 
 use crate::timeunits::TimeInterval;
 use std::cmp::{max, min};
 use std::ops::Range;
+use crate::progress::settled::SettledCut;
 
 #[inline]
 pub fn perform_alpha_merge_updates_0(
@@ -942,7 +943,7 @@ pub fn clean_up_neg_future_a(
 pub(crate) fn compute_beta_neg_0<T, F>(
     subscribers: &mut HashMap<Vec<Constant>, FutureSats0>,
     alpha_sats: &mut AntiPartialSequence,
-    cut: &crate::types::SettledCut,
+    cut: &SettledCut,
     cursor: Option<&mut usize>,
     mut make_update: F,
     mut extract: impl FnMut(T) -> usize,
@@ -982,7 +983,7 @@ where
             // a live island below it bounds the run instead of being read as
             // alpha-free. The tail's first time-point can still be a record,
             // so the scan stops only above it.
-            if b.tp > cut.ceiling() {
+            if b.tp > cut.scan_end() {
                 break;
             }
             let low = cut.settled_down_from(b.tp);
