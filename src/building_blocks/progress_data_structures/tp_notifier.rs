@@ -1,7 +1,7 @@
 //! Frontier notifications at time points, without a capability per request.
 
+use crate::progress::settled::SettledView;
 use crate::types::TDataTime;
-use crate::types::SettledCut;
 use std::collections::{BTreeMap, BTreeSet};
 use timely::progress::frontier::MutableAntichain;
 
@@ -32,16 +32,54 @@ impl TpNotifier {
         self.pending.insert(tp);
     }
 
-    /// Calls `logic` on EVERY pending time point that no frontier is at or
-    /// below, in ascending order: the settled SET, which is what
-    /// `FrontierNotificator` delivered. A time point above a live island is
-    /// delivered while the island stays pending.
+    /// Whether a time point waits for delivery.
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Calls `logic` on EVERY pending time point that `view` reads as
+    /// settled, in ascending order: the settled SET, which is what
+    /// `FrontierNotificator` delivered. A time point above a live stretch is
+    /// delivered while the stretch stays pending.
     ///
-    /// Drains the pending time points region by region over the inputs'
-    /// `SettledCut`, whose settled regions are the complement of the union of
-    /// the live sets, clamped below the lowest open tail.
-    pub(crate) fn for_each_settled(&mut self, frontiers: &[&MutableAntichain<TDataTime>], mut logic: impl FnMut(usize)) {
+    /// Drains the pending time points stretch by stretch over the view's
+    /// settled stretches, cut at one past the last pending time point: once
+    /// nothing is live at all, every pending time point is settled.
+    pub(crate) fn for_each_settled(&mut self, view: &SettledView, mut logic: impl FnMut(usize)) {
         let (Some(&first), Some(&last)) = (self.pending.first(), self.pending.last()) else {
+            return;
+        };
+        // Every settled stretch lies below the tail, so nothing is due while
+        // the first pending time point is at or above it.
+        if view.tail().is_some_and(|t| t <= first) {
+            return;
+        }
+        for stretch in view.cut(last.saturating_add(1)).settled_stretches() {
+            while let Some(&tp) = self.pending.range(stretch.lo..=stretch.hi).next() {
+                self.pending.remove(&tp);
+                logic(tp);
+            }
+        }
+    }
+}
+
+/// `TpNotifier::for_each_settled` as it read the input frontiers itself
+/// (an open-element probe, then `types::SettledCut::from_frontiers`), frozen
+/// byte for byte over the pending set it drains: the oracle of the tests
+/// below.
+#[cfg(test)]
+mod legacy {
+    use crate::types::SettledCut;
+    use crate::types::TDataTime;
+    use std::collections::BTreeSet;
+    use timely::progress::frontier::MutableAntichain;
+
+    pub(crate) fn for_each_settled(
+        pending: &mut BTreeSet<usize>,
+        frontiers: &[&MutableAntichain<TDataTime>],
+        mut logic: impl FnMut(usize),
+    ) {
+        let (Some(&first), Some(&last)) = (pending.first(), pending.last()) else {
             return;
         };
         // Every settled region lies below the lowest open tail, so nothing is
@@ -59,8 +97,8 @@ impl TpNotifier {
         // time point is settled then.
         let cut = SettledCut::from_frontiers(&frontiers, last.saturating_add(1));
         for (lo, hi) in cut.settled_regions() {
-            while let Some(&tp) = self.pending.range(lo..=hi).next() {
-                self.pending.remove(&tp);
+            while let Some(&tp) = pending.range(lo..=hi).next() {
+                pending.remove(&tp);
                 logic(tp);
             }
         }
@@ -137,9 +175,20 @@ mod tests {
     /// A live antichain from bounds: `(lo, usize::MAX)` is the open tail at
     /// `lo`, `(t, t)` the single live time point `t`.
     fn antichain(live: &[(usize, usize)]) -> MutableAntichain<TDataTime> {
+        antichain_of(live.iter().map(|&(lo, hi)| TDataTime::covering(lo, hi)))
+    }
+
+    /// The antichain of `elements`' minimal ones, as a held input frontier.
+    fn antichain_of(elements: impl IntoIterator<Item = TDataTime>) -> MutableAntichain<TDataTime> {
         let mut a = MutableAntichain::new();
-        a.update_iter(live.iter().map(|&(lo, hi)| (TDataTime::covering(lo, hi), 1)));
+        a.update_iter(elements.into_iter().map(|el| (el, 1)));
         a
+    }
+
+    /// The view the source rereads, of these inputs' frontiers.
+    fn view(fs: &[&MutableAntichain<TDataTime>]) -> SettledView {
+        let frontiers: Vec<_> = fs.iter().map(|f| f.frontier()).collect();
+        SettledView::read(&frontiers)
     }
 
     fn open(tp: usize) -> (usize, usize) {
@@ -161,13 +210,13 @@ mod tests {
         let mut n = notifier(&[7, 3, 5, 3, 9, 5]);
         let (a, b) = (antichain(&[open(6)]), antichain(&[open(8)]));
         let mut got = Vec::new();
-        n.for_each_settled(&[&a, &b], |tp| got.push(tp));
+        n.for_each_settled(&view(&[&a, &b]), |tp| got.push(tp));
         assert_eq!(got, vec![3, 5]);
         // an empty frontier holds nothing back
         let done = antichain(&[]);
-        n.for_each_settled(&[&done, &b], |tp| got.push(tp));
+        n.for_each_settled(&view(&[&done, &b]), |tp| got.push(tp));
         assert_eq!(got, vec![3, 5, 7]);
-        n.for_each_settled(&[&done], |tp| got.push(tp));
+        n.for_each_settled(&view(&[&done]), |tp| got.push(tp));
         assert_eq!(got, vec![3, 5, 7, 9]);
     }
 
@@ -178,7 +227,7 @@ mod tests {
         let mut n = notifier(&[3, 6, 7, 9]);
         let a = antichain(&[(6, 6)]);
         let mut got = Vec::new();
-        n.for_each_settled(&[&a], |tp| got.push(tp));
+        n.for_each_settled(&view(&[&a]), |tp| got.push(tp));
         assert_eq!(got, vec![3, 7, 9]);
     }
 
@@ -189,13 +238,13 @@ mod tests {
         let fs = antichain(&[(4, 6), open(10)]);
         let mut set = notifier(&[3, 5, 7, 9, 12]);
         let mut got = Vec::new();
-        set.for_each_settled(&[&fs], |tp| got.push(tp));
+        set.for_each_settled(&view(&[&fs]), |tp| got.push(tp));
         assert_eq!(got, vec![3, 7, 9]);
         // the island settles; the tail still holds 12
         let fs = antichain(&[open(10)]);
-        set.for_each_settled(&[&fs], |tp| got.push(tp));
+        set.for_each_settled(&view(&[&fs]), |tp| got.push(tp));
         assert_eq!(got, vec![3, 7, 9, 5]);
-        set.for_each_settled(&[&antichain(&[])], |tp| got.push(tp));
+        set.for_each_settled(&view(&[&antichain(&[])]), |tp| got.push(tp));
         assert_eq!(got, vec![3, 7, 9, 5, 12]);
     }
 
@@ -207,14 +256,104 @@ mod tests {
         let mut n = notifier(&[3, 5, 7, 8, 9]);
         let (a, b) = (antichain(&[(7, 7), open(20)]), antichain(&[open(9)]));
         let mut got = Vec::new();
-        n.for_each_settled(&[&a, &b], |tp| got.push(tp));
+        n.for_each_settled(&view(&[&a, &b]), |tp| got.push(tp));
         assert_eq!(got, vec![3, 5, 8]);
 
         let mut n = notifier(&[2, 5, 25]);
         let (a, b) = (antichain(&[open(4)]), antichain(&[(6, 6), open(20)]));
         let mut got = Vec::new();
-        n.for_each_settled(&[&a, &b], |tp| got.push(tp));
+        n.for_each_settled(&view(&[&a, &b]), |tp| got.push(tp));
         assert_eq!(got, vec![2]);
+    }
+
+    /// One step of the view delivery equals one step of the frozen legacy
+    /// delivery: the same time points in the same order, the same pending
+    /// set left. A step is a pure function of (pending, frontiers), so equal
+    /// steps give equal chains.
+    ///
+    /// Live sets S u [t, MAX] for every S of 0..=6 and t in {none, 0..=7}
+    /// (1,152), each spelled as one antichain of S's maximal runs plus
+    /// open(t), a seeded quarter also split over two inputs; then one
+    /// frontier per shape: a time point, an interval, open, {Top}, empty,
+    /// {Top} beside open, TimePoint(MAX) and stretches at the domain top.
+    /// Each against 64 seeded pending sets of 0..=10 plus {}, {0}, {10},
+    /// 0..=10 and sets holding usize::MAX (never delivered: the cut's eos
+    /// saturates).
+    #[test]
+    fn view_delivery_is_the_legacy_delivery() {
+        const MAX: usize = usize::MAX;
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = move |m: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % m as u64) as usize
+        };
+        let mut pendings: Vec<BTreeSet<usize>> =
+            vec![BTreeSet::new(), BTreeSet::from([0]), BTreeSet::from([10]), (0..=10).collect()];
+        pendings.extend([BTreeSet::from([MAX]), BTreeSet::from([3, MAX - 1, MAX]), BTreeSet::from([0, 8, MAX])]);
+        for _ in 0..64 {
+            pendings.push((0..=10).filter(|_| next(2) == 0).collect());
+        }
+
+        let mut cases: Vec<Vec<MutableAntichain<TDataTime>>> = Vec::new();
+        for s in 0u32..1 << 7 {
+            let mut elements: Vec<TDataTime> = Vec::new();
+            let mut tp = 0;
+            while tp <= 6 {
+                if s & 1 << tp == 0 {
+                    tp += 1;
+                    continue;
+                }
+                let lo = tp;
+                while tp < 6 && s & 1 << (tp + 1) != 0 {
+                    tp += 1;
+                }
+                elements.push(TDataTime::covering(lo, tp));
+                tp += 1;
+            }
+            for t in std::iter::once(None).chain((0..=7).map(Some)) {
+                let mut elements = elements.clone();
+                elements.extend(t.map(TDataTime::open));
+                cases.push(vec![antichain_of(elements.iter().cloned())]);
+                if next(4) == 0 {
+                    let (a, b): (Vec<TDataTime>, Vec<TDataTime>) = elements.into_iter().partition(|_| next(2) == 0);
+                    cases.push(vec![antichain_of(a), antichain_of(b)]);
+                }
+            }
+        }
+        assert!(cases.len() > 1_152);
+        let shapes: [&[&[TDataTime]]; 9] = [
+            &[&[TDataTime::TimePoint(4)]],
+            &[&[TDataTime::Interval(2, 5)]],
+            &[&[TDataTime::open(3)]],
+            &[&[TDataTime::Top]],
+            &[&[]],
+            &[&[TDataTime::Top], &[TDataTime::open(6)]],
+            &[&[TDataTime::TimePoint(MAX)]],
+            &[&[TDataTime::TimePoint(2), TDataTime::Interval(5, MAX - 1)]],
+            &[&[TDataTime::TimePoint(MAX - 1)], &[TDataTime::Interval(1, 2), TDataTime::open(9)]],
+        ];
+        for shape in shapes {
+            cases.push(shape.iter().map(|els| antichain_of(els.iter().cloned())).collect());
+        }
+
+        let mut source_view = SettledView::new();
+        for fs in &cases {
+            let refs: Vec<&MutableAntichain<TDataTime>> = fs.iter().collect();
+            source_view.reread(fs.iter().map(|f| f.frontier()));
+            for pending in &pendings {
+                let mut n = TpNotifier { pending: pending.clone() };
+                let mut got = Vec::new();
+                n.for_each_settled(&source_view, |tp| got.push(tp));
+                let (mut legacy_pending, mut legacy_got) = (pending.clone(), Vec::new());
+                legacy::for_each_settled(&mut legacy_pending, &refs, |tp| legacy_got.push(tp));
+                let at = || fs.iter().map(|f| f.frontier().to_vec()).collect::<Vec<_>>();
+                assert_eq!(got, legacy_got, "delivered from {pending:?} over {:?}", at());
+                assert_eq!(n.pending, legacy_pending, "left of {pending:?} over {:?}", at());
+                assert_eq!(n.has_pending(), !legacy_pending.is_empty());
+            }
+        }
     }
 
     /// A covering stamp is held while a frontier element contains it, not
@@ -235,7 +374,7 @@ mod tests {
         assert_eq!(deliver(&[&a, &b]), vec![5]);
         let mut by_tp = notifier(&[5]);
         let mut got = Vec::new();
-        by_tp.for_each_settled(&[&a, &b], |tp| got.push(tp));
+        by_tp.for_each_settled(&view(&[&a, &b]), |tp| got.push(tp));
         assert!(got.is_empty());
         // an island or a tail containing it holds it
         assert!(deliver(&[&antichain(&[(4, 9), open(20)])]).is_empty());

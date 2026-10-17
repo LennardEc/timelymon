@@ -13,6 +13,7 @@ use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use std::iter;
 use timely::dataflow::channels::pact::Exchange;
 use crate::building_blocks::progress_data_structures::tp_notifier::TpNotifier;
+use crate::progress::settled::SettledView;
 use timely::dataflow::Stream;
 use timely::progress::Timestamp;
 
@@ -142,6 +143,9 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                 // input the held time points, pairwise incomparable, became
                 // every downstream frontier.
                 let mut notifier = TpNotifier::default();
+                // The input frontier as a settled set, reread while a time
+                // point waits for its stash to be cleared.
+                let mut view = SettledView::new();
                 let mut dedup: Vec<HashMap<usize, HashSet<Formula>>> =
                     Vec::from_iter(iter::repeat_with(HashMap::default).take(i));
 
@@ -244,12 +248,15 @@ impl<'scope> SourceBase<'scope, TDataTime> for Stream<'scope, TDataTime, Vec<For
                     });
 
                     // Every settled time point, as FrontierNotificator delivered
-                    // them: above a live island too, not only the prefix.
-                    notifier.for_each_settled(&[&input_frontier], |tp| {
-                        for inners in dedup.iter_mut() {
-                            inners.remove(&tp);
-                        }
-                    });
+                    // them: above a live stretch too, not only the prefix.
+                    if notifier.has_pending() {
+                        view.reread(iter::once(input_frontier.frontier()));
+                        notifier.for_each_settled(&view, |tp| {
+                            for inners in dedup.iter_mut() {
+                                inners.remove(&tp);
+                            }
+                        });
+                    }
                 }
             },
         );
