@@ -610,11 +610,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((_tp, _)) = time.time().bounds() {
-                            // The left operand can read the feedback too; its
-                            // arrivals then mint like the right operand's.
-                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
-                                caps.insert(cap);
-                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let old_u = if !alphas.contains_key(&tuple) {
                                     alphas.insert(
@@ -892,11 +887,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((_tp, _)) = time.time().bounds() {
-                            // The left operand can read the feedback too; its
-                            // arrivals then mint like the right operand's.
-                            if let Some(cap) = cycle.mint(Port::Alpha, &time) {
-                                caps.insert(cap);
-                            }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let is_new = !alphas.contains_key(&tuple);
                                 if is_new {

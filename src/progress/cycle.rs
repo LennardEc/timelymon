@@ -152,11 +152,17 @@ impl CycleInputs {
     /// The inputs `inputs` of `op`, of which `ports` read the feedback. The
     /// time input is never on the cycle.
     ///
-    /// A port on the cycle is a feedback port when `op` reads it positively.
-    /// Read negated (the left operand of NOT SINCE), or by an operator that
-    /// owes everything its operands have not settled, it stays in the owed
-    /// set: its settledness decides which verdicts can be given. A port off
-    /// the cycle keeps the role it has outside LETPAST.
+    /// A port on the cycle is a feedback port when `op` reads it positively
+    /// and emits what an arrival there causes in the arrival's activation or
+    /// under a capability of its own. It stays in the owed set when it is
+    /// read negated (the left operand of NOT SINCE: its settledness decides
+    /// which verdicts can be given), when the operator owes everything its
+    /// operands have not settled, and for the left operand of SINCE: SINCE
+    /// keeps what an alpha contributes until a later beta or timestamp
+    /// completes the run, and only the open tail covers those later
+    /// emissions (out of the tail, they fell below every capability and lost
+    /// or relabelled verdicts on a definition with PREVIOUS in the left
+    /// operand). A port off the cycle keeps the role it has outside LETPAST.
     pub fn new(op: CycleOperator, inputs: InputSet, ports: CyclePorts) -> CycleInputs {
         let on_cycle = ports.on_cycle();
         #[cfg(any(test, debug_assertions, feature = "checks"))]
@@ -279,7 +285,7 @@ impl CycleInputs {
 fn role(op: CycleOperator, port: Port, on_cycle: bool) -> PortRole {
     use CycleOperator::*;
     match (op, port, on_cycle) {
-        (NegSince { .. }, Port::Alpha, true) | (Pointwise, _, true) => PortRole::Tail,
+        (Since { .. } | NegSince { .. }, Port::Alpha, true) | (Pointwise, _, true) => PortRole::Tail,
         (_, _, true) => PortRole::Feedback { lag: port_lag(op, port) },
         (Once { starts_at_zero: true }, Port::Alpha, false)
         | (Since { starts_at_zero: true } | NegSince { starts_at_zero: true }, Port::Beta, false) => {
@@ -505,12 +511,13 @@ mod tests {
             (SinceAggregation { starts_at_zero: false }, ternary, false, true, [By(1); 3], [Tail, Feedback { lag: 1 }]),
             (SinceAggregation { starts_at_zero: true }, ternary, false, true, [By(0), By(0), Onward], [Tail, Feedback { lag: 0 }]),
             // the left operand on the cycle
-            (Since { starts_at_zero: false }, ternary, true, false, [By(1), Onward, By(1)], [Feedback { lag: 0 }, Tail]),
-            (Since { starts_at_zero: true }, ternary, true, false, [By(0), Onward, By(0)], [Feedback { lag: 0 }, PassThrough]),
+            (Since { starts_at_zero: false }, ternary, true, false, [By(1); 3], [Tail, Tail]),
+            (Since { starts_at_zero: true }, ternary, true, false, [By(0); 3], [Tail, PassThrough]),
             (NegSince { starts_at_zero: false }, ternary, true, false, [By(1); 3], [Tail, Tail]),
             (SinceAggregation { starts_at_zero: true }, ternary, true, false, [By(0), Onward, By(0)], [Feedback { lag: 0 }, Tail]),
             // both
-            (Since { starts_at_zero: false }, ternary, true, true, [By(1), Onward, By(1)], [Feedback { lag: 0 }, Feedback { lag: 1 }]),
+            (Since { starts_at_zero: false }, ternary, true, true, [By(1); 3], [Tail, Feedback { lag: 1 }]),
+            (SinceAggregation { starts_at_zero: false }, ternary, true, true, [By(1), Onward, By(1)], [Feedback { lag: 0 }, Feedback { lag: 1 }]),
             (Pointwise, InputSet::DATA, true, true, [By(0); 3], [Tail, Tail]),
             // the one data port on the cycle
             (Once { starts_at_zero: false }, unary, true, false, [By(1); 3], [Feedback { lag: 1 }, Tail]),
