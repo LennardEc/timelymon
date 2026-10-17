@@ -1,5 +1,6 @@
 //! What verify reports: one [`RunRow`] per child run (its failure kinds from
-//! the exit class, the run's own checks and the oracles), one [`CellRow`] per
+//! the exit class, the run's own checks and the oracles, how many verdicts
+//! each kind covers, and the digest of its verdicts), one [`CellRow`] per
 //! (entry, flags, cell, workers) judged against the ledger, and the three
 //! files `runs_<stamp>.tsv`, `cells_<stamp>.tsv` and `report_<stamp>.json`.
 
@@ -7,10 +8,10 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use super::check::{ExitClass, RunRecord, SettledViolation};
-use super::ledger::{CellObservation, CellVerdict, Ledger, LedgerKey, LedgerRow, Signature};
+use super::ledger::{CellObservation, CellVerdict, FailureCounts, Ledger, LedgerKey, LedgerRow, Signature};
 use crate::progress::SourceCounters;
 use crate::tools::claims::json_str;
-use crate::tools::verdicts::{MultisetDiff, VerdictMultiset};
+use crate::tools::verdicts::{MultisetDiff, VerdictDigest, VerdictMultiset};
 
 /// The numbers of a finished run.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +20,8 @@ pub struct RunSummary {
     pub total: u64,
     pub distinct: usize,
     pub time_points: usize,
+    /// The digest of the run's verdict multiset.
+    pub digest: VerdictDigest,
     pub settled_total: u64,
     /// The first few settled violations, for the report.
     pub settled: Vec<SettledViolation>,
@@ -36,6 +39,7 @@ impl RunSummary {
             total: record.verdicts.total(),
             distinct: record.verdicts.distinct(),
             time_points: record.verdicts.time_points(),
+            digest: record.verdicts.digest(),
             settled_total: record.settled_total,
             settled: record.settled.iter().take(Self::SETTLED_SHOWN).cloned().collect(),
             guard: record.guard,
@@ -135,6 +139,8 @@ pub struct RunRow {
     /// `reference.diff(run)`.
     pub invariance: Option<MultisetDiff>,
     pub kinds: Signature,
+    /// How many verdicts each kind covers.
+    pub counts: FailureCounts,
     pub schedule_file: Option<String>,
     pub order_file: Option<String>,
     pub stderr_file: Option<String>,
@@ -145,54 +151,85 @@ impl RunRow {
     /// oracle (VeriMon by set; the reference by multiset, `count` when only
     /// the counts differ; `no-oracle` when the reference is missing).
     pub fn judge(key: LedgerKey, run: usize, repeat: usize, seed: Option<u64>, reference: bool, exit: ExitClass, record: Option<&RunRecord>, oracles: &Oracles) -> RunRow {
-        let mut kinds = Signature::default();
+        let mut found = Findings::default();
         if let Some(k) = exit.kind() {
-            kinds.add(k);
+            found.kinds.add(k);
         }
         let summary = record.map(RunSummary::of);
         let (mut verimon, mut invariance) = (None, None);
         if let Reference::Missing = oracles.reference {
-            kinds.add("no-oracle");
+            found.kinds.add("no-oracle");
         }
         if let (Some(record), Some(s)) = (record, &summary) {
             if !s.guard.is_clean() {
-                kinds.add("guard");
+                found.kinds.add("guard");
             }
+            found.counts.settled = s.settled_total;
             if s.settled_total > 0 && oracles.settled_fails {
-                kinds.add("settled");
+                found.kinds.add("settled");
             }
             if oracles.strict_multiset && s.duplicates() > 0 {
-                kinds.add("count");
+                found.kinds.add("count");
+                found.counts.count += s.duplicates();
             }
             if let Some(expected) = oracles.verimon {
                 let d = expected.diff(&record.verdicts, oracles.sample_cap);
-                if d.only_left > 0 {
-                    kinds.add("missing");
-                }
-                if d.only_right > 0 {
-                    kinds.add("spurious");
-                }
+                found.add_diff(&d, OracleCompares::Sets);
                 verimon = Some(d);
             }
             if let Reference::Ready(reference) = oracles.reference {
                 let d = reference.diff(&record.verdicts, oracles.sample_cap);
-                if d.only_left > 0 {
-                    kinds.add("missing");
-                }
-                if d.only_right > 0 {
-                    kinds.add("spurious");
-                }
-                if d.count_differs > 0 {
-                    kinds.add("count");
-                }
+                found.add_diff(&d, OracleCompares::Multisets);
                 invariance = Some(d);
             }
         }
-        RunRow { key, run, repeat, seed, reference, exit, summary, verimon, invariance, kinds, schedule_file: None, order_file: None, stderr_file: None }
+        let Findings { kinds, counts } = found;
+        RunRow { key, run, repeat, seed, reference, exit, summary, verimon, invariance, kinds, counts, schedule_file: None, order_file: None, stderr_file: None }
     }
 
     pub fn pass(&self) -> bool {
         self.kinds.is_empty()
+    }
+
+    /// The digest of the run's verdicts; [`VerdictDigest::NO_VERDICTS`] when
+    /// it left none.
+    pub fn digest(&self) -> VerdictDigest {
+        self.summary.as_ref().map_or(VerdictDigest::NO_VERDICTS, |s| s.digest)
+    }
+}
+
+/// What an oracle's diff is judged by.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OracleCompares {
+    /// VeriMon: MonPoly deduplicates its input, so only presence counts.
+    Sets,
+    /// The reference: a different count is the kind `count`.
+    Multisets,
+}
+
+/// A run's failure kinds and how many verdicts each covers, found together.
+#[derive(Default)]
+struct Findings {
+    kinds: Signature,
+    counts: FailureCounts,
+}
+
+impl Findings {
+    /// An oracle's diff (`oracle.diff(run)`): only_left is `missing`,
+    /// only_right `spurious`, a different count `count` for a multiset oracle.
+    fn add_diff(&mut self, d: &MultisetDiff, compares: OracleCompares) {
+        if d.only_left > 0 {
+            self.kinds.add("missing");
+            self.counts.missing += d.only_left;
+        }
+        if d.only_right > 0 {
+            self.kinds.add("spurious");
+            self.counts.spurious += d.only_right;
+        }
+        if compares == OracleCompares::Multisets && d.count_differs > 0 {
+            self.kinds.add("count");
+            self.counts.count += d.count_differs;
+        }
     }
 }
 
@@ -215,7 +252,7 @@ impl CellRow {
                 rows.push(CellRow { key: r.key.clone(), observed: CellObservation::default(), ledger: ledger.get(&r.key).cloned(), verdict: CellVerdict::Pass });
                 rows.len() - 1
             });
-            rows[i].observed.add_run(&r.kinds);
+            rows[i].observed.add_run(&r.kinds, r.counts, (r.key.workers <= 1).then(|| r.digest()));
         }
         for row in &mut rows {
             row.verdict = row.observed.verdict(row.key.workers, row.ledger.as_ref());
@@ -233,9 +270,10 @@ impl CellRow {
         }
     }
 
-    /// The ledger row this cell records at `commit`.
-    pub fn ledger_row(&self, commit: &str) -> LedgerRow {
-        LedgerRow { key: self.key.clone(), observed: self.observed.clone(), commit: commit.to_string(), note: String::new() }
+    /// The ledger row this cell records at `commit`, judged with or without
+    /// `--strict-multiset`.
+    pub fn ledger_row(&self, commit: &str, strict_multiset: bool) -> LedgerRow {
+        LedgerRow { key: self.key.clone(), observed: self.observed.clone(), strict_multiset, commit: commit.to_string(), note: String::new() }
     }
 }
 
@@ -253,7 +291,9 @@ pub fn write_runs_tsv(path: &Path, rows: &[RunRow]) -> Result<(), String> {
         out.push('\t');
         out.push_str(name);
     }
-    out.push_str("\tisland_claims\tkinds\tschedule\torder\tstderr\n");
+    // The run's verdict digest and failure counts follow (its settled count
+    // is the `settled` column above).
+    out.push_str("\tisland_claims\tkinds\tschedule\torder\tstderr\tdigest\tmissing\tspurious\tcount\n");
     for r in rows {
         let s = r.summary.as_ref();
         let _ = write!(
@@ -285,27 +325,47 @@ pub fn write_runs_tsv(path: &Path, rows: &[RunRow]) -> Result<(), String> {
         }
         let _ = writeln!(
             out,
-            "\t{}\t{}\t{}\t{}\t{}",
+            "\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             opt(&s.map(|s| s.island_claims)),
             if r.kinds.is_empty() { "-".to_string() } else { r.kinds.render() },
             opt(&r.schedule_file),
             opt(&r.order_file),
-            opt(&r.stderr_file)
+            opt(&r.stderr_file),
+            opt(&s.map(|s| s.digest.render())),
+            r.counts.missing,
+            r.counts.spurious,
+            r.counts.count
         );
     }
     std::fs::write(path, out).map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
-/// `cells_<stamp>.tsv`: one row per (entry, flags, cell, workers).
+/// A cell's digest (`-` above one worker) and failure counts, tab-separated,
+/// in the order of [`facts_header`].
+fn facts(o: &CellObservation) -> String {
+    let counts: Vec<String> = o.counts.fields().iter().map(u64::to_string).collect();
+    format!("{}\t{}", o.digest.map_or("-".to_string(), VerdictDigest::render), counts.join("\t"))
+}
+
+fn facts_header(prefix: &str) -> String {
+    let names: Vec<String> = ["digest"].iter().chain(FailureCounts::NAMES.iter()).map(|n| format!("{prefix}{n}")).collect();
+    names.join("\t")
+}
+
+/// `cells_<stamp>.tsv`: one row per (entry, flags, cell, workers), with its
+/// facts and its ledger row's.
 pub fn write_cells_tsv(path: &Path, rows: &[CellRow]) -> Result<(), String> {
-    let mut out = String::from(
-        "entry\tflags\tcell\tworkers\tn\tfails\trate\twilson_lo\twilson_hi\tsignature\tledger_n\tledger_fails\tledger_signature\tverdict\n",
+    let mut out = format!(
+        "entry\tflags\tcell\tworkers\tn\tfails\trate\twilson_lo\twilson_hi\tsignature\t{}\tledger_n\tledger_fails\tledger_signature\t{}\tverdict\n",
+        facts_header(""),
+        facts_header("ledger_")
     );
+    let absent = vec!["-"; 1 + FailureCounts::NAMES.len()].join("\t");
     for c in rows {
         let (lo, hi) = c.observed.wilson();
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.4}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             c.key.entry,
             c.key.flags,
             c.key.cell,
@@ -316,9 +376,11 @@ pub fn write_cells_tsv(path: &Path, rows: &[CellRow]) -> Result<(), String> {
             lo,
             hi,
             if c.observed.signature.is_empty() { "-".to_string() } else { c.observed.signature.render() },
+            facts(&c.observed),
             opt(&c.ledger.as_ref().map(|l| l.observed.n)),
             opt(&c.ledger.as_ref().map(|l| l.observed.fails)),
             c.ledger.as_ref().map_or("-".to_string(), |l| l.observed.signature.render()),
+            c.ledger.as_ref().map_or(absent.clone(), |l| facts(&l.observed)),
             c.verdict.label()
         );
     }
@@ -403,6 +465,13 @@ pub fn write_report_json(path: &Path, meta: &ReportMeta, rows: &[RunRow]) -> Res
             ("exit".into(), JsonValue::Str(r.exit.label())),
             ("pass".into(), JsonValue::Bool(r.pass())),
             ("kinds".into(), JsonValue::Str(r.kinds.render())),
+            (
+                "counts".into(),
+                JsonValue::Raw(format!(
+                    "{{{}}}",
+                    FailureCounts::NAMES.iter().zip(r.counts.fields()).map(|(n, v)| format!("{}: {v}", json_str(n))).collect::<Vec<_>>().join(", ")
+                )),
+            ),
             ("order_file".into(), JsonValue::opt_str(r.order_file.as_ref())),
             ("schedule_file".into(), JsonValue::opt_str(r.schedule_file.as_ref())),
             ("stderr_file".into(), JsonValue::opt_str(r.stderr_file.as_ref())),
@@ -414,6 +483,7 @@ pub fn write_report_json(path: &Path, meta: &ReportMeta, rows: &[RunRow]) -> Res
                 ("distinct".into(), JsonValue::num(s.distinct)),
                 ("duplicates".into(), JsonValue::num(s.duplicates())),
                 ("timepoints".into(), JsonValue::num(s.time_points)),
+                ("digest".into(), JsonValue::Str(s.digest.render())),
                 ("settled_violations".into(), JsonValue::num(s.settled_total)),
                 ("island_claims".into(), JsonValue::num(s.island_claims)),
             ]);
@@ -477,9 +547,12 @@ mod tests {
         let doubled = record("(1): Time point(s) 1-2\n(1): Time point(s) 2\n");
         let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Ok, Some(&doubled), &oracles);
         assert_eq!(row.kinds.render(), "count", "set-equal for VeriMon, count for the reference");
+        assert_eq!(row.counts, FailureCounts { count: 1, ..FailureCounts::default() });
         let lost = record("(1): Time point(s) 1\n(2): Time point(s) 1\n");
         let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Ok, Some(&lost), &oracles);
         assert_eq!(row.kinds.render(), "missing+spurious");
+        assert_eq!(row.counts, FailureCounts { missing: 2, spurious: 2, ..FailureCounts::default() }, "summed over both oracles");
+        assert_eq!(row.digest(), lost.verdicts.digest());
         let mut dirty = same.clone();
         dirty.guard.dropped_facts = 1;
         dirty.settled_total = 2;
@@ -488,12 +561,15 @@ mod tests {
         let noted = Oracles { settled_fails: false, ..oracles };
         let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Ok, Some(&dirty), &noted);
         assert_eq!(row.kinds.render(), "guard", "settled violations only counted");
+        assert_eq!(row.counts.settled, 2, "counted whether or not they fail the run");
         assert_eq!(row.summary.unwrap().settled_total, 2);
         let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Abort { signal: 6 }, None, &oracles);
         assert_eq!(row.kinds.render(), "abort");
+        assert_eq!((row.digest(), row.counts), (VerdictDigest::NO_VERDICTS, FailureCounts::default()));
         let strict = Oracles { strict_multiset: true, ..oracles };
         let row = RunRow::judge(key(1), 0, 0, None, false, ExitClass::Ok, Some(&doubled), &Oracles { reference: Reference::NotUsed, ..strict });
         assert_eq!(row.kinds.render(), "count");
+        assert_eq!(row.counts.count, 1, "one duplicate copy");
     }
 
     #[test]
@@ -554,7 +630,16 @@ mod tests {
         let cells = CellRow::of_runs(&rows, &Ledger::default());
         assert_eq!(cells.len(), 2);
         assert_eq!((cells[0].observed.n, cells[0].verdict), (1, CellVerdict::Pass));
+        assert_eq!(cells[0].observed.digest, Some(ok.verdicts.digest()), "one worker: the run's digest");
         assert_eq!((cells[1].observed.n, cells[1].observed.fails, cells[1].verdict), (2, 1, CellVerdict::FailNew));
+        assert_eq!(cells[1].observed.digest, None, "more workers: no digest");
+        // Recorded, the one-worker cell judges a rerun by its digest.
+        let mut ledger = Ledger::default();
+        ledger.record(cells.iter().map(|c| c.ledger_row("abc", true)));
+        assert_eq!(CellRow::of_runs(&rows, &ledger)[0].verdict, CellVerdict::Pass);
+        let other = record("(1): Time point(s) 1\n(1): Time point(s) 2\n");
+        let rerun = [RunRow::judge(key(1), 0, 0, Some(3), true, ExitClass::Ok, Some(&other), &oracles)];
+        assert_eq!(CellRow::of_runs(&rerun, &ledger)[0].verdict, CellVerdict::Changed);
         let dir = std::env::temp_dir().join(format!("verify_report_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         write_runs_tsv(&dir.join("runs.tsv"), &rows).unwrap();
@@ -565,10 +650,15 @@ mod tests {
         let header_cols = runs.lines().next().unwrap().split('\t').count();
         assert!(runs.lines().all(|l| l.split('\t').count() == header_cols), "{runs}");
         assert!(runs.lines().nth(3).unwrap().contains("\ttimeout\t"));
+        assert!(runs.lines().nth(1).unwrap().contains(&ok.verdicts.digest().render()));
         let cells_text = std::fs::read_to_string(dir.join("cells.tsv")).unwrap();
         assert!(cells_text.contains("FAIL(NEW)"));
+        let cell_cols = cells_text.lines().next().unwrap().split('\t').count();
+        assert!(cells_text.lines().all(|l| l.split('\t').count() == cell_cols), "{cells_text}");
         let json = std::fs::read_to_string(dir.join("report.json")).unwrap();
         assert!(json.contains("\"mode\": \"reverse/first/none\"") && json.contains("\"invariance\": {\"only_left\": 0"));
+        assert!(json.contains("\"counts\": {\"missing\": 0, \"spurious\": 0, \"count\": 0, \"settled\": 0}"), "{json}");
+        assert!(json.contains(&format!("\"digest\": \"{}\"", ok.verdicts.digest().render())));
         assert_eq!(json.matches('{').count(), json.matches('}').count());
         let _ = std::fs::remove_dir_all(&dir);
     }

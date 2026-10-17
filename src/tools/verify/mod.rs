@@ -3,7 +3,7 @@
 //! in-process run through the monitor's own input feeder, the per-run checks
 //! ([`check`]), the child process a run executes in ([`child`]), the plan of
 //! an invocation ([`plan`]), the oracles (VeriMon, permutation invariance),
-//! the ledger of recorded failure rates ([`ledger`]) and the reports
+//! the ledger of recorded cells ([`ledger`]) and the reports
 //! ([`report`]). `src/bin/verify.rs` is the command line on top.
 
 pub mod cell;

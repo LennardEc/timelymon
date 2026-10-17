@@ -11,9 +11,11 @@
 //! timestamp reaches the monitor (first, with the facts, late, shuffled, or
 //! with its ELAPSED claim) and which truthful completeness claims it gets
 //! (none, the file's, watermarks, ELAPSED claims, both, or ELAPSED claims with
-//! islands). Every schedule runs at 1, 2, 4 and 6 workers by default; the
-//! multi-worker cells, whose scheduling cannot be seeded, are judged by their
-//! failure rate against the ledger (data/Regression/verify_ledger.tsv).
+//! islands). Every schedule runs at 1, 2, 4 and 6 workers by default. Against
+//! the ledger (data/Regression/verify_ledger.tsv), a one-worker cell is
+//! judged by equality (the digest of its verdict multisets and its failure
+//! counts); the multi-worker cells, whose scheduling cannot be seeded, by
+//! their failure rate.
 //!
 //! Typical uses:
 //!   verify --operator once_finite                    # every matrix entry of a builder
@@ -40,7 +42,7 @@ use ooomonitor::tools::verdicts::VerdictMultiset;
 use ooomonitor::tools::verify::cell::parse_list;
 use ooomonitor::tools::verify::check::ExitClass;
 use ooomonitor::tools::verify::child::{ChildJob, ChildPool, ChildResult, ChildRunner, PoolJob};
-use ooomonitor::tools::verify::ledger::{CellVerdict, Ledger, LedgerKey};
+use ooomonitor::tools::verify::ledger::{CellVerdict, Expectation, Ledger, LedgerKey};
 use ooomonitor::tools::verify::oracle::{apply_unbounded_translation, ensure_oracle, load_oracle, warn_if_vacuous};
 use ooomonitor::tools::verify::plan::{sample_cells, PlanCell, PlanDims, PlannedRun, Repeats, RunPlan, Subject};
 use ooomonitor::tools::verify::process::RunWatchdog;
@@ -232,7 +234,8 @@ pub struct ProgArgs {
     #[structopt(long, default_value = "verify_reports")]
     report_dir: PathBuf,
 
-    /// The ledger of recorded failure rates.
+    /// The ledger (v2) of recorded cells: one-worker verdict digests and
+    /// failure counts, multi-worker failure rates.
     #[structopt(long, default_value = "data/Regression/verify_ledger.tsv")]
     ledger: PathBuf,
 
@@ -322,8 +325,15 @@ pub struct ProgArgs {
     eager_neg_since: bool,
 
     /// Fail a run that emits the same (timepoint, valuation) more than once.
+    /// Recorded in every ledger row; a row recorded with the other setting
+    /// cannot judge a cell, and verify refuses to run against it.
     #[structopt(long = "strict-multiset")]
     strict_multiset: bool,
+
+    /// The step must not change verdicts: a one-worker cell whose recorded
+    /// failure is gone (FIXED) fails too.
+    #[structopt(long = "expect-unchanged")]
+    expect_unchanged: bool,
 
     /// A verdict for a time point the run's output had already SETTLED: fail
     /// (fails the run) or note (counted and shown). Default: fail; note for
@@ -1038,6 +1048,29 @@ fn main() {
     if plan.len() > args.max_runs && args.sample.is_none() {
         die(&format!("the plan has {} runs, more than --max-runs {}; pass --sample K or raise --max-runs", plan.len(), args.max_runs));
     }
+    // The ledger judges the cells; a row recorded with the other
+    // --strict-multiset setting cannot, so refuse before running.
+    let mut ledger = Ledger::read(&args.ledger).unwrap_or_else(|e| die(&e));
+    let keys: Vec<LedgerKey> = plan
+        .runs()
+        .iter()
+        .map(|r| {
+            let p = &prepared[r.subject];
+            LedgerKey { entry: p.subject.id.clone(), flags: p.subject.flag_sets[r.flags].label(), cell: r.cell.key(), workers: r.workers }
+        })
+        .collect();
+    let otherwise = ledger.recorded_otherwise(&keys, args.strict_multiset);
+    if !otherwise.is_empty() {
+        let shown: Vec<String> = otherwise.iter().take(5).map(|k| format!("{} {} {} w{}", k.entry, k.flags, k.cell, k.workers)).collect();
+        die(&format!(
+            "{} ledger row(s) of this plan were recorded {} --strict-multiset ({}{}); run with the ledger's setting or another --ledger",
+            otherwise.len(),
+            if args.strict_multiset { "without" } else { "with" },
+            shown.join(", "),
+            if otherwise.len() > shown.len() { ", ..." } else { "" }
+        ));
+    }
+    let expect = if args.expect_unchanged { Expectation::Unchanged } else { Expectation::FixesAllowed };
     println!();
 
     let stamp = now_stamp();
@@ -1069,7 +1102,7 @@ fn main() {
         };
         let p = &prepared[run.subject];
         let flags = p.subject.flag_sets[run.flags];
-        let key = LedgerKey { entry: p.subject.id.clone(), flags: flags.label(), cell: run.cell.key(), workers: run.workers };
+        let key = keys[i].clone();
         let oracles = Oracles {
             verimon: p.verimon.as_ref().map(|v| &v.verdicts),
             reference: p.reference.oracle_for(run.reference, p.oracles.invariance),
@@ -1122,7 +1155,6 @@ fn main() {
     }
 
     // Cells, ledger, reports.
-    let mut ledger = Ledger::read(&args.ledger).unwrap_or_else(|e| die(&e));
     let mut cells = CellRow::of_runs(&rows, &ledger);
     cells.extend(skipped.iter().map(|id| CellRow::skipped(id)));
     let runs_path = args.report_dir.join(format!("runs_{stamp}.tsv"));
@@ -1141,6 +1173,8 @@ fn main() {
             ("plan_runs".into(), JsonValue::num(plan.len())),
             ("oracle_mode".into(), JsonValue::Str(mode.name().into())),
             ("settled_check".into(), JsonValue::Str(if settled_fails { "fail" } else { "note" }.into())),
+            ("strict_multiset".into(), JsonValue::Bool(args.strict_multiset)),
+            ("expect_unchanged".into(), JsonValue::Bool(args.expect_unchanged)),
             ("knobs".into(), JsonValue::Str(format!("{knobs:?}"))),
             ("ledger".into(), JsonValue::Str(args.ledger.display().to_string())),
             ("stopped_early".into(), JsonValue::Bool(stopped)),
@@ -1212,10 +1246,10 @@ fn main() {
     }
     let notable: Vec<&CellRow> = cells.iter().filter(|c| c.key.workers <= 1 && c.verdict != CellVerdict::Pass).collect();
     if !notable.is_empty() {
-        println!("\ncells that are not PASS:");
+        println!("\ncells that are not PASS (digest missing/spurious/count/settled):");
         for c in notable {
             println!(
-                "  {:<9} {} {} {} w{}: {}/{} {}",
+                "  {:<9} {} {} {} w{}: {}/{} {} {}{}",
                 c.verdict.label(),
                 c.key.entry,
                 c.key.flags,
@@ -1223,7 +1257,15 @@ fn main() {
                 c.key.workers,
                 c.observed.fails,
                 c.observed.n,
-                c.observed.signature.render()
+                c.observed.signature.render(),
+                c.observed.facts_text(),
+                c.ledger.as_ref().map_or(String::new(), |l| format!(
+                    "  ledger {}/{} {} {}",
+                    l.observed.fails,
+                    l.observed.n,
+                    l.observed.signature.render(),
+                    l.observed.facts_text()
+                ))
             );
         }
     }
@@ -1231,13 +1273,13 @@ fn main() {
     if args.record_ledger {
         let commit = args.ledger_commit.as_deref().unwrap();
         let recorded: Vec<&CellRow> = cells.iter().filter(|c| c.verdict != CellVerdict::Skipped).collect();
-        ledger.record(recorded.iter().map(|c| c.ledger_row(commit)));
+        ledger.record(recorded.iter().map(|c| c.ledger_row(commit, args.strict_multiset)));
         ledger.write(&args.ledger).unwrap_or_else(|e| die(&e));
         println!("\nledger: recorded {} cell(s) at {commit} in {} ({} rows)", recorded.len(), args.ledger.display(), ledger.len());
     }
 
     let passed = rows.iter().filter(|r| r.pass()).count();
-    let failing_cells = cells.iter().filter(|c| c.verdict.is_failure()).count();
+    let failing_cells = cells.iter().filter(|c| c.verdict.is_failure(expect)).count();
     println!(
         "\n{passed}/{} runs passed; {} cell(s) FAIL; reports: {}, {}, {}",
         rows.len(),

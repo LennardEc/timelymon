@@ -8,10 +8,12 @@
 use std::cmp::Ordering;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
+use std::hash::Hasher;
 use std::io::{self, BufRead, Write};
 
 use crate::operators::support::support_operators::format_record_ref;
 use crate::parser::formula_syntax_tree::{Constant, Decimal, DecimalOrInf};
+use crate::tools::stable_hash::Fnv1a;
 use crate::types::TransmissionRange;
 
 /// One verdict as canon.sh writes it: a time point and the valuation rendered
@@ -57,6 +59,37 @@ pub struct MultisetDiff {
     pub count_differs: u64,
     /// `"<tp>\t<valuation>\t<left>\t<right>"`, capped.
     pub samples: Vec<String>,
+}
+
+/// A digest of a verdict multiset ([`VerdictMultiset::digest`]), or of a
+/// sequence of them ([`VerdictDigest::followed_by`]): FNV-1a, so it is the
+/// same across runs, platforms and Rust versions. Rendered as 16 hex digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct VerdictDigest(u64);
+
+impl VerdictDigest {
+    /// The digest of a run that left no verdicts (a crash, an abort or a
+    /// timeout); the empty multiset's digest is FNV-1a's offset basis, not 0.
+    pub const NO_VERDICTS: VerdictDigest = VerdictDigest(0);
+
+    /// The digest of `self` followed by `next` (a cell's runs in run order).
+    pub fn followed_by(self, next: VerdictDigest) -> VerdictDigest {
+        let mut h = Fnv1a::continuing(self.0);
+        h.write(&next.0.to_le_bytes());
+        VerdictDigest(h.finish())
+    }
+
+    pub fn render(self) -> String {
+        format!("{:016x}", self.0)
+    }
+
+    /// Reads [`VerdictDigest::render`]'s 16 hex digits.
+    pub fn parse(s: &str) -> Option<VerdictDigest> {
+        if s.len() != 16 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        u64::from_str_radix(s, 16).ok().map(VerdictDigest)
+    }
 }
 
 /// The text between a valuation and its time points in a `-m 1` verdict line.
@@ -204,6 +237,23 @@ impl VerdictMultiset {
     /// The copies of one verdict (0 when absent).
     pub fn count(&self, key: &CanonicalVerdict) -> u32 {
         self.counts.get(key).copied().unwrap_or(0)
+    }
+
+    /// FNV-1a over every distinct verdict in key order: its tp (8 bytes),
+    /// the valuation's length (8 bytes) and bytes, and its count (4 bytes),
+    /// all little-endian. Equal multisets have equal digests whatever order
+    /// their verdicts were inserted in; a different count changes it.
+    pub fn digest(&self) -> VerdictDigest {
+        let mut h = Fnv1a::default();
+        for (key, &count) in &self.counts {
+            h.write(&(key.tp as u64).to_le_bytes());
+            h.write(&(key.valuation.len() as u64).to_le_bytes());
+            h.write(key.valuation.as_bytes());
+            h.write(&count.to_le_bytes());
+        }
+        let digest = VerdictDigest(h.finish());
+        assert_ne!(digest, VerdictDigest::NO_VERDICTS, "a verdict multiset hashed to the no-verdicts marker");
+        digest
     }
 
     /// Compares `self` (left) with `other` (right) key by key.
@@ -404,6 +454,38 @@ mod tests {
         let mut numeric = VerdictMultiset::default();
         numeric.insert(1, &[flt(7.0)], Normalize::Numeric);
         assert_eq!(numeric.iter().next().unwrap().0.valuation, "(7)");
+    }
+
+    #[test]
+    fn digests_depend_on_the_multiset_not_on_insertion_order() {
+        let (a, _) = parse("('A'): Time point(s) 1\n('B',2): Time point(s) 3-4\n('A'): Time point(s) 1\n");
+        let (b, _) = parse("('B',2): Time point(s) 4\n('A'): Time point(s) 1\n('B',2): Time point(s) 3\n('A'): Time point(s) 1\n");
+        assert_eq!(a.digest(), b.digest());
+        let (once, _) = parse("('A'): Time point(s) 1\n('B',2): Time point(s) 3-4\n");
+        assert_ne!(a.digest(), once.digest(), "a count is part of the digest");
+        let (moved, _) = parse("('A'): Time point(s) 2\n('A'): Time point(s) 2\n('B',2): Time point(s) 3-4\n");
+        assert_ne!(a.digest(), moved.digest());
+        // The valuation's length is hashed, so a tp cannot run into it.
+        let (x, _) = parse("('A1'): Time point(s) 1\n");
+        let (y, _) = parse("('A'): Time point(s) 11\n");
+        assert_ne!(x.digest(), y.digest());
+        let empty = VerdictMultiset::default().digest();
+        assert_ne!(empty, VerdictDigest::NO_VERDICTS);
+        assert_eq!(empty.render(), "cbf29ce484222325");
+        assert_eq!(VerdictDigest::parse(&a.digest().render()), Some(a.digest()));
+        for bad in ["", "-", "cbf29ce48422232", "cbf29ce4842223255", "xbf29ce484222325", "+bf29ce484222325"] {
+            assert_eq!(VerdictDigest::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn followed_by_is_ordered() {
+        let (a, _) = parse("('A'): Time point(s) 1\n");
+        let (b, _) = parse("('B'): Time point(s) 1\n");
+        let (a, b) = (a.digest(), b.digest());
+        assert_ne!(a.followed_by(b), b.followed_by(a));
+        assert_ne!(a.followed_by(VerdictDigest::NO_VERDICTS), a);
+        assert_eq!(a.followed_by(b), a.followed_by(b));
     }
 
     #[test]
