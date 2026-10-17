@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::tools::deadline::{Deadline, Stop};
+
 /// Run a child to completion under a wall-clock deadline, returning what
 /// `Command::output()` would have.
 ///
@@ -71,18 +73,8 @@ pub fn run_with_deadline_fed(mut cmd: Command, input: Option<Vec<u8>>, limit: Op
 /// Waits for `child` until `limit`; at the deadline it is killed and reaped,
 /// and the result is `None`.
 fn wait_or_kill(child: &mut Child, limit: Option<Duration>) -> std::io::Result<Option<ExitStatus>> {
-    let started = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
-        }
-        if limit.is_some_and(|l| started.elapsed() >= l) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Ok(None);
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let waited = Deadline::start(limit, Duration::from_millis(10), Stop::Kill).wait(child)?;
+    Ok(waited.status.filter(|_| !waited.timed_out))
 }
 
 /// Runs `cmd` with stdin and stdout closed and stderr written to `stderr`

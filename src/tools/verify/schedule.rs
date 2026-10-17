@@ -12,6 +12,7 @@
 //! 4. the claims placed into D (ELAPSED lags: stream `claim-lag`).
 
 use std::fmt::Write as _;
+use std::hash::Hasher;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
@@ -21,8 +22,9 @@ use rand::{RngExt, SeedableRng};
 
 use super::cell::{Cell, ClaimMode, InputMode, TsPlacement};
 use super::trace::{FactSpan, Trace};
-use super::Fnv1a;
 use crate::tools::claims::ClaimLine;
+use crate::tools::seed::GAMMA;
+use crate::tools::stable_hash::Fnv1a;
 
 /// How `delay` cells delay single facts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,22 +107,16 @@ pub struct Schedule {
 /// verify's per-run seed: the base seed, the run number and a label (the mode
 /// name for the historical cells, so their old seeds reproduce).
 pub fn derived_seed(base: u64, label: &str, run: usize) -> u64 {
-    let mut h = base ^ (run as u64).wrapping_mul(0x9e3779b97f4a7c15);
-    for b in label.bytes() {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
+    let mut h = Fnv1a::continuing(base ^ (run as u64).wrapping_mul(GAMMA));
+    h.write(label.as_bytes());
+    h.finish()
 }
 
 /// An independent random stream: FNV-1a over the seed and the stream's name
 /// (a schedule's `late`, `shuffled`, `islands` and `claim-lag` streams, and
 /// the plan's cell sample).
 pub fn sub_stream(seed: u64, name: &str) -> StdRng {
-    let mut h = Fnv1a::default();
-    h.eat(&seed.to_le_bytes());
-    h.eat(name.as_bytes());
-    StdRng::seed_from_u64(h.finish())
+    StdRng::seed_from_u64(Fnv1a::seed_for(seed, name))
 }
 
 /// When a delayed fact arrives; ties by `index` (file order for the normal
@@ -1062,5 +1058,21 @@ mod tests {
         for key in ["ooo-tuple/late/watermark", "ooo-tuple/shuffled/both", "ooo-tuple/with-claim/elapsed"] {
             assert_eq!(facts(&Schedule::build(&trace, &Cell::parse(key).unwrap(), &knobs, 11, None).0), base, "{key}");
         }
+    }
+}
+
+#[cfg(test)]
+mod seed_pins {
+    use super::*;
+
+    /// Pins verify's seed derivations: these values are what recorded seeds,
+    /// `.schedule` files and the ledger's cells mean (`derived_seed` also
+    /// reproduces 292eba6d's per-run seeds). A change here must be deliberate.
+    #[test]
+    fn derivations_are_pinned() {
+        let derived = [derived_seed(1, "ooo-tuple", 0), derived_seed(42, "ooo-epoch", 3), derived_seed(1, "", 7)];
+        assert_eq!(derived, [8256921355780189279, 12636959837867454648, 6018027440424182930]);
+        let streams = [sub_stream(1, "late").random::<u64>(), sub_stream(0x7E57, "claim-lag").random::<u64>()];
+        assert_eq!(streams, [10037867061456630391, 9945073002671213518]);
     }
 }

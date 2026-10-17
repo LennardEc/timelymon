@@ -4,18 +4,19 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::hash::Hasher;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use super::process::run_with_deadline;
-use super::Fnv1a;
 use super::trace::{Trace, TraceFormat};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::parser::csv_parser::parse_verimon_results;
 use crate::parser::formula_syntax_tree::{Arg, Constant, Formula};
 use crate::tools::shared_functions::write_data_file;
+use crate::tools::stable_hash::Fnv1a;
 use crate::tools::verdicts::{Normalize, VerdictMultiset};
 
 /// Which trace tp the MonPoly log's first line is.
@@ -163,7 +164,7 @@ pub fn cache_key(spec: &OracleSpec) -> u64 {
                     if n == 0 {
                         break;
                     }
-                    h.eat(&buf[..n]);
+                    h.write(&buf[..n]);
                 }
             }
             Some(n) => {
@@ -172,29 +173,29 @@ pub fn cache_key(spec: &OracleSpec) -> u64 {
                     line.clear();
                     match r.read_until(b'\n', &mut line) {
                         Ok(0) | Err(_) => break,
-                        Ok(_) => h.eat(&line),
+                        Ok(_) => h.write(&line),
                     }
                 }
             }
         }
     };
-    h.eat(spec.monpoly_formula.as_bytes());
-    h.eat(spec.sig.to_string_lossy().as_bytes());
-    h.eat(src.path.to_string_lossy().as_bytes());
+    h.write(spec.monpoly_formula.as_bytes());
+    h.write(spec.sig.to_string_lossy().as_bytes());
+    h.write(src.path.to_string_lossy().as_bytes());
     eat_file(&mut h, &src.path, src.prefix_lines);
     let verimon_path = spec.verimon_log.map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-    h.eat(verimon_path.as_bytes());
+    h.write(verimon_path.as_bytes());
     if let Some(p) = spec.verimon_log {
         eat_file(&mut h, p, None);
     }
     if let Some(n) = src.prefix_lines {
-        h.eat(format!("prefix={n}").as_bytes());
+        h.write(format!("prefix={n}").as_bytes());
     }
     if src.format != TraceFormat::Csv {
-        h.eat(format!("format={}", src.format.name()).as_bytes());
+        h.write(format!("format={}", src.format.name()).as_bytes());
     }
     if spec.base != OracleTpBase::Zero {
-        h.eat(format!("base={}", spec.base.name()).as_bytes());
+        h.write(format!("base={}", spec.base.name()).as_bytes());
     }
     h.finish()
 }

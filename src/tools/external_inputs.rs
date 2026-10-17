@@ -75,6 +75,111 @@ impl InputRef {
     }
 }
 
+/// The agreed files, each named once with its digest; verify's operator matrix
+/// and scale's lanes both refer to these constants.
+pub mod agreed {
+    use super::{InputRef, Root};
+
+    const fn rc(rel: &'static str, sha256: &'static str) -> InputRef {
+        InputRef { root: Root::RcExcerpts, rel, sha256 }
+    }
+
+    const fn live(rel: &'static str, sha256: &'static str) -> InputRef {
+        InputRef { root: Root::WikimediaLive, rel, sha256 }
+    }
+
+    const fn nokia(rel: &'static str, sha256: &'static str) -> InputRef {
+        InputRef { root: Root::NokiaSynthetic, rel, sha256 }
+    }
+
+    /// The Wikimedia 1M-line recentchange excerpt (thesis R1-R4).
+    pub const RC_1M: InputRef = rc("rc_1M.log", "5b7cffb63297ad6fc8e7f9293599023dc4626af6e5842a250540edb89cc9cab2");
+    /// The same excerpt with a600 claims (thesis R5-R7).
+    pub const RC_A600_1M: InputRef =
+        rc("rc_a600_1M.log", "2f800395559b433ffb152249d6e8d2a8c7dbdaa7cbf79f490409cb4e26984dec");
+    pub const RC_SIG: InputRef =
+        live("recentchange.sig", "261ac0f1e9848632f52bcd59f14a4d0f521f6bfc979ec633b17f3a90bdf601d8");
+
+    // Thesis R1-R7. Thesis R5/R6/R7 are the artifact's R6/R7/R8 files.
+    pub const WM_R1: InputRef = live(
+        "progress_free_week/formulas/R1_bot_like_editing.mfotl",
+        "08bbe414f60071b80eb94913469f0a98f4e097be3bf7c5768ec0a216127f8374",
+    );
+    pub const WM_R2: InputRef = live(
+        "progress_free_week/formulas/R2_move_war.mfotl",
+        "a73cbb6b545fe44e83bf4b76605e0800f6a0d50034d84821a50232ede6ee63cb",
+    );
+    pub const WM_R3: InputRef = live(
+        "progress_free_week/formulas/R3_delete_recreate.mfotl",
+        "cdf16604f87c6924e960e2a997922666ce69ecc0e5a958a883adfee62a4694bb",
+    );
+    pub const WM_R4: InputRef = live(
+        "progress_free_week/formulas/R4_crosswiki_burst.mfotl",
+        "97f503c3ae94ca3065846dc40d9731415a71775e148961fda8b2fd4e39b5fa8f",
+    );
+    pub const WM_R5: InputRef = live(
+        "open_loop_both_week/formulas/R6_block_evasion.mfotl",
+        "3e28d8df2aacf2de42afbf628c1a2713cbf2e837842e386c1f209fe53b7ab351",
+    );
+    pub const WM_R6: InputRef = live(
+        "open_loop_both_week/formulas/R7_patrol_latency.mfotl",
+        "e3e6a031635f0b03ac19085a43db29c0b5f5e1a47581bd988adbd2a12a012fb8",
+    );
+    pub const WM_R7: InputRef = live(
+        "open_loop_both_week/formulas/R8_mass_deletion.mfotl",
+        "c5c9e0c0e6789ae4a9d3c0820d7e240c94a54b7b563e751cd75f50d7177d914d",
+    );
+    // Artifact formulas verify's matrix uses beyond R1-R7.
+    pub const WM_D11: InputRef = live(
+        "open_loop_both_week/formulas/D11_since_0_b_sustained.mfotl",
+        "a144bf32f7de28de24d2b2f5fb6f1e464ef722a8325a473041bb87167bea0c6b",
+    );
+    pub const WM_D14: InputRef = live(
+        "open_loop_both_week/formulas/D14_until_0_b_sustained.mfotl",
+        "271eb02069fe3707b0299d0330ffdabb11fc3aca79d67f37e6c8eb69cd4a743f",
+    );
+    pub const WM_D17: InputRef = live(
+        "open_loop_both_week/formulas/D17_negsince_block_24h.mfotl",
+        "31b137d3725190fd4aab93b62119fdafde45f32d3a2db6f9cc29d3fcc0fa5adf",
+    );
+    pub const WM_D18: InputRef = live(
+        "open_loop_both_week/formulas/D18_neguntil_patrol_before_delete.mfotl",
+        "9162819fcdcf02c38ddf4ba19b5f4f5ea5c3428977b45df0bf5b64351a531f46",
+    );
+
+    /// The permuted Nokia excerpt (`<due>\t<line>`).
+    pub const NOKIA_STREAM: InputRef =
+        nokia("stream.prefixed", "a0bc0508d6e32addb0e2b4e2abaa0be94e28eed11ef087b349b70697dc46ab98");
+    pub const NOKIA_SIG: InputRef =
+        nokia("nokia.sig", "3072014afb0029e9c5c0a6beeedfa823f450a399f172be7465d48467fe2a9624");
+    pub const NOKIA_N1: InputRef =
+        nokia("policies/N1_copy.mfotl", "af8150a407022472fa847326b95150677db64c02fa28fb73384336f38e04813c");
+    pub const NOKIA_N2: InputRef = nokia(
+        "policies/N2_participant_returns.mfotl",
+        "4c35d5cd694963c776bac5240ee9e46f8f75e692d5083a333149bf3b9e0aadc0",
+    );
+    pub const NOKIA_N3: InputRef =
+        nokia("policies/N3_first_copy.mfotl", "d4ed3fe5c79d8fd5fa8c15387e3c0f6aa4dc9efe06f02fdb663866552f1aca69");
+    pub const NOKIA_N4: InputRef =
+        nokia("policies/N4_no_recopy.mfotl", "cbc6ae4d81f6771431fa68b814c997ee8d916fa0f07d33980786cb2f583192e8");
+    pub const NOKIA_N5: InputRef =
+        nokia("policies/N5_provenance.mfotl", "66c10ccb7ad8514b23bb70d5c19b5ec3419766c159cead69b918b9ece37fd660");
+    pub const NOKIA_N6: InputRef = nokia(
+        "policies/N6_participant_burst.mfotl",
+        "b944b155357210d855d9eda1a2e85f41699404ddb3dc3c4edaaf2b12ef1fc534",
+    );
+    pub const NOKIA_N7: InputRef =
+        nokia("policies/N7_fresh_insert.mfotl", "16e06637b7ff136da533bcc909fc6d9b6b2af061c11bea129b76b9a874372662");
+    pub const NOKIA_N8: InputRef =
+        nokia("policies/N8_fresh_copy.mfotl", "2e6002d03137a80b7e703e6e83dfe53861af7414cca81f8de384e633c8c971e1");
+
+    /// Every agreed file, once.
+    pub const ALL: [InputRef; 24] = [
+        RC_1M, RC_A600_1M, RC_SIG, WM_R1, WM_R2, WM_R3, WM_R4, WM_R5, WM_R6, WM_R7, WM_D11, WM_D14, WM_D17, WM_D18,
+        NOKIA_STREAM, NOKIA_SIG, NOKIA_N1, NOKIA_N2, NOKIA_N3, NOKIA_N4, NOKIA_N5, NOKIA_N6, NOKIA_N7, NOKIA_N8,
+    ];
+}
+
 /// The SHA-256 of a file as 64 lowercase hex digits, by `/usr/bin/shasum -a 256`.
 pub fn sha256_file(path: &Path) -> Result<String, String> {
     let out = Command::new("/usr/bin/shasum")
@@ -153,6 +258,19 @@ mod tests {
         assert!(err.contains("actual "), "{err}");
         let missing = check_file_digest(Path::new("/nonexistent/timelymon/input"), ABC_SHA256);
         assert!(missing.unwrap_err().contains("missing"));
+    }
+
+    /// The catalogue names every file once, with a well-formed digest; where
+    /// the root is present on this machine, the file is there.
+    #[test]
+    fn the_agreed_catalogue_names_each_file_once() {
+        let files: std::collections::HashSet<(&str, &str)> =
+            agreed::ALL.iter().map(|r| (r.root.env_var(), r.rel)).collect();
+        assert_eq!(files.len(), agreed::ALL.len());
+        for r in agreed::ALL {
+            assert!(is_sha256_hex(r.sha256), "{}", r.rel);
+            assert!(!r.root.dir().is_dir() || r.exists(), "{}: root present, file missing", r.path().display());
+        }
     }
 
     #[test]

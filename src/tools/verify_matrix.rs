@@ -24,7 +24,11 @@ use crate::dataflow_constructor::dataflow_constructor::lazy_neg_since_shape;
 use crate::dataflow_constructor::evaluation_plan_generator::{
     optimize_evaluation_plan, route_merged, variable_ordering, Expr,
 };
-use crate::tools::external_inputs::{InputRef, Root};
+use crate::tools::external_inputs::agreed::{
+    NOKIA_N1, NOKIA_N2, NOKIA_N3, NOKIA_N4, NOKIA_N5, NOKIA_N6, NOKIA_N7, NOKIA_N8, NOKIA_SIG, NOKIA_STREAM, RC_1M, RC_A600_1M,
+    RC_SIG, WM_D11, WM_D14, WM_D17, WM_D18, WM_R1, WM_R2, WM_R3, WM_R4, WM_R5, WM_R6, WM_R7,
+};
+use crate::tools::external_inputs::InputRef;
 use crate::tools::verify::plan::Subject;
 use crate::tools::verify::{DelayModel, MonitorFlags, OracleTpBase, ScheduleKnobs, TraceFormat, TraceSource};
 use crate::{generate_evaluation_plan, parse_formula};
@@ -225,15 +229,6 @@ const AGG: LogRef = LogRef::Repo("data/Aggregation/agg_ab_small.csv");
 const LPC: LogRef = LogRef::Repo("data/Regression/letpast_cov.csv");
 const SF: LogRef = LogRef::Repo("data/OpenBugs/soak_flake_168.csv");
 
-const fn ext(root: Root, rel: &'static str, sha256: &'static str) -> InputRef {
-    InputRef { root, rel, sha256 }
-}
-
-const RC: InputRef = ext(Root::RcExcerpts, "rc_1M.log", "5b7cffb63297ad6fc8e7f9293599023dc4626af6e5842a250540edb89cc9cab2");
-const RCA: InputRef = ext(Root::RcExcerpts, "rc_a600_1M.log", "2f800395559b433ffb152249d6e8d2a8c7dbdaa7cbf79f490409cb4e26984dec");
-const RSIG: InputRef = ext(Root::WikimediaLive, "recentchange.sig", "261ac0f1e9848632f52bcd59f14a4d0f521f6bfc979ec633b17f3a90bdf601d8");
-const NK: InputRef = ext(Root::NokiaSynthetic, "stream.prefixed", "a0bc0508d6e32addb0e2b4e2abaa0be94e28eed11ef087b349b70697dc46ab98");
-const NSIG: InputRef = ext(Root::NokiaSynthetic, "nokia.sig", "3072014afb0029e9c5c0a6beeedfa823f450a399f172be7465d48467fe2a9624");
 /// Prefixes of the Wikimedia excerpts (agreed data): RC 20,000 lines; RCA
 /// 40,000 lines, which reach past its first WATERMARK at line 26,738.
 const RC_LINES: usize = 20_000;
@@ -260,12 +255,12 @@ const fn repo(id: &'static str, builders: &'static [Builder], formula: &'static 
 
 /// A Wikimedia formula over a prefix of an excerpt: plain and --tp-eq-ts,
 /// invariance only (VeriMon is too slow), MonPoly line 0 = the first tp.
-const fn wikimedia(id: &'static str, builders: &'static [Builder], dir: &'static str, sha256: &'static str, log: InputRef, lines: usize, source: &'static str) -> MatrixEntry {
+const fn wikimedia(id: &'static str, builders: &'static [Builder], formula: InputRef, log: InputRef, lines: usize, source: &'static str) -> MatrixEntry {
     MatrixEntry {
         id,
         builders,
-        formula: FormulaSource::File(ext(Root::WikimediaLive, dir, sha256)),
-        sig: LogRef::External(RSIG),
+        formula: FormulaSource::File(formula),
+        sig: LogRef::External(RC_SIG),
         log: LogRef::External(log),
         format: TraceFormat::Csv,
         prefix_lines: Some(lines),
@@ -279,13 +274,13 @@ const fn wikimedia(id: &'static str, builders: &'static [Builder], dir: &'static
 }
 
 /// A Nokia policy over the permuted stream, with disorder.py's delay model.
-const fn nokia(id: &'static str, builders: &'static [Builder], rel: &'static str, sha256: &'static str) -> MatrixEntry {
+const fn nokia(id: &'static str, builders: &'static [Builder], formula: InputRef) -> MatrixEntry {
     MatrixEntry {
         id,
         builders,
-        formula: FormulaSource::File(ext(Root::NokiaSynthetic, rel, sha256)),
-        sig: LogRef::External(NSIG),
-        log: LogRef::External(NK),
+        formula: FormulaSource::File(formula),
+        sig: LogRef::External(NOKIA_SIG),
+        log: LogRef::External(NOKIA_STREAM),
         format: TraceFormat::Prefixed,
         prefix_lines: None,
         flag_sets: PLAIN,
@@ -311,12 +306,12 @@ pub const MATRIX: &[MatrixEntry] = &[
         "tests/tp_eq_ts_binary.rs:24; DECISIONS.md:24-26 (KI3)",
     ),
     repo("once-3", &[OnceFinite, Join], "B(x0,x1) AND ONCE [1,3] (ONCE [0,20] A(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:41"),
-    wikimedia("wm-R1", &[OnceFinite, Join, Projection], "progress_free_week/formulas/R1_bot_like_editing.mfotl", "08bbe414f60071b80eb94913469f0a98f4e097be3bf7c5768ec0a216127f8374", RC, RC_LINES, "measure.sh (R1)"),
-    wikimedia("wm-R2", &[OnceFinite, Join], "progress_free_week/formulas/R2_move_war.mfotl", "a73cbb6b545fe44e83bf4b76605e0800f6a0d50034d84821a50232ede6ee63cb", RC, RC_LINES, "measure.sh (R2)"),
-    wikimedia("wm-R3", &[OnceFinite, Join, Projection], "progress_free_week/formulas/R3_delete_recreate.mfotl", "cdf16604f87c6924e960e2a997922666ce69ecc0e5a958a883adfee62a4694bb", RC, RC_LINES, "measure.sh (R3)"),
-    wikimedia("wm-R4", &[OnceFinite, Join, Projection], "progress_free_week/formulas/R4_crosswiki_burst.mfotl", "97f503c3ae94ca3065846dc40d9731415a71775e148961fda8b2fd4e39b5fa8f", RC, RC_LINES, "measure.sh (R4)"),
-    nokia("nk-N5", &[OnceFinite, Join, Projection], "policies/N5_provenance.mfotl", "66c10ccb7ad8514b23bb70d5c19b5ec3419766c159cead69b918b9ece37fd660"),
-    nokia("nk-N6", &[OnceFinite, Join, Projection], "policies/N6_participant_burst.mfotl", "b944b155357210d855d9eda1a2e85f41699404ddb3dc3c4edaaf2b12ef1fc534"),
+    wikimedia("wm-R1", &[OnceFinite, Join, Projection], WM_R1, RC_1M, RC_LINES, "measure.sh (R1)"),
+    wikimedia("wm-R2", &[OnceFinite, Join], WM_R2, RC_1M, RC_LINES, "measure.sh (R2)"),
+    wikimedia("wm-R3", &[OnceFinite, Join, Projection], WM_R3, RC_1M, RC_LINES, "measure.sh (R3)"),
+    wikimedia("wm-R4", &[OnceFinite, Join, Projection], WM_R4, RC_1M, RC_LINES, "measure.sh (R4)"),
+    nokia("nk-N5", &[OnceFinite, Join, Projection], NOKIA_N5),
+    nokia("nk-N6", &[OnceFinite, Join, Projection], NOKIA_N6),
     // ONCE, unbounded
     MatrixEntry {
         unbounded_as: Some("auto"),
@@ -327,7 +322,7 @@ pub const MATRIX: &[MatrixEntry] = &[
     repo("oagg-1", &[OnceAgg], "z <- SUM x; y (ONCE [2,6] A(x,y))", S, AGG, "regression_replays.sh:77"),
     repo("oagg-2", &[OnceAgg], "z <- SUM x; y (ONCE [2,6] A(x,y))", S, SF, "regression_replays.sh:77 + DECISIONS.md:19 (KI1)"),
     repo("oagg-3", &[OnceAgg], "c <- CNT x0; x1 ONCE [0,3] A(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:240"),
-    wikimedia("wm-R7", &[OnceAgg, Projection], "open_loop_both_week/formulas/R8_mass_deletion.mfotl", "c5c9e0c0e6789ae4a9d3c0820d7e240c94a54b7b563e751cd75f50d7177d914d", RCA, RCA_LINES, "measure.sh (R7)"),
+    wikimedia("wm-R7", &[OnceAgg, Projection], WM_R7, RC_A600_1M, RCA_LINES, "measure.sh (R7)"),
     // A LETPAST whose definition does not mention itself is planned as a
     // plain LET: oaggl-1 runs once_agg, not its LETPAST twin; oaggl-2 recurses.
     repo("oaggl-1", &[OnceAgg], "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:174"),
@@ -342,7 +337,7 @@ pub const MATRIX: &[MatrixEntry] = &[
     // SINCE, finite
     repo("since-1", &[SinceFinite], "A(x0,x1) SINCE [0,7] B(x0,x1)", S, T11, "tests/monitorability_gate.rs:210"),
     repo("since-2", &[SinceFinite], "A(x0,x1) SINCE [1,4] B(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:224"),
-    wikimedia("wm-D11", &[SinceFinite, Projection], "open_loop_both_week/formulas/D11_since_0_b_sustained.mfotl", "a144bf32f7de28de24d2b2f5fb6f1e464ef722a8325a473041bb87167bea0c6b", RC, RC_LINES, "open_loop_both_week/formulas/D11"),
+    wikimedia("wm-D11", &[SinceFinite, Projection], WM_D11, RC_1M, RC_LINES, "open_loop_both_week/formulas/D11"),
     // SINCE, unbounded
     MatrixEntry {
         unbounded_as: Some("auto"),
@@ -367,12 +362,12 @@ pub const MATRIX: &[MatrixEntry] = &[
     },
     repo("lazy-1", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, T11, "tests/lazy_neg_since_undated.rs:15"),
     repo("lazy-2", &[LazyNegSinceJoin], "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [0,1] C(x0,x1))", S, SF, "tests/lazy_neg_since_undated.rs:15"),
-    wikimedia("wm-R5", &[LazyNegSinceJoin], "open_loop_both_week/formulas/R6_block_evasion.mfotl", "3e28d8df2aacf2de42afbf628c1a2713cbf2e837842e386c1f209fe53b7ab351", RCA, RCA_LINES, "measure.sh (R5; KI4 under tp-eq-ts, -w 2)"),
-    wikimedia("wm-D17", &[LazyNegSinceJoin], "open_loop_both_week/formulas/D17_negsince_block_24h.mfotl", "31b137d3725190fd4aab93b62119fdafde45f32d3a2db6f9cc29d3fcc0fa5adf", RC, RC_LINES, "open_loop_both_week/formulas/D17"),
+    wikimedia("wm-R5", &[LazyNegSinceJoin], WM_R5, RC_A600_1M, RCA_LINES, "measure.sh (R5; KI4 under tp-eq-ts, -w 2)"),
+    wikimedia("wm-D17", &[LazyNegSinceJoin], WM_D17, RC_1M, RC_LINES, "open_loop_both_week/formulas/D17"),
     // UNTIL, finite
     repo("until-1", &[UntilFinite], "A(x0,x1) UNTIL [1,7] B(x0,x1)", S, T3, "regression_replays.sh:27"),
     repo("until-2", &[UntilFinite], "A(x0,x1) UNTIL [2,5] B(x0,x1)", S, T3, "regression_replays.sh:39"),
-    wikimedia("wm-D14", &[UntilFinite, Projection], "open_loop_both_week/formulas/D14_until_0_b_sustained.mfotl", "271eb02069fe3707b0299d0330ffdabb11fc3aca79d67f37e6c8eb69cd4a743f", RC, RC_LINES, "open_loop_both_week/formulas/D14"),
+    wikimedia("wm-D14", &[UntilFinite, Projection], WM_D14, RC_1M, RC_LINES, "open_loop_both_week/formulas/D14"),
     // UNTIL, unbounded
     MatrixEntry {
         unbounded_as: Some("auto"),
@@ -384,15 +379,15 @@ pub const MATRIX: &[MatrixEntry] = &[
     // negated UNTIL
     repo("nuntil-1", &[NegUntil], "(NOT A(x0,x1)) UNTIL [3,7] B(x0,x1)", S, LogRef::Repo("data/Regression/neguntil_straddle_ooo.csv"), "regression_replays.sh:160"),
     repo("nuntil-2", &[NegUntil, OnceFinite], "(NOT A(x0,x1)) UNTIL [0,4] (ONCE [1,2] B(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:38"),
-    nokia("nk-N3", &[NegUntil, Join, Projection], "policies/N3_first_copy.mfotl", "d4ed3fe5c79d8fd5fa8c15387e3c0f6aa4dc9efe06f02fdb663866552f1aca69"),
-    wikimedia("wm-D18", &[NegUntil, Join], "open_loop_both_week/formulas/D18_neguntil_patrol_before_delete.mfotl", "9162819fcdcf02c38ddf4ba19b5f4f5ea5c3428977b45df0bf5b64351a531f46", RC, RC_LINES, "open_loop_both_week/formulas/D18"),
+    nokia("nk-N3", &[NegUntil, Join, Projection], NOKIA_N3),
+    wikimedia("wm-D18", &[NegUntil, Join], WM_D18, RC_1M, RC_LINES, "open_loop_both_week/formulas/D18"),
     // EVENTUALLY, finite
     repo("ev-1", &[EventuallyFinite, Join], "B(x0,x1) AND EVENTUALLY [2,5] A(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:27"),
     repo("ev-2", &[EventuallyFinite, AntiJoin], "B(x0,x1) AND NOT EVENTUALLY [1,3] A(x0,x1)", S, T11, "tests/tp_eq_ts_binary.rs:26"),
-    wikimedia("wm-R6", &[EventuallyFinite, AntiJoin, Union], "open_loop_both_week/formulas/R7_patrol_latency.mfotl", "e3e6a031635f0b03ac19085a43db29c0b5f5e1a47581bd988adbd2a12a012fb8", RCA, RCA_LINES, "measure.sh (R6)"),
-    nokia("nk-N1", &[EventuallyFinite], "policies/N1_copy.mfotl", "af8150a407022472fa847326b95150677db64c02fa28fb73384336f38e04813c"),
-    nokia("nk-N2", &[EventuallyFinite], "policies/N2_participant_returns.mfotl", "4c35d5cd694963c776bac5240ee9e46f8f75e692d5083a333149bf3b9e0aadc0"),
-    nokia("nk-N4", &[EventuallyFinite, AntiJoin], "policies/N4_no_recopy.mfotl", "cbc6ae4d81f6771431fa68b814c997ee8d916fa0f07d33980786cb2f583192e8"),
+    wikimedia("wm-R6", &[EventuallyFinite, AntiJoin, Union], WM_R6, RC_A600_1M, RCA_LINES, "measure.sh (R6)"),
+    nokia("nk-N1", &[EventuallyFinite], NOKIA_N1),
+    nokia("nk-N2", &[EventuallyFinite], NOKIA_N2),
+    nokia("nk-N4", &[EventuallyFinite, AntiJoin], NOKIA_N4),
     // EVENTUALLY, unbounded
     MatrixEntry {
         unbounded_as: Some("auto"),
@@ -423,8 +418,8 @@ pub const MATRIX: &[MatrixEntry] = &[
     ),
     repo("anti-3", &[AntiJoin, Projection], "A(x0,x1) AND NOT (EXISTS x2. B(x0,x2))", S, T11, "tests/relational_island_claims.rs:197"),
     repo("anti-4", &[AntiJoin, EventuallyFinite], "A(x0,x1) AND NOT (EVENTUALLY [0,3] B(x0,x1))", S, T11, "regression_replays.sh:385"),
-    nokia("nk-N7", &[AntiJoin, OnceFinite], "policies/N7_fresh_insert.mfotl", "16e06637b7ff136da533bcc909fc6d9b6b2af061c11bea129b76b9a874372662"),
-    nokia("nk-N8", &[AntiJoin, OnceFinite], "policies/N8_fresh_copy.mfotl", "2e6002d03137a80b7e703e6e83dfe53861af7414cca81f8de384e633c8c971e1"),
+    nokia("nk-N7", &[AntiJoin, OnceFinite], NOKIA_N7),
+    nokia("nk-N8", &[AntiJoin, OnceFinite], NOKIA_N8),
     repo("union-1", &[Union, OnceFinite], "(ONCE[0,5] A(x0,x1)) OR B(x0,x1)", S, T11, "regression_replays.sh:320"),
     repo("union-2", &[Union, OnceFinite, EventuallyFinite], "B(x0,x1) AND ((ONCE [0,2] A(x0,x1)) OR (EVENTUALLY [1,2] A(x0,x1)))", S, T11, "tp_eq_ts_equivalence_test.rs:254"),
     repo("proj-1", &[Projection, AntiJoin], "EXISTS x0. EXISTS x1. (A(x0,x1) AND NOT B(x0,x1))", S, T11, "tests/relational_island_claims.rs:207"),

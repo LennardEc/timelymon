@@ -34,6 +34,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ooomonitor::parser::signature_parser::parse_signature;
 use ooomonitor::tools::external_inputs::InputRef;
 use ooomonitor::tools::paths::PATH_TO_VERIMON;
+use ooomonitor::tools::seed::SeedBase;
+use ooomonitor::tools::stable_hash::Fnv1a;
 use ooomonitor::tools::verdicts::VerdictMultiset;
 use ooomonitor::tools::verify::cell::parse_list;
 use ooomonitor::tools::verify::check::ExitClass;
@@ -210,7 +212,8 @@ pub struct ProgArgs {
     #[structopt(long)]
     in_process: bool,
 
-    /// Base seed (an integer, or `random` for the clock, printed). Default 1.
+    /// Base seed (a decimal or 0x-hex integer, or `random` for the clock,
+    /// printed). Default 1.
     #[structopt(long, default_value = "1")]
     seed: String,
 
@@ -741,9 +744,7 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
         warn_if_vacuous(&e);
         VeriMonOracle { verdicts: e, file: p }
     });
-    let mut h = ooomonitor::tools::verify::Fnv1a::default();
-    h.eat(subject.formula.as_bytes());
-    let formula_file = args.report_dir.join(format!("child_formula_{:016x}.mfotl", h.finish()));
+    let formula_file = args.report_dir.join(format!("child_formula_{:016x}.mfotl", Fnv1a::of(subject.formula.as_bytes())));
     if !formula_file.exists() {
         fs::write(&formula_file, &subject.formula).unwrap_or_else(|e| die(&format!("cannot write {}: {e}", formula_file.display())));
     }
@@ -949,14 +950,9 @@ fn main() {
         None => !legacy,
     };
     let verimon = args.verimon.clone().unwrap_or_else(|| PathBuf::from(PATH_TO_VERIMON));
-    let base_seed = match args.seed.trim() {
-        "random" => {
-            let s = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64;
-            println!("base seed (random): {s}");
-            s
-        }
-        s => s.parse().unwrap_or_else(|_| die(&format!("--seed takes an integer or `random`, not `{s}`"))),
-    };
+    let base_seed = SeedBase::parse(&args.seed)
+        .unwrap_or_else(|e| die(&format!("--seed {e}")))
+        .resolve(|s| println!("base seed (random): {s}"));
 
     println!("{}", if matrix { "subjects:" } else { "subject:" });
     let mut prepared: Vec<Prepared> = Vec::new();

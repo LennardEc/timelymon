@@ -323,7 +323,7 @@ pub(crate) use seeds::test_seeds;
 /// the line that replays it.
 #[cfg(test)]
 mod seeds {
-    use crate::tools::seed::DerivedSeed;
+    use crate::tools::seed::{DerivedSeed, SeedBase};
     use rand::seq::SliceRandom;
     use std::cell::Cell;
     use std::io::Write as _;
@@ -336,55 +336,23 @@ mod seeds {
     /// feeds the same orders every time.
     pub const DEFAULT_TEST_SEED: u64 = 0x7E57_5EED_0000_0001;
 
-    /// The value of `TIMELYMON_TEST_SEED`.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum TestSeedBase {
-        Fixed(u64),
-        Random,
-    }
-
-    impl TestSeedBase {
-        pub fn parse(text: &str) -> Result<TestSeedBase, String> {
-            let text = text.trim();
-            if text.eq_ignore_ascii_case("random") {
-                return Ok(TestSeedBase::Random);
-            }
-            let parsed = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-                Some(hex) => u64::from_str_radix(hex, 16),
-                None => text.parse::<u64>(),
+    /// The base of this test process, resolved once: `TIMELYMON_TEST_SEED`
+    /// if set, else `DEFAULT_TEST_SEED`. An unparsable value fails every test
+    /// that draws a seed.
+    pub fn process_base() -> u64 {
+        static BASE: OnceLock<u64> = OnceLock::new();
+        *BASE.get_or_init(|| {
+            let setting = match std::env::var(TEST_SEED_ENV) {
+                Ok(text) => SeedBase::parse(&text).unwrap_or_else(|e| panic!("{TEST_SEED_ENV}={e}")),
+                Err(std::env::VarError::NotPresent) => SeedBase::Fixed(DEFAULT_TEST_SEED),
+                Err(e) => panic!("{TEST_SEED_ENV}: {e}"),
             };
-            parsed.map(TestSeedBase::Fixed).map_err(|e| {
-                format!("{TEST_SEED_ENV}={text:?}: expected a decimal u64, a 0x-hex u64 or `random` ({e})")
+            // Written to the terminal directly: libtest captures eprintln! per
+            // test and shows it only on failure.
+            setting.resolve(|base| {
+                let _ = writeln!(std::io::stderr(), "{TEST_SEED_ENV}=random drew {TEST_SEED_ENV}={base:#018X}");
             })
-        }
-
-        /// The base of this test process, resolved once: `TIMELYMON_TEST_SEED`
-        /// if set, else `DEFAULT_TEST_SEED`. An unparsable value fails every
-        /// test that draws a seed.
-        pub fn of_process() -> u64 {
-            static BASE: OnceLock<u64> = OnceLock::new();
-            *BASE.get_or_init(|| {
-                let setting = match std::env::var(TEST_SEED_ENV) {
-                    Ok(text) => TestSeedBase::parse(&text).unwrap_or_else(|e| panic!("{e}")),
-                    Err(std::env::VarError::NotPresent) => TestSeedBase::Fixed(DEFAULT_TEST_SEED),
-                    Err(e) => panic!("{TEST_SEED_ENV}: {e}"),
-                };
-                setting.resolve()
-            })
-        }
-
-        fn resolve(self) -> u64 {
-            match self {
-                TestSeedBase::Fixed(base) => base,
-                TestSeedBase::Random => {
-                    let base = DerivedSeed::from_clock().value();
-                    // Written to the terminal directly: libtest captures
-                    // eprintln! per test and shows it only on failure.
-                    let _ = writeln!(std::io::stderr(), "{TEST_SEED_ENV}=random drew {TEST_SEED_ENV}={base:#018X}");
-                    base
-                }
-            }
-        }
+        })
     }
 
     /// The order in which a harness delivers its time points.
@@ -437,7 +405,7 @@ mod seeds {
     impl TestSeeds {
         /// `test` is the libtest name, `operators::...::test::name`.
         pub fn for_test(test: &'static str) -> TestSeeds {
-            TestSeeds::with_base(test, TestSeedBase::of_process())
+            TestSeeds::with_base(test, process_base())
         }
 
         pub fn with_base(test: &'static str, base: u64) -> TestSeeds {
@@ -575,23 +543,10 @@ mod seeds {
             assert!(hint.contains("call #2"), "{hint}");
             assert!(hint.contains(&format!("seed {seed:#018X}")), "{hint}");
             assert_eq!(
-                TestSeedBase::parse(&format!("{seed:#018X}")),
-                Ok(TestSeedBase::Fixed(seed)),
+                SeedBase::parse(&format!("{seed:#018X}")),
+                Ok(SeedBase::Fixed(seed)),
                 "the printed seed parses back"
             );
-        }
-
-        #[test]
-        fn base_parses_decimal_hex_and_random() {
-            assert_eq!(TestSeedBase::parse("42"), Ok(TestSeedBase::Fixed(42)));
-            assert_eq!(TestSeedBase::parse(" 0x2a "), Ok(TestSeedBase::Fixed(42)));
-            assert_eq!(TestSeedBase::parse("0X7E575EED00000001"), Ok(TestSeedBase::Fixed(DEFAULT_TEST_SEED)));
-            assert_eq!(TestSeedBase::parse("18446744073709551615"), Ok(TestSeedBase::Fixed(u64::MAX)));
-            assert_eq!(TestSeedBase::parse("random"), Ok(TestSeedBase::Random));
-            assert_eq!(TestSeedBase::parse("RANDOM"), Ok(TestSeedBase::Random));
-            for bad in ["", "-1", "0x", "0xg", "12a", "18446744073709551616"] {
-                assert!(TestSeedBase::parse(bad).is_err(), "{bad:?} parsed");
-            }
         }
 
         #[test]
@@ -599,7 +554,7 @@ mod seeds {
             let seeds = test_seeds!();
             let module = module_path!().split_once("::").unwrap().1;
             assert_eq!(seeds.test(), format!("{module}::macro_names_the_test_as_libtest_does"));
-            assert_eq!(seeds.base(), TestSeedBase::of_process());
+            assert_eq!(seeds.base(), process_base());
         }
 
         #[test]

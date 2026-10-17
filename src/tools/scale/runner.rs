@@ -10,10 +10,11 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::lanes::Feed;
 use super::timing::TimeL;
+use crate::tools::deadline::{signal_group, Deadline, Stop, Waited};
 use crate::tools::prefixed::strip_due_prefix;
 use crate::tools::verdicts::{M1Stats, VerdictMultiset};
 
@@ -196,17 +197,11 @@ impl Pipes {
     }
 }
 
-/// How the wait for a process ended.
-struct Waited {
-    status: Option<ExitStatus>,
-    timed_out: bool,
-}
-
 /// A spawned process and the threads that serve its pipes.
 pub struct ProcessRun {
     child: Child,
     spec: ProcessSpec,
-    started: Instant,
+    deadline: Deadline,
     pipes: Pipes,
 }
 
@@ -228,9 +223,9 @@ impl ProcessRun {
             return Err(io::Error::new(io::ErrorKind::NotFound, format!("{}: no such input", spec.input.display())));
         }
         let mut child = cmd.spawn()?;
-        let started = Instant::now();
+        let deadline = Deadline::start(Some(spec.timeout), POLL, Stop::TerminateGroup { grace: KILL_GRACE });
         match Pipes::start(spec.feed, &mut child, &spec.input) {
-            Ok(pipes) => Ok(ProcessRun { child, spec: spec.clone(), started, pipes }),
+            Ok(pipes) => Ok(ProcessRun { child, spec: spec.clone(), deadline, pipes }),
             Err(e) => {
                 signal_group(child.id() as libc::pid_t, libc::SIGKILL);
                 let _ = child.wait();
@@ -262,57 +257,17 @@ impl ProcessRun {
         outcome
     }
 
+    /// The deadline wait (SIGTERM, then SIGKILL to the group); an error of
+    /// `try_wait` falls back to a plain wait.
     fn wait_with_deadline(&mut self) -> Waited {
-        loop {
-            match self.child.try_wait() {
-                Ok(Some(status)) => return Waited { status: Some(status), timed_out: false },
-                Ok(None) => {}
-                Err(_) => return Waited { status: self.child.wait().ok(), timed_out: false },
-            }
-            if self.started.elapsed() >= self.spec.timeout {
-                return Waited { status: self.terminate_group(), timed_out: true };
-            }
-            std::thread::sleep(POLL);
-        }
-    }
-
-    /// SIGTERM to the group; SIGKILL once the grace period ends with any member left.
-    fn terminate_group(&mut self) -> Option<ExitStatus> {
-        let group = self.child.id() as libc::pid_t;
-        signal_group(group, libc::SIGTERM);
-        let grace_end = Instant::now() + KILL_GRACE;
-        let mut status = None;
-        loop {
-            if status.is_none() {
-                status = self.child.try_wait().ok().flatten();
-            }
-            if status.is_some() && !group_alive(group) {
-                return status;
-            }
-            if Instant::now() >= grace_end {
-                signal_group(group, libc::SIGKILL);
-                return status.or_else(|| self.child.wait().ok());
-            }
-            std::thread::sleep(POLL);
-        }
+        let child = &mut self.child;
+        self.deadline.wait(child).unwrap_or_else(|_| Waited { status: child.wait().ok(), timed_out: false })
     }
 }
 
 /// Runs one process to its end.
 pub fn run_process(spec: &ProcessSpec) -> io::Result<ProcessOutcome> {
     Ok(ProcessRun::start(spec)?.finish())
-}
-
-fn signal_group(group: libc::pid_t, signal: libc::c_int) {
-    // SAFETY: kill with a negative pid signals the process group; no memory is touched.
-    unsafe {
-        libc::kill(-group, signal);
-    }
-}
-
-fn group_alive(group: libc::pid_t) -> bool {
-    // SAFETY: signal 0 only checks whether the group has a member.
-    unsafe { libc::kill(-group, 0) == 0 }
 }
 
 fn read_verdicts<R: BufRead>(r: R) -> VerdictsRead {

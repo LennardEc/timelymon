@@ -8,7 +8,11 @@
 
 use std::ffi::OsString;
 
-use crate::tools::external_inputs::{InputRef, Root};
+use crate::tools::external_inputs::agreed::{
+    NOKIA_N1, NOKIA_N2, NOKIA_N3, NOKIA_N4, NOKIA_N5, NOKIA_N6, NOKIA_N7, NOKIA_N8, NOKIA_SIG, NOKIA_STREAM, RC_1M, RC_A600_1M,
+    RC_SIG, WM_R1, WM_R2, WM_R3, WM_R4, WM_R5, WM_R6, WM_R7,
+};
+use crate::tools::external_inputs::InputRef;
 
 /// How a lane's input reaches the monitor's stdin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,32 +79,6 @@ impl Lane {
     }
 }
 
-const RC_1M: InputRef = InputRef {
-    root: Root::RcExcerpts,
-    rel: "rc_1M.log",
-    sha256: "5b7cffb63297ad6fc8e7f9293599023dc4626af6e5842a250540edb89cc9cab2",
-};
-const RC_A600_1M: InputRef = InputRef {
-    root: Root::RcExcerpts,
-    rel: "rc_a600_1M.log",
-    sha256: "2f800395559b433ffb152249d6e8d2a8c7dbdaa7cbf79f490409cb4e26984dec",
-};
-const RC_SIG: InputRef = InputRef {
-    root: Root::WikimediaLive,
-    rel: "recentchange.sig",
-    sha256: "261ac0f1e9848632f52bcd59f14a4d0f521f6bfc979ec633b17f3a90bdf601d8",
-};
-const NOKIA_STREAM: InputRef = InputRef {
-    root: Root::NokiaSynthetic,
-    rel: "stream.prefixed",
-    sha256: "a0bc0508d6e32addb0e2b4e2abaa0be94e28eed11ef087b349b70697dc46ab98",
-};
-const NOKIA_SIG: InputRef = InputRef {
-    root: Root::NokiaSynthetic,
-    rel: "nokia.sig",
-    sha256: "3072014afb0029e9c5c0a6beeedfa823f450a399f172be7465d48467fe2a9624",
-};
-
 /// measure.sh's default flags, for all seven Wikimedia lanes.
 const WIKIMEDIA_FLAGS: &[&str] = &["--tp-eq-ts", "-w", "1", "-m", "1"];
 /// run.py's TimelyMon lockstep flags.
@@ -112,19 +90,12 @@ const NOKIA_BULK_FLAGS: &[&str] = &["-w", "1", "-m", "1"];
 const WIKIMEDIA_TIMEOUT_S: u64 = 1500;
 const NOKIA_TIMEOUT_S: u64 = 600;
 
-const fn wikimedia(
-    id: &'static str,
-    artifact: &'static str,
-    formula_rel: &'static str,
-    formula_sha256: &'static str,
-    input: InputRef,
-    dev_a: &'static str,
-) -> Lane {
+const fn wikimedia(id: &'static str, artifact: &'static str, formula: InputRef, input: InputRef, dev_a: &'static str) -> Lane {
     Lane {
         id,
         artifact,
         group: LaneGroup::Wikimedia,
-        formula: InputRef { root: Root::WikimediaLive, rel: formula_rel, sha256: formula_sha256 },
+        formula,
         sig: RC_SIG,
         input,
         feed: Feed::File,
@@ -134,13 +105,7 @@ const fn wikimedia(
     }
 }
 
-const fn nokia(
-    id: &'static str,
-    artifact: &'static str,
-    formula_rel: &'static str,
-    formula_sha256: &'static str,
-    group: LaneGroup,
-) -> Lane {
+const fn nokia(id: &'static str, artifact: &'static str, formula: InputRef, group: LaneGroup) -> Lane {
     let (feed, flags) = match group {
         LaneGroup::NokiaBulk => (Feed::StripPrefix, NOKIA_BULK_FLAGS),
         _ => (Feed::Lockstep, NOKIA_LOCKSTEP_FLAGS),
@@ -149,7 +114,7 @@ const fn nokia(
         id,
         artifact,
         group,
-        formula: InputRef { root: Root::NokiaSynthetic, rel: formula_rel, sha256: formula_sha256 },
+        formula,
         sig: NOKIA_SIG,
         input: NOKIA_STREAM,
         feed,
@@ -159,46 +124,30 @@ const fn nokia(
     }
 }
 
-const R1_SHA: &str = "08bbe414f60071b80eb94913469f0a98f4e097be3bf7c5768ec0a216127f8374";
-const R2_SHA: &str = "a73cbb6b545fe44e83bf4b76605e0800f6a0d50034d84821a50232ede6ee63cb";
-const R3_SHA: &str = "cdf16604f87c6924e960e2a997922666ce69ecc0e5a958a883adfee62a4694bb";
-const R4_SHA: &str = "97f503c3ae94ca3065846dc40d9731415a71775e148961fda8b2fd4e39b5fa8f";
-const R5_SHA: &str = "3e28d8df2aacf2de42afbf628c1a2713cbf2e837842e386c1f209fe53b7ab351";
-const R6_SHA: &str = "e3e6a031635f0b03ac19085a43db29c0b5f5e1a47581bd988adbd2a12a012fb8";
-const R7_SHA: &str = "c5c9e0c0e6789ae4a9d3c0820d7e240c94a54b7b563e751cd75f50d7177d914d";
-const N1_SHA: &str = "af8150a407022472fa847326b95150677db64c02fa28fb73384336f38e04813c";
-const N2_SHA: &str = "4c35d5cd694963c776bac5240ee9e46f8f75e692d5083a333149bf3b9e0aadc0";
-const N3_SHA: &str = "d4ed3fe5c79d8fd5fa8c15387e3c0f6aa4dc9efe06f02fdb663866552f1aca69";
-const N4_SHA: &str = "cbc6ae4d81f6771431fa68b814c997ee8d916fa0f07d33980786cb2f583192e8";
-const N5_SHA: &str = "66c10ccb7ad8514b23bb70d5c19b5ec3419766c159cead69b918b9ece37fd660";
-const N6_SHA: &str = "b944b155357210d855d9eda1a2e85f41699404ddb3dc3c4edaaf2b12ef1fc534";
-const N7_SHA: &str = "16e06637b7ff136da533bcc909fc6d9b6b2af061c11bea129b76b9a874372662";
-const N8_SHA: &str = "2e6002d03137a80b7e703e6e83dfe53861af7414cca81f8de384e633c8c971e1";
-
 pub const LANES: &[Lane] = &[
-    wikimedia("R1", "R1_bot_like_editing", "progress_free_week/formulas/R1_bot_like_editing.mfotl", R1_SHA, RC_1M, "R1_a"),
-    wikimedia("R2", "R2_move_war", "progress_free_week/formulas/R2_move_war.mfotl", R2_SHA, RC_1M, "R2_a"),
-    wikimedia("R3", "R3_delete_recreate", "progress_free_week/formulas/R3_delete_recreate.mfotl", R3_SHA, RC_1M, "R3_a"),
-    wikimedia("R4", "R4_crosswiki_burst", "progress_free_week/formulas/R4_crosswiki_burst.mfotl", R4_SHA, RC_1M, "R4_a"),
-    wikimedia("R5", "R6_block_evasion", "open_loop_both_week/formulas/R6_block_evasion.mfotl", R5_SHA, RC_A600_1M, "R5_a"),
-    wikimedia("R6", "R7_patrol_latency", "open_loop_both_week/formulas/R7_patrol_latency.mfotl", R6_SHA, RC_A600_1M, "R6_a"),
-    wikimedia("R7", "R8_mass_deletion", "open_loop_both_week/formulas/R8_mass_deletion.mfotl", R7_SHA, RC_A600_1M, "R7_a"),
-    nokia("N1", "N1_copy", "policies/N1_copy.mfotl", N1_SHA, LaneGroup::Nokia),
-    nokia("N2", "N2_participant_returns", "policies/N2_participant_returns.mfotl", N2_SHA, LaneGroup::Nokia),
-    nokia("N3", "N3_first_copy", "policies/N3_first_copy.mfotl", N3_SHA, LaneGroup::Nokia),
-    nokia("N4", "N4_no_recopy", "policies/N4_no_recopy.mfotl", N4_SHA, LaneGroup::Nokia),
-    nokia("N5", "N5_provenance", "policies/N5_provenance.mfotl", N5_SHA, LaneGroup::Nokia),
-    nokia("N6", "N6_participant_burst", "policies/N6_participant_burst.mfotl", N6_SHA, LaneGroup::Nokia),
-    nokia("N7", "N7_fresh_insert", "policies/N7_fresh_insert.mfotl", N7_SHA, LaneGroup::Nokia),
-    nokia("N8", "N8_fresh_copy", "policies/N8_fresh_copy.mfotl", N8_SHA, LaneGroup::Nokia),
-    nokia("N1-bulk", "N1_copy", "policies/N1_copy.mfotl", N1_SHA, LaneGroup::NokiaBulk),
-    nokia("N2-bulk", "N2_participant_returns", "policies/N2_participant_returns.mfotl", N2_SHA, LaneGroup::NokiaBulk),
-    nokia("N3-bulk", "N3_first_copy", "policies/N3_first_copy.mfotl", N3_SHA, LaneGroup::NokiaBulk),
-    nokia("N4-bulk", "N4_no_recopy", "policies/N4_no_recopy.mfotl", N4_SHA, LaneGroup::NokiaBulk),
-    nokia("N5-bulk", "N5_provenance", "policies/N5_provenance.mfotl", N5_SHA, LaneGroup::NokiaBulk),
-    nokia("N6-bulk", "N6_participant_burst", "policies/N6_participant_burst.mfotl", N6_SHA, LaneGroup::NokiaBulk),
-    nokia("N7-bulk", "N7_fresh_insert", "policies/N7_fresh_insert.mfotl", N7_SHA, LaneGroup::NokiaBulk),
-    nokia("N8-bulk", "N8_fresh_copy", "policies/N8_fresh_copy.mfotl", N8_SHA, LaneGroup::NokiaBulk),
+    wikimedia("R1", "R1_bot_like_editing", WM_R1, RC_1M, "R1_a"),
+    wikimedia("R2", "R2_move_war", WM_R2, RC_1M, "R2_a"),
+    wikimedia("R3", "R3_delete_recreate", WM_R3, RC_1M, "R3_a"),
+    wikimedia("R4", "R4_crosswiki_burst", WM_R4, RC_1M, "R4_a"),
+    wikimedia("R5", "R6_block_evasion", WM_R5, RC_A600_1M, "R5_a"),
+    wikimedia("R6", "R7_patrol_latency", WM_R6, RC_A600_1M, "R6_a"),
+    wikimedia("R7", "R8_mass_deletion", WM_R7, RC_A600_1M, "R7_a"),
+    nokia("N1", "N1_copy", NOKIA_N1, LaneGroup::Nokia),
+    nokia("N2", "N2_participant_returns", NOKIA_N2, LaneGroup::Nokia),
+    nokia("N3", "N3_first_copy", NOKIA_N3, LaneGroup::Nokia),
+    nokia("N4", "N4_no_recopy", NOKIA_N4, LaneGroup::Nokia),
+    nokia("N5", "N5_provenance", NOKIA_N5, LaneGroup::Nokia),
+    nokia("N6", "N6_participant_burst", NOKIA_N6, LaneGroup::Nokia),
+    nokia("N7", "N7_fresh_insert", NOKIA_N7, LaneGroup::Nokia),
+    nokia("N8", "N8_fresh_copy", NOKIA_N8, LaneGroup::Nokia),
+    nokia("N1-bulk", "N1_copy", NOKIA_N1, LaneGroup::NokiaBulk),
+    nokia("N2-bulk", "N2_participant_returns", NOKIA_N2, LaneGroup::NokiaBulk),
+    nokia("N3-bulk", "N3_first_copy", NOKIA_N3, LaneGroup::NokiaBulk),
+    nokia("N4-bulk", "N4_no_recopy", NOKIA_N4, LaneGroup::NokiaBulk),
+    nokia("N5-bulk", "N5_provenance", NOKIA_N5, LaneGroup::NokiaBulk),
+    nokia("N6-bulk", "N6_participant_burst", NOKIA_N6, LaneGroup::NokiaBulk),
+    nokia("N7-bulk", "N7_fresh_insert", NOKIA_N7, LaneGroup::NokiaBulk),
+    nokia("N8-bulk", "N8_fresh_copy", NOKIA_N8, LaneGroup::NokiaBulk),
 ];
 
 /// The names `lane_set` accepts.
