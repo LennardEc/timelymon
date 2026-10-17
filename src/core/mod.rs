@@ -5,3 +5,6 @@
 //! root itself would see this module under that name.
 
 pub mod run;
+
+#[cfg(any(test, debug_assertions, feature = "checks"))]
+pub(crate) mod legacy;

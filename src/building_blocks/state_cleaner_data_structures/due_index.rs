@@ -42,6 +42,7 @@
 //! window that ends late keeps dead state longer and one that ends early costs
 //! a visit that files the key again; neither changes a verdict.
 
+use crate::core::run::{Run, RunSet};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{SettledCut, TDataTime};
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,30 +146,6 @@ fn latest_live(cut: &SettledCut, start: usize, finish: usize) -> Option<usize> {
     (low > start).then(|| low - 1)
 }
 
-/// `cur` minus `prev`, both sorted and disjoint closed ranges.
-fn newly_settled(cur: &[(usize, usize)], prev: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    for &(lo, hi) in cur {
-        let mut lo = lo;
-        for &(plo, phi) in prev {
-            if phi < lo || plo > hi {
-                continue;
-            }
-            if plo > lo {
-                out.push((lo, plo - 1));
-            }
-            lo = phi.saturating_add(1);
-            if lo > hi {
-                break;
-            }
-        }
-        if lo <= hi {
-            out.push((lo, hi));
-        }
-    }
-    out
-}
-
 pub struct DueIndex {
     /// (blocker, key id): keys with a known finish, by the latest time point
     /// of their window that was live when they were last looked at. Under
@@ -197,12 +174,18 @@ pub struct DueIndex {
     /// Highest time point registered: with no input tail left, every time
     /// point up to it is settled outside the remaining islands.
     highest: Option<usize>,
-    /// The settled set of the last pass, and its regions.
+    /// The settled set of the last pass, and its settled stretches.
     last_cut: Option<SettledCut>,
     /// The highest ceiling a pass has seen: once no tail is left, everything
     /// below it stays settled outside the islands, even past `highest`.
     ceiling: usize,
-    last_regions: Vec<(usize, usize)>,
+    /// The settled stretches of the last pass.
+    last_settled: RunSet,
+    /// A pass's own settled stretches; it becomes `last_settled` at the end
+    /// of the pass, which hands the old one back for the next.
+    settled_now: RunSet,
+    /// The stretches a pass settled since the last one.
+    newly_settled: RunSet,
     /// Window start -> number of keys whose window starts there, kept when
     /// the operator asks for `lowest_start`.
     starts: Option<BTreeMap<usize, u32>>,
@@ -226,7 +209,9 @@ impl DueIndex {
             highest: None,
             last_cut: None,
             ceiling: 0,
-            last_regions: Vec::new(),
+            last_settled: RunSet::new(),
+            settled_now: RunSet::new(),
+            newly_settled: RunSet::new(),
             starts: None,
             checked: 0,
         }
@@ -411,9 +396,14 @@ impl DueIndex {
             out.push(id);
         }
         let regions = cut.settled_regions();
+        self.settled_now.clear();
+        self.settled_now.extend_sorted(regions.iter().map(|&(lo, hi)| Run::new(lo, hi)));
+        self.settled_now.subtract_into(&self.last_settled, &mut self.newly_settled);
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        self.check_against_legacy(&regions);
         let mut look = Vec::new();
-        for (lo, hi) in newly_settled(&regions, &self.last_regions) {
-            look.extend(self.blocked.range((lo, 0)..=(hi, u32::MAX)).copied());
+        for run in self.newly_settled.as_slice() {
+            look.extend(self.blocked.range((run.lo, 0)..=(run.hi, u32::MAX)).copied());
         }
         for id in self.fresh.drain(..) {
             let blocker = self.filed[id as usize];
@@ -423,7 +413,7 @@ impl DueIndex {
         }
         self.ceiling = self.ceiling.max(cut.ceiling());
         self.last_cut = Some(cut.clone());
-        self.last_regions = regions;
+        std::mem::swap(&mut self.last_settled, &mut self.settled_now);
         for (blocker, id) in look {
             // a fresh key can also lie in a newly settled range
             if !self.blocked.remove(&(blocker, id)) {
@@ -444,6 +434,26 @@ impl DueIndex {
                 }
             }
         }
+    }
+
+    /// The pass's settled stretches arrive normalised (a live stretch
+    /// separates any two of them, and none reaches `usize::MAX`, where the
+    /// frozen subtraction would repeat its last point), so they are the run
+    /// list of `settled_now` unchanged, and `newly_settled` is what the
+    /// frozen range subtraction gives for them.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_against_legacy(&self, regions: &[(usize, usize)]) {
+        let tuples = |set: &RunSet| -> Vec<(usize, usize)> { set.as_slice().iter().map(|r| (r.lo, r.hi)).collect() };
+        assert_eq!(tuples(&self.settled_now), regions, "due index: settled regions are not normalised");
+        assert!(
+            regions.last().is_none_or(|&(_, hi)| hi < usize::MAX),
+            "due index: a settled region reaches usize::MAX: {regions:?}"
+        );
+        assert_eq!(
+            tuples(&self.newly_settled),
+            crate::core::legacy::subtract_ranges(regions, &tuples(&self.last_settled)),
+            "due index: newly settled stretches differ from the frozen subtraction"
+        );
     }
 
     /// The window key `id` is filed under.
