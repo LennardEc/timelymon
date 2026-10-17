@@ -45,7 +45,7 @@ use ooomonitor::tools::verify::oracle::{apply_unbounded_translation, ensure_orac
 use ooomonitor::tools::verify::plan::{sample_cells, PlanCell, PlanDims, PlannedRun, Repeats, RunPlan, Subject};
 use ooomonitor::tools::verify::process::RunWatchdog;
 use ooomonitor::tools::verify::report::{
-    write_cells_tsv, write_report_json, write_runs_tsv, CellRow, JsonValue, Oracles, ReportMeta, RunRow,
+    write_cells_tsv, write_report_json, write_runs_tsv, CellRow, JsonValue, Oracles, ReferenceRun, ReportMeta, RunRow,
 };
 use ooomonitor::tools::verify::schedule::{read_order_file, replay_order_len};
 use ooomonitor::tools::verify::{
@@ -343,9 +343,14 @@ pub struct ProgArgs {
     #[structopt(long, hidden = true)]
     child_out: Option<PathBuf>,
 
-    /// Test hook: the child aborts before it runs.
+    /// Test hook: the child aborts before it runs (given to the parent: every
+    /// child except the reference's).
     #[structopt(long, hidden = true)]
     child_abort_for_test: bool,
+
+    /// Test hook: the reference run's child aborts before it runs.
+    #[structopt(long, hidden = true)]
+    reference_abort_for_test: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -497,14 +502,14 @@ struct VeriMonOracle {
     file: PathBuf,
 }
 
-/// A subject ready to run: its trace, oracles and the formula file children
-/// read; `reference` holds the reference run's verdicts once it finished.
+/// A subject ready to run: its trace, oracles, the formula file children
+/// read, and its reference run.
 struct Prepared {
     subject: Subject,
     trace: Arc<Trace>,
     oracles: OracleUse,
     verimon: Option<VeriMonOracle>,
-    reference: Option<VerdictMultiset>,
+    reference: ReferenceRun,
     formula_file: PathBuf,
 }
 
@@ -748,7 +753,7 @@ fn prepare(subject: Subject, args: &ProgArgs, mode: OracleMode, verimon: &Path) 
     if !formula_file.exists() {
         fs::write(&formula_file, &subject.formula).unwrap_or_else(|e| die(&format!("cannot write {}: {e}", formula_file.display())));
     }
-    Prepared { subject, trace, oracles, verimon: verimon_oracle, reference: None, formula_file }
+    Prepared { subject, trace, oracles, verimon: verimon_oracle, reference: ReferenceRun::Pending, formula_file }
 }
 
 /// The job of a planned run.
@@ -1049,7 +1054,7 @@ fn main() {
             .map(|(r, job)| PoolJob {
                 job: job.clone(),
                 formula_file: prepared[r.subject].formula_file.clone(),
-                abort_for_test: args.child_abort_for_test && !r.reference,
+                abort_for_test: if r.reference { args.reference_abort_for_test } else { args.child_abort_for_test },
             })
             .collect();
         ChildPool::start(runner, pool_jobs, args.jobs)
@@ -1067,7 +1072,7 @@ fn main() {
         let key = LedgerKey { entry: p.subject.id.clone(), flags: flags.label(), cell: run.cell.key(), workers: run.workers };
         let oracles = Oracles {
             verimon: p.verimon.as_ref().map(|v| &v.verdicts),
-            reference: if run.reference || !p.oracles.invariance { None } else { p.reference.as_ref() },
+            reference: p.reference.oracle_for(run.reference, p.oracles.invariance),
             strict_multiset: args.strict_multiset,
             settled_fails,
             sample_cap: 1000,
@@ -1094,17 +1099,14 @@ fn main() {
         if pool.is_some() {
             let _ = fs::remove_file(&result.stderr);
         }
-        let expected_tps = p.verimon.as_ref().map(|v| &v.verdicts).or(p.reference.as_ref()).map(|e| e.time_points());
+        let expected_tps = p.verimon.as_ref().map(|v| &v.verdicts).or(p.reference.verdicts()).map(|e| e.time_points());
         print_run(&row, args.max_diff_tps.max(1), args.max_diff_vals.max(1), expected_tps);
         if run.reference {
-            match result.record {
-                Some(record) => prepared[run.subject].reference = Some(record.verdicts),
-                None if prepared[run.subject].oracles.invariance => println!(
-                    "  note: the reference run of {} failed; its other runs are not checked for invariance",
-                    prepared[run.subject].subject.id
-                ),
-                None => {}
+            let p = &mut prepared[run.subject];
+            if result.record.is_none() && p.oracles.invariance {
+                println!("  note: the reference run of {} left no verdicts; its other runs fail with no-oracle", p.subject.id);
             }
+            p.reference.finish(result.record.map(|r| r.verdicts));
         }
         let failed = !row.pass();
         rows.push(row);

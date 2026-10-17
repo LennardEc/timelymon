@@ -10,7 +10,8 @@ use std::io::Write;
 use std::path::Path;
 
 /// The failure kinds of a run or a cell: `missing`, `spurious`, `count`,
-/// `settled`, `panic:<class>`, `abort`, `timeout`, `exit:<n>`, `guard`.
+/// `settled`, `no-oracle`, `panic:<class>`, `abort`, `timeout`, `exit:<n>`,
+/// `guard`.
 /// Rendered sorted and `+`-joined; empty for no failure.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Signature(BTreeSet<String>);

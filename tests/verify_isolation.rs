@@ -45,6 +45,42 @@ fn a_child_that_aborts_is_recorded_not_fatal() {
     let _ = std::fs::remove_dir_all(&reports);
 }
 
+/// The same two cells, but the hook aborts the reference run's child: the
+/// reference is judged first (plan order) and fails with `abort`; the other
+/// run, which finished, fails with `no-oracle` instead of passing unchecked.
+#[test]
+fn a_missing_reference_leaves_the_other_runs_without_an_oracle() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let reports = std::env::temp_dir().join(format!("verify_no_oracle_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&reports);
+    let out = Command::new(env!("CARGO_BIN_EXE_verify"))
+        .current_dir(&root)
+        .args(["--entry", "once-1", "--workers", "1", "--modes", "in-order,reverse", "--timestamps", "first"])
+        .args(["--claims", "none", "--oracle", "invariance", "--reference-abort-for-test", "--report-dir"])
+        .arg(&reports)
+        .arg("--ledger")
+        .arg(reports.join("no_ledger.tsv"))
+        .output()
+        .expect("verify runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "stdout:\n{stdout}\nstderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    let runs = std::fs::read_dir(&reports)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.file_name().unwrap().to_string_lossy().starts_with("runs_"))
+        .expect("runs.tsv written");
+    let text = std::fs::read_to_string(runs).unwrap();
+    let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
+    let col = |name: &str| rows[0].iter().position(|c| *c == name).unwrap();
+    let (cell, reference, exit, kinds) = (col("cell"), col("reference"), col("exit"), col("kinds"));
+    assert_eq!(rows.len(), 3, "{text}");
+    assert_eq!((rows[1][cell], rows[1][reference]), ("in-order/first/none", "1"), "the reference is judged first: {text}");
+    assert!(rows[1][exit].starts_with("abort") && rows[1][kinds] == "abort", "{text}");
+    assert_eq!((rows[2][cell], rows[2][exit], rows[2][kinds]), ("reverse/first/none", "ok", "no-oracle"), "{text}");
+    assert!(stdout.contains("its other runs fail with no-oracle"), "{stdout}");
+    let _ = std::fs::remove_dir_all(&reports);
+}
+
 /// Children on three threads: the rows still come back in plan order (the
 /// reference first, then cell by cell, seed by seed).
 #[test]

@@ -48,13 +48,68 @@ impl RunSummary {
     }
 }
 
+/// The state of a subject's reference run (the invariance oracle). The plan
+/// runs it first in the subject's block and runs are judged in plan order,
+/// so every other run of the subject is judged after it finished.
+#[derive(Clone, Debug, Default)]
+pub enum ReferenceRun {
+    #[default]
+    Pending,
+    /// Its verdicts.
+    Finished(VerdictMultiset),
+    /// It left no verdicts (a crash, an abort or a timeout).
+    Failed,
+}
+
+impl ReferenceRun {
+    /// Records how the reference run ended: its verdicts, or `None`.
+    pub fn finish(&mut self, verdicts: Option<VerdictMultiset>) {
+        assert!(matches!(self, ReferenceRun::Pending), "a subject's reference run finished twice");
+        *self = verdicts.map_or(ReferenceRun::Failed, ReferenceRun::Finished);
+    }
+
+    pub fn verdicts(&self) -> Option<&VerdictMultiset> {
+        match self {
+            ReferenceRun::Finished(v) => Some(v),
+            ReferenceRun::Pending | ReferenceRun::Failed => None,
+        }
+    }
+
+    /// What a run of the subject is compared with for invariance: nothing
+    /// for the reference itself or a subject without the invariance oracle.
+    /// Panics when another run is judged before the reference finished,
+    /// which the plan order rules out.
+    pub fn oracle_for(&self, is_reference: bool, invariance: bool) -> Reference<'_> {
+        match self {
+            _ if is_reference => Reference::IsReference,
+            _ if !invariance => Reference::NotUsed,
+            ReferenceRun::Finished(v) => Reference::Ready(v),
+            ReferenceRun::Failed => Reference::Missing,
+            ReferenceRun::Pending => panic!("a run is judged before its subject's reference run (plan order)"),
+        }
+    }
+}
+
+/// The invariance oracle of one run.
+#[derive(Clone, Copy, Debug)]
+pub enum Reference<'a> {
+    /// The subject is not checked for invariance.
+    NotUsed,
+    /// This run is the reference.
+    IsReference,
+    /// The reference run's verdicts, compared as multisets.
+    Ready(&'a VerdictMultiset),
+    /// The subject is checked for invariance, but its reference run left no
+    /// verdicts: the run fails with `no-oracle` instead of passing unchecked.
+    Missing,
+}
+
 /// What a run's verdicts are compared with.
 #[derive(Clone, Copy)]
 pub struct Oracles<'a> {
     /// VeriMon's verdicts, compared as sets (MonPoly deduplicates its input).
     pub verimon: Option<&'a VerdictMultiset>,
-    /// The reference run's verdicts, compared as multisets.
-    pub reference: Option<&'a VerdictMultiset>,
+    pub reference: Reference<'a>,
     /// `--strict-multiset`: a duplicate verdict fails the run.
     pub strict_multiset: bool,
     /// A verdict after SETTLED fails the run (`--settled-check fail`); else
@@ -88,7 +143,7 @@ pub struct RunRow {
 impl RunRow {
     /// Judges a run: its exit class, the guard, the settled check, and each
     /// oracle (VeriMon by set; the reference by multiset, `count` when only
-    /// the counts differ).
+    /// the counts differ; `no-oracle` when the reference is missing).
     pub fn judge(key: LedgerKey, run: usize, repeat: usize, seed: Option<u64>, reference: bool, exit: ExitClass, record: Option<&RunRecord>, oracles: &Oracles) -> RunRow {
         let mut kinds = Signature::default();
         if let Some(k) = exit.kind() {
@@ -96,6 +151,9 @@ impl RunRow {
         }
         let summary = record.map(RunSummary::of);
         let (mut verimon, mut invariance) = (None, None);
+        if let Reference::Missing = oracles.reference {
+            kinds.add("no-oracle");
+        }
         if let (Some(record), Some(s)) = (record, &summary) {
             if !s.guard.is_clean() {
                 kinds.add("guard");
@@ -116,7 +174,7 @@ impl RunRow {
                 }
                 verimon = Some(d);
             }
-            if let Some(reference) = oracles.reference {
+            if let Reference::Ready(reference) = oracles.reference {
                 let d = reference.diff(&record.verdicts, oracles.sample_cap);
                 if d.only_left > 0 {
                     kinds.add("missing");
@@ -412,7 +470,7 @@ mod tests {
     #[test]
     fn runs_are_judged_by_every_check() {
         let (reference, _) = VerdictMultiset::from_m1_text("(1): Time point(s) 1-2\n".as_bytes()).unwrap();
-        let oracles = Oracles { verimon: Some(&reference), reference: Some(&reference), strict_multiset: false, settled_fails: true, sample_cap: 5 };
+        let oracles = Oracles { verimon: Some(&reference), reference: Reference::Ready(&reference), strict_multiset: false, settled_fails: true, sample_cap: 5 };
         let same = record("(1): Time point(s) 1-2\n");
         let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Ok, Some(&same), &oracles);
         assert!(row.pass(), "{:?}", row.kinds);
@@ -434,14 +492,59 @@ mod tests {
         let row = RunRow::judge(key(2), 0, 0, None, false, ExitClass::Abort { signal: 6 }, None, &oracles);
         assert_eq!(row.kinds.render(), "abort");
         let strict = Oracles { strict_multiset: true, ..oracles };
-        let row = RunRow::judge(key(1), 0, 0, None, false, ExitClass::Ok, Some(&doubled), &Oracles { reference: None, ..strict });
+        let row = RunRow::judge(key(1), 0, 0, None, false, ExitClass::Ok, Some(&doubled), &Oracles { reference: Reference::NotUsed, ..strict });
         assert_eq!(row.kinds.render(), "count");
+    }
+
+    #[test]
+    fn a_missing_reference_is_a_failure_and_no_reference_is_none() {
+        let ok = record("(1): Time point(s) 1\n");
+        let judge = |reference: Reference, verimon: Option<&VerdictMultiset>| {
+            let oracles = Oracles { verimon, reference, strict_multiset: false, settled_fails: true, sample_cap: 5 };
+            RunRow::judge(key(1), 0, 0, None, false, ExitClass::Ok, Some(&ok), &oracles).kinds.render()
+        };
+        assert_eq!(judge(Reference::Missing, None), "no-oracle");
+        assert_eq!(judge(Reference::Missing, Some(&ok.verdicts)), "no-oracle", "invariance was required");
+        assert_eq!(judge(Reference::NotUsed, None), "", "VeriMon-only or --oracle none");
+        assert_eq!(judge(Reference::IsReference, None), "");
+        let oracles = Oracles { verimon: None, reference: Reference::Missing, strict_multiset: false, settled_fails: true, sample_cap: 5 };
+        let crashed = RunRow::judge(key(1), 0, 0, None, false, ExitClass::Timeout, None, &oracles);
+        assert_eq!(crashed.kinds.render(), "no-oracle+timeout");
+    }
+
+    #[test]
+    fn the_reference_run_decides_what_the_other_runs_are_compared_with() {
+        let mut run = ReferenceRun::default();
+        assert!(matches!(run.oracle_for(true, true), Reference::IsReference));
+        assert!(matches!(run.oracle_for(false, false), Reference::NotUsed));
+        run.finish(Some(record("(1): Time point(s) 1\n").verdicts));
+        assert!(matches!(run.oracle_for(false, true), Reference::Ready(v) if v.total() == 1));
+        assert!(matches!(run.oracle_for(true, true), Reference::IsReference));
+        let mut failed = ReferenceRun::default();
+        failed.finish(None);
+        assert!(matches!(failed.oracle_for(false, true), Reference::Missing));
+        assert!(matches!(failed.oracle_for(false, false), Reference::NotUsed));
+        assert!(failed.verdicts().is_none() && run.verdicts().is_some());
+    }
+
+    #[test]
+    #[should_panic(expected = "plan order")]
+    fn a_run_judged_before_its_reference_is_refused() {
+        let _ = ReferenceRun::Pending.oracle_for(false, true);
+    }
+
+    #[test]
+    #[should_panic(expected = "finished twice")]
+    fn a_reference_finishes_once() {
+        let mut run = ReferenceRun::default();
+        run.finish(None);
+        run.finish(None);
     }
 
     #[test]
     fn cells_group_runs_and_reports_are_written() {
         let (reference, _) = VerdictMultiset::from_m1_text("(1): Time point(s) 1\n".as_bytes()).unwrap();
-        let oracles = Oracles { verimon: None, reference: Some(&reference), strict_multiset: false, settled_fails: true, sample_cap: 5 };
+        let oracles = Oracles { verimon: None, reference: Reference::Ready(&reference), strict_multiset: false, settled_fails: true, sample_cap: 5 };
         let ok = record("(1): Time point(s) 1\n");
         let rows = vec![
             RunRow::judge(key(1), 0, 0, Some(3), true, ExitClass::Ok, Some(&ok), &oracles),
