@@ -1,4 +1,5 @@
-//! One activation's input frontiers, and which of them a reading covers.
+//! One activation's input frontiers, which of them a reading covers, and the
+//! ceiling of the time domain the TIME input still allows.
 //!
 //! An operator's inputs are the TIME input and one or two data ports (a
 //! unary operator's data input is `Alpha`). A consumer's selection is an
@@ -105,9 +106,47 @@ impl<'a> Frontiers<'a> {
     }
 }
 
+/// The highest time point the trace can still contain, `None` while the
+/// time domain is open.
+///
+/// While the TIME frontier holds an open element, new time points may still
+/// arrive above everything seen, and nothing is capped. Once it holds none,
+/// no time point above its bounded elements and `highest` can be delivered.
+/// `Top` carries no bounds and contributes nothing. The time stream is
+/// broadcast, so the answer is the same on every worker.
+///
+/// `highest` is the caller's source (D30), called only once the domain is
+/// closed: the past operators' highest time point with a timestamp in their
+/// observation sequence (the identity clock under `--tp-eq-ts`), the LETPAST
+/// relational operators' highest time point delivered on the time input.
+/// The bound has to come from the time input: a data-derived one terminates
+/// too, but caps far too early, because a frontier legitimately runs ahead of
+/// every message delivered (measured with the anti-join's `rel_max_tp`
+/// standing in: 2 verdicts where the uncapped run gave 92). It is also the
+/// only non-circular authority inside a LETPAST cycle, where a feedback
+/// input's floor is the operator's own published capability raised by the
+/// guard's `By(1)`; read as evidence, the owed tail chases itself one time
+/// point per activation (2.9M `SETTLED` lines on a 24-time-point trace). A
+/// claim wholly above the ceiling is vacuous, since an operator emits only at
+/// time points that exist, so dropping it loses nothing and breaks that
+/// recurrence. Each caller keeps its own strictness against the ceiling.
+pub fn time_domain_ceiling(
+    time: AntichainRef<'_, TDataTime>,
+    highest: impl FnOnce() -> Option<usize>,
+) -> Option<usize> {
+    let mut pending_hi: Option<usize> = None;
+    for (_, hi) in time.iter().filter_map(TDataTime::bounds) {
+        if hi == usize::MAX {
+            return None;
+        }
+        pending_hi = Some(pending_hi.map_or(hi, |p| p.max(hi)));
+    }
+    highest().into_iter().chain(pending_hi).max()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Frontiers, Input, InputSet, Port};
+    use super::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
     use crate::types::TDataTime;
     use timely::progress::frontier::AntichainRef;
     use timely::progress::Antichain;
@@ -178,5 +217,50 @@ mod tests {
                 assert!(fr.any_live_stretch(InputSet::TIME));
             }
         }
+    }
+
+    /// The one ceiling is both frozen copies (past: the observation
+    /// sequence's highest time point with a timestamp; relational: the highest
+    /// delivered time point) over every time frontier of at most three
+    /// elements on 0..=10, the empty one and `{Top}`, for every source value
+    /// in {None} and 0..=12.
+    #[test]
+    fn the_time_domain_ceiling_is_both_frozen_copies() {
+        use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+        use crate::operators::past_temporal::past_operators::legacy as past;
+        use crate::operators::relational::relational_operators::legacy as relational;
+        use crate::progress::frontier_domain::antichains;
+
+        let sources: Vec<(Option<usize>, ObservationSequence)> = std::iter::once(None)
+            .chain((0..=12).map(Some))
+            .map(|highest| {
+                let mut obs = ObservationSequence::init();
+                for tp in highest.map_or(0..0, |h| 0..h + 1) {
+                    obs.insert(tp, 10 * tp);
+                }
+                assert_eq!(obs.highest_resolved_tp(), highest);
+                (highest, obs)
+            })
+            .collect();
+        for time in &antichains(10, 3) {
+            for (highest, obs) in &sources {
+                let new = time_domain_ceiling(time.borrow(), || *highest);
+                assert_eq!(new, relational::time_domain_ceiling(time.borrow(), *highest), "{time:?}, {highest:?}");
+                assert_eq!(new, past::time_domain_ceiling(time.borrow(), obs), "{time:?}, {highest:?}");
+            }
+        }
+    }
+
+    /// The source is not read while the time domain is open.
+    #[test]
+    fn an_open_time_domain_does_not_read_the_source() {
+        let time = Antichain::from(vec![TDataTime::TimePoint(2), TDataTime::open(5)]);
+        assert_eq!(time_domain_ceiling(time.borrow(), || unreachable!("source read")), None);
+        let point_at_max = Antichain::from_elem(TDataTime::TimePoint(usize::MAX));
+        assert_eq!(time_domain_ceiling(point_at_max.borrow(), || unreachable!("source read")), None);
+        let closed = Antichain::from(vec![TDataTime::TimePoint(2), TDataTime::Interval(4, 6)]);
+        assert_eq!(time_domain_ceiling(closed.borrow(), || Some(3)), Some(6));
+        assert_eq!(time_domain_ceiling(closed.borrow(), || Some(9)), Some(9));
+        assert_eq!(time_domain_ceiling(Antichain::new().borrow(), || None), None);
     }
 }

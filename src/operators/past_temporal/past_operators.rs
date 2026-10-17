@@ -38,7 +38,7 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 };
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
-use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet};
 use crate::progress::settled::{SettledView, TimedView, EOS_UNBOUNDED};
 
 /// The owed hull of a bounded input island under a past window: everything in
@@ -111,30 +111,6 @@ fn erosion_anchor_ts(obs_seq: &mut ObservationSequence, region_lo: usize) -> Opt
 /// first resolved date ABOVE the island: a claim then ends strictly above its
 /// island, no capability parents the claim of its own reflection, and nothing
 /// pins teardown.
-/// The highest time-point that can ever exist, when that is decidable.
-///
-/// `None` while the TIME frontier still carries an open element: new dates may
-/// still arrive above everything seen. Once it does not, no stamp above the
-/// surviving bounded time islands can be delivered, so the domain is closed
-/// there. The time stream is broadcast, so this is worker-invariant.
-fn time_domain_ceiling(
-    time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
-    obs_seq: &ObservationSequence,
-) -> Option<usize> {
-    let mut pending_hi: Option<usize> = None;
-    for (_, hi) in time_frontier.iter().filter_map(|el| el.bounds()) {
-        if hi == usize::MAX {
-            return None; // domain still open
-        }
-        pending_hi = Some(pending_hi.map_or(hi, |p: usize| p.max(hi)));
-    }
-    obs_seq
-        .highest_resolved_tp()
-        .into_iter()
-        .chain(pending_hi)
-        .max()
-}
-
 fn owed_hulls(
     time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
     tail_frontiers: &[timely::progress::frontier::AntichainRef<'_, TDataTime>],
@@ -195,7 +171,7 @@ fn owed_hulls(
     // time input is the sole authority on which tps exist and a past operator
     // only emits at existing tps, so dropping it loses nothing and breaks the
     // recurrence.
-    let ceiling: Option<usize> = time_domain_ceiling(time_frontier, obs_seq);
+    let ceiling: Option<usize> = time_domain_ceiling(time_frontier, || obs_seq.highest_resolved_tp());
 
     // First tp at or after `from` with a delivered date: skips pending islands,
     // fails at the tail (dates there may never come).
@@ -1997,7 +1973,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // strict-past guard, but that guard may equally sit inside
                     // the lhs subtree, which is what the old "tail over
                     // time+lhs" comment missed.
-                    let ceiling = time_domain_ceiling(time_frontier.frontier(), &obs_seq);
+                    let ceiling = time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp());
                     let lhs_cyc = options.get_lhs_on_cycle();
                     let rhs_cyc = options.get_rhs_on_cycle();
                     let mut safe_fs = vec![time_frontier.frontier()];
@@ -3572,7 +3548,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // element is a round in flight; an OPEN one is this
                     // operator's own held capability reflected back, which is
                     // why the old all-inputs-drained test could never fire.
-                    let ceiling = time_domain_ceiling(time_frontier.frontier(), &obs_seq);
+                    let ceiling = time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp());
                     let on_cycle = options.get_rhs_on_cycle();
                     let safe_floor = if on_cycle {
                         crate::types::settled_floor([time_frontier.frontier()])
@@ -4159,5 +4135,32 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         );
 
         (rhs_attrs.clone(), output_stream)
+    }
+}
+
+/// The time-domain ceiling as `owed_hulls` and the two LETPAST aggregations
+/// read it before `progress::frontiers::time_domain_ceiling`, frozen: the
+/// oracle of its test.
+#[cfg(test)]
+pub(crate) mod legacy {
+    use crate::operators::data_structures::observation_sequence::ObservationSequence;
+    use crate::types::TDataTime;
+
+    pub(crate) fn time_domain_ceiling(
+        time_frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+        obs_seq: &ObservationSequence,
+    ) -> Option<usize> {
+        let mut pending_hi: Option<usize> = None;
+        for (_, hi) in time_frontier.iter().filter_map(|el| el.bounds()) {
+            if hi == usize::MAX {
+                return None; // domain still open
+            }
+            pending_hi = Some(pending_hi.map_or(hi, |p: usize| p.max(hi)));
+        }
+        obs_seq
+            .highest_resolved_tp()
+            .into_iter()
+            .chain(pending_hi)
+            .max()
     }
 }

@@ -31,6 +31,7 @@ use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
 use crate::core::run::Run;
+use crate::progress::frontiers::time_domain_ceiling;
 use crate::progress::settled::SettledView;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -119,43 +120,6 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
     ) -> (Vec<String>, MonitorStream<'scope, T>);
-}
-
-/// The highest time-point the trace can still contain, or `None` while the
-/// domain is still open.
-///
-/// The bound has to come from the TIME input. A data-derived one terminates
-/// too, but it caps far too early: a frontier legitimately runs ahead of every
-/// message delivered, so the operator stops publishing while alphas are still
-/// parked (measured with `rel_max_tp` standing in as the bound: 2 verdicts
-/// survived where the ratcheting run produced 92). The time input cannot fire
-/// early by construction -- while any element of its frontier is OPEN the
-/// domain may still grow, the answer is `None`, and nothing is capped.
-///
-/// It is also the only NON-CIRCULAR authority available inside a LETPAST
-/// cycle. A feedback edge's floor is this operator's own published capability
-/// coming back through `connect_loop` raised by the guard's `By(1)`: publish
-/// `open(c)`, receive `open(c+1)`. Reading that as evidence makes the owed tail
-/// chase itself one time-point per activation without bound -- 2.9M `SETTLED`
-/// lines on a 24-time-point trace, with every verdict still correct.
-///
-/// A claim lying wholly above the ceiling is vacuous: the time input is the
-/// sole authority on which time-points exist, and a relational operator only
-/// emits at time-points carrying data. Dropping such a claim loses nothing and
-/// breaks the recurrence. `Top` carries no bounds and so contributes nothing,
-/// matching `SettledCut::from_frontier`'s treatment of it.
-fn time_domain_ceiling(
-    time_frontier: AntichainRef<'_, TDataTime>,
-    highest_time_tp: Option<usize>,
-) -> Option<usize> {
-    let mut pending_hi: Option<usize> = None;
-    for (_, hi) in time_frontier.iter().filter_map(|el| el.bounds()) {
-        if hi == usize::MAX {
-            return None; // domain still open
-        }
-        pending_hi = Some(pending_hi.map_or(hi, |p: usize| p.max(hi)));
-    }
-    highest_time_tp.into_iter().chain(pending_hi).max()
 }
 
 /// The owed set of an off-cycle two-input relational operator (`anti_join`,
@@ -1379,7 +1343,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // alone leaves the tail chasing itself for ever. The time
                     // input is the non-circular authority that ends it.
                     let ceiling =
-                        time_domain_ceiling(time_frontier.frontier(), highest_time_tp);
+                        time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
                     let owed = if drained {
                         Vec::new()
                     } else {
@@ -1717,7 +1681,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // operands on the cycle (where `safe_fs` is empty and
                     // quiescence can never fire at all).
                     let ceiling =
-                        time_domain_ceiling(time_frontier.frontier(), highest_time_tp);
+                        time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
                     let owed = if drained || quiescent {
                         Vec::new()
                     } else {
@@ -2044,7 +2008,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // operands on the cycle (where `safe_fs` is empty and
                     // quiescence can never fire at all).
                     let ceiling =
-                        time_domain_ceiling(time_frontier.frontier(), highest_time_tp);
+                        time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
                     let owed = if drained || quiescent {
                         Vec::new()
                     } else {
@@ -2718,14 +2682,30 @@ mod settled_set_pilot {
     }
 }
 
-/// `relational_owed` as it read both input frontiers itself (a legacy
-/// `SettledCut` for the gaps, an open-element probe over the raw elements,
-/// and its own sort and merge of the raw islands into runs), frozen byte for
-/// byte: the oracle of `relational_owed_set`.
+/// Frozen byte for byte, the oracles of the tests: `relational_owed` as it
+/// read both input frontiers itself (a legacy `SettledCut` for the gaps, an
+/// open-element probe over the raw elements, and its own sort and merge of
+/// the raw islands into runs), the oracle of `relational_owed_set`; and the
+/// LETPAST twins' time-domain ceiling before
+/// `progress::frontiers::time_domain_ceiling`.
 #[cfg(test)]
-mod legacy {
+pub(crate) mod legacy {
     use crate::types::TDataTime;
     use timely::progress::frontier::AntichainRef;
+
+    pub(crate) fn time_domain_ceiling(
+        time_frontier: AntichainRef<'_, TDataTime>,
+        highest_time_tp: Option<usize>,
+    ) -> Option<usize> {
+        let mut pending_hi: Option<usize> = None;
+        for (_, hi) in time_frontier.iter().filter_map(|el| el.bounds()) {
+            if hi == usize::MAX {
+                return None; // domain still open
+            }
+            pending_hi = Some(pending_hi.map_or(hi, |p: usize| p.max(hi)));
+        }
+        highest_time_tp.into_iter().chain(pending_hi).max()
+    }
 
     pub(crate) fn relational_owed(
         lhs: AntichainRef<'_, TDataTime>,
