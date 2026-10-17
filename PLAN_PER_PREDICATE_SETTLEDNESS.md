@@ -61,9 +61,9 @@ zero verdict progress and zero retention benefit. The change that unblocks them 
 
 ### 1c. The grammar conflates dating with completeness
 
-(Settled 2026-10-18 by dropping the dating half: a claim is `>ELAPSED tp<` and gives no
-timestamp; `>ELAPSED tp @ ts<` is refused, and timestamps come only from fact lines. The
-analysis below describes the grammar before that.)
+(Settled 2026-10-17 by dropping the timestamp half: a claim is `>ELAPSED tp<` and gives no
+timestamp; `>ELAPSED tp @ ts<` stops the run with an error, and timestamps come only from fact
+lines. The analysis below describes the grammar before that.)
 
 `>ELAPSED lo[..hi] [@ ts[..ts]]<` (csv_parser.rs:510) says both "these tps are complete" and
 "these endpoint tps have these timestamps". Under a per-predicate design the two statements
@@ -342,7 +342,7 @@ THREE RISKS THE DEMOS DO NOT COVER (adversary pass, the first two need design an
    MITIGATION MUST BE DESIGNED IN: an island-count cap with hull-coalescing degradation to floor
    fidelity (coalescing adjacent live intervals loses precision but never soundness).
 2. SETTLED-BUT-UNDATED BECOMES THE NORMAL STATE. Verified: the source feeds ts only for a
-   fact's own tp and for an ELAPSED range's two ENDPOINTS (since 2026-10-18 only for a fact's
+   fact's own tp and for an ELAPSED range's two ENDPOINTS (since 2026-10-17 only for a fact's
    own tp: a claim gives no timestamp); interior tps of every elapsed range
    are settled undated by construction. The neg ops pin on an unknown witness ts
    (min_open = 0, mod.rs); under the port that pin becomes a held island reaching tp 0, held

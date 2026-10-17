@@ -809,10 +809,12 @@ Three properties carry the design:
 - **Monotone**: both `u` and the cut are computed over the resolved set, which only grows, so
   claims SHRINK activation over activation and every claim has a covering parent in the
   capability set. This is the same over-approximation-by-construction rule as GC live sets.
-- **Grounded**: "resolved" means the tp's date was DELIVERED, and the input protocol dates a tp
-  before retiring its island (main.rs Elapsed arm), so resolvedness is readable off the TIME
-  frontier geometry: not inside a pending time island, below the tail. Pendency is a TIME-side
-  notion; a tp with a pending beta but a delivered date is resolved.
+- **Grounded**: "resolved" means the tp's timestamp was delivered, read off the TIME frontier
+  geometry: not inside a live time stretch, below the tail. When this was written a claim gave
+  its tp a timestamp before retiring its stretch. Since 2026-10-17 a claim gives none and only a
+  fact line carries a timestamp, so a time point can be settled without one, and the reading
+  counts such a tp as resolved although it has no timestamp. Pendency is a TIME-side notion; a
+  tp with a pending beta but a delivered timestamp is resolved.
 
 Islands whose reach cannot be bounded yet (no resolved date above them, no resolved date beyond
 the bound, or an infinite window) fold into the open floor, which is exactly the pre-hull tail.
@@ -3522,7 +3524,7 @@ A, tp=5 ; >ELAPSED 5<      ->  (9,9): Time point(s) 5   and   SETTLED: Time poin
 <EOF>              ->  SETTLED: Time point(s) 0-2        (the trailing prefix, as a RANGE)
 ```
 (Recorded with claims that still carried a timestamp, `>ELAPSED tp @ ts<`, which also gave tps 4
-and 5 theirs. Since 2026-10-18 a claim carries none and tps 4 and 5 stay without one; rerun with
+and 5 theirs. Since 2026-10-17 a claim carries none and tps 4 and 5 stay without one; rerun with
 the claims above, the output is the same line for line: `A AND NOT B` reads no timestamp.)
 
 Scope, stated honestly: this is the ROOT formula's advancement -- the observable one the output

@@ -97,10 +97,13 @@ fn erosion_anchor_ts(obs_seq: &mut ObservationSequence, region_lo: usize) -> Opt
 /// set, which only grows, so claims SHRINK activation over activation and stay
 /// parentable in the capability set.
 ///
-/// "Resolved" means the tp's date was DELIVERED: the input protocol dates a tp
-/// before retiring its island, so a tp neither inside a pending time island
-/// nor at/above the time tail is resolved. Pendency is a TIME-side notion; a
-/// tp with a pending beta but a delivered date is resolved.
+/// "Resolved" means the tp's timestamp was delivered. A fact line carries a
+/// time point's timestamp; an ELAPSED claim or a watermark gives none, so a
+/// time point can be settled without a timestamp. `next_resolved` reads
+/// resolvedness off the time frontier: every tp neither inside a live time
+/// stretch nor at/above the time tail counts as having its timestamp, a
+/// settled one without a timestamp included. Pendency is a TIME-side notion;
+/// a tp with a pending beta but a delivered timestamp is resolved.
 ///
 /// The open part of the DATA frontier is deliberately ignored: waiting on the
 /// data input's open tail is the LETPAST deadlock. Bounded data islands ARE

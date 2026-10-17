@@ -754,10 +754,11 @@ repeated tuple) + fixture data/Regression/neg_until_dup_verdicts.{sig,csv}.
 NOTE: the same re-derivation shape could exist in the classical neg_since
 (past twin) -- not observed in these sweeps, worth a targeted check.
 
-Note (2026-10-18), for the repros of Findings 16, 18, 19 and 19b below: they give time points
+Note (2026-10-17), for the repros of Findings 16, 18, 19 and 19b below: they give time points
 their timestamps with `>ELAPSED tp @ ts<` claims at tps that no fact line names. A claim carries
-no timestamp any more and the monitor refuses that spelling; written as `>ELAPSED tp<` those tps
-have no timestamp, so the repros are kept as recorded and no longer reproduce as stated.
+no timestamp any more and the monitor stops at that spelling with an error; written as
+`>ELAPSED tp<` those tps have no timestamp, so the repros are kept as recorded and no longer
+reproduce as stated.
 
 ## Findings 16-18 (FIXED 2026-07-25): three prefix-free neg-operator defects
 Found by the new randomized identity soak `tools/pf_identity_soak.py`, which
@@ -958,8 +959,8 @@ ORDINARY watermark trace with no ELAPSED marker anywhere.
 MECHANISM. `contig_ts` is a CONTIGUOUS DATED prefix: `while ts_map.contains_key(&contig_ts) {
 contig_ts += 1 }` (prefix_free/mod.rs:2129 and five twins). `ts_map` is fed only from timestamps
 the monitor has actually seen: a fact carries its own ts, and an ELAPSED marker dates only its two
-ENDPOINTS (src/bin/main.rs, the ParserReturn::Elapsed arm; since 2026-10-18 a marker dates
-nothing). A time-point with NO FACTS is therefore
+ENDPOINTS (src/bin/main.rs, the ParserReturn::Elapsed arm; since 2026-10-17 a marker gives no
+timestamp at all). A time-point with NO FACTS is therefore
 never dated, so `contig_ts` stops at it and never advances again. It then gates, forever:
   * verdict emission  -- `let limit = if eos { usize::MAX } else { contig_ts }` (mod.rs:2141)
   * the capability floor -- `beta_edge.prefix.min(min_open).min(contig_ts)` (mod.rs:2284)

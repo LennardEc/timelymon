@@ -417,7 +417,7 @@ mod tests {
         }
     }
 
-    /// One line of a straggler fixture: a fact, an ELAPSED claim (which
+    /// One line of a late-fact fixture: a fact, an ELAPSED claim (which
     /// elapses its time point, giving it no timestamp) or a WATERMARK (which
     /// elapses every earlier time point, giving none).
     #[derive(Clone)]

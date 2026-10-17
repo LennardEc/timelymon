@@ -60,13 +60,13 @@
 //!   again as it has gone unchanged, so a key whose state keeps living is
 //!   visited a logarithmic number of times.
 //!
-//! Settled on the time input does not mean dated: a watermark elapses time
-//! points without dating them, a fact may carry no timestamp, and under
-//! `--tp-eq-ts` a claim whose timestamp breaks the promise is not used. Such
-//! a time point lies inside windows and never certifies one: `start_by_ts`,
-//! `finish_by_ts`, `start_by_tp` and `finish_by_tp` answer with dated time
-//! points only. The tp = ts sequence dates every time point by the promise,
-//! the time model the operators evaluate under.
+//! A time point can be settled on the time input without a timestamp: only a
+//! fact line carries one (and a fact line may carry none), while a watermark
+//! or an ELAPSED claim settles time points and gives none. Such a time point
+//! lies inside windows and never certifies one: `start_by_ts`, `finish_by_ts`,
+//! `start_by_tp` and `finish_by_tp` answer with time points that have a
+//! timestamp only. The tp = ts sequence gives every time point its timestamp
+//! by the promise, the time model the operators evaluate under.
 //!
 //! A settled window does not mean that the operator has used every witness
 //! in it. The condition assumes eager emission (a visit runs after the
@@ -1212,12 +1212,12 @@ mod due_clean_tests {
         }
     }
 
-    /// The tp = ts sequence dates every time point by the promise, whether a
-    /// line dated it or not (a time point an ELAPSED claim settles before any
-    /// fact line gave it a timestamp stays without one): the operators
-    /// evaluate in that time model, so it certifies their windows. A dated store fed the
-    /// same input sees that time point undated: inside windows that can reach
-    /// it, never their certificate.
+    /// The tp = ts sequence gives every time point its timestamp by the
+    /// promise, whether a fact line gave one or not (a time point an ELAPSED
+    /// claim settles before any fact line gave it a timestamp stays without
+    /// one): the operators evaluate in that time model, so it certifies their
+    /// windows. A store fed the same input sees that time point without a
+    /// timestamp: inside windows that can reach it, never their certificate.
     #[test]
     fn the_identity_dates_by_its_promise() {
         let mut id = ObservationSequence::init_identity();
