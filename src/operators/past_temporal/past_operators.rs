@@ -1527,11 +1527,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // visited key's agenda slot (I1) in step.
                     due.clean(&all, &mut alphas, if agenda_on { Some(&mut key_index) } else { None }, &mut obs_seq);
 
-                    let settled = crate::types::settled_floor([
-                        time_frontier.frontier(),
-                        lhs_frontier.frontier(),
-                        rhs_frontier.frontier(),
-                    ]);
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
@@ -1542,7 +1537,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     );
                     // The notification-driven scalar advance is replaced by the
                     // owed-hull downgrade below.
-                    let _ = settled;
 
                     // Publish the owed HULLS. ALL THREE inputs join the open tail:
                     // this operator parks no arrival mints, and the old comment
@@ -2285,7 +2279,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     if in_cycle {
                         // EXACT original scalar path, verbatim.
                         time_view.reread([time_frontier.frontier()]);
-                        let settled = crate::types::settled_floor([time_frontier.frontier()]);
+                        let settled = time_view.floor();
                         time_notifier.for_each(&[&time_frontier], |time, _| {
                             match time.time().bounds() {
                                 Some((lo, _)) => held_advance.notified(lo + 1),

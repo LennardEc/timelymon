@@ -708,7 +708,8 @@ mod tests {
             legacy::highest_tp, NotificatorWithMemory,
         };
         use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::legacy::get_new_highest_special;
-        use crate::types::{settled_floor, FrontierScalar};
+        use crate::types::legacy::settled_floor;
+        use crate::types::FrontierScalar;
 
         let top_chain = Antichain::from_elem(TDataTime::Top);
         let all_at_top = |fs: &[AntichainRef<'_, TDataTime>]| {

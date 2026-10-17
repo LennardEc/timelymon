@@ -1280,23 +1280,6 @@ pub fn min_stamp_clamped(
     cap.delayed(&TDataTime::TimePoint(floor.max(lowest_tp)))
 }
 
-/// The settled prefix implied by a set of input frontiers: every time-point
-/// strictly below this is settled on ALL of them.
-///
-/// Use this to clamp anything a NOTIFICATION time drives. A notification at `tp`
-/// fires when no frontier element is `<= TimePoint(tp)`, which under the interval
-/// order is a claim about `tp` alone; distinct time-points are incomparable, so a
-/// frontier of `{TimePoint(3), TimePoint(7)}` delivers 5 while 3 is still live.
-/// Under a total order the notified time was always below the floor, so
-/// `min(notified, floor)` is a no-op on gapless input and the correction only
-/// binds once a frontier actually has gaps.
-pub fn settled_floor<'a, I>(frontiers: I) -> Option<usize>
-where
-    I: IntoIterator<Item = timely::progress::frontier::AntichainRef<'a, TDataTime>>,
-{
-    frontiers.into_iter().filter_map(|f| f.floor_tp()).min()
-}
-
 /// How far a HELD capability may advance, given what the notifications said and
 /// what the frontiers actually settle.
 ///
@@ -1946,4 +1929,23 @@ pub fn emit_cover_partitioned(
         }
     }
     out
+}
+
+/// Readers the progress views replaced, frozen: the oracles of their tests.
+#[cfg(test)]
+pub(crate) mod legacy {
+    use super::{FrontierScalar, TDataTime};
+
+    /// The settled prefix implied by a set of input frontiers: every
+    /// time-point strictly below this is settled on ALL of them (`Top`
+    /// ignored). `SettledView::floor` replaced it, at the notification clamps
+    /// (`min(notified, floor)`: a notification at `tp` is a claim about `tp`
+    /// alone, so a frontier of `{TimePoint(3), TimePoint(7)}` delivers 5
+    /// while 3 is still live) and at the LETPAST floors.
+    pub(crate) fn settled_floor<'a, I>(frontiers: I) -> Option<usize>
+    where
+        I: IntoIterator<Item = timely::progress::frontier::AntichainRef<'a, TDataTime>>,
+    {
+        frontiers.into_iter().filter_map(|f| f.floor_tp()).min()
+    }
 }

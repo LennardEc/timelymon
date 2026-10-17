@@ -2844,11 +2844,7 @@ let owed: Vec<TDataTime>;
                     // settle. Unclamped, a notification above a live island drives
                     // the capability past a time-point this operator still owes a
                     // verdict for, and the emission below aborts the worker.
-                    let settled = crate::types::settled_floor([
-                        time_frontier.frontier(),
-                        lhs_frontier.frontier(),
-                        rhs_frontier.frontier(),
-                    ]);
+                    let settled = all.floor();
                     clean_up_notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {

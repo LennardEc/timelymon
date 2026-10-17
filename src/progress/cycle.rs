@@ -78,7 +78,8 @@ mod tests {
     use super::CycleInputs;
     use crate::progress::frontier_domain::antichains;
     use crate::progress::frontiers::{Frontiers, InputSet};
-    use crate::types::{settled_floor, TDataTime};
+    use crate::types::legacy::settled_floor;
+    use crate::types::TDataTime;
     use timely::progress::frontier::AntichainRef;
     use timely::progress::Antichain;
 

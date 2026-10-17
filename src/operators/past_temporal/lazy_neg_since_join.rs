@@ -21,8 +21,8 @@
 //! over all keys once the work since the last sweep reaches the number of keys.
 //!
 //! Completeness is the settled PREFIX: an input is complete below the lowest
-//! time point its frontier still holds (`floor_tp`), whatever gaps it has above
-//! it. Under WATERMARK claims that is everything settled. Under ELAPSED claims a
+//! time point its frontier still holds (its view's floor), whatever gaps it
+//! has above it. Under WATERMARK claims that is everything settled. Under ELAPSED claims a
 //! B above a live island waits until the island settles, so its verdict can come
 //! later than the plain negated SINCE's, but the verdicts are the same. The
 //! output capability set owes the open tail from the probe floor.
@@ -42,10 +42,11 @@ use crate::operators::past_temporal::neg_since_state::{
     holds, indices_of, min_open, project, prune_key, Dates, KeyState, Window,
 };
 use crate::operators::support::support_operators::route_broadcast_all;
+use crate::progress::settled::SettledView;
 use crate::timeunits::TimeInterval;
 use crate::types::TransmissionRange::Single;
 use crate::types::{
-    downgrade_owed, emit_cover_partitioned, flatten_transmission_ranges, FrontierScalar, OperatorOptions,
+    downgrade_owed, emit_cover_partitioned, flatten_transmission_ranges, OperatorOptions,
     TDataTime, TransmissionType, Valuation,
 };
 
@@ -118,6 +119,9 @@ pub fn lazy_neg_since_join<'scope>(
         let mut waiting: BTreeMap<usize, Vec<Valuation>> = BTreeMap::new();
         let mut touched: Vec<Valuation> = Vec::new();
         let mut work_since_sweep = 0usize;
+        // Each input's frontier on its own, in input order (time, B, A, C),
+        // read once per activation for its floor.
+        let mut inputs: [SettledView; 4] = Default::default();
 
         move |frontiers| {
             let mut output = output.activate();
@@ -174,10 +178,10 @@ pub fn lazy_neg_since_join<'scope>(
                 }
             });
 
-            let time_floor = frontiers[0].frontier().floor_tp();
-            let b_floor = frontiers[1].frontier().floor_tp();
-            let alpha_floor = frontiers[2].frontier().floor_tp();
-            let beta_floor = frontiers[3].frontier().floor_tp();
+            for (view, input) in inputs.iter_mut().zip(frontiers.iter()) {
+                view.reread([input.frontier()]);
+            }
+            let [time_floor, b_floor, alpha_floor, beta_floor] = inputs.each_ref().map(SettledView::floor);
 
             // Time points below `complete` have all of A, B and C (and their
             // timestamps where the window reads them).
