@@ -1,7 +1,6 @@
 //! Frontier notifications at time points, without a capability per request.
 
 use crate::types::TDataTime;
-use crate::types::TDataTime::TimePoint;
 use crate::types::SettledCut;
 use std::collections::{BTreeMap, BTreeSet};
 use timely::progress::frontier::MutableAntichain;
@@ -33,26 +32,10 @@ impl TpNotifier {
         self.pending.insert(tp);
     }
 
-    /// Calls `logic` on each pending time point that no frontier is at or
-    /// below, in ascending order, up to the first one still live: the settled
-    /// PREFIX of the pending time points (all of them once every input is
-    /// done).
-    #[allow(dead_code)]
-    pub(crate) fn for_each(&mut self, frontiers: &[&MutableAntichain<TDataTime>], mut logic: impl FnMut(usize)) {
-        while let Some(&tp) = self.pending.first() {
-            if frontiers.iter().any(|f| f.less_equal(&TimePoint(tp))) {
-                break;
-            }
-            self.pending.pop_first();
-            logic(tp);
-        }
-    }
-
     /// Calls `logic` on EVERY pending time point that no frontier is at or
     /// below, in ascending order: the settled SET, which is what
     /// `FrontierNotificator` delivered. A time point above a live island is
-    /// delivered while the island stays pending; `for_each` stops at the
-    /// island.
+    /// delivered while the island stays pending.
     ///
     /// Drains the pending time points region by region over the inputs'
     /// `SettledCut`, whose settled regions are the complement of the union of
@@ -172,29 +155,20 @@ mod tests {
     }
 
     /// Open tails only, the frontiers of a claim-free or watermark-only input:
-    /// both deliveries agree, each time point once and in order.
+    /// each time point once and in order.
     #[test]
     fn delivers_each_time_point_once_in_order_below_every_frontier() {
-        for settled in [false, true] {
-            let mut n = notifier(&[7, 3, 5, 3, 9, 5]);
-            let deliver = |n: &mut TpNotifier, fs: &[&MutableAntichain<TDataTime>], got: &mut Vec<usize>| {
-                if settled {
-                    n.for_each_settled(fs, |tp| got.push(tp));
-                } else {
-                    n.for_each(fs, |tp| got.push(tp));
-                }
-            };
-            let (a, b) = (antichain(&[open(6)]), antichain(&[open(8)]));
-            let mut got = Vec::new();
-            deliver(&mut n, &[&a, &b], &mut got);
-            assert_eq!(got, vec![3, 5]);
-            // an empty frontier holds nothing back
-            let done = antichain(&[]);
-            deliver(&mut n, &[&done, &b], &mut got);
-            assert_eq!(got, vec![3, 5, 7]);
-            deliver(&mut n, &[&done], &mut got);
-            assert_eq!(got, vec![3, 5, 7, 9]);
-        }
+        let mut n = notifier(&[7, 3, 5, 3, 9, 5]);
+        let (a, b) = (antichain(&[open(6)]), antichain(&[open(8)]));
+        let mut got = Vec::new();
+        n.for_each_settled(&[&a, &b], |tp| got.push(tp));
+        assert_eq!(got, vec![3, 5]);
+        // an empty frontier holds nothing back
+        let done = antichain(&[]);
+        n.for_each_settled(&[&done, &b], |tp| got.push(tp));
+        assert_eq!(got, vec![3, 5, 7]);
+        n.for_each_settled(&[&done], |tp| got.push(tp));
+        assert_eq!(got, vec![3, 5, 7, 9]);
     }
 
     /// A bare `TimePoint(t)` frontier holds `t` alone, not the time points
@@ -204,22 +178,15 @@ mod tests {
         let mut n = notifier(&[3, 6, 7, 9]);
         let a = antichain(&[(6, 6)]);
         let mut got = Vec::new();
-        n.for_each(&[&a], |tp| got.push(tp));
-        assert_eq!(got, vec![3]);
         n.for_each_settled(&[&a], |tp| got.push(tp));
         assert_eq!(got, vec![3, 7, 9]);
     }
 
-    /// A gapped antichain: the prefix stops at the live island, the settled
-    /// set delivers past it, and the island's time points follow once it goes.
+    /// A gapped antichain: the settled set delivers past the live island, and
+    /// the island's time points follow once it goes.
     #[test]
     fn settled_delivery_passes_live_islands() {
         let fs = antichain(&[(4, 6), open(10)]);
-        let mut prefix = notifier(&[3, 5, 7, 9, 12]);
-        let mut got = Vec::new();
-        prefix.for_each(&[&fs], |tp| got.push(tp));
-        assert_eq!(got, vec![3]);
-
         let mut set = notifier(&[3, 5, 7, 9, 12]);
         let mut got = Vec::new();
         set.for_each_settled(&[&fs], |tp| got.push(tp));
