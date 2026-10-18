@@ -15,14 +15,14 @@
 //!   its caller computes the merged run's extension anew; the future
 //!   families take every extension in turn;
 //! - in an insert, the run below the new one: whether it emits up to the
-//!   new run's end even when that adds nothing, when it lowers to the new
-//!   run's start, and whether it folds the runs further down (UNTIL does,
-//!   EVENTUALLY does not).
+//!   new run's end even when that adds nothing, and when it lowers to the
+//!   new run's start (a future run that lowers there swallows every run
+//!   further down that this reaches).
 
 use std::cmp::{max, min};
 use std::ops::Range;
 
-use super::fold::{Absorb, Cursor, Emit, FoldRules, GroupKey, GroupRules, InsertRules, Lowering, Order, Pending, PredFold};
+use super::fold::{Absorb, Cursor, Emit, FoldRules, GroupKey, GroupRules, InsertRules, Lowering, Order, Pending};
 use crate::operators::data_structures::overlap_free_partial_sequences::types as ofps;
 use crate::operators::data_structures::overlap_free_sequences::types as ofs;
 
@@ -273,7 +273,6 @@ impl InsertRules<ofs::PastSatA> for Once {
 impl InsertRules<ofs::FutureSat0> for Eventually {
     type Absorb = TakeFirst;
     const PRED_RAISE: Emit = Emit::Always;
-    const PRED_FOLD: PredFold = PredFold::One;
     fn admit_pred(run: &mut ofs::FutureSat0, new: &ofs::FutureSat0) {
         run.tp = min(new.tp, run.tp);
     }
@@ -285,7 +284,6 @@ impl InsertRules<ofs::FutureSat0> for Eventually {
 impl InsertRules<ofs::FutureSatA> for Eventually {
     type Absorb = TakeFirst;
     const PRED_RAISE: Emit = Emit::Added;
-    const PRED_FOLD: PredFold = PredFold::One;
     /// The run takes the new run's witness as its last, also when it lies
     /// below the run's own.
     fn admit_pred(run: &mut ofs::FutureSatA, new: &ofs::FutureSatA) {
@@ -343,7 +341,6 @@ impl InsertRules<ofps::PastSatA> for Since {
 impl InsertRules<ofps::FutureSat0> for Until {
     type Absorb = TakeFirstTakeStretch;
     const PRED_RAISE: Emit = Emit::Added;
-    const PRED_FOLD: PredFold = PredFold::All;
     fn admit_pred(run: &mut ofps::FutureSat0, new: &ofps::FutureSat0) {
         run.tp = min(run.tp, new.tp);
     }
@@ -358,7 +355,6 @@ impl InsertRules<ofps::FutureSat0> for Until {
 impl InsertRules<ofps::FutureSatA> for Until {
     type Absorb = TakeFirstTakeStretch;
     const PRED_RAISE: Emit = Emit::Added;
-    const PRED_FOLD: PredFold = PredFold::All;
     fn admit_pred(run: &mut ofps::FutureSatA, new: &ofps::FutureSatA) {
         run.prev_tp = min(run.prev_tp, new.prev_tp);
         run.current_tp = max(run.current_tp, new.current_tp);

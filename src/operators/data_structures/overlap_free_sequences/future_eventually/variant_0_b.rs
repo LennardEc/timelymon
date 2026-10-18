@@ -137,8 +137,8 @@ mod test {
     /// The runs stay well-formed on 3,000 seeded scripts: up to 14 time
     /// points with timestamps that step by 0..=2 and arrive in order, each a
     /// beta with probability one half, every beta arriving before or after its
-    /// time point's timestamp. (The structure does not check itself yet, see
-    /// its `CheckedRuns`; the test checks after every operation.)
+    /// time point's timestamp. The test checks after every operation, also
+    /// in builds whose structures do not check themselves.
     #[test]
     fn seeded_arrivals_keep_the_runs_well_formed() {
         use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{

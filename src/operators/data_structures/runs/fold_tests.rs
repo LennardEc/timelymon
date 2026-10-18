@@ -29,7 +29,7 @@ use std::ops::Range;
 
 use super::fold::{fold_extend, fold_grouped, group_extensions, insert_run, Cursor, FoldRules, GroupRules, InsertRules, Order, Pending};
 use super::legacy_fold::{once as old_once, since as old_since, until as old_until};
-use super::record::{violation, Direction, RunRecord, Stretch};
+use super::record::{neighbours, violation, Direction, RunKey, RunRecord, Stretch};
 use super::rules::{Eventually, NotSince, NotUntil, Once, Since, SinceTime, TakeLastFarthestStretch, Until};
 use crate::operators::data_structures::overlap_free_partial_sequences::types as ofps;
 use crate::operators::data_structures::overlap_free_sequences::types as ofs;
@@ -845,19 +845,100 @@ fn insert<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, new: R) -> Vec<Ran
 }
 
 #[test]
-fn once_and_eventually_inserts_as_before() {
+fn once_inserts_as_before() {
     compare_inserts::<ofs::PastSat0>("ONCE [0,b] insert", 6, &insert::<_, Once>, &|r, b| {
         old_once::once_insert_0_b(r, b.tp, b.lowest, b.highest)
     });
     compare_inserts::<ofs::PastSatA>("ONCE [a,b] insert", 6, &insert::<_, Once>, &|r, b| {
         old_once::once_insert_a_b(r, b.highest_tp, b.lowest, b.highest)
     });
-    compare_inserts::<ofs::FutureSat0>("EVENTUALLY [0,b] insert", 6, &insert::<_, Eventually>, &|r, b| {
+}
+
+/// Whether a new beta meets the run below it and not the run above it: the
+/// insert lowers the run below to the new run's first output.
+fn meets_only_below<R: RunRecord>(runs: &[R], new: &R) -> bool {
+    let (pred, succ) = neighbours(runs, new.search_key());
+    let below = pred.is_some_and(|p| runs[p].highest_out() + 1 >= new.lowest_out());
+    let above = succ.is_some_and(|s| new.highest_out() + 1 >= runs[s].lowest_out());
+    below && !above
+}
+
+/// An insert whose rule was changed so that a run lowered to the new run's
+/// first output swallows every run further down it reaches, against the
+/// frozen handler, which lowers the run met alone: the two are equal on
+/// every case where the new rule swallows no further run (the lists keep the
+/// same length). On the cases that are well-formed, whose beta lies outside
+/// every run and meets only the run below it, the new rule emits no position
+/// twice (`novel_output`), loses none and leaves the list well-formed.
+fn compare_folded_inserts<R: Rec>(
+    name: &str,
+    n: usize,
+    new: &dyn Fn(&mut Vec<R>, R) -> Vec<Range<usize>>,
+    old: &dyn Fn(&mut Vec<R>, R) -> Vec<Range<usize>>,
+) {
+    let all_records = records::<R>(n);
+    let fresh: Vec<R> = all_records.iter().filter(|r| r.witnesses().0 == r.witnesses().1).cloned().collect();
+    let (mut all, mut apart, mut below) = (Tally::default(), Tally::default(), Tally::default());
+    let mut changed = 0u64;
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    for runs in lists(&all_records, 3) {
+        let well_formed = violation(&runs, R::STRETCH).is_none();
+        for b in &fresh {
+            x.clone_from(&runs);
+            y.clone_from(&runs);
+            let got = new(&mut x, b.clone());
+            let want = old(&mut y, b.clone());
+            if x.len() == y.len() {
+                assert!(
+                    got == want && same(&x, &y),
+                    "{name}: {runs:?} with {b:?} swallows no further run, yet\n  new {got:?} -> {x:?}\n  old {want:?} -> {y:?}"
+                );
+            } else {
+                assert!(meets_only_below(&runs, b) && x.len() < y.len(), "{name}: {runs:?} with {b:?}");
+                changed += 1;
+            }
+            let promise = span(b.lowest_out(), b.highest_out());
+            let case = || format!("{runs:?} with {b:?} emits {got:?} -> {x:?}");
+            all.record(&runs, well_formed, &x, &got, promise, case);
+            let tp = b.witnesses().0;
+            if well_formed && runs.iter().all(|r| tp < r.witnesses().0 || tp > r.witnesses().1) {
+                apart.record(&runs, well_formed, &x, &got, promise, case);
+                if meets_only_below(&runs, b) {
+                    below.record(&runs, well_formed, &x, &got, promise, case);
+                }
+            }
+        }
+    }
+    assert!(all.cases > 1000 && changed > 0, "{name}: only {} cases, {changed} changed", all.cases);
+    all.print(name);
+    apart.print(&format!("{name}, well-formed and the beta outside every run"));
+    below.print(&format!("{name}, well-formed, the beta outside every run, meeting only the run below"));
+    eprintln!("fold_tests {name}: the further runs swallowed change {changed} cases");
+    assert_eq!((below.duplicate, below.lost, below.ill_formed), (0, 0, 0), "{name}: {:?}", below.examples);
+}
+
+#[test]
+fn eventually_inserts_fold_every_run_they_reach_below() {
+    compare_folded_inserts::<ofs::FutureSat0>("EVENTUALLY [0,b] insert", 6, &insert::<_, Eventually>, &|r, b| {
         old_once::eventually_insert_0_b(r, b.tp, b.lowest, b.highest)
     });
-    compare_inserts::<ofs::FutureSatA>("EVENTUALLY [a,b] insert", 6, &insert::<_, Eventually>, &|r, b| {
+    compare_folded_inserts::<ofs::FutureSatA>("EVENTUALLY [a,b] insert", 6, &insert::<_, Eventually>, &|r, b| {
         old_once::eventually_insert_a_b(r, b.highest_tp, b.lowest, b.highest)
     });
+}
+
+/// The recorded counterexample of the run below lowering alone: runs at 0
+/// and 2 emitted [0,0] and [2,2]; a beta at 3 reaching back to 0 meets the
+/// run at 2, whose lowering reaches the run at 0. The frozen handler lowers
+/// the run at 2 over it and emits position 0 again.
+#[test]
+fn an_eventually_run_lowered_by_a_new_beta_swallows_the_runs_it_reaches() {
+    let runs = vec![ofs::FutureSat0 { tp: 0, lowest: 0, highest: 0 }, ofs::FutureSat0 { tp: 2, lowest: 2, highest: 2 }];
+    let new = ofs::FutureSat0 { tp: 3, lowest: 0, highest: 3 };
+    let (mut folded, mut frozen) = (runs.clone(), runs);
+    assert_eq!(insert_run::<_, Eventually>(&mut folded, new.clone()), vec![1..2, 3..4]);
+    assert_eq!(folded.iter().map(|r| r.fields()).collect::<Vec<_>>(), vec![[0, 0, 3, 0, 0]]);
+    assert_eq!(old_once::eventually_insert_0_b(&mut frozen, new.tp, new.lowest, new.highest), vec![3..4, 0..2]);
 }
 
 #[test]

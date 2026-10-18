@@ -469,20 +469,11 @@ pub enum Lowering {
     AfterRaise,
 }
 
-/// Whether a run that a new future run meets from above, and lowers to the
-/// new run's first output, swallows the runs further below that output
-/// reaches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PredFold {
-    /// Only the run met.
-    One,
-    /// Every run the output reaches.
-    All,
-}
-
 /// The rules of a family's insertion of the run of a new beta. The run below
 /// the new one is met when its outputs reach the new run's first output, the
-/// run above when the new run's outputs reach its first one.
+/// run above when the new run's outputs reach its first one. A future run
+/// that lowers to the new run's first output swallows every run further
+/// down that this output reaches, as its folds do.
 pub trait InsertRules<R: RunRecord> {
     /// How the run met takes in the witnesses of the runs it swallows.
     type Absorb: Absorb<R>;
@@ -491,8 +482,6 @@ pub trait InsertRules<R: RunRecord> {
     /// Past: whether and when the run below lowers to the new run's first
     /// output.
     const PRED_LOWERS: Lowering = Lowering::Never;
-    /// Future: whether the run below swallows the runs further below.
-    const PRED_FOLD: PredFold = PredFold::One;
     /// The run below takes in the new run's witnesses.
     fn admit_pred(run: &mut R, new: &R);
     /// The run above takes in the new run's witnesses (past: before it raises
@@ -543,10 +532,7 @@ pub fn insert_run<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, new: R) ->
             I::admit_bridge(&mut runs[p], &own, &new);
         }
         (Some(p), None, Direction::Future) => {
-            let at = match I::PRED_FOLD {
-                PredFold::One => p,
-                PredFold::All => absorb_below::<R, I::Absorb>(runs, p, new.lowest_out(), &mut out),
-            };
+            let at = absorb_below::<R, I::Absorb>(runs, p, new.lowest_out(), &mut out);
             let run = &mut runs[at];
             raise_by(I::PRED_RAISE, run, new.highest_out(), &mut out);
             if lower(run, new.lowest_out(), &mut out) {

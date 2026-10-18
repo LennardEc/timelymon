@@ -1,4 +1,4 @@
-use crate::operators::data_structures::runs::record::{check_keys, CheckedRuns};
+use crate::operators::data_structures::runs::record::{check_keys, check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
 };
@@ -619,17 +619,14 @@ fn clean_up_a_b(
     }
 }
 
-// A bounded EVENTUALLY key's parked betas are sorted by time point between
-// operations; its runs are not checked yet (below).
+// A bounded EVENTUALLY key's runs are well-formed between operations (those
+// of a window starting above 0 not yet, below), and its parked betas sorted
+// by time point.
 
 impl CheckedRuns for BetaSatisfaction0 {
-    // The runs are not checked yet: a beta whose reach meets the run below
-    // it lowers that run's first output without folding the runs further
-    // down into it, so outputs overlap or touch and positions are emitted
-    // twice (the verify matrix shows it); and a beta that arrives before its
-    // own timestamp, after a later one, builds a run whose outputs start
-    // above it. The merge primitive will fold them.
-    fn check(&self) {}
+    fn check(&self) {
+        check_runs(&self.satisfactions, Stretch::Unused);
+    }
 }
 
 impl CheckedRuns for BetaSatisfactionA {
