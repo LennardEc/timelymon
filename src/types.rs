@@ -573,8 +573,8 @@ pub struct OperatorOptions {
     /// below the trace (`operators::start_rule`). A bounded ONCE answers by
     /// `Identity` only where the constructor leaves it so, under a
     /// `domain_cut`; every other ONCE, PREVIOUS and a LETPAST body answer by
-    /// `IdentityInTrace`, as the store the time stream fills one time point at
-    /// a time.
+    /// `IdentityInTrace`: they know the timestamps of the time points the time
+    /// messages named, as a store fed one time point at a time would.
     lookup: TimestampLookup,
     /// Set per operand by the dataflow constructor under tp = ts: the consumer
     /// of the subformula being built discards every verdict it gives at a time

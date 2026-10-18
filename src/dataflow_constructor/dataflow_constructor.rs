@@ -87,8 +87,8 @@ struct DataflowConstructor<'scope> {
     letpast_keys: HashSet<(String, usize)>,
     /// The run is under `--tp-eq-ts`: the trace starts at the lowest time
     /// point the input names. The flag of the whole run, which a LETPAST body
-    /// does not clear (its operators keep the time stream's observation
-    /// sequence, but its leaves hold only inside the trace, as everywhere).
+    /// keeps (its operators know only the time points the time messages
+    /// named, and its leaves hold only inside the trace, as everywhere).
     tp_eq_ts: bool,
 }
 
@@ -1513,7 +1513,8 @@ fn operand_cuts<V>(
 /// cut, and only over an operand that holds at time points facts name alone:
 /// a beta there has, at every time point a fact names, exactly the window the
 /// time stream gives it. Every other bounded ONCE, among them one over another
-/// window, keeps the observation sequence the time stream fills.
+/// window, knows only the timestamps of the time points the time messages
+/// named (`TimestampLookup::IdentityInTrace`).
 fn answers_by_arithmetic<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize), V>) -> bool {
     match plan {
         Once(a, interval) => cut && !interval.is_infinite() && holds_only_at_fact_time_points(a, let_map),
@@ -1547,8 +1548,8 @@ fn holds_only_at_fact_time_points<V>(e: &Expr, let_map: &HashMap<(String, usize)
 /// identity under the flag, decided by the same rules as the constructor's
 /// walk: SINCE, UNTIL, their negations and aggregations (the lazy negated
 /// SINCE join is its NegSince), EVENTUALLY, its aggregation and NEXT, and the
-/// bounded ONCE that answer by arithmetic. A LETPAST body keeps the time
-/// stream's sequence.
+/// bounded ONCE that answer by arithmetic. A LETPAST body knows only the time
+/// points the time messages named.
 #[cfg(test)]
 pub(crate) fn identity_operators(policy: &str) -> Vec<Expr> {
     fn walk(e: &Expr, cut: bool, identity: bool, bound: &mut HashMap<(String, usize), ()>, out: &mut Vec<Expr>) {
@@ -1595,8 +1596,8 @@ pub(crate) fn identity_operators(policy: &str) -> Vec<Expr> {
                 walk(a, cut1, identity, bound, out);
                 walk(b, cut2, identity, bound, out);
             }
-            // A LETPAST body keeps the time stream's sequence; both bodies bind the
-            // name for the IN part.
+            // A LETPAST body knows only the time points the time messages
+            // named; both bodies bind the name for the IN part.
             LetPast(name, args, a, b) | LetSimple(name, args, a, b) => {
                 walk(a, false, identity && matches!(e, LetSimple(..)), bound, out);
                 let key = (name.clone(), args.len());

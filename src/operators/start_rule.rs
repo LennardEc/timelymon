@@ -25,9 +25,9 @@ use crate::progress::trace_domain::TraceDomain;
 use crate::types::{TDataTime, Valuation};
 
 /// The verdicts held below the trace's lowest known time point (see the
-/// module doc). Without a trace domain (an operator on the observation
-/// sequence the time stream fills) it holds nothing and lets every verdict
-/// through.
+/// module doc). Without a trace domain (an operator that knows only the
+/// timestamps the time messages gave, `Given` or `IdentityInTrace`) it holds
+/// nothing and lets every verdict through.
 #[derive(Default)]
 pub struct StartRule {
     /// Per valuation, the time points of its held verdicts.

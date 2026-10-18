@@ -156,18 +156,18 @@ pub struct ProgArgs {
     /// given even where the run without the flag cannot decide them. Time
     /// points below the lowest one named are not part of the trace and get no
     /// verdict, except from an EVENTUALLY or a NOT UNTIL with an unbounded
-    /// interval inside a LETPAST definition, whose operators read the
-    /// timestamps the input gives, as without the flag. Outside LETPAST
-    /// definitions SINCE, UNTIL, their negations and aggregations, EVENTUALLY
-    /// and NEXT answer timestamps by arithmetic, without waiting for them; a
-    /// bounded ONCE over facts does too where the formula meets its verdicts
-    /// with facts (joined with them, or negated under them); ONCE otherwise
-    /// and PREVIOUS read every timestamp off the time stream. A fact without a
-    /// timestamp gets its tp; a fact whose timestamp differs from its tp breaks
-    /// the promise and is dropped, with a warning. An ELAPSED claim itself
-    /// gives no timestamp. A claim that would add more than 100,000 time points
-    /// at once (one timestamp message each) stops the run with exit code 2;
-    /// a fact is not limited this way
+    /// interval inside a LETPAST definition, whose operators know only the
+    /// time points the input named. Outside LETPAST definitions SINCE, UNTIL,
+    /// their negations and aggregations, EVENTUALLY and NEXT answer timestamps
+    /// by arithmetic, without waiting for them; a bounded ONCE over facts does
+    /// too where the formula meets its verdicts with facts (joined with them,
+    /// or negated under them); ONCE otherwise and PREVIOUS know the timestamps
+    /// of the time points the input named. A fact without a timestamp gets its
+    /// tp; a fact whose timestamp differs from its tp breaks the promise and is
+    /// dropped, with a warning. An ELAPSED claim itself gives no timestamp. The
+    /// time points that join the trace together go to the operators as one
+    /// message, however many they are: a claim ten billion time points away
+    /// costs what a near one costs. Not with --merged-connectives
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
     /// Evaluate `B AND ((NOT A) SINCE C)` as a negated SINCE joined with B

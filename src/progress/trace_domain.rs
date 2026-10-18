@@ -10,12 +10,13 @@
 //! trace, also one no line names: it is a real, empty time point.
 //!
 //! [`TraceDomain`] holds the lowest and the highest named time point. The
-//! source keeps one and gives every time point that joins the trace its
-//! timestamp message, one per time point, so the operators that read the time
-//! stream see every time point of the trace. An operator that answers
-//! timestamps by the identity keeps one built from those messages and so
-//! knows the same bounds: the lowest and the highest message it received are
-//! the lowest and the highest named time point as far as they reached it.
+//! source keeps one and names the time points that join the trace together in
+//! one time message, stamped with their range (`progress::time_message`), so
+//! the operators that read the time stream learn every time point of the
+//! trace, whatever the range's length. An operator keeps one built from those
+//! messages and so knows the same bounds: the lowest and the highest time
+//! point its messages named are the lowest and the highest named time point
+//! as far as the messages reached it.
 
 use std::ops::RangeInclusive;
 

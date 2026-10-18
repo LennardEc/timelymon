@@ -1,11 +1,12 @@
-//! Under `--tp-eq-ts` the timestamp lookup is the identity: an operator knows
-//! every time point's timestamp before its time message arrives and computes
-//! with it as the data arrives. The per-timestamp sweep, which places what
-//! waited for a timestamp, then cannot change a key and is skipped; the time
-//! message still names its time point in the trace domain, and the clean-up
-//! and the owed set read the frontiers as before. Test builds still run the
-//! skipped sweep on every key and check that it emits nothing and leaves each
-//! key's state as it was ([`check_skipped_sweep`]).
+//! Under `--tp-eq-ts` most operators look timestamps up by the identity
+//! (`TimestampLookup::Identity`): an operator knows every time point's
+//! timestamp before its time message arrives and computes with it as the data
+//! arrives. The sweep over a time message, which places what waited for a
+//! timestamp, then cannot change a key and is skipped; the time message still
+//! names its time points in the trace domain, and the clean-up and the owed
+//! set read the frontiers as before. Test builds still run the skipped sweep
+//! on every key, once per time message, and check that it emits nothing and
+//! leaves each key's state as it was ([`check_skipped_sweep`]).
 
 use std::fmt::Debug;
 
