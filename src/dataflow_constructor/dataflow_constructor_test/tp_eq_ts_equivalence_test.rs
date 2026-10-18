@@ -33,6 +33,7 @@
 mod tests {
     use crate::dataflow_constructor::dataflow_constructor::identity_operators;
     use crate::dataflow_constructor::evaluation_plan_generator::Expr::Once;
+    use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
     use crate::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
     use crate::parser::formula_parser::parse_formula_fact;
     use crate::progress::InputFeeder;
@@ -219,7 +220,7 @@ mod tests {
     /// without the flag already disagree across feeds. The last ones put a
     /// window next to, or over, a window wide enough to hold across the
     /// traces' empty time points.
-    const FORMULAS: [&str; 84] = [
+    const FORMULAS: [&str; 90] = [
         "ONCE [0,3] A(x0,x1)",
         "ONCE [2,5] A(x0,x1)",
         "ONCE [0,0] A(x0,x1)",
@@ -315,6 +316,15 @@ mod tests {
         "A(1,1) SINCE [1,3] TRUE",
         "(NOT A(x0,x0)) SINCE [2,5] x0 = 1",
         "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [1,3] (x0 = 1 AND x1 = 1))",
+        // The aggregations release the time points of the trace by runs under
+        // the flag, with the default value of an ungrouped one at empty time
+        // points, also over operands that hold over stretches.
+        "c <- CNT x0 A(x0,x1)",
+        "c <- CNT x0; x1 A(x0,x1)",
+        "c <- CNT x0 ONCE [0,3] A(x0,x1)",
+        "c <- SUM x0; x1 ONCE [0,2] A(x0,x1)",
+        "c <- CNT x0 ((ONCE [0,3] A(x0,x1)) AND NOT B(x0,x1))",
+        "c <- MAX x0; x1 ((ONCE [0,*) A(x0,x1)) AND NOT B(x0,x1))",
     ];
 
     /// Formulas on the identity that run at one worker only: a bounded NOT
@@ -324,6 +334,15 @@ mod tests {
     /// `two_workers_lose_the_last_verdicts_of_a_bounded_neg_until`). A NOT
     /// UNTIL over facts keeps its verdicts at two workers and runs there.
     const ONE_WORKER_ONLY: [&str; 1] = ["(NOT A(x0,x1)) UNTIL [1,3] (ONCE [1,2] B(x0,x1))"];
+
+    /// Whether the plan of `policy` holds a plain aggregation, which under the
+    /// flag releases the time points of the trace by runs
+    /// (`operators::aggregation`): its runs then differ from the ones without
+    /// the flag as the identity operators' do, and run at two workers too.
+    fn has_aggregation(policy: &str) -> bool {
+        let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)));
+        format!("{plan:?}").contains("Aggregation(")
+    }
 
     /// `verdicts` at the time points of the trace `[lowest, highest]` only.
     /// Without the flag a time point below the first one the input names is a
@@ -350,7 +369,7 @@ mod tests {
     /// and `ONCE [0,3] (A AND NOT B)`).
     fn check(policy: &str, nonempty: &mut usize) -> Vec<String> {
         let mut disagreements_without_flag = Vec::new();
-        let identity = !identity_operators(policy).is_empty();
+        let identity = !identity_operators(policy).is_empty() || has_aggregation(policy);
         let worker_counts: &[usize] = if identity && !ONE_WORKER_ONLY.contains(&policy) { &[1, 2] } else { &[1] };
         for (seed, start, empty) in [(1u64, 0usize, false), (2, 10, false), (3, 5, false), (4, 0, true), (5, 10, true)] {
             let rounds = trace(seed, start, empty);

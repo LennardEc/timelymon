@@ -21,6 +21,7 @@
 
 use crate::core::run::{GapsIn, Run, RunSet};
 use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::trace_domain::TraceDomain;
 use crate::types::{Intervals, TDataTime};
 use timely::progress::frontier::AntichainRef;
 
@@ -320,6 +321,54 @@ impl std::ops::Deref for TimedView {
 
     fn deref(&self) -> &SettledView {
         &self.0
+    }
+}
+
+/// What a reader has released of a settled set so far, and what a new
+/// reading of it adds. The sink's SETTLED lines and, under `--tp-eq-ts`, the
+/// aggregations' releases read their settled sets through it, so that each
+/// time point is released once.
+#[derive(Clone, Debug, Default)]
+pub struct SettledDelta {
+    released: RunSet,
+}
+
+impl SettledDelta {
+    pub fn new() -> SettledDelta {
+        SettledDelta::default()
+    }
+
+    /// What was released so far.
+    pub fn released(&self) -> &RunSet {
+        &self.released
+    }
+
+    /// The runs of `settled` not released before, in increasing order; from
+    /// now on all of `settled` counts as released.
+    pub fn take(&mut self, settled: &RunSet) -> RunSet {
+        let mut new = RunSet::new();
+        settled.subtract_into(&self.released, &mut new);
+        for &run in settled.as_slice() {
+            self.released.insert(run);
+        }
+        new
+    }
+
+    /// The time points of the trace `trace` that `view` settles and that
+    /// were not released before. Nothing at or above the view's tail is
+    /// settled, and the trace ends at its highest named time point. A settled
+    /// time point outside the trace never joins it: a time point joins the
+    /// trace with a time message stamped at it, which keeps it live on the
+    /// time input until it is read.
+    pub fn take_in_trace(&mut self, view: &SettledView, trace: &TraceDomain) -> RunSet {
+        let mut settled = RunSet::new();
+        if let Some((lowest, highest)) = trace.bounds() {
+            let end = view.tail().map_or(highest + 1, |tail| tail.min(highest + 1));
+            if lowest < end {
+                settled.extend_sorted(view.live_stretches().gaps_in(lowest, end));
+            }
+        }
+        self.take(&settled)
     }
 }
 

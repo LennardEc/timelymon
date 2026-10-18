@@ -1063,6 +1063,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                         agg_f,
                         term_var,
                         default_type,
+                        &options,
                     );
                     (vec![result_type], new_attrs, new_stream)
                 } else {
@@ -1078,6 +1079,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                             agg_f,
                             term_var,
                             group_by,
+                            &options,
                         );
                     (new_sig, new_attrs, new_stream)
                 }

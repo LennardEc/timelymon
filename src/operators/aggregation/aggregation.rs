@@ -2,7 +2,13 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 
 use timely::dataflow::{operators::Operator};
 use timely::dataflow::channels::pact::Pipeline;
+use timely::dataflow::operators::{Capability, CapabilitySet, Exchange, InputCapability};
+use timely::progress::frontier::AntichainRef;
 use timely::progress::Timestamp;
+use crate::core::run::Run;
+use crate::progress::settled::{SettledDelta, SettledView};
+use crate::progress::time_message::TimeMessage;
+use crate::progress::trace_domain::TraceDomain;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::NoGroupAggregationSeqs;
@@ -12,11 +18,86 @@ use crate::operators::support::support_operators::{
     owned_ranges, time_segment_length, SupportOperators,
 };
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::types::{TDataTime, TransmissionRange, Valuation};
+use crate::types::{emit_cover_partitioned, OperatorOptions, TDataTime, TransmissionRange, Valuation};
 
 /// Bucket size of the time-segment partitioning of the ungrouped aggregation,
 /// see `aggregation_special`.
 const TIME_SEGMENT_BUCKET: usize = 25;
+
+/// One batch of aggregates and the capability it goes out under.
+type Batch = (Capability<TDataTime>, Vec<(Valuation, Vec<TransmissionRange>)>);
+
+/// Under `--tp-eq-ts` an aggregation releases, run by run, the time points of
+/// the trace both its inputs have settled ([`SettledDelta`]), under the
+/// capabilities of the time messages that named them. A time message names a
+/// range of time points, and every one of them gets its aggregate, the
+/// ungrouped one its default value where nothing holds, one record per run.
+/// Without the flag each time message names one time point, and the
+/// aggregation releases it at its own notification.
+struct TraceRelease {
+    /// The time points the time messages named.
+    trace: TraceDomain,
+    released: SettledDelta,
+    /// The time messages' capabilities, cut to their time points not released
+    /// yet; `None` on a worker that releases nothing.
+    caps: Option<CapabilitySet<TDataTime>>,
+    /// The time and the data frontiers, read once per activation.
+    view: SettledView,
+}
+
+impl TraceRelease {
+    /// `releases`: whether this worker releases (and so holds capabilities).
+    fn new(releases: bool) -> Self {
+        TraceRelease {
+            trace: TraceDomain::default(),
+            released: SettledDelta::new(),
+            caps: releases.then(CapabilitySet::new),
+            view: SettledView::new(),
+        }
+    }
+
+    /// A time message: its time points join the trace, under its capability.
+    fn hear(&mut self, time: &InputCapability<TDataTime>, payload: impl IntoIterator<Item = usize>) {
+        if let Some(m) = TimeMessage::read(time.time(), payload) {
+            self.trace.name_range(m.lo, m.hi);
+            if let Some(caps) = self.caps.as_mut() {
+                caps.insert(time.retain(0));
+            }
+        }
+    }
+
+    /// The runs to release now: settled on both inputs, in the trace, not
+    /// released before. None on a worker that releases nothing.
+    fn settled_runs(&mut self, time: AntichainRef<'_, TDataTime>, data: AntichainRef<'_, TDataTime>) -> Vec<Run> {
+        self.view.reread([time, data]);
+        let runs = self.released.take_in_trace(&self.view, &self.trace);
+        if self.caps.is_none() {
+            return Vec::new();
+        }
+        runs.as_slice().to_vec()
+    }
+
+    /// The batches `results` goes out in, one per capability; the
+    /// capabilities are cut to the time points not released yet afterwards.
+    fn batches(&mut self, results: HashMap<Valuation, Vec<TransmissionRange>>) -> Vec<Batch> {
+        let Some(caps) = self.caps.as_mut() else {
+            return Vec::new();
+        };
+        let batches = if results.is_empty() {
+            Vec::new()
+        } else {
+            emit_cover_partitioned(caps, results.into_iter().collect())
+        };
+        let released = self.released.released();
+        let owed: Vec<TDataTime> = caps
+            .iter()
+            .filter_map(|cap| cap.time().bounds())
+            .flat_map(|(lo, hi)| released.gaps_in(lo, hi + 1).map(|run| TDataTime::covering(run.lo, run.hi)))
+            .collect();
+        caps.downgrade(&owed);
+        batches
+    }
+}
 
 pub trait AggregationOperators<'scope, T: Timestamp> {
     fn aggregation(
@@ -27,6 +108,7 @@ pub trait AggregationOperators<'scope, T: Timestamp> {
         agg_f: AggFunc,
         term: String,
         group_by: Vec<String>,
+        options: &OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
     fn aggregation_special(
         self,
@@ -36,6 +118,7 @@ pub trait AggregationOperators<'scope, T: Timestamp> {
         agg_f: AggFunc,
         term: String,
         term_type: Constant,
+        options: &OperatorOptions,
     ) -> MonitorReturn<'scope, T>;
 }
 
@@ -48,6 +131,7 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
         agg_f: AggFunc,
         term: String,
         group_by: Vec<String>,
+        options: &OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term).unwrap();
@@ -57,6 +141,33 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
 
         let mut new_attrs = split_keys(attrs, &group_by_indices).0;
         new_attrs.insert(0, var);
+
+        if options.lookup().tp_eq_ts() {
+            let output = self.binary_frontier(time_stream, Pipeline, Pipeline, "Aggregation", move |_cap, _info| {
+                let mut release = TraceRelease::new(true);
+                move |(input, input_frontier), (time_input, time_frontier), output| {
+                    time_input.for_each_time(|time, data| release.hear(&time, data.flat_map(|d| d.drain(..))));
+                    input.for_each_time(|_time, data| {
+                        for (tuple, range) in data.flat_map(|d| d.drain(..)) {
+                            let group_key = reorder_agg_attributes(&tuple, &group_by_indices);
+                            let cst = tuple[term_index].clone();
+                            aggreg
+                                .entry(group_key)
+                                .or_insert(GroupAggregationSeqs::init(agg_f))
+                                .range_insert(cst, range);
+                        }
+                    });
+                    let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+                    for Run { lo, hi } in release.settled_runs(time_frontier.frontier(), input_frontier.frontier()) {
+                        aggreg.retain(|tup, agg| CleanUp::Keep == agg.release_range(lo, hi, tup.clone(), &mut res));
+                    }
+                    for (cap, mut batch) in release.batches(res) {
+                        output.session(&cap).give_container(&mut batch);
+                    }
+                }
+            });
+            return (new_attrs, output);
+        }
 
         let output = self.binary_notify(
             time_stream,
@@ -129,6 +240,7 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
         agg_f: AggFunc,
         term: String,
         default: Constant,
+        options: &OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg = NoGroupAggregationSeqs::init(default, agg_f.clone());
@@ -144,6 +256,39 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
         // contributions would never release its default values.
         let peers = self.scope().peers();
         let index = self.scope().index();
+
+        // Under --tp-eq-ts one worker owns the whole aggregation: it receives
+        // every contribution and releases every time point of the trace, its
+        // default value included, by runs; the others release nothing.
+        if options.lookup().tp_eq_ts() {
+            let input = if peers > 1 { self.exchange(|_| 0) } else { self };
+            let output = input.binary_frontier(
+                time_stream,
+                Pipeline,
+                Pipeline,
+                "Aggregation Special",
+                move |_cap, _info| {
+                    let mut release = TraceRelease::new(index == 0);
+                    move |(input, input_frontier), (time_input, time_frontier), output| {
+                        time_input.for_each_time(|time, data| release.hear(&time, data.flat_map(|d| d.drain(..))));
+                        input.for_each_time(|_time, data| {
+                            for (tuple, range) in data.flat_map(|d| d.drain(..)) {
+                                aggreg.insert(tuple[term_index].clone(), range);
+                            }
+                        });
+                        let mut res: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::default();
+                        for Run { lo, hi } in release.settled_runs(time_frontier.frontier(), input_frontier.frontier()) {
+                            aggreg.release_range(lo, hi, &mut res);
+                        }
+                        for (cap, mut batch) in release.batches(res) {
+                            output.session(&cap).give_container(&mut batch);
+                        }
+                    }
+                },
+            );
+            return (vec![var], output);
+        }
+
         let segment_length = time_segment_length(TIME_SEGMENT_BUCKET);
         // A single worker owns every segment: skip the routing stage and the
         // ownership filter, which would only cost a per-tuple allocation.
