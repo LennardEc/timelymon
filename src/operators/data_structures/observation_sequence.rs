@@ -593,8 +593,8 @@ enum TsQuery {
 
 impl ObservationSequence {
     /// The tp = ts sequence (see `identity`): nothing is stored, `insert` only
-    /// names its time point in the trace domain, and every time point counts as
-    /// dated with ts = tp.
+    /// names its time point in the trace domain, and every time point has its
+    /// number as its timestamp.
     pub fn init_identity() -> Self {
         let mut seq = Self::init();
         seq.identity = true;
@@ -611,7 +611,8 @@ impl ObservationSequence {
     }
 
     /// The time points the time messages named, in tp = ts mode; `None` for the
-    /// dated store, whose time points are the ones it holds a timestamp for.
+    /// store the time stream fills, whose time points are the ones it holds a
+    /// timestamp for.
     pub(crate) fn trace_domain(&self) -> Option<&TraceDomain> {
         self.identity.then_some(&self.trace)
     }

@@ -104,7 +104,7 @@ pub(crate) struct Window {
     pub(crate) b: Option<usize>,
     /// --tp-eq-ts: every time point of the trace is its own timestamp, and B
     /// and C hold at time points of the trace only; without the flag the
-    /// window reads dates.
+    /// window reads the timestamps the time stream gives.
     pub(crate) tp_eq_ts: bool,
 }
 

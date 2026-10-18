@@ -78,8 +78,8 @@ pub struct InputFeeder {
     /// Under `--tp-eq-ts`, the time points of the trace: every one between
     /// the lowest and the highest named has been given its number as its
     /// timestamp, one message per time point, so the operators that read the
-    /// time stream see every time point of the trace (gaps and time points
-    /// only a claim names included). A time point between a live one and the
+    /// time stream see every time point of the trace (empty time points and
+    /// time points only a claim names included). A time point between a live one and the
     /// domain is live too (a claim that settled one would have named it, and a
     /// WATERMARK settles a prefix), so every one that joins gets its message.
     /// `None` without the flag.
@@ -435,7 +435,8 @@ mod tests {
     /// Without `--tp-eq-ts` the timestamp of a time point comes from its fact
     /// lines only: an elapse keeps the one a fact gave. Under the flag the
     /// claim gives none either, but it names the time point it settles, which
-    /// joins the trace, so it is given its number, and so is the gap below it.
+    /// joins the trace, so it is given its number, and so is the empty time
+    /// point below it.
     #[test]
     fn an_elapse_keeps_the_timestamp_a_fact_gave() {
         let got = run(false, Vec::new(), |f| {
@@ -456,10 +457,10 @@ mod tests {
 
     /// Under `--tp-eq-ts` every live time point the input names joins the
     /// trace, and each time point that joins is given its number as its
-    /// timestamp, in the order the trace grows: the gap between two facts, a
-    /// time point only a claim settles, one below the first fact that a later
-    /// fact names, and the time points up to a WATERMARK's highest. A claim
-    /// of a settled time point adds none.
+    /// timestamp, in the order the trace grows: the empty time points between
+    /// two facts, a time point only a claim settles, one below the first fact
+    /// that a later fact names, and the time points up to a WATERMARK's
+    /// highest. A claim of a settled time point adds none.
     #[test]
     fn tp_eq_ts_gives_every_time_point_of_the_trace_its_number() {
         let got = run(true, Vec::new(), |f| {

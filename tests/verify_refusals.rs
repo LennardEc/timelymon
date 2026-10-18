@@ -67,7 +67,7 @@ fn tp_eq_ts_is_judged_on_the_trace_the_flag_monitors() {
         return;
     }
     let logs = [
-        ("gap", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=2, ts=2, x0=2, x1=2\nA, tp=5, ts=5, x0=1, x1=1\n"),
+        ("empty", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=2, ts=2, x0=2, x1=2\nA, tp=5, ts=5, x0=1, x1=1\n"),
         ("claim", "A, tp=0, ts=0, x0=1, x1=1\n>ELAPSED 1<\nA, tp=2, ts=2, x0=2, x1=2\n>ELAPSED 3<\nA, tp=5, ts=5, x0=1, x1=1\n"),
         ("no_ts", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=1, x0=2, x1=2\nA, tp=4, x0=1, x1=1\nA, tp=5, ts=5, x0=1, x1=1\n"),
     ];

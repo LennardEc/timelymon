@@ -507,15 +507,16 @@ mod tests {
     }
 
     /// Under `--tp-eq-ts` the trace runs from the first to the last fact's
-    /// time point, gaps, time points only a claim names and fact lines without
-    /// `ts=` included; a claim naming a time point outside the facts, or a fact
-    /// line whose timestamp is not its time point, has no such trace.
+    /// time point, empty time points, time points only a claim names and fact
+    /// lines without `ts=` included; a claim naming a time point outside the
+    /// facts, or a fact line whose timestamp is not its time point, has no
+    /// such trace.
     #[test]
     fn the_tp_eq_ts_trace_runs_from_the_first_to_the_last_fact() {
         let domain = |name: &str, text: &str| Trace::read(&TraceSource::new(write_tmp(name, text)), &[]).unwrap().tp_eq_ts_domain();
         let full = "A, tp=3, ts=3, x0=1\n>WATERMARK 4<\nA, tp=4, ts=4, x0=1\n>ELAPSED 4<\nA, tp=5, ts=5, x0=2\n>WATERMARK 6<\n";
         assert_eq!(domain("full.csv", full), Ok((3, 5)));
-        assert_eq!(domain("gap.csv", "A, tp=3, ts=3, x0=1\nA, tp=5, ts=5, x0=1\n"), Ok((3, 5)));
+        assert_eq!(domain("empty.csv", "A, tp=3, ts=3, x0=1\nA, tp=5, ts=5, x0=1\n"), Ok((3, 5)));
         assert_eq!(domain("claimed.csv", "A, tp=3, ts=3, x0=1\n>ELAPSED 4<\nA, tp=5, ts=5, x0=1\n"), Ok((3, 5)));
         assert_eq!(domain("no_ts.csv", "A, tp=3, ts=3, x0=1\nA, tp=4, x0=1\n"), Ok((3, 4)));
         assert_eq!(domain("shifted.csv", "A, tp=3, ts=4, x0=1\n"), Err("tp 3 has timestamp 4".into()));

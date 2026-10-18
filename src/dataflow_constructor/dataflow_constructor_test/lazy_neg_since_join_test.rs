@@ -262,23 +262,23 @@ mod tests {
             for seed in 1..=4u64 {
                 let rounds = trace(seed, true);
                 assert!(rounds.iter().any(|(_, _, facts)| facts.is_empty()), "seed {seed}: no empty time point");
-                let dated = run(policy, &rounds, 1, Feed::Together, true, false);
-                nonempty += !dated.is_empty() as usize;
+                let lazy = run(policy, &rounds, 1, Feed::Together, true, false);
+                nonempty += !lazy.is_empty() as usize;
                 let plain = run(policy, &rounds, 1, Feed::Together, false, false);
                 assert_eq!(
-                    plain, dated,
+                    plain, lazy,
                     "`{policy}`, seed {seed}: lazy misses {:?}, adds {:?}",
-                    plain.difference(&dated).collect::<Vec<_>>(),
-                    dated.difference(&plain).collect::<Vec<_>>()
+                    plain.difference(&lazy).collect::<Vec<_>>(),
+                    lazy.difference(&plain).collect::<Vec<_>>()
                 );
                 for workers in [1, 2] {
                     for feed in [Feed::Together, Feed::Shuffled(seed * 5), Feed::Elapsed(seed * 3)] {
                         let eq = run(policy, &rounds, workers, feed, true, true);
                         assert_eq!(
-                            dated, eq,
+                            lazy, eq,
                             "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}: --tp-eq-ts misses {:?}, adds {:?}",
-                            dated.difference(&eq).collect::<Vec<_>>(),
-                            eq.difference(&dated).collect::<Vec<_>>()
+                            lazy.difference(&eq).collect::<Vec<_>>(),
+                            eq.difference(&lazy).collect::<Vec<_>>()
                         );
                     }
                 }

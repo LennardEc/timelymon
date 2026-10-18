@@ -349,7 +349,7 @@ mod tests {
     /// verdicts in this harness (at two workers under load `NEXT [1,1] C(x0)`
     /// and `ONCE [0,3] (A AND NOT B)`).
     fn check(policy: &str, nonempty: &mut usize) -> Vec<String> {
-        let mut dated_disagreements = Vec::new();
+        let mut disagreements_without_flag = Vec::new();
         let identity = !identity_operators(policy).is_empty();
         let worker_counts: &[usize] = if identity && !ONE_WORKER_ONLY.contains(&policy) { &[1, 2] } else { &[1] };
         for (seed, start, empty) in [(1u64, 0usize, false), (2, 10, false), (3, 5, false), (4, 0, true), (5, 10, true)] {
@@ -364,8 +364,8 @@ mod tests {
                     // run in 300 under load): a join loses or an anti-join gains
                     // a verdict. A differing run is repeated; only a lasting
                     // difference counts.
-                    let dated = run(policy, &rounds, workers, feed, false);
-                    let expected = in_trace(if identity { &reference } else { &dated }, lowest, highest);
+                    let without_flag = run(policy, &rounds, workers, feed, false);
+                    let expected = in_trace(if identity { &reference } else { &without_flag }, lowest, highest);
                     let mut tp_eq_ts = run(policy, &rounds, workers, feed, true);
                     for _ in 1..3 {
                         if workers == 1 || tp_eq_ts == expected {
@@ -380,28 +380,28 @@ mod tests {
                         expected.difference(&tp_eq_ts).collect::<Vec<_>>(),
                         tp_eq_ts.difference(&expected).collect::<Vec<_>>()
                     );
-                    if dated != reference {
-                        dated_disagreements.push(format!(
+                    if without_flag != reference {
+                        disagreements_without_flag.push(format!(
                             "`{policy}`, seed {seed}, start {start}, empty time points {empty}, {workers} \
                              worker(s), {feed:?}: the run without the flag misses {:?}, adds {:?}",
-                            reference.difference(&dated).collect::<Vec<_>>(),
-                            dated.difference(&reference).collect::<Vec<_>>()
+                            reference.difference(&without_flag).collect::<Vec<_>>(),
+                            without_flag.difference(&reference).collect::<Vec<_>>()
                         ));
                     }
                 }
             }
         }
-        dated_disagreements
+        disagreements_without_flag
     }
 
     #[test]
     fn tp_eq_ts_keeps_every_verdict_on_the_same_time_stream() {
         let mut nonempty = 0;
-        let mut dated = Vec::new();
+        let mut without_flag = Vec::new();
         for policy in FORMULAS {
-            dated.extend(check(policy, &mut nonempty));
+            without_flag.extend(check(policy, &mut nonempty));
         }
-        for d in &dated {
+        for d in &without_flag {
             eprintln!("note: {d}");
         }
         // Not vacuous: most references hold verdicts.
@@ -581,12 +581,12 @@ mod tests {
         /// A WATERMARK ten time points above the last one last: the trace ends
         /// at the highest time point it settles, after ten empty ones.
         closing_watermark: bool,
-        /// Every line of the time points `GAP` left out: no line names them,
-        /// they are empty time points of the trace.
-        gap: bool,
-        /// A WATERMARK above the gap right after it: it settles the empty time
-        /// points.
-        gap_watermark: bool,
+        /// Every line of the time points `EMPTIED` left out: no line names
+        /// them, they are empty time points of the trace.
+        emptied: bool,
+        /// A WATERMARK right above `EMPTIED`, right after them: it settles the
+        /// empty time points.
+        emptied_closed: bool,
         /// Every ELAPSED claim left out: nothing settles before the end.
         no_claims: bool,
     }
@@ -596,14 +596,14 @@ mod tests {
         shift: 0,
         leading_watermark: false,
         closing_watermark: false,
-        gap: false,
-        gap_watermark: false,
+        emptied: false,
+        emptied_closed: false,
         no_claims: false,
     };
 
-    /// The time points a gapped fixture leaves out, away from either fixture's
-    /// late fact (0 and 150).
-    const GAP: std::ops::RangeInclusive<usize> = 100..=109;
+    /// The time points a fixture with empty time points leaves out, away from
+    /// either fixture's late fact (0 and 150).
+    const EMPTIED: std::ops::RangeInclusive<usize> = 100..=109;
 
     /// The fixture's lines in `shape`.
     fn fixture(name: &str, shape: Shape) -> Vec<Line> {
@@ -619,17 +619,17 @@ mod tests {
                 _ => None,
             })
             .filter(|l| match l {
-                Line::Fact(tp, ..) => !(shape.gap && GAP.contains(&(tp - s))),
-                Line::Elapsed(tp) => !shape.no_claims && !(shape.gap && GAP.contains(&(tp - s))),
+                Line::Fact(tp, ..) => !(shape.emptied && EMPTIED.contains(&(tp - s))),
+                Line::Elapsed(tp) => !shape.no_claims && !(shape.emptied && EMPTIED.contains(&(tp - s))),
                 Line::Watermark(_) => true,
             })
             .collect();
-        if shape.gap_watermark {
+        if shape.emptied_closed {
             let after = lines
                 .iter()
-                .position(|l| matches!(l, Line::Fact(tp, ..) | Line::Elapsed(tp) if tp - s > *GAP.end()))
+                .position(|l| matches!(l, Line::Fact(tp, ..) | Line::Elapsed(tp) if tp - s > *EMPTIED.end()))
                 .unwrap();
-            lines.insert(after, Line::Watermark(GAP.end() + 1 + s));
+            lines.insert(after, Line::Watermark(EMPTIED.end() + 1 + s));
         }
         let elapsed: BTreeSet<usize> = lines
             .iter()
@@ -802,9 +802,9 @@ mod tests {
     /// stretches' multi-worker runs are covered by the regression replays.
     #[test]
     fn tp_eq_ts_keeps_every_verdict_under_elapsed_claims() {
-        let gap = Shape { gap: true, ..IN_ORDER };
-        let gap_watermark = Shape { gap: true, gap_watermark: true, ..IN_ORDER };
-        let gap_no_claims = Shape { gap: true, no_claims: true, ..IN_ORDER };
+        let emptied = Shape { emptied: true, ..IN_ORDER };
+        let emptied_closed = Shape { emptied: true, emptied_closed: true, ..IN_ORDER };
+        let emptied_no_claims = Shape { emptied: true, no_claims: true, ..IN_ORDER };
         let shapes: [(&str, Shape, Shape); 8] = [
             ("in file order", IN_ORDER, IN_ORDER),
             ("late fact held back", Shape { late: true, ..IN_ORDER }, IN_ORDER),
@@ -815,12 +815,12 @@ mod tests {
                 Shape { shift: 10, leading_watermark: true, ..IN_ORDER },
                 Shape { shift: 10, leading_watermark: true, ..IN_ORDER },
             ),
-            ("empty time points pending", gap, gap),
-            ("empty time points closed by a watermark", gap_watermark, gap_watermark),
-            ("empty time points without claims", gap_no_claims, gap_no_claims),
+            ("empty time points pending", emptied, emptied),
+            ("empty time points closed by a watermark", emptied_closed, emptied_closed),
+            ("empty time points without claims", emptied_no_claims, emptied_no_claims),
         ];
         let mut nonempty = 0;
-        let mut dated = Vec::new();
+        let mut without_flag = Vec::new();
         for name in ["pf_straggler.csv", "pf_straggler_mid.csv"] {
             for policy in ISLAND_FORMULAS {
                 let mut references: Vec<(String, Verdicts)> = Vec::new();
@@ -848,7 +848,7 @@ mod tests {
                     if shape.late {
                         let other = run_islands(policy, &lines, false);
                         if other != reference {
-                            dated.push(format!(
+                            without_flag.push(format!(
                                 "`{policy}` on {name}, {feed}: the run without the flag misses {:?}, adds {:?}",
                                 reference.difference(&other).collect::<Vec<_>>(),
                                 other.difference(&reference).collect::<Vec<_>>()
@@ -858,7 +858,7 @@ mod tests {
                 }
             }
         }
-        for d in &dated {
+        for d in &without_flag {
             eprintln!("note: {d}");
         }
         assert!(nonempty > ISLAND_FORMULAS.len() * 4, "only {nonempty} references had verdicts");

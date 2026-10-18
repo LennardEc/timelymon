@@ -25,8 +25,9 @@ use crate::progress::trace_domain::TraceDomain;
 use crate::types::{TDataTime, Valuation};
 
 /// The verdicts held below the trace's lowest known time point (see the
-/// module doc). Without a trace domain (an operator on the dated observation
-/// sequence) it holds nothing and lets every verdict through.
+/// module doc). Without a trace domain (an operator on the observation
+/// sequence the time stream fills) it holds nothing and lets every verdict
+/// through.
 #[derive(Default)]
 pub struct StartRule {
     /// Per valuation, the time points of its held verdicts.
@@ -108,9 +109,31 @@ impl StartRule {
         });
     }
 
-    /// The lowest held time point.
-    pub fn lowest_held(&self) -> Option<usize> {
-        self.held.values().filter_map(|runs| runs.as_slice().first().map(|r| r.lo)).min()
+    /// Test builds: every held time point lies under one of `caps`, the
+    /// operator's capabilities after its downgrade, so the verdict can still
+    /// go out when its time point joins the trace. It holds because a held
+    /// time point is live on the time input, and the operators release only
+    /// time points that every input, the time input included, has settled.
+    pub fn check_held_covered<'a>(&self, caps: impl IntoIterator<Item = &'a TDataTime>) {
+        if !cfg!(test) || self.held.is_empty() {
+            return;
+        }
+        let mut covers: Vec<(usize, usize)> = caps.into_iter().filter_map(TDataTime::bounds).collect();
+        covers.sort_unstable();
+        for (tuple, runs) in &self.held {
+            for run in runs.as_slice() {
+                let mut x = run.lo;
+                for &(lo, hi) in &covers {
+                    if lo <= x && x <= hi {
+                        x = hi.saturating_add(1);
+                    }
+                }
+                assert!(
+                    x > run.hi,
+                    "the verdict of {tuple:?} held at {x} lies under no capability of the operator: {covers:?}"
+                );
+            }
+        }
     }
 }
 
@@ -163,6 +186,10 @@ mod tests {
         a
     }
 
+    fn lowest_held(rule: &StartRule) -> Option<usize> {
+        rule.held.values().filter_map(|runs| runs.as_slice().first().map(|r| r.lo)).min()
+    }
+
     fn resolved(rule: &mut StartRule, trace: &TraceDomain, time: &Antichain<TDataTime>) -> Vec<(Vec<Constant>, Vec<Range<usize>>)> {
         let mut out = Vec::new();
         rule.resolve(Some(trace), time.borrow(), |t, r| out.push((t, r)));
@@ -170,12 +197,25 @@ mod tests {
         out
     }
 
+    /// A held time point outside every capability is a broken invariant: its
+    /// verdict could not go out any more.
+    #[test]
+    #[should_panic(expected = "held at 5 lies under no capability")]
+    fn a_held_time_point_outside_the_capabilities_is_caught() {
+        let mut rule = StartRule::new();
+        let mut trace = TraceDomain::default();
+        trace.name(9);
+        assert_eq!(rule.admit(&v(1), vec![3..9], Some(&trace)), Vec::<Range<usize>>::new());
+        rule.check_held_covered([TDataTime::covering(3, 4), TDataTime::open(3)].iter());
+        rule.check_held_covered([TDataTime::covering(3, 4), TDataTime::open(6)].iter());
+    }
+
     /// Without a trace domain every verdict goes out.
     #[test]
     fn without_a_domain_nothing_is_held() {
         let mut rule = StartRule::new();
         assert_eq!(rule.admit(&v(1), vec![0..5], None), vec![0..5]);
-        assert_eq!(rule.lowest_held(), None);
+        assert_eq!(lowest_held(&rule), None);
     }
 
     /// A verdict below the lowest known time point waits; it goes out once
@@ -189,18 +229,18 @@ mod tests {
         assert_eq!(rule.admit(&v(1), vec![2..6], Some(&trace)), Vec::<Range<usize>>::new());
         trace.name(5);
         assert_eq!(rule.admit(&v(2), vec![3..4, 6..8], Some(&trace)), vec![6..8]);
-        assert_eq!(rule.lowest_held(), Some(2));
+        assert_eq!(lowest_held(&rule), Some(2));
         // everything live on the time input: what joined goes out
         let live = frontier(&[TDataTime::open(0)]);
         assert_eq!(resolved(&mut rule, &trace, &live), vec![(v(1), vec![5..6])]);
         // tp 3 is named: 3 and 4 joined
         trace.name(3);
         assert_eq!(resolved(&mut rule, &trace, &live), vec![(v(1), vec![3..5]), (v(2), vec![3..4])]);
-        assert_eq!(rule.lowest_held(), Some(2));
+        assert_eq!(lowest_held(&rule), Some(2));
         // the time input settles tp 2 (a WATERMARK 3 that named nothing new)
         let settled = frontier(&[TDataTime::open(3)]);
         assert_eq!(resolved(&mut rule, &trace, &settled), vec![]);
-        assert_eq!(rule.lowest_held(), None);
+        assert_eq!(lowest_held(&rule), None);
         assert_eq!(rule.admit(&v(3), vec![4..6], Some(&trace)), vec![4..6]);
     }
 
@@ -213,14 +253,15 @@ mod tests {
         let mut trace = TraceDomain::default();
         trace.name(20);
         assert_eq!(rule.admit(&v(1), vec![0..20], Some(&trace)), Vec::<Range<usize>>::new());
-        let islands = frontier(&[TDataTime::covering(4, 6), TDataTime::covering(9, 9), TDataTime::open(15)]);
-        assert_eq!(resolved(&mut rule, &trace, &islands), vec![]);
+        let stretches = frontier(&[TDataTime::covering(4, 6), TDataTime::covering(9, 9), TDataTime::open(15)]);
+        assert_eq!(resolved(&mut rule, &trace, &stretches), vec![]);
+        rule.check_held_covered(stretches.iter());
         trace.name(16);
-        assert_eq!(resolved(&mut rule, &trace, &islands), vec![(v(1), vec![16..20])]);
+        assert_eq!(resolved(&mut rule, &trace, &stretches), vec![(v(1), vec![16..20])]);
         trace.name(5);
-        assert_eq!(resolved(&mut rule, &trace, &islands), vec![(v(1), vec![5..7, 9..10, 15..16])]);
-        assert_eq!(rule.lowest_held(), Some(4));
+        assert_eq!(resolved(&mut rule, &trace, &stretches), vec![(v(1), vec![5..7, 9..10, 15..16])]);
+        assert_eq!(lowest_held(&rule), Some(4));
         assert_eq!(resolved(&mut rule, &trace, &frontier(&[])), vec![]);
-        assert_eq!(rule.lowest_held(), None);
+        assert_eq!(lowest_held(&rule), None);
     }
 }

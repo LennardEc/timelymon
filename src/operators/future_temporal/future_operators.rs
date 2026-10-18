@@ -1609,6 +1609,8 @@ let owed: Vec<TDataTime>;
                     // from `all` as the cleaner and the prune above read it.
                     let owed = next_owed(&all, &mut floor_hwm);
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    // Test builds: the held verdicts can still go out.
+                    start.check_held_covered(caps.iter().map(|c| c.time()));
                 }
             });
 
@@ -1930,6 +1932,8 @@ let owed: Vec<TDataTime>;
                             );
                         }
                     }
+                    // Test builds: the held verdicts can still go out.
+                    start.check_held_covered(caps.iter().map(|c| c.time()));
                 }
             },
         );
@@ -2052,6 +2056,8 @@ let owed: Vec<TDataTime>;
                     if all.at_top() {
                         cap = None;
                     }
+                    // Test builds: the held verdicts can still go out.
+                    start.check_held_covered(cap.iter().map(|c| c.time()));
                 }
             },
         );
@@ -2631,6 +2637,8 @@ let owed: Vec<TDataTime>;
                         }
                         crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
                     }
+                    // Test builds: the held verdicts can still go out.
+                    start.check_held_covered(caps.iter().chain(cap.iter()).map(|c| c.time()));
                 }
             },
         );
@@ -3102,6 +3110,8 @@ let owed: Vec<TDataTime>;
                             cap = None;
                         }
                     }
+                    // Test builds: the held verdicts can still go out.
+                    start.check_held_covered(caps.iter().chain(cap.iter()).map(|c| c.time()));
 
                     // Bug 12 wedge probe (env-gated). Logs, per activation and
                     // per worker: whether this operator still HOLDS its

@@ -28,11 +28,14 @@ impl SweepState for Box<dyn OverlapFreeSequencesPast> {
     }
 }
 
-/// EVENTUALLY and NEXT: the agenda edge and the satisfactions' extent.
+/// EVENTUALLY and NEXT: the agenda edge, the satisfactions' extent, the
+/// earliest beta of the run the clean-up cuts first and the earliest parked
+/// beta (the EVENTUALLY aggregation's sweep refiles a key and notes its
+/// parked betas when these move).
 impl SweepState for Box<dyn OverlapFreeSequencesFuture> {
-    type State = (usize, (usize, usize, usize));
+    type State = (usize, (usize, usize, usize), Option<usize>, Option<usize>);
     fn sweep_state(&mut self) -> Self::State {
-        (self.agenda_edge(), self.min_max_len())
+        (self.agenda_edge(), self.min_max_len(), self.first_run_beta(), self.first_parked())
     }
 }
 
