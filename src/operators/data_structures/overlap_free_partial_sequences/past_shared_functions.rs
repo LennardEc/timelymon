@@ -16,6 +16,7 @@ use crate::operators::data_structures::shared_functionalities::{
 };
 use std::cmp::{max, min};
 use std::ops::Range;
+use crate::operators::data_structures::runs::record::{insertion_point, neighbours};
 use crate::progress::settled::SettledCut;
 
 /// Merge loop shared by the past 0-family `insert_alpha_sats_update`s
@@ -78,155 +79,8 @@ pub fn perform_alpha_merge_updates_0(
     results
 }
 
-pub fn find_neighbours_sat_0(v: &Vec<PastSat0>, tp: usize) -> (Option<usize>, Option<usize>) {
-    if v.is_empty() {
-        (None, None)
-    } else if v.len() == 1 {
-        // Order the single entry by the same key its binary search uses
-        // (compare_sat_0: [lowest_out, tp]); the bare `lowest_out > tp` test
-        // mis-classified an in-range query as a predecessor and let two output
-        // ranges merge across a gap. Dual of the future neg_until fix.
-        if compare_sat_0(&v[0], tp) == 1 {
-            (Some(0), None)
-        } else {
-            (None, Some(0))
-        }
-    } else {
-        let index = find_index_sat_0(v, tp);
-        if index.is_none() {
-            (Some(v.len() - 1), None)
-        } else {
-            let ind = index.unwrap();
-            if ind == 0 {
-                (None, Some(ind))
-            } else if ind == v.len() {
-                (Some(ind - 1), None)
-            } else {
-                (Some(ind - 1), Some(ind))
-            }
-        }
-    }
-}
-
-pub fn find_index_sat_0(tmp: &Vec<PastSat0>, k: usize) -> Option<usize> {
-    let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
-    while start <= end {
-        let mid = (start + end) / 2;
-        if mid < 0 {
-            return None;
-        }
-
-        let comp = compare_sat_0(&tmp[mid as usize], k);
-        if comp == 0 {
-            return Some(mid as usize);
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
-        }
-    }
-    Some((end + 1) as usize)
-}
-
-#[inline]
-fn compare_sat_0(tup: &PastSat0, time_point: usize) -> i8 {
-    if time_point > tup.tp {
-        1
-    } else if time_point < tup.lowest_out {
-        -1
-    } else {
-        0
-    }
-}
-
-pub fn find_neighbours_sat_a(v: &Vec<PastSatA>, tp: usize) -> (Option<usize>, Option<usize>) {
-    if v.is_empty() {
-        (None, None)
-    } else if v.len() == 1 {
-        // Order by the entry's [prev_tp, current_tp] range (compare_sat_a), not
-        // by output-space lowest_out; the cross-space `lowest_out > tp` test
-        // returned a phantom predecessor and merged two output ranges across a
-        // gap (spurious verdict). Past dual of the future neg_until fix.
-        if compare_sat_a(&v[0], tp) == 1 {
-            (Some(0), None)
-        } else {
-            (None, Some(0))
-        }
-    } else {
-        let index = find_index_sat_a(v, tp);
-        if index.is_none() {
-            (Some(v.len() - 1), None)
-        } else {
-            let ind = index.unwrap();
-            if ind == 0 {
-                (None, Some(ind))
-            } else if ind == v.len() {
-                (Some(ind - 1), None)
-            } else {
-                (Some(ind - 1), Some(ind))
-            }
-        }
-    }
-}
-
-pub fn find_index_sat_a(tmp: &Vec<PastSatA>, k: usize) -> Option<usize> {
-    let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
-    while start <= end {
-        let mid = (start + end) / 2;
-        if mid < 0 {
-            return None;
-        }
-        let comp = compare_sat_a(&tmp[mid as usize], k);
-        if comp == 0 {
-            return Some(mid as usize);
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
-        }
-    }
-    Some((end + 1) as usize)
-}
-
-fn compare_sat_a(tup: &PastSatA, time_point: usize) -> i8 {
-    if time_point > tup.current_tp {
-        1
-    } else if time_point < tup.prev_tp {
-        -1
-    } else {
-        0
-    }
-}
-
-
-pub fn find_index_seq_a(tmp: &Vec<PastSeqA>, k: usize) -> Option<usize> {
-    let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
-    while start <= end {
-        let mid = (start + end) / 2;
-        if mid < 0 {
-            return None;
-        }
-        let comp = compare_seq_a(&tmp[mid as usize], k);
-        if comp == 0 {
-            return Some(mid as usize);
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
-        }
-    }
-    Some((end + 1) as usize)
-}
-
-fn compare_seq_a(tup: &PastSeqA, time_point: usize) -> i8 {
-    if time_point > tup.tp { 1 } else if time_point < tup.tp { -1 } else { 0 }
-}
-
 pub fn insert_into_satisfactions(betas: &mut PastSats0, sat: PastSat0) -> Vec<Range<usize>> {
-    let (opt_pred, opt_succ) = find_neighbours_sat_0(&betas.satisfactions, sat.tp);
+    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, sat.tp);
 
     let pred_overlap = opt_pred.map_or(false, |pred_idx| {
         overlaps_or_adjacent(betas.satisfactions[pred_idx].highest_out, sat.lowest_out)
@@ -259,7 +113,7 @@ fn insert_handle_pred(betas: &mut PastSats0, sat: PastSat0, index: usize) -> Vec
     pred.tp = max(sat.tp, pred.tp);
     // The merged run must keep the strongest alpha-reach anchor: dropping the
     // fresh sat's seq leaves seq < tp (beta-on-alpha-gap merge) and the
-    // relevant_sats_* connect test `seq + 1 >= lower` then skips the run for
+    // since band's reach test `seq + 1 >= lower` then skips the run for
     // the very next alpha, losing all verdicts derivable via this beta.
     pred.seq = max(pred.seq, sat.seq);
     let range = pred.highest_out + 1..sat.highest_out + 1;
@@ -399,17 +253,12 @@ pub fn insert_beta_neg_a(
 }
 
 pub fn insert_into_park(sats: &mut PastSatsA, sat: PastSeqA) -> Vec<Range<usize>> {
-    if sats.parked.is_empty() {
-        sats.parked.push(sat);
-    } else {
-        sats.parked
-            .insert(find_index_seq_a(&sats.parked, sat.tp).unwrap(), sat);
-    }
+    sats.parked.insert(insertion_point(&sats.parked, sat.tp), sat);
     vec![]
 }
 
 pub fn insert_into_satisfactions_a(sats: &mut PastSatsA, sat: PastSatA) -> Vec<Range<usize>> {
-    let (opt_pred, opt_succ) = find_neighbours_sat_a(&sats.satisfactions, sat.current_tp);
+    let (opt_pred, opt_succ) = neighbours(&sats.satisfactions, sat.current_tp);
     let pred_overlap = opt_pred.map_or(false, |pred_idx| {
         overlaps_or_adjacent(sats.satisfactions[pred_idx].highest_out, sat.lowest_out)
     });
@@ -878,11 +727,11 @@ mod insert_merge_seq_tests {
     // merge must fold the merging sat's (and any absorbed successor's) `seq`
     // with max. Dropping it left merged runs with seq < tp whenever a beta
     // landed on an alpha gap adjacent to the predecessor's output range, and
-    // the relevant_sats_* connect test `seq + 1 >= lower` then skipped the run
+    // the since band's reach test `seq + 1 >= lower` then skipped the run
     // for every later alpha — permanently losing all verdicts derivable via
     // that beta (repro: data/Regression/since_0b_beta_on_alpha_gap.csv).
     //
-    // NOTE: PastSat0::eq compares only `tp`, so assert fields individually.
+    // The records have no `==`: the tests compare fields.
 
     fn sats0(v: Vec<PastSat0>) -> PastSats0 {
         PastSats0 { satisfactions: v, min_tp: None, max_tp: None }

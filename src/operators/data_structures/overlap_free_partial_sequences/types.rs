@@ -1,7 +1,13 @@
-use crate::operators::data_structures::overlap_free_sequences::types::FutureSatBounds;
-use std::cmp::Ordering;
+//! The run records of SINCE and UNTIL and of their negated forms: emitted
+//! runs (`*Sat*`, [`RunRecord`]s) and parked betas (`*Seq*`,
+//! [`BetaRecord`]s), one list of each per subscriber.
 
-#[derive(Hash, Eq, Clone, Debug)]
+use crate::operators::data_structures::runs::record::{BetaRecord, Direction, RunKey, RunRecord};
+
+/// One merged group of betas for a past 0-shape (`[0,b]` / `[0,inf)`)
+/// subscriber: `tp` is its last beta and `seq` the end of the alpha stretch
+/// after it.
+#[derive(Clone, Debug)]
 pub struct PastSat0 {
     pub(crate) tp: usize,
     pub(crate) lowest_out: usize,
@@ -9,130 +15,19 @@ pub struct PastSat0 {
     pub(crate) highest_out: usize,
 }
 
-impl PartialEq<Self> for PastSat0 {
-    fn eq(&self, other: &Self) -> bool {
-        &self.tp == &other.tp
-    }
-}
-
-impl PartialOrd<Self> for PastSat0 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Some(Ordering::Greater)
-        } else if self_tp < other_tp {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
-        }
-    }
-}
-
-impl Ord for PastSat0 {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Ordering::Greater
-        } else if self_tp < other_tp {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    }
-}
-
-
-
-#[derive(Hash, Eq, Clone, Debug, Copy)]
+#[derive(Clone, Debug, Copy)]
 pub struct PastSeqA {
     pub(crate) tp: usize,
     pub(crate) seq: usize
 }
 
-impl PartialEq<Self> for PastSeqA {
-    fn eq(&self, other: &Self) -> bool {
-        &self.tp == &other.tp && &self.seq == &other.seq
-    }
-}
-
-impl PartialOrd<Self> for PastSeqA {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Some(Ordering::Greater)
-        } else if self_tp < other_tp {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
-        }
-    }
-}
-
-impl Ord for PastSeqA {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Ordering::Greater
-        } else if self_tp < other_tp {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    }
-}
-
-
-
-
-#[derive(Hash, Eq, Clone, Debug, Copy)]
+#[derive(Clone, Debug, Copy)]
 pub struct PastSatA {
     pub(crate) prev_tp: usize,
     pub(crate) current_tp: usize,
     pub(crate) lowest_out: usize,
     pub(crate) seq: usize,
     pub(crate) highest_out: usize,
-}
-
-impl PartialEq<Self> for PastSatA {
-    fn eq(&self, other: &Self) -> bool {
-        &self.current_tp == &other.current_tp
-            && &self.prev_tp == &other.prev_tp
-            && &self.lowest_out == &other.lowest_out
-            && &self.highest_out == &other.highest_out
-            && &self.seq == &other.seq
-    }
-}
-
-impl PartialOrd<Self> for PastSatA {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.current_tp;
-        let other_tp = &other.current_tp;
-        if self_tp > other_tp {
-            Some(Ordering::Greater)
-        } else if self_tp < other_tp {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
-        }
-    }
-}
-
-impl Ord for PastSatA {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.current_tp;
-        let other_tp = &other.current_tp;
-        if self_tp > other_tp {
-            Ordering::Greater
-        } else if self_tp < other_tp {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    }
 }
 
 /// One merged group of betas for a future 0-shape (`[0,b]` / `[0,inf)`)
@@ -154,7 +49,7 @@ impl Ord for PastSatA {
 /// entry that has already emitted at or above the cleanup bound destroys the
 /// record of that emission, and the next beta to reach those positions emits
 /// them a second time (duplicate verdict; under CNT/SUM it double-counts).
-#[derive(Hash, Eq, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct FutureSat0 {
     pub(crate) tp: usize,
     pub(crate) seq: usize,
@@ -162,86 +57,13 @@ pub struct FutureSat0 {
     pub(crate) highest_out: usize,
 }
 
-impl PartialEq<Self> for FutureSat0 {
-    fn eq(&self, other: &Self) -> bool {
-        &self.tp == &other.tp
-    }
-}
-
-impl PartialOrd<Self> for FutureSat0 {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Some(Ordering::Greater)
-        } else if self_tp < other_tp {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
-        }
-    }
-}
-
-impl Ord for FutureSat0 {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Ordering::Greater
-        } else if self_tp < other_tp {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    }
-}
-
-
-
-
-#[derive(Hash, Eq, Clone, Debug, Copy)]
+#[derive(Clone, Debug, Copy)]
 pub struct FutureSeqA {
     pub(crate) tp: usize,
     pub(crate) seq: usize,
 }
 
-impl PartialEq<Self> for FutureSeqA {
-    fn eq(&self, other: &Self) -> bool {
-        &self.tp == &other.tp && &self.seq == &other.seq
-    }
-}
-
-impl PartialOrd<Self> for FutureSeqA {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Some(Ordering::Greater)
-        } else if self_tp < other_tp {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
-        }
-    }
-}
-
-impl Ord for FutureSeqA {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.tp;
-        let other_tp = &other.tp;
-        if self_tp > other_tp {
-            Ordering::Greater
-        } else if self_tp < other_tp {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    }
-}
-
-
-
-#[derive(Hash, Eq, Clone, Debug, Copy)]
+#[derive(Clone, Debug, Copy)]
 pub struct FutureSatA {
     pub(crate) prev_tp: usize,
     pub(crate) current_tp: usize,
@@ -250,60 +72,125 @@ pub struct FutureSatA {
     pub(crate) highest_out: usize,
 }
 
-impl PartialEq<Self> for FutureSatA {
-    fn eq(&self, other: &Self) -> bool {
-        &self.current_tp == &other.current_tp
-            && &self.prev_tp == &other.prev_tp
-            && &self.seq == &other.seq
-            && &self.lowest_out == &other.lowest_out
-            && &self.highest_out == &other.highest_out
+// Every list is searched by one tp per record: a 0-shape run by `tp`, a
+// two-ended run by its last beta, a parked beta by its own tp.
+
+impl RunKey for PastSat0 {
+    fn search_key(&self) -> usize {
+        self.tp
     }
 }
 
-impl PartialOrd<Self> for FutureSatA {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        let self_tp = &self.current_tp;
-        let other_tp = &other.current_tp;
-        if self_tp > other_tp {
-            Some(Ordering::Greater)
-        } else if self_tp < other_tp {
-            Some(Ordering::Less)
-        } else {
-            Some(Ordering::Equal)
+impl RunKey for PastSatA {
+    fn search_key(&self) -> usize {
+        self.current_tp
+    }
+}
+
+impl RunKey for PastSeqA {
+    fn search_key(&self) -> usize {
+        self.tp
+    }
+}
+
+impl RunKey for FutureSat0 {
+    fn search_key(&self) -> usize {
+        self.tp
+    }
+}
+
+impl RunKey for FutureSatA {
+    fn search_key(&self) -> usize {
+        self.current_tp
+    }
+}
+
+impl RunKey for FutureSeqA {
+    fn search_key(&self) -> usize {
+        self.tp
+    }
+}
+
+/// A past 0-shape run keeps its last beta; its outputs start at its first one,
+/// since a beta's own position lies in a window that starts at 0.
+impl BetaRecord for PastSat0 {
+    fn witnesses(&self) -> (usize, usize) {
+        (self.lowest_out, self.tp)
+    }
+    fn seq(&self) -> Option<usize> {
+        Some(self.seq)
+    }
+}
+
+impl BetaRecord for PastSatA {
+    fn witnesses(&self) -> (usize, usize) {
+        (self.prev_tp, self.current_tp)
+    }
+    fn seq(&self) -> Option<usize> {
+        Some(self.seq)
+    }
+}
+
+impl BetaRecord for PastSeqA {
+    fn witnesses(&self) -> (usize, usize) {
+        (self.tp, self.tp)
+    }
+    fn seq(&self) -> Option<usize> {
+        Some(self.seq)
+    }
+}
+
+/// A future 0-shape run keeps its first beta in `tp` and its last one in
+/// `highest_out` (see the type).
+impl BetaRecord for FutureSat0 {
+    fn witnesses(&self) -> (usize, usize) {
+        (self.tp, self.highest_out)
+    }
+    fn seq(&self) -> Option<usize> {
+        Some(self.seq)
+    }
+}
+
+impl BetaRecord for FutureSatA {
+    fn witnesses(&self) -> (usize, usize) {
+        (self.prev_tp, self.current_tp)
+    }
+    fn seq(&self) -> Option<usize> {
+        Some(self.seq)
+    }
+}
+
+impl BetaRecord for FutureSeqA {
+    fn witnesses(&self) -> (usize, usize) {
+        (self.tp, self.tp)
+    }
+    fn seq(&self) -> Option<usize> {
+        Some(self.seq)
+    }
+}
+
+/// The output fields of the four emitted-run types.
+macro_rules! impl_run_record {
+    ($t:ty, $direction:expr) => {
+        impl RunRecord for $t {
+            const DIRECTION: Direction = $direction;
+            fn lowest_out(&self) -> usize {
+                self.lowest_out
+            }
+            fn highest_out(&self) -> usize {
+                self.highest_out
+            }
+            fn set_lowest_out(&mut self, v: usize) {
+                self.lowest_out = v;
+            }
+            fn set_highest_out(&mut self, v: usize) {
+                self.highest_out = v;
+            }
         }
-    }
+    };
 }
 
-impl Ord for FutureSatA {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_tp = &self.current_tp;
-        let other_tp = &other.current_tp;
-        if self_tp > other_tp {
-            Ordering::Greater
-        } else if self_tp < other_tp {
-            Ordering::Less
-        } else {
-            Ordering::Equal
-        }
-    }
-}
-
-impl FutureSatBounds for FutureSat0 {
-    fn lowest(&self) -> usize {
-        self.lowest_out
-    }
-
-    fn highest(&self) -> usize {
-        self.highest_out
-    }
-}
-
-impl FutureSatBounds for FutureSatA {
-    fn lowest(&self) -> usize {
-        self.lowest_out
-    }
-
-    fn highest(&self) -> usize {
-        self.highest_out
-    }
-}
+impl_run_record!(PastSat0, Direction::Past);
+impl_run_record!(PastSatA, Direction::Past);
+impl_run_record!(FutureSat0, Direction::Future);
+impl_run_record!(FutureSatA, Direction::Future);

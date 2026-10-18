@@ -1,3 +1,5 @@
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
+use crate::operators::data_structures::runs::record::{check_keys, CheckedRuns, Stretch};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{
@@ -209,7 +211,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         tps: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::insert_alpha_variant(self, tps, obs_seq)
+        let out = variant_0_b::insert_alpha_variant(self, tps, obs_seq);
+        self.checked(out)
     }
 
     fn insert_beta(
@@ -218,7 +221,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq)
+        let out = variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq);
+        self.checked(out)
     }
 
     fn insert_time(
@@ -227,7 +231,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         relevant_range: Range<usize>,
         tp: usize,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp)
+        let out = variant_0_b::update_time_variant(self, obs_seq, relevant_range, tp);
+        self.checked(out)
     }
 
     fn clean_up(
@@ -235,7 +240,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> CleanUp {
-        variant_0_b::clean_up(self, frontier_tp, obs_seq)
+        let out = variant_0_b::clean_up(self, frontier_tp, obs_seq);
+        self.checked(out)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -283,7 +289,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
         tps: Vec<TransmissionRange>,
         _obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_inf::insert_alpha_variant(self, tps)
+        let out = variant_0_inf::insert_alpha_variant(self, tps);
+        self.checked(out)
     }
 
     fn insert_beta(
@@ -292,7 +299,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
         tp: usize,
         _obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        variant_0_inf::insert_beta_variant(self, tuple, tp)
+        let out = variant_0_inf::insert_beta_variant(self, tuple, tp);
+        self.checked(out)
     }
 
     fn insert_time(
@@ -309,7 +317,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
         frontier_tp: usize,
         _obs_seq: &mut ObservationSequence,
     ) -> CleanUp {
-        variant_0_inf::clean_up(self, frontier_tp)
+        let out = variant_0_inf::clean_up(self, frontier_tp);
+        self.checked(out)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -357,7 +366,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         tps: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::insert_alpha_variant(self, tps, obs_seq)
+        let out = variant_a_b::insert_alpha_variant(self, tps, obs_seq);
+        self.checked(out)
     }
 
     fn insert_beta(
@@ -366,7 +376,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq)
+        let out = variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq);
+        self.checked(out)
     }
 
     fn insert_time(
@@ -375,7 +386,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         relevant_range: Range<usize>,
         tp: usize,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp)
+        let out = variant_a_b::update_time_variant(self, obs_seq, relevant_range, tp);
+        self.checked(out)
     }
 
     fn clean_up(
@@ -383,7 +395,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> CleanUp {
-        variant_a_b::clean_up(self, frontier_tp, obs_seq)
+        let out = variant_a_b::clean_up(self, frontier_tp, obs_seq);
+        self.checked(out)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -431,7 +444,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         tps: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::insert_alpha_variant(self, tps, obs_seq)
+        let out = variant_a_inf::insert_alpha_variant(self, tps, obs_seq);
+        self.checked(out)
     }
 
     fn insert_beta(
@@ -440,7 +454,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq)
+        let out = variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq);
+        self.checked(out)
     }
 
     fn insert_time(
@@ -449,7 +464,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         relevant_range: Range<usize>,
         tp: usize,
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp)
+        let out = variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp);
+        self.checked(out)
     }
 
     fn clean_up(
@@ -457,7 +473,8 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> CleanUp {
-        variant_a_inf::clean_up(self, frontier_tp, obs_seq)
+        let out = variant_a_inf::clean_up(self, frontier_tp, obs_seq);
+        self.checked(out)
     }
 
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)> {
@@ -479,5 +496,25 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
 
     fn first_alpha(&self) -> Option<usize> {
         first_position(&self.satisfactions)
+    }
+}
+
+// Every SINCE key's subscriber runs are well-formed between operations (a
+// bounded window starting above 0 not yet, below); a run's `seq` is the end
+// of its alpha stretch.
+impl_checked_subscribers!(BetaAlphaSequence0, Stretch::Kept);
+impl_checked_subscribers!(BetaAlphaSequence0Inf, Stretch::Kept);
+impl_checked_subscribers!(BetaAlphaSequenceAInf, Stretch::Kept);
+
+impl CheckedRuns for BetaAlphaSequenceA {
+    // The runs of a bounded window starting above 0 are not checked yet: a
+    // time update that lowers a run's first output does not fold the run
+    // below it, so two runs end up with touching outputs (the verify matrix
+    // shows it). The merge primitive will fold them. The parked betas are
+    // checked.
+    fn check(&self) {
+        for s in self.subscribers.values() {
+            check_keys(&s.parked);
+        }
     }
 }

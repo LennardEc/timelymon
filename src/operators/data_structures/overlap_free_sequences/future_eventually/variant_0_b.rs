@@ -6,8 +6,9 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{
     eventually_handle_pred_succ_generic, eventually_insert_handle_succ_generic,
-    find_neighbours_generic, range_generic,
 };
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
+use crate::operators::data_structures::runs::record::{neighbours, Band};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::compress_updates_0b;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSat0};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_future_generic};
@@ -42,7 +43,7 @@ fn eventually_insert_0_b(
     lowest: usize,
     highest: usize,
 ) -> Vec<Range<usize>> {
-    let (opt_pred, opt_succ) = find_neighbours_generic(&betas.satisfactions, tp);
+    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, tp);
 
     let pred_overlap = opt_pred.map_or(false, |pred_idx| {
         overlaps_or_adjacent(betas.satisfactions[pred_idx].highest, lowest)
@@ -96,19 +97,16 @@ pub fn update_variant_0_b(
     obs_seq: &mut ObservationSequence,
     relevant_tp: Range<usize>,
 ) -> Vec<Range<usize>> {
-    match range_generic(
+    match run_band(
         relevant_tp.start,
         relevant_tp.end,
         &betas.satisfactions,
+        Band::Key,
         betas.min_tp,
         betas.max_tp,
     ) {
-        (Some(lower_ind), Some(upper_ind)) => {
-            process_time_eventually_0_b(betas, time_interval, obs_seq, lower_ind..upper_ind + 1)
-        }
-        _ => {
-            vec![]
-        }
+        Some(span) => process_time_eventually_0_b(betas, time_interval, obs_seq, span),
+        None => vec![],
     }
 }
 
@@ -231,5 +229,63 @@ mod test {
         ]);
         let interval = TimeInterval::new(0, TS::new(7));
         assert_eq!(Some(2), handle_eventually_time_0_b(2, &mut obs, interval));
+    }
+
+    /// The runs stay well-formed on 3,000 seeded scripts: up to 14 time
+    /// points with timestamps that step by 0..=2 and arrive in order, each a
+    /// beta with probability one half, every beta arriving before or after its
+    /// time point's timestamp. (The structure does not check itself yet, see
+    /// its `CheckedRuns`; the test checks after every operation.)
+    #[test]
+    fn seeded_arrivals_keep_the_runs_well_formed() {
+        use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
+            BetaSatisfaction0, OverlapFreeSequencesFuture,
+        };
+        use crate::operators::data_structures::observation_sequence::TimeSeq;
+        use crate::operators::data_structures::runs::record::{check_runs, Stretch};
+        use crate::operators::future_temporal::future_shared_functionalities::eventually_relevant_range_0_b;
+        use crate::operators::test_infrastructure::test_seeds;
+        use crate::tools::seed::DerivedSeed;
+        use rand::RngExt;
+
+        let seeds = test_seeds!();
+        let mut rng = DerivedSeed::new(seeds.base()).label(seeds.test()).rng();
+        let (mut emitted, mut most_runs) = (0, 0);
+        for _ in 0..3_000 {
+            let interval = TimeInterval::new(0, TS::new(rng.random_range(0..=4usize)));
+            let n = rng.random_range(2..=14usize);
+            let mut ts = 0;
+            let stamps: Vec<usize> = (0..n).map(|_| { ts += rng.random_range(0..=2usize); ts }).collect();
+            // (key, tp, is_time), in the order of a key drawn for each beta,
+            // around the timestamps, which arrive in order: a beta that arrives
+            // before its own timestamp but after a later one still builds a run
+            // whose outputs start above it, which the check rejects
+            let mut events: Vec<(usize, usize, bool)> = (0..n).map(|tp| (2 * tp + 1, tp, true)).collect();
+            for tp in 0..n {
+                if rng.random_range(0..2) == 0 {
+                    events.push((rng.random_range(0..2 * n + 1), tp, false));
+                }
+            }
+            events.sort();
+            let mut runs = BetaSatisfaction0 { satisfactions: Vec::new(), min_tp: None, max_tp: None, interval };
+            let mut obs = ObservationSequence::init();
+            for &(_, tp, is_time) in &events {
+                let out = if is_time {
+                    let ts = stamps[tp];
+                    obs.insert(tp, ts);
+                    match eventually_relevant_range_0_b(ts + interval.get_start(), ts + interval.get_raw_end(), &mut obs, tp) {
+                        Some(r) => runs.update(&mut obs, r),
+                        None => vec![],
+                    }
+                } else {
+                    runs.insert_beta(tp, &mut obs)
+                };
+                check_runs(&runs.satisfactions, Stretch::Unused);
+                emitted += out.iter().map(|r| r.len()).sum::<usize>();
+                most_runs = most_runs.max(runs.satisfactions.len());
+            }
+        }
+        // not vacuous: the scripts emit and keep several runs apart
+        assert!(emitted > 10_000 && most_runs >= 4, "{emitted} positions, at most {most_runs} runs");
     }
 }

@@ -142,7 +142,8 @@ mod since_clean_up_rules_test {
 
         // Run 2..=4 is final at cut 5 and ts(4) = 4 >= ts(1) + 2.
         assert_eq!(CleanUp::Keep, ds.clean_up(5, &mut obs));
-        assert_eq!(ds.subscribers[&beta].parked, vec![PastSeqA { tp: 1, seq: 4 }]);
+        let parked: Vec<_> = ds.subscribers[&beta].parked.iter().map(|p| (p.tp, p.seq)).collect();
+        assert_eq!(parked, vec![(1, 4)]);
         // The alpha it needs is kept too.
         assert_eq!(ds.satisfactions.satisfactions, vec![Interval(2, 4)]);
     }

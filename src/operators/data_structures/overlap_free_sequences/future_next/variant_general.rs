@@ -1,7 +1,7 @@
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::NextSatisfactionsGeneral;
-use crate::operators::data_structures::overlap_free_sequences::future_next::shared_functionalities::find_neighbours;
+use crate::operators::data_structures::runs::record::neighbours;
 use crate::operators::data_structures::overlap_free_sequences::types::{NextSat};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::future_temporal::future_shared_functionalities::mem_until;
@@ -95,7 +95,7 @@ fn insert_into_sats(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Rang
         return vec![lowest..tp];
     }
 
-    let (opt_pred, opt_succ) = find_neighbours(&betas.satisfactions, tp);
+    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, tp);
     let pred_overlap = if opt_pred.is_some() {
         let highest = betas.satisfactions.get(opt_pred.unwrap()).unwrap().tp;
         highest == lowest

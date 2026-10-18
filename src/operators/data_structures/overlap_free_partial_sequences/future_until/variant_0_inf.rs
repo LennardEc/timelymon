@@ -1,6 +1,8 @@
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::perform_alpha_merge_updates_0;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_0, FutureSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSats0;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
+use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0Inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence, insert_into_sats_0};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
@@ -31,21 +33,18 @@ pub fn insert_alpha_variant(
     insert_alpha_subscribers_generic(
         &mut beta_alpha.subscribers,
         new_intervals,
-        |sats, new_interval| relevant_sats_0(&sats.satisfactions, new_interval),
-        |sats, (lower, upper), new_interval| {
-            insert_alpha_sats_update(sats, lower, upper, new_interval)
-        },
+        |sats, new_interval| select(&sats.satisfactions, Band::UntilReach, new_interval),
+        |sats, span, new_interval| insert_alpha_sats_update(sats, span, new_interval),
     )
 }
 
 fn insert_alpha_sats_update(
     sats: &mut FutureSats0,
-    lower_ind: usize,
-    upper_ind: usize,
+    span: Range<usize>,
     new_interval: Intervals,
 ) -> Vec<Range<usize>> {
-    let mut pending_updates = Vec::with_capacity((lower_ind..upper_ind).len());
-    for index in lower_ind..upper_ind + 1 {
+    let mut pending_updates = Vec::with_capacity(span.len());
+    for index in span {
         if let Some(new_lower) = insert_alpha_sats_update_multiple(sats, new_interval, index) {
             pending_updates.push((index, new_lower));
         }

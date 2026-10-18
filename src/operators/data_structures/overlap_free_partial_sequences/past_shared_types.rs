@@ -1,7 +1,6 @@
+use crate::operators::data_structures::runs::record::{check_keys, check_runs, Stretch};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA, PastSeqA};
-use crate::operators::data_structures::overlap_free_sequences::types::PastSatBounds;
 use crate::parser::formula_syntax_tree::Constant;
-use crate::types::Intervals;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 
 pub fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, PastSats0>) -> Option<usize> {
@@ -18,14 +17,14 @@ pub fn inner_past_a_min_tp(subs: &mut HashMap<Vec<Constant>, PastSatsA>) -> Opti
         .min()
 }
 
-#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
+#[derive(Clone, Debug)]
 pub struct PastSats0 {
     pub(crate) satisfactions: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
 
-#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
+#[derive(Clone, Debug)]
 pub struct PastSatsA {
     pub(crate) satisfactions: Vec<PastSatA>,
     pub(crate) parked: Vec<PastSeqA>,
@@ -33,7 +32,23 @@ pub struct PastSatsA {
     pub(crate) max_tp: Option<usize>,
 }
 
+impl PastSats0 {
+    /// Asserts that the subscriber's runs are well-formed (see
+    /// `check_runs`); `stretch` says whether a run's `seq` is the end of its
+    /// alpha stretch.
+    pub(crate) fn check(&self, stretch: Stretch) {
+        check_runs(&self.satisfactions, stretch);
+    }
+}
+
 impl PastSatsA {
+    /// Asserts that the subscriber's runs are well-formed and its parked
+    /// betas sorted by time point.
+    pub(crate) fn check(&self, stretch: Stretch) {
+        check_runs(&self.satisfactions, stretch);
+        check_keys(&self.parked);
+    }
+
     /// The earliest tp over the runs and the parked betas, computed exactly:
     /// run anchors ascend along the run list and `parked` is sorted by tp.
     /// For callers that drop parked betas, since folding the survivors'
@@ -161,69 +176,13 @@ pub fn due_state_of<T>(
     }
 }
 
-impl PastSatBounds for PastSat0 {
-    fn lowest(&self) -> usize {
-        self.lowest_out
-    }
-
-    fn highest(&self) -> usize {
-        self.highest_out
-    }
-}
-
-impl PastSatBounds for PastSatA {
-    fn lowest(&self) -> usize {
-        self.lowest_out
-    }
-
-    fn highest(&self) -> usize {
-        self.highest_out
-    }
-}
-
-// Past-side conversion status (writer audit 2026-07-15):
-//
-// BREAK side (converted): every writer of these vectors keeps them
-// (non-strictly) sorted by `tp` (PastSat0 / PastSeqA) resp. `current_tp`
-// (PastSatA) — insertions are positioned by the binary searches
-// find_index_sat_0 / find_index_sat_a / find_index_seq_a, and every merge
-// writes either max(self, value-bounded-by-succ) or an absorbed successor's
-// tp (perform_alpha_merge_updates_0, update_loop_a, perform_time_updates_a,
-// perform_alpha_updates_a, compressed_updates_past_ab, the insert_handle_*
-// family); clean_up only drains prefixes and unpark only removes. So the
-// linear loop's break at the first `upper < tp` entry IS the partition point
-// of `tp <= upper` — the same sortedness those binary searches already
-// require, no new precondition. Inside that prefix the loop's result is just
-// the (first, last) non-skipped index, so the scans below meet in the middle
-// instead of walking every entry.
-//
-// SKIP side (stays linear — UNPROVEN): the skip is on `seq` (alpha reach
-// ahead of the beta), and a binary prefix-skip needs cross-run seq
-// monotonicity. The original refutation trace here built a seq inversion
-// through insert_handle_pred dropping the merging sat's seq — that was a
-// BUG (a beta on an alpha gap merged in with its alpha reach discarded,
-// permanently starving the run; fixed 2026-07-15, the insert_handle_*
-// family now folds seq with max). Post-fix no concrete inversion generator
-// is known: per-run seq >= tp is restored for the positive 0-family, and
-// mixed-run traces we retried end seq-sorted. But "no known generator" is
-// not a proof — cross-run monotonicity (or the weaker
-// "seq_i <= max(tp_j, seq_j) for all i < j" that a prefix bound on
-// `max(tp, seq) + 1 < lower` would need) still requires a global
-// alpha-block/merge argument covering the a-variant unpark writes, so the
-// seq side stays a conservative linear scan. The same missing proof blocks
-// binary first-hit conversion of relevant_sats_inf / relevant_seqs_inf
-// (their connect condition is tp-OR-seq). The relevant_search_tests below
-// use the verbatim pre-conversion loops as oracles on directly constructed
-// states, including seq inversions, so the scans stay correct even on
-// states no current writer produces.
 /// O(1) key-level fast-reject for the positive-since agenda. Given the
 /// ceiling invariant (PO-S1: seq_ceiling >= every `seq` across every
-/// subscriber's satisfactions AND parked entries), `true` implies
-/// relevant_sats_0 / relevant_sats_a / relevant_seqs_a all return None for
-/// Interval(lower, _): every per-entry connect test `seq + 1 >= lower`
-/// fails. The emptiness arms are the structure's own bail lines. The upper
-/// axis is deliberately absent (see EXPIRY_AGENDA_DESIGN decision record);
-/// callers pass no upper.
+/// subscriber's satisfactions AND parked entries), `true` implies the bounded
+/// since band (`Band::SinceReach`) selects nothing for Interval(lower, _):
+/// every per-entry connect test `seq + 1 >= lower` fails. The emptiness arms
+/// are the structure's own bail lines. The upper axis is deliberately absent
+/// (see EXPIRY_AGENDA_DESIGN decision record); callers pass no upper.
 #[inline]
 pub fn since_band_rejects(
     alpha_seq_empty: bool,
@@ -249,101 +208,20 @@ pub fn since_band_edge(
     }
 }
 
-pub fn relevant_sats_0(sats: &[PastSat0], relevant_range: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let (lower, upper) = relevant_range.flatten();
-
-    // Runs are sorted by tp, so the linear break at the first `upper < sat.tp`
-    // entry is a partition point (see module comment for the writer audit).
-    let last = sats.partition_point(|sat| sat.tp <= upper);
-    // Within the prefix only `seq + 1 < lower` entries are skipped and the
-    // result is the (first, last) non-skipped index — nothing in between is
-    // inspected, so scan in from both ends instead of walking the middle.
-    let start = sats[..last].iter().position(|sat| sat.seq + 1 >= lower)?;
-    let end = sats[..last].iter().rposition(|sat| sat.seq + 1 >= lower)?;
-    Some((start, end))
-}
-
-pub fn relevant_sats_a(sats: &[PastSatA], relevant_range: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let (lower, upper) = relevant_range.flatten();
-
-    // Runs are sorted by current_tp (writer audit in the module comment), so
-    // the linear break at the first `upper < current_tp` is a partition point;
-    // the result is the (first, last) non-skipped index inside that prefix.
-    let last = sats.partition_point(|sat| sat.current_tp <= upper);
-    let start = sats[..last].iter().position(|sat| sat.seq + 1 >= lower)?;
-    let end = sats[..last].iter().rposition(|sat| sat.seq + 1 >= lower)?;
-    Some((start, end))
-}
-
-pub fn relevant_seqs_a(sats: &[PastSeqA], relevant_range: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let (lower, upper) = relevant_range.flatten();
-
-    // `parked` is inserted solely via insert_into_park (binary by tp) and tp
-    // is never mutated afterwards, so it is sorted by tp: the linear break at
-    // the first `upper < tp` is a partition point.
-    let last = sats.partition_point(|sat| sat.tp <= upper);
-    let start = sats[..last].iter().position(|sat| sat.seq + 1 >= lower)?;
-    let end = sats[..last].iter().rposition(|sat| sat.seq + 1 >= lower)?;
-    Some((start, end))
-}
-
-pub fn relevant_sats_inf(sats: &[PastSatA], relevant_range: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let lower = relevant_range.minimum_of();
-    let mut lower_op = None;
-    for (ind, p) in sats.iter().enumerate() {
-        let connect_tp = p.current_tp >= lower || p.current_tp + 1 == lower;
-        let connect_seq = p.seq >= lower || p.seq + 1 == lower;
-        if connect_tp || connect_seq {
-            lower_op = Some(ind);
-            break;
-        }
-    }
-    if let Some(l_id) = lower_op {
-        Some((l_id, sats.len()))
-    } else {
-        None
-    }
-}
-
-pub fn relevant_seqs_inf(sats: &[PastSeqA], relevant_range: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let lower = relevant_range.minimum_of();
-    let mut lower_op = None;
-    for (ind, p) in sats.iter().enumerate() {
-        let connect_tp = p.tp >= lower || p.tp + 1 == lower;
-        let connect_seq = p.seq >= lower || p.seq + 1 == lower;
-        if connect_tp || connect_seq {
-            lower_op = Some(ind);
-            break;
-        }
-    }
-    if let Some(l_id) = lower_op {
-        Some((l_id, sats.len()))
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod relevant_search_tests {
     use super::*;
     use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{
         _maximum, _minimum,
     };
+    use crate::operators::data_structures::runs::record::{band_span, Band, BetaRecord};
+    use crate::types::Intervals;
+
+    /// The bounded SINCE band as the (first, last) pair the oracles answer.
+    fn since<R: BetaRecord>(runs: &[R], iv: Intervals) -> Option<(usize, usize)> {
+        let (lower, upper) = iv.flatten();
+        band_span(runs, Band::SinceReach, lower, upper).map(|s| (s.start, s.end - 1))
+    }
 
     // Pre-conversion linear scans, kept verbatim as oracles.
     fn oracle_sats_0(sats: &[PastSat0], relevant_range: Intervals) -> Option<(usize, usize)> {
@@ -471,9 +349,9 @@ mod relevant_search_tests {
             for lower in 0..=bound {
                 for upper in lower..=bound {
                     for iv in [Intervals::Interval(lower, upper), Intervals::Literal(lower)] {
-                        assert_eq!(oracle_sats_0(&sats0, iv), relevant_sats_0(&sats0, iv));
-                        assert_eq!(oracle_sats_a(&satsa, iv), relevant_sats_a(&satsa, iv));
-                        assert_eq!(oracle_seqs_a(&seqsa, iv), relevant_seqs_a(&seqsa, iv));
+                        assert_eq!(oracle_sats_0(&sats0, iv), since(&sats0, iv));
+                        assert_eq!(oracle_sats_a(&satsa, iv), since(&satsa, iv));
+                        assert_eq!(oracle_seqs_a(&seqsa, iv), since(&seqsa, iv));
                     }
                 }
             }
@@ -494,13 +372,13 @@ mod relevant_search_tests {
         for lower in 0..=15 {
             for upper in lower..=15 {
                 let iv = Intervals::Interval(lower, upper);
-                assert_eq!(oracle_sats_0(&sats, iv), relevant_sats_0(&sats, iv));
+                assert_eq!(oracle_sats_0(&sats, iv), since(&sats, iv));
             }
         }
         // lower = 11: the later run is skipped while the earlier one is kept —
         // the skip set is not a prefix, which is exactly why the seq side
         // cannot be a partition_point.
-        assert_eq!(relevant_sats_0(&sats, Intervals::Interval(11, 20)), Some((0, 0)));
+        assert_eq!(since(&sats, Intervals::Interval(11, 20)), Some((0, 0)));
     }
 
     // PO-S2/PO-S3 property grid for the since agenda predicate, over the same
@@ -544,9 +422,9 @@ mod relevant_search_tests {
                             // must answer None for any upper.
                             for upper in lower..=bound {
                                 let iv = Intervals::Interval(lower, upper);
-                                assert_eq!(relevant_sats_0(&sats0, iv), None);
-                                assert_eq!(relevant_sats_a(&satsa, iv), None);
-                                assert_eq!(relevant_seqs_a(&seqsa, iv), None);
+                                assert_eq!(since(&sats0, iv), None);
+                                assert_eq!(since(&satsa, iv), None);
+                                assert_eq!(since(&seqsa, iv), None);
                             }
                         }
                         if !rejects {

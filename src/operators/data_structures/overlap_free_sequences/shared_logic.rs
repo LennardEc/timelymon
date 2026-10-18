@@ -1,4 +1,5 @@
-use crate::operators::data_structures::overlap_free_sequences::types::{SatBounds0, SatBoundsA, SatBoundsCommon};
+use crate::operators::data_structures::overlap_free_sequences::types::{SatBounds0, SatBoundsA};
+use crate::operators::data_structures::runs::record::{insertion_point, RunKey};
 use crate::operators::data_structures::types::CompressedUpdateVariant0b::{
     Compressed as Compressed0b, Uncompressed as Uncompressed0b,
 };
@@ -37,7 +38,7 @@ pub fn compress_updates_0b<T: SatBounds0>(
                 // `set_tp(first.tp())` is right only for the backward-reaching
                 // future variant, and on the past ONCE it drags the run's tp back
                 // below every later time event's relevant window, so
-                // `range_generic` stops selecting the run and its remaining reach
+                // `run_band` stops selecting the run and its remaining reach
                 // is never emitted.
                 //
                 // Folded over EVERY drained run, not just the first. `min`/`max`
@@ -47,14 +48,14 @@ pub fn compress_updates_0b<T: SatBounds0>(
                 // Under that invariant this is the same answer, so the fold costs
                 // nothing and stops the result depending on it.
                 succ.merge_tp(first.tp());
-                let lowest = first.lowest();
+                let lowest = first.lowest_out();
                 for sat in remove_stack.iter().skip(1) {
-                    decompression_results.push(first.highest() + 1..sat.lowest());
+                    decompression_results.push(first.highest_out() + 1..sat.lowest_out());
                     succ.merge_tp(sat.tp());
-                    first.set_highest(sat.highest());
+                    first.set_highest_out(sat.highest_out());
                 }
-                decompression_results.push(first.highest() + 1..succ.lowest());
-                succ.set_lowest(lowest);
+                decompression_results.push(first.highest_out() + 1..succ.lowest_out());
+                succ.set_lowest_out(lowest);
             }
 
             pending_updates.push((final_ind, new_highest));
@@ -84,13 +85,13 @@ pub fn compress_updates_ab<T: SatBoundsA>(
             if let Some(succ) = satisfactions.get_mut(final_ind) {
                 let mut first = remove_stack[0].clone();
                 for sat in remove_stack.iter().skip(1) {
-                    decompression_results.push(first.highest() + 1..sat.lowest());
-                    first.set_highest_tp(sat.highest_tp());
-                    first.set_highest(sat.highest());
+                    decompression_results.push(first.highest_out() + 1..sat.lowest_out());
+                    first.set_highest_tp(sat.witnesses().1);
+                    first.set_highest_out(sat.highest_out());
                 }
-                decompression_results.push(first.highest() + 1..succ.lowest());
-                succ.set_lowest_tp(first.lowest_tp());
-                succ.set_lowest(first.lowest());
+                decompression_results.push(first.highest_out() + 1..succ.lowest_out());
+                succ.set_lowest_tp(first.witnesses().0);
+                succ.set_lowest_out(first.lowest_out());
             }
 
             pending_updates.push((final_ind, new_highest));
@@ -178,27 +179,7 @@ pub fn collect_compressed_intervals_ab(
 }
 
 #[inline]
-pub fn find_index_generic<T: SatBoundsCommon>(v: &Vec<T>, k: usize) -> Option<usize> {
-    let mut start = 0i64;
-    let mut end = (v.len() - 1) as i64;
-
-    while start <= end {
-        let mid = (start + end) / 2;
-        if mid < 0 {
-            return None;
-        }
-
-        match v[mid as usize].compare_tp(k) {
-            0 => return Some(mid as usize),
-            1 => start = mid + 1,
-            _ => end = mid - 1,
-        }
-    }
-    Some((end + 1) as usize)
-}
-
-#[inline]
-pub fn park_a_b_generic<T: SatBoundsCommon>(
+pub fn park_a_b_generic<T: RunKey>(
     parked: &mut Vec<T>,
     min_tp_parked: &mut Option<usize>,
     max_tp_parked: &mut Option<usize>,
@@ -210,9 +191,7 @@ pub fn park_a_b_generic<T: SatBoundsCommon>(
     if parked.is_empty() {
         parked.push(new_elem);
     } else {
-        // find index and insert sorted
-        let index = find_index_generic(parked, tp).unwrap();
-        parked.insert(index, new_elem);
+        parked.insert(insertion_point(parked, tp), new_elem);
     }
     vec![]
 }
@@ -230,8 +209,9 @@ pub fn process_unpark_a_b_generic<T: SatBoundsA>(
     let mut pending_updates = Vec::new();
     let mut to_remove = Vec::new();
     for index in range {
-        if let Some(new_upper) = handle_time(parked[index].highest_tp(), obs_seq, time_interval) {
-            pending_updates.push((parked[index].highest_tp(), new_upper));
+        let tp = parked[index].witnesses().1;
+        if let Some(new_upper) = handle_time(tp, obs_seq, time_interval) {
+            pending_updates.push((tp, new_upper));
             to_remove.push(index);
         }
     }
@@ -270,7 +250,7 @@ pub fn new_min_tp_0<T: SatBounds0>(fst: Option<&T>, prev_min: Option<usize>) -> 
 #[inline]
 pub fn new_min_tp_a<T: SatBoundsA>(fst: Option<&T>, prev_min: Option<usize>) -> Option<usize> {
     if let Some(fs) = fst {
-        Some(fs.lowest_tp())
+        Some(fs.witnesses().0)
     } else {
         prev_min
     }

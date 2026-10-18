@@ -3,8 +3,8 @@ use crate::operators::data_structures::observation_sequence::{
     InfinityIntervalsReturn, ObservationSequence, TimeSeq,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::PrevSatisfactionsGeneral;
-use crate::operators::data_structures::overlap_free_sequences::past_prev::shared_functionalities::find_neighbours_a_b;
 use crate::operators::data_structures::overlap_free_sequences::types::PrevSatA;
+use crate::operators::data_structures::runs::record::neighbours;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::past_temporal::past_shared_functionalities::mem_since;
@@ -95,7 +95,7 @@ fn insert_into_sats(betas: &mut PrevSatisfactionsGeneral, tp: usize) -> Vec<Rang
         return vec![highest..highest + 1];
     }
 
-    let (opt_pred, opt_succ) = find_neighbours_a_b(&betas.satisfactions, tp);
+    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, tp);
     let pred_overlap = if opt_pred.is_some() {
         let highest = betas.satisfactions.get(opt_pred.unwrap()).unwrap().highest;
         highest == tp

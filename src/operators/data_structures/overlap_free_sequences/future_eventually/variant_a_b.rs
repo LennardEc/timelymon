@@ -3,7 +3,9 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionA};
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{eventually_handle_pred_succ_generic, eventually_insert_handle_succ_generic, find_neighbours_generic, range_generic};
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::shared_functionalities::{eventually_handle_pred_succ_generic, eventually_insert_handle_succ_generic};
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
+use crate::operators::data_structures::runs::record::{neighbours, Band};
 use crate::operators::data_structures::overlap_free_sequences::shared_logic::{compress_updates_ab, park_a_b_generic, process_unpark_a_b_generic};
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_future_generic};
@@ -46,14 +48,14 @@ fn eventually_insert_a_b(
             &mut betas.min_tp_parked,
             &mut betas.max_tp_parked,
             tp,
-            FutureSatA::new((tp, lowest, highest, init)),
+            FutureSatA::new((tp, lowest, highest)),
         );
     }
 
     betas.min_tp = min_tp(betas.min_tp, lowest);
     betas.max_tp = max_tp(betas.max_tp, tp);
 
-    let (opt_pred, opt_succ) = find_neighbours_generic(&betas.satisfactions, tp);
+    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, tp);
 
     let pred_overlap = opt_pred.map_or(false, |pred_idx| {
         overlaps_or_adjacent(betas.satisfactions[pred_idx].highest, lowest)
@@ -71,7 +73,7 @@ fn eventually_insert_a_b(
         };
         betas
             .satisfactions
-            .insert(index, FutureSatA::new((tp, lowest, highest, init)));
+            .insert(index, FutureSatA::new((tp, lowest, highest)));
         vec![lowest..highest + 1]
     } else if pred_overlap && !succ_overlap {
         eventually_insert_a_b_handle_pred(betas, tp, lowest, highest, opt_pred.unwrap())
@@ -112,46 +114,30 @@ pub fn update_variant_a_b(
     obs_seq: &mut ObservationSequence,
     relevant_tp: Range<usize>,
 ) -> Vec<Range<usize>> {
-    let (lower_sats, upper_sats) = range_generic(
+    let sats = run_band(
         relevant_tp.start,
         relevant_tp.end,
         &betas.satisfactions,
+        Band::Witnesses,
         betas.min_tp,
         betas.max_tp,
     );
-    let (lower_park, upper_park) = range_generic(
+    let parked = run_band(
         relevant_tp.start,
         relevant_tp.end,
         &betas.parked,
+        Band::Witnesses,
         betas.min_tp_parked,
         betas.max_tp_parked,
     );
 
-    if lower_sats.is_none() && upper_sats.is_none() && lower_park.is_none() && upper_park.is_none()
-    {
-        return vec![];
-    }
-
-    if lower_sats.is_some() && upper_sats.is_some() && lower_park.is_none() && upper_park.is_none()
-    {
-        process_time_eventually_a_b(
-            betas,
-            time_interval,
-            obs_seq,
-            lower_sats.unwrap()..upper_sats.unwrap() + 1,
-        )
-    } else if lower_sats.is_none()
-        && upper_sats.is_none()
-        && lower_park.is_some()
-        && upper_park.is_some()
-    {
-        let mut res = Vec::new();
-        for (sats_tp, sats_range) in process_unpark_eventually_a_b(
-            betas,
-            time_interval,
-            obs_seq,
-            lower_park.unwrap()..upper_park.unwrap() + 1,
-        ) {
+    // the runs first, then the parked betas the band places
+    let mut res = match sats {
+        Some(span) => process_time_eventually_a_b(betas, time_interval, obs_seq, span),
+        None => Vec::new(),
+    };
+    if let Some(span) = parked {
+        for (sats_tp, sats_range) in process_unpark_eventually_a_b(betas, time_interval, obs_seq, span) {
             res.append(&mut eventually_insert_a_b(
                 betas,
                 sats_tp,
@@ -160,31 +146,8 @@ pub fn update_variant_a_b(
                 true,
             ));
         }
-        res
-    } else {
-        let mut res = Vec::new();
-        res.append(&mut process_time_eventually_a_b(
-            betas,
-            time_interval,
-            obs_seq,
-            lower_sats.unwrap()..upper_sats.unwrap() + 1,
-        ));
-        for (sats_tp, sats_range) in process_unpark_eventually_a_b(
-            betas,
-            time_interval,
-            obs_seq,
-            lower_park.unwrap()..upper_park.unwrap() + 1,
-        ) {
-            res.append(&mut eventually_insert_a_b(
-                betas,
-                sats_tp,
-                sats_range.start,
-                sats_range.end,
-                true,
-            ));
-        }
-        res
     }
+    res
 }
 
 fn process_unpark_eventually_a_b(
@@ -371,7 +334,7 @@ mod merge_bridged_tests {
     use super::*;
 
     fn run(lowest_tp: usize, highest_tp: usize, lowest: usize, highest: usize) -> FutureSatA {
-        FutureSatA { lowest_tp, highest_tp, lowest, highest, init: true }
+        FutureSatA { lowest_tp, highest_tp, lowest, highest }
     }
 
     // Bridge over two disjoint runs with the extension landing inside the

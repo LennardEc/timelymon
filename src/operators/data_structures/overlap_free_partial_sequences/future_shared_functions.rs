@@ -11,6 +11,7 @@ use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, 
 use crate::timeunits::TimeInterval;
 use std::cmp::{max, min};
 use std::ops::Range;
+use crate::operators::data_structures::runs::record::{insertion_point, neighbours};
 use crate::progress::settled::SettledCut;
 
 #[inline]
@@ -59,176 +60,8 @@ pub fn perform_alpha_merge_updates_0(
     results
 }
 
-pub fn find_neighbours_sat_0(v: &Vec<FutureSat0>, tp: usize) -> (Option<usize>, Option<usize>) {
-    if v.is_empty() {
-        (None, None)
-    } else if v.len() == 1 {
-        // Order the single entry with the SAME key its binary search uses
-        // (compare_sat_0: the range [lowest_out, tp]); the old `lowest_out > tp`
-        // test alone mis-classified a query that falls inside that range as a
-        // predecessor, letting insert_into_satisfactions merge two output ranges
-        // across a real gap (spurious neg_until verdict). See find_neighbours_sat_a.
-        if compare_sat_0(&v[0], tp) == 1 {
-            (Some(0), None)
-        } else {
-            (None, Some(0))
-        }
-    } else {
-        let index = find_index_sat_0(v, tp);
-        if index.is_none() {
-            (Some(v.len() - 1), None)
-        } else {
-            let ind = index.unwrap();
-            if ind == 0 {
-                (None, Some(ind))
-            } else if ind == v.len() {
-                (Some(ind - 1), None)
-            } else {
-                (Some(ind - 1), Some(ind))
-            }
-        }
-    }
-}
-
-pub fn find_index_sat_0(tmp: &Vec<FutureSat0>, k: usize) -> Option<usize> {
-    let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
-    // Traverse the search space
-    while start <= end {
-        let mid = (start + end) / 2;
-        // If k is found
-        if mid < 0 {
-            return None;
-        }
-
-        let comp = compare_sat_0(&tmp[mid as usize], k);
-
-        if comp == 0 {
-            return Some(mid as usize);
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
-        }
-    }
-    return Some((end + 1) as usize);
-}
-
-fn compare_sat_0(tup: &FutureSat0, time_point: usize) -> i8 {
-    if time_point > tup.tp {
-        1
-    } else if time_point < tup.lowest_out {
-        -1
-    } else {
-        0
-    }
-}
-
-pub fn find_neighbours_sat_a(v: &Vec<FutureSatA>, tp: usize) -> (Option<usize>, Option<usize>) {
-    if v.is_empty() {
-        (None, None)
-    } else if v.len() == 1 {
-        // Order by the entry's beta-tp range [prev_tp, current_tp] -- the same
-        // key find_index_sat_a / compare_sat_a use for len > 1 -- NOT by
-        // lowest_out. lowest_out lives in OUTPUT-tp space while `tp` is a beta
-        // current_tp; comparing across the two spaces mis-orders an entry whose
-        // output range sits below the query even though its beta_tp is above.
-        // That returned a phantom predecessor, so insert_into_satisfactions_a
-        // merged two output ranges across a real gap and emitted a spurious
-        // neg_until verdict in the timepoint between them (delivery-order
-        // dependent, since it needs both straddling betas already parked).
-        if compare_sat_a(&v[0], tp) == 1 {
-            (Some(0), None)
-        } else {
-            (None, Some(0))
-        }
-    } else {
-        let index = find_index_sat_a(v, tp);
-        if index.is_none() {
-            (Some(v.len() - 1), None)
-        } else {
-            let ind = index.unwrap();
-            if ind == 0 {
-                (None, Some(ind))
-            } else if ind == v.len() {
-                (Some(ind - 1), None)
-            } else {
-                (Some(ind - 1), Some(ind))
-            }
-        }
-    }
-}
-
-pub fn find_index_sat_a(tmp: &Vec<FutureSatA>, k: usize) -> Option<usize> {
-    let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
-    // Traverse the search space
-    while start <= end {
-        let mid = (start + end) / 2;
-        // If k is found
-        if mid < 0 {
-            return None;
-        }
-
-        let comp = compare_sat_a(&tmp[mid as usize], k);
-
-        if comp == 0 {
-            return Some(mid as usize);
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
-        }
-    }
-    return Some((end + 1) as usize);
-}
-
-fn compare_sat_a(tup: &FutureSatA, time_point: usize) -> i8 {
-    if time_point > tup.current_tp {
-        1
-    } else if time_point < tup.prev_tp {
-        -1
-    } else {
-        0
-    }
-}
-
-pub fn find_index_seq_a(tmp: &Vec<FutureSeqA>, k: usize) -> Option<usize> {
-    let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
-    // Traverse the search space
-    while start <= end {
-        let mid = (start + end) / 2;
-        // If k is found
-        if mid < 0 {
-            return None;
-        }
-
-        let comp = compare_seq_a(&tmp[mid as usize], k);
-
-        if comp == 0 {
-            return Some(mid as usize);
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
-        }
-    }
-    Some((end + 1) as usize)
-}
-
-fn compare_seq_a(tup: &FutureSeqA, time_point: usize) -> i8 {
-    if time_point > tup.tp {
-        1
-    } else if time_point < tup.tp {
-        -1
-    } else {
-        0
-    }
-}
-
 pub fn insert_into_satisfactions(betas: &mut FutureSats0, sat: FutureSat0) -> Vec<Range<usize>> {
-    let (opt_pred, opt_succ) = find_neighbours_sat_0(&betas.satisfactions, sat.tp);
+    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, sat.tp);
 
     let pred_overlap = opt_pred.map_or(false, |pred_idx| {
         overlaps_or_adjacent(betas.satisfactions[pred_idx].highest_out, sat.lowest_out)
@@ -398,17 +231,12 @@ pub fn insert_beta_neg_a(
 }
 
 pub fn insert_into_park(sats: &mut FutureSatsA, sat: FutureSeqA) -> Vec<Range<usize>> {
-    if sats.parked.is_empty() {
-        sats.parked.push(sat);
-    } else {
-        sats.parked
-            .insert(find_index_seq_a(&sats.parked, sat.tp).unwrap(), sat);
-    }
+    sats.parked.insert(insertion_point(&sats.parked, sat.tp), sat);
     vec![]
 }
 
 pub fn insert_into_satisfactions_a(betas: &mut FutureSatsA, sat: FutureSatA) -> Vec<Range<usize>> {
-    let (opt_pred, opt_succ) = find_neighbours_sat_a(&betas.satisfactions, sat.current_tp);
+    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, sat.current_tp);
 
     let pred_overlap = opt_pred.map_or(false, |pred_idx| {
         overlaps_or_adjacent(betas.satisfactions[pred_idx].highest_out, sat.lowest_out)
@@ -695,8 +523,7 @@ where
 
 pub fn generic_unpark_sats<F>(
     sats: &mut FutureSatsA,
-    lower_ind: usize,
-    upper_ind: usize,
+    span: Range<usize>,
     new_interval: Intervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
@@ -709,7 +536,7 @@ where
     let mut to_remove: Vec<usize> = Vec::new();
     let mut new_sats = Vec::new();
 
-    for index in lower_ind..=upper_ind {
+    for index in span {
         let Some(sat) = sats.parked.get_mut(index) else {
             continue;
         };

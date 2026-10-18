@@ -10,6 +10,8 @@ use crate::timeunits::TimeInterval;
 use crate::types::Intervals::{Interval, Literal};
 use std::cmp::{max, min};
 use std::ops::Range;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
+use crate::operators::data_structures::runs::record::Band;
 
 pub fn insert_beta_relevant_sequence(beta_alpha: &PartialSequence, tp: usize) -> Intervals {
     match beta_alpha.get_seq_prefix(tp) {
@@ -121,21 +123,19 @@ pub fn insert_into_sats_a(
 }
 
 /// Shared alpha-insert update for the future a-family variants (`a_b` / `a_inf`).
-/// The two former copies were byte-identical apart from which `relevant_*` scans
-/// and which file-local `unpark_sats` / `insert_alpha_sats_update_sat` they used;
-/// those are plugged in as function pointers.
+/// The two former copies were byte-identical apart from which band selects
+/// the runs and the parked betas and which file-local `unpark_sats` /
+/// `insert_alpha_sats_update_sat` they used; those are parameters.
 #[inline]
 pub fn insert_alpha_sats_update_a_generic(
     sats: &mut FutureSatsA,
     new_interval: Intervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
-    relevant_seqs: fn(&[FutureSeqA], Intervals) -> Option<(usize, usize)>,
-    relevant_sats: fn(&[FutureSatA], Intervals) -> Option<(usize, usize)>,
+    band: Band,
     unpark_sats: fn(
         &mut FutureSatsA,
-        usize,
-        usize,
+        Range<usize>,
         Intervals,
         TimeInterval,
         &mut ObservationSequence,
@@ -148,24 +148,18 @@ pub fn insert_alpha_sats_update_a_generic(
         usize,
     ) -> Option<(usize, usize)>,
 ) -> Vec<Range<usize>> {
-    let park_a_op = relevant_seqs(&sats.parked, new_interval);
     let mut res = Vec::new();
-    if park_a_op.is_some() {
-        let (lower_ind, upper_ind) = park_a_op.unwrap();
-        for sat in unpark_sats(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
+    if let Some(span) = select(&sats.parked, band, new_interval) {
+        for sat in unpark_sats(sats, span, new_interval, interval, obs_seq) {
             res.append(&mut insert_into_satisfactions_a(sats, sat));
         }
     }
 
-    let ind_a_op = relevant_sats(&sats.satisfactions, new_interval);
-    if ind_a_op.is_none() {
+    let Some(span) = select(&sats.satisfactions, band, new_interval) else {
         return res;
-    }
-
-    let (lower_ind, upper_ind) = ind_a_op.unwrap();
-    let update_distance = lower_ind..upper_ind + 1;
-    let mut pending_updates = Vec::with_capacity(update_distance.len());
-    for index in update_distance {
+    };
+    let mut pending_updates = Vec::with_capacity(span.len());
+    for index in span {
         if let Some((new_lower, new_upper)) =
             update_sat(sats, new_interval, interval, obs_seq, index)
         {

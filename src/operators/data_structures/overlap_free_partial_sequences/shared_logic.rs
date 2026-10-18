@@ -12,6 +12,30 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::Interval;
+use crate::operators::data_structures::runs::record::{band_span, Band, BetaRecord};
+
+/// Implements `CheckedRuns` for a per-key structure from its subscribers:
+/// every subscriber's runs are well-formed, `stretch` saying whether a run's
+/// `seq` is the end of its alpha stretch.
+macro_rules! impl_checked_subscribers {
+    ($t:ty, $stretch:expr) => {
+        impl $crate::operators::data_structures::runs::record::CheckedRuns for $t {
+            fn check(&self) {
+                for s in self.subscribers.values() {
+                    s.check($stretch);
+                }
+            }
+        }
+    };
+}
+pub(crate) use impl_checked_subscribers;
+
+/// The runs `band` selects for the alpha or time interval `iv`.
+#[inline]
+pub fn select<R: BetaRecord>(runs: &[R], band: Band, iv: Intervals) -> Option<Range<usize>> {
+    let (lo, hi) = iv.flatten();
+    band_span(runs, band, lo, hi)
+}
 
 pub fn collect_compressed_intervals_ab(
     input: Vec<(usize, usize, usize)>,
@@ -335,9 +359,9 @@ pub fn update_time_sats_a_skeleton<Sats, Sat>(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
     relevant_range: &Range<usize>,
-    select_sats: impl Fn(&Sats, Intervals) -> Option<(usize, usize)>,
-    select_parked: impl Fn(&Sats, Intervals, Intervals) -> Option<(usize, usize)>,
-    unpark: impl Fn(&mut Sats, usize, usize, Intervals, TimeInterval, &mut ObservationSequence) -> Vec<Sat>,
+    select_sats: impl Fn(&Sats, Intervals) -> Option<Range<usize>>,
+    select_parked: impl Fn(&Sats, Intervals, Intervals) -> Option<Range<usize>>,
+    unpark: impl Fn(&mut Sats, Range<usize>, Intervals, TimeInterval, &mut ObservationSequence) -> Vec<Sat>,
     time_update: impl Fn(&mut Sats, TimeInterval, &mut ObservationSequence, usize) -> Option<(usize, usize)>,
     compress: impl Fn(Vec<(usize, usize, usize)>, &mut Sats) -> (Vec<(usize, Range<usize>)>, Vec<Range<usize>>),
     perform: impl Fn(&mut Sats, Vec<(usize, Range<usize>)>) -> Vec<Range<usize>>,
@@ -373,15 +397,15 @@ pub fn update_time_sats_a_skeleton<Sats, Sat>(
 
     // unpark and insert
     let mut delayed_updates = Vec::new();
-    if let Some((lower_ind, upper_ind)) = parked_opt {
-        for sat in unpark(sats, lower_ind, upper_ind, new_interval, interval, obs_seq) {
+    if let Some(span) = parked_opt {
+        for sat in unpark(sats, span, new_interval, interval, obs_seq) {
             delayed_updates.push(sat);
         }
     }
 
-    let (lower_ind, upper_ind) = range_opt.unwrap_or((1, 0));
-    let mut pending_updates_raw = Vec::with_capacity((lower_ind..upper_ind).len());
-    for index in lower_ind..upper_ind + 1 {
+    let span = range_opt.unwrap_or(0..0);
+    let mut pending_updates_raw = Vec::with_capacity(span.len());
+    for index in span {
         if let Some((new_lower, new_upper)) = time_update(sats, interval, obs_seq, index) {
             pending_updates_raw.push((index, new_lower, new_upper));
         }

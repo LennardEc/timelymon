@@ -2,7 +2,9 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::{Future};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{generic_insert_alpha_sats_update_sat_a, generic_time_update_sats, insert_into_satisfactions_a, overlap_a, perform_time_updates_a, generic_unpark_sats};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_a, relevant_seqs_a, FutureSatsA};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
+use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequenceA};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{flush_parked_a_generic, resolve_parked_a_generic, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_future_ab, drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
@@ -99,8 +101,7 @@ pub fn insert_alpha_variant(
                 new_interval,
                 interval,
                 obs_seq,
-                relevant_seqs_a,
-                relevant_sats_a,
+                Band::UntilReach,
                 unpark_sats,
                 insert_alpha_sats_update_sat,
             )
@@ -177,8 +178,8 @@ fn update_time_sats(
         interval,
         obs_seq,
         relevant_range,
-        |s, relevant_interval| relevant_sats_a(&s.satisfactions, relevant_interval),
-        |s, relevant_interval, _new_interval| relevant_seqs_a(&s.parked, relevant_interval),
+        |s, relevant_interval| select(&s.satisfactions, Band::UntilReach, relevant_interval),
+        |s, relevant_interval, _new_interval| select(&s.parked, Band::UntilReach, relevant_interval),
         unpark_sats,
         time_update_sats,
         compressed_updates_future_ab,
@@ -198,16 +199,14 @@ fn time_update_sats(
 
 fn unpark_sats(
     sats: &mut FutureSatsA,
-    lower_ind: usize,
-    upper_ind: usize,
+    span: Range<usize>,
     new_interval: Intervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<FutureSatA> {
     generic_unpark_sats(
         sats,
-        lower_ind,
-        upper_ind,
+        span,
         new_interval,
         interval,
         obs_seq,

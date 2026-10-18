@@ -6,6 +6,7 @@ use crate::operators::data_structures::satisfaction_sequence::types::{
 };
 use crate::types::Intervals::{Interval, Literal};
 use crate::types::{Intervals, TransmissionRange};
+use crate::operators::data_structures::runs::record::{insertion_point, RunKey};
 use std::cmp::Ordering;
 
 pub fn compare(interval: &Intervals, time_point: usize) -> Ordering {
@@ -22,23 +23,16 @@ pub fn compare(interval: &Intervals, time_point: usize) -> Ordering {
     }
 }
 
+/// Alpha runs are searched by their last time point.
+impl RunKey for Intervals {
+    fn search_key(&self) -> usize {
+        self.maximum_of()
+    }
+}
+
+/// The first run ending at or after `k`; `None` when there is no run.
 pub fn find_index_neg(tmp: &[Intervals], k: usize) -> Option<usize> {
-    if tmp.is_empty() {
-        return None;
-    }
-
-    let mut start = 0usize;
-    let mut end = tmp.len();
-
-    while start < end {
-        let mid = start + (end - start) / 2;
-        match compare(&tmp[mid], k) {
-            Ordering::Equal => return Some(mid),
-            Ordering::Less => start = mid + 1,
-            Ordering::Greater => end = mid,
-        }
-    }
-    Some(start)
+    (!tmp.is_empty()).then(|| insertion_point(tmp, k))
 }
 
 #[derive(Hash, Default, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]

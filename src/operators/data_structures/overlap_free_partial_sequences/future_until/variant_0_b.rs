@@ -3,7 +3,9 @@ use crate::operators::data_structures::overlap_free_partial_sequences::shared_lo
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::perform_alpha_merge_updates_0;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{relevant_sats_0, FutureSats0};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSats0;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
+use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence, insert_into_sats_0};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
@@ -64,23 +66,20 @@ pub fn insert_alpha_variant(
     insert_alpha_subscribers_generic(
         &mut beta_alpha.subscribers,
         new_intervals,
-        |sats, new_interval| relevant_sats_0(&sats.satisfactions, new_interval),
-        |sats, (lower, upper), new_interval| {
-            insert_alpha_sats(sats, lower, upper, new_interval, interval, obs_seq)
-        },
+        |sats, new_interval| select(&sats.satisfactions, Band::UntilReach, new_interval),
+        |sats, span, new_interval| insert_alpha_sats(sats, span, new_interval, interval, obs_seq),
     )
 }
 
 fn insert_alpha_sats(
     sats: &mut FutureSats0,
-    lower_ind: usize,
-    upper_ind: usize,
+    span: Range<usize>,
     new_interval: Intervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<Range<usize>> {
-    let mut pending_updates = Vec::with_capacity((lower_ind..upper_ind + 1).len());
-    for index in lower_ind..upper_ind + 1 {
+    let mut pending_updates = Vec::with_capacity(span.len());
+    for index in span {
         if let Some(new_upper) =
             insert_alpha_sats_update(sats, new_interval, interval, obs_seq, index)
         {
@@ -155,14 +154,11 @@ fn update_time_sats(
     relevant_range: &Range<usize>,
 ) -> Vec<Range<usize>> {
     let new_interval = Interval(relevant_range.start, relevant_range.end);
-    let range_opt = relevant_sats_0(&sats.satisfactions, new_interval);
-    if range_opt.is_none() {
+    let Some(span) = select(&sats.satisfactions, Band::UntilReach, new_interval) else {
         return vec![];
-    }
-
-    let (lower_ind, upper_ind) = range_opt.unwrap();
-    let mut pending_updates = Vec::with_capacity((lower_ind..upper_ind).len());
-    for index in lower_ind..upper_ind + 1 {
+    };
+    let mut pending_updates = Vec::with_capacity(span.len());
+    for index in span {
         if let Some(new_lower) = time_update(sats, new_interval, interval, obs_seq, index) {
             pending_updates.push((index, new_lower));
         }

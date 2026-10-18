@@ -1,6 +1,4 @@
-use crate::operators::data_structures::overlap_free_sequences::types::{
-    FutureSatBounds, PastSatBounds,
-};
+use crate::operators::data_structures::runs::record::RunRecord;
 use std::cmp::{max, min};
 
 #[inline]
@@ -8,16 +6,16 @@ pub fn overlaps_or_adjacent(high: usize, low: usize) -> bool {
     high >= low || high.wrapping_add(1) == low
 }
 
-pub fn remove_loop_past_generic<T: PastSatBounds>(
+pub fn remove_loop_past_generic<T: RunRecord>(
     satisfactions: &mut Vec<T>,
     index: usize,
     highest: usize,
 ) -> (Vec<T>, usize, usize) {
     let mut end_index = index;
     for succ in satisfactions.iter().skip(index) {
-        if overlaps_or_adjacent(highest, succ.lowest()) {
+        if overlaps_or_adjacent(highest, succ.lowest_out()) {
             end_index += 1;
-            if highest <= succ.highest() {
+            if highest <= succ.highest_out() {
                 break;
             }
         } else {
@@ -33,7 +31,7 @@ pub fn remove_loop_past_generic<T: PastSatBounds>(
     (remove_stack, count, count)
 }
 
-pub fn remove_loop_future_generic<T: FutureSatBounds>(
+pub fn remove_loop_future_generic<T: RunRecord>(
     satisfactions: &mut Vec<T>,
     pred_index: usize,
     lowest: usize,
@@ -45,12 +43,12 @@ pub fn remove_loop_future_generic<T: FutureSatBounds>(
     let mut start_index = pred_index;
     for i in (0..pred_index).rev() {
         let pred = &satisfactions[i];
-        let overlap = overlaps_or_adjacent(pred.highest(), lowest);
+        let overlap = overlaps_or_adjacent(pred.highest_out(), lowest);
         if !overlap {
             break;
         }
         start_index = i;
-        if lowest >= pred.lowest() {
+        if lowest >= pred.lowest_out() {
             break;
         }
     }

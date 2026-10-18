@@ -1,17 +1,16 @@
-use crate::operators::data_structures::overlap_free_sequences::types::{
-    PastSat0, PastSatA, PastSatBounds, SatBoundsCommon,
-};
+use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
+use crate::operators::data_structures::runs::record::{band_span, Band, BetaRecord, RunRecord};
 use crate::operators::data_structures::shared_functionalities::remove_loop_past_generic;
-use std::cmp::{max, Ordering};
+use std::cmp::max;
 use std::ops::Range;
 
 /// A band whose bounds are not both resolved can never be skipped by the agenda.
 pub const AGENDA_EDGE_UNBOUNDED: usize = usize::MAX;
 
-/// The exact empty/fast-reject prefix of `range_generic`, factored out so the
-/// operator-level agenda skip predicate (`band_reject`) and the in-structure
-/// fast path are the same code. `true` => `range_generic(lower, upper, v,
-/// min_opt, max_opt)` returns `(None, None)` without reading any element.
+/// The fast reject of `run_band`, factored out so the operator-level agenda
+/// skip predicate (`band_reject`) and the in-structure fast path are the same
+/// code. `true` => `run_band(lower, upper, v, _, min_opt, max_opt)` returns
+/// `None` without reading any element.
 #[inline]
 pub fn band_rejects<T>(
     v: &[T],
@@ -43,99 +42,28 @@ pub fn band_edge<T>(v: &[T], min_opt: Option<usize>, max_opt: Option<usize>) -> 
     }
 }
 
-pub fn range_generic<T: SatBoundsCommon>(
+/// The runs an update over `[lower, upper]` visits, under the family's
+/// `band` (see [`Band`]): none when the fast reject above applies.
+pub fn run_band<T: BetaRecord>(
     lower: usize,
     upper: usize,
-    betas: &Vec<T>,
+    runs: &[T],
+    band: Band,
     min_opt: Option<usize>,
     max_opt: Option<usize>,
-) -> (Option<usize>, Option<usize>) {
-    if band_rejects(betas, min_opt, max_opt, lower, upper) {
-        return (None, None);
+) -> Option<Range<usize>> {
+    if band_rejects(runs, min_opt, max_opt, lower, upper) {
+        return None;
     }
-
-    if T::use_binary_search_range() {
-        let lower_index = match betas.binary_search_by(|x| {
-            if !x.matches_lower(lower) {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            }
-        }) {
-            Ok(idx) | Err(idx) => idx,
-        };
-        let upper_index = match betas.binary_search_by(|x| {
-            if x.matches_upper(upper) {
-                Ordering::Less
-            } else {
-                Ordering::Greater
-            }
-        }) {
-            Ok(idx) | Err(idx) => idx,
-        };
-
-        if lower_index >= betas.len() || lower_index > upper_index {
-            (None, None)
-        } else if lower_index == upper_index {
-            (Some(lower_index), Some(upper_index))
-        } else {
-            (Some(lower_index), Some(upper_index - 1))
-        }
-    } else {
-        // A-shape: matches_lower(l) ⇔ high_tp() >= l and matches_upper(u) ⇔
-        // low_tp() <= u, and the runs' tp territories are disjoint and ascending,
-        // so both predicates are monotone over the vec: the first/last match are
-        // partition points. Reproduces the linear scan's contract exactly,
-        // including the one-sided (x, x) fallback and the gap case (l > u -> None).
-        let first_lower = betas.partition_point(|x| !x.matches_lower(lower));
-        let upper_true = betas.partition_point(|x| x.matches_upper(upper));
-
-        let lower_ind_opt = (first_lower < betas.len()).then_some(first_lower);
-        let upper_ind_opt = upper_true.checked_sub(1);
-
-        match (lower_ind_opt, upper_ind_opt) {
-            (None, None) => (None, None),
-            (None, x) | (x, None) => (x, x),
-            (Some(l), Some(u)) if l >= betas.len() || l > u => (None, None),
-            (l, u) => (l, u),
-        }
-    }
+    band_span(runs, band, lower, upper)
 }
 
-pub use crate::operators::data_structures::overlap_free_sequences::shared_logic::find_index_generic;
-
-pub fn find_neighbours_generic<T: SatBoundsCommon>(
-    v: &Vec<T>,
-    tp: usize,
-) -> (Option<usize>, Option<usize>) {
-    if v.is_empty() {
-        (None, None)
-    } else if v.len() == 1 {
-        if v[0].is_succ_of(tp) {
-            (None, Some(0))
-        } else {
-            (Some(0), None)
-        }
-    } else {
-        match find_index_generic(v, tp) {
-            None => (Some(v.len() - 1), None),
-            Some(0) => (None, Some(0)),
-            Some(ind) if ind == v.len() => (Some(ind - 1), None),
-            Some(ind) => (Some(ind - 1), Some(ind)),
-        }
-    }
-}
-
-pub trait OnceMergeSat: PastSatBounds {
-    fn set_highest(&mut self, val: usize);
+pub trait OnceMergeSat: RunRecord {
     fn merge_high_tp(&mut self, tp: usize);
     fn take_high_tp_from(&mut self, other: &Self);
 }
 
 impl OnceMergeSat for PastSat0 {
-    fn set_highest(&mut self, val: usize) {
-        self.highest = val;
-    }
     fn merge_high_tp(&mut self, tp: usize) {
         self.tp = max(self.tp, tp);
     }
@@ -145,9 +73,6 @@ impl OnceMergeSat for PastSat0 {
 }
 
 impl OnceMergeSat for PastSatA {
-    fn set_highest(&mut self, val: usize) {
-        self.highest = val;
-    }
     fn merge_high_tp(&mut self, tp: usize) {
         self.highest_tp = max(tp, self.highest_tp);
     }
@@ -165,9 +90,9 @@ pub fn once_insert_handle_pred_generic<S: OnceMergeSat>(
 ) -> Vec<Range<usize>> {
     let pred = &mut satisfactions[index];
     pred.merge_high_tp(tp);
-    let range = pred.highest() + 1..highest + 1;
-    let merged_highest = max(pred.highest(), highest);
-    pred.set_highest(merged_highest);
+    let range = pred.highest_out() + 1..highest + 1;
+    let merged_highest = max(pred.highest_out(), highest);
+    pred.set_highest_out(merged_highest);
     vec![range]
 }
 
@@ -182,22 +107,22 @@ pub fn once_handle_pred_succ_generic<S: OnceMergeSat>(
     let mut new_elem = satisfactions.remove(pred_index);
 
     let mut res = Vec::new();
-    res.push(new_elem.highest() + 1..succ.lowest());
+    res.push(new_elem.highest_out() + 1..succ.lowest_out());
 
     // collapses successors; note succ_index is shifted one left after the remove
     let (remove_stack, _, _) = remove_loop_past_generic(satisfactions, pred_index, highest);
     let mut curr_succ = remove_stack[0].clone();
     for next_succ in remove_stack.iter().skip(1) {
-        res.push(curr_succ.highest() + 1..next_succ.lowest());
-        curr_succ.set_highest(next_succ.highest());
+        res.push(curr_succ.highest_out() + 1..next_succ.lowest_out());
+        curr_succ.set_highest_out(next_succ.highest_out());
         curr_succ.take_high_tp_from(next_succ);
     }
 
-    if highest > curr_succ.highest() {
-        res.push(curr_succ.highest() + 1..highest + 1);
-        new_elem.set_highest(highest);
+    if highest > curr_succ.highest_out() {
+        res.push(curr_succ.highest_out() + 1..highest + 1);
+        new_elem.set_highest_out(highest);
     } else {
-        new_elem.set_highest(curr_succ.highest());
+        new_elem.set_highest_out(curr_succ.highest_out());
     };
 
     new_elem.take_high_tp_from(&curr_succ);
@@ -208,71 +133,43 @@ pub fn once_handle_pred_succ_generic<S: OnceMergeSat>(
 }
 
 #[cfg(test)]
-mod range_generic_tests {
+mod run_band_tests {
     use super::*;
+    use crate::operators::data_structures::runs::record::RunKey;
 
-    // A-shape stand-in: disjoint ascending tp territories, routed to the
-    // partition_point branch (use_binary_search_range = false).
+    // Two-ended stand-in: disjoint ascending witness territories.
     #[derive(Clone)]
     struct T {
         lo: usize,
         hi: usize,
     }
-    impl SatBoundsCommon for T {
-        fn lowest(&self) -> usize {
-            0
-        }
-        fn highest(&self) -> usize {
-            0
-        }
-        fn low_tp(&self) -> usize {
-            self.lo
-        }
-        fn high_tp(&self) -> usize {
+    impl RunKey for T {
+        fn search_key(&self) -> usize {
             self.hi
         }
-        fn compare_tp(&self, tp: usize) -> i8 {
-            if tp > self.hi {
-                1
-            } else if tp < self.lo {
-                -1
-            } else {
-                0
-            }
-        }
-        fn is_succ_of(&self, tp: usize) -> bool {
-            self.hi > tp
-        }
-        fn matches_lower(&self, lower: usize) -> bool {
-            self.lo >= lower || self.hi >= lower
-        }
-        fn matches_upper(&self, upper: usize) -> bool {
-            upper >= self.hi || upper >= self.lo
-        }
-        fn use_binary_search_range() -> bool {
-            false
+    }
+    impl BetaRecord for T {
+        fn witnesses(&self) -> (usize, usize) {
+            (self.lo, self.hi)
         }
     }
 
-    // The pre-conversion linear scan, kept verbatim as the oracle.
-    fn oracle<T: SatBoundsCommon>(
-        lower: usize,
-        upper: usize,
-        betas: &Vec<T>,
-    ) -> (Option<usize>, Option<usize>) {
+    // The linear scan the two-ended band once was, kept verbatim as the
+    // oracle (`matches_lower` / `matches_upper` inlined).
+    fn oracle(lower: usize, upper: usize, betas: &Vec<T>) -> (Option<usize>, Option<usize>) {
         if betas.is_empty() {
             return (None, None);
         }
         let lower_ind_opt = betas
             .iter()
             .enumerate()
-            .find(|(_, x)| x.matches_lower(lower))
+            .find(|(_, x)| x.lo >= lower || x.hi >= lower)
             .map(|(idx, _)| idx);
         let upper_ind_opt = betas
             .iter()
             .enumerate()
             .rev()
-            .find(|(_, x)| x.matches_upper(upper))
+            .find(|(_, x)| upper >= x.hi || upper >= x.lo)
             .map(|(idx, _)| idx);
 
         match (lower_ind_opt, upper_ind_opt) {
@@ -283,8 +180,13 @@ mod range_generic_tests {
         }
     }
 
+    /// A span as the (first, last) pair the oracle answers.
+    fn pair(span: Option<Range<usize>>) -> (Option<usize>, Option<usize>) {
+        span.map_or((None, None), |s| (Some(s.start), Some(s.end - 1)))
+    }
+
     #[test]
-    fn partition_point_branch_matches_linear_oracle() {
+    fn witnesses_band_matches_linear_oracle() {
         let mut lcg: u64 = 0x5eed;
         let mut next = move || {
             lcg = lcg.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -303,7 +205,7 @@ mod range_generic_tests {
             for lower in 0..=cursor + 2 {
                 for upper in 0..=cursor + 2 {
                     let expected = oracle(lower, upper, &runs);
-                    let actual = range_generic(lower, upper, &runs, None, None);
+                    let actual = pair(run_band(lower, upper, &runs, Band::Witnesses, None, None));
                     assert_eq!(
                         expected, actual,
                         "lower={lower} upper={upper} runs={:?}",
@@ -314,11 +216,10 @@ mod range_generic_tests {
         }
     }
 
-    // PO-1/PO-2/PO-3 property grid for the agenda predicate: band_rejects
-    // must equal the old range_generic fast-reject prefix (inlined here as
-    // the oracle), a rejecting band must make range_generic answer
-    // (None, None), and a non-rejecting band must satisfy the superset
-    // lemma band_edge >= lower.
+    // Property grid for the agenda predicate: band_rejects must equal the
+    // band's old fast-reject prefix (inlined here as the oracle), a rejecting
+    // band must make run_band answer None, and a non-rejecting band must
+    // satisfy the superset lemma band_edge >= lower.
     #[test]
     fn band_predicate_properties() {
         let layouts: Vec<Vec<T>> = vec![
@@ -349,8 +250,8 @@ mod range_generic_tests {
                         assert_eq!(rejects, old_prefix, "prefix equivalence");
                         if rejects {
                             assert_eq!(
-                                range_generic(lower, upper, runs, min_opt, max_opt),
-                                (None, None),
+                                run_band(lower, upper, runs, Band::Witnesses, min_opt, max_opt),
+                                None,
                                 "reject must imply empty range answer"
                             );
                         } else {

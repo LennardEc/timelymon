@@ -1,3 +1,4 @@
+use crate::operators::data_structures::runs::record::{check_keys, CheckedRuns};
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
 };
@@ -97,7 +98,7 @@ pub trait OverlapFreeSequencesFuture {
     }
     /// True ONLY if `update(_, l..u)` is guaranteed to take its immediate
     /// empty-return path: no mutation, no emission, no parked release
-    /// (PO-E2/E9). Must be the same code as the structure's own range_generic
+    /// (PO-E2/E9). Must be the same code as the structure's own run_band
     /// prefix. Default never skips.
     fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
         false
@@ -222,7 +223,7 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
     }
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
+#[derive(Clone, Debug)]
 pub struct BetaSatisfaction0 {
     pub(crate) satisfactions: Vec<FutureSat0>,
     pub(crate) min_tp: Option<usize>,
@@ -239,7 +240,7 @@ pub struct BetaSatisfaction0Inf {
     pub(crate) max_tp: Option<usize>,
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
+#[derive(Clone, Debug)]
 pub struct BetaSatisfactionA {
     pub(crate) satisfactions: Vec<FutureSatA>,
     pub(crate) parked: Vec<FutureSatA>,
@@ -250,7 +251,7 @@ pub struct BetaSatisfactionA {
     pub(crate) interval: TimeInterval,
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
+#[derive(Clone, Debug)]
 pub struct BetaSatisfactionAInf {
     pub(crate) satisfactions: FutureSatAInf,
     pub(crate) initialized: bool,
@@ -269,7 +270,8 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        insert_variant_0_b(self, tp, self.interval, obs_seq)
+        let out = insert_variant_0_b(self, tp, self.interval, obs_seq);
+        self.checked(out)
     }
 
     fn update(
@@ -277,7 +279,8 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         obs_seq: &mut ObservationSequence,
         relevant_tp: Range<usize>,
     ) -> Vec<Range<usize>> {
-        update_variant_0_b(self, self.interval, obs_seq, relevant_tp)
+        let out = update_variant_0_b(self, self.interval, obs_seq, relevant_tp);
+        self.checked(out)
     }
 
     fn clean_up(
@@ -285,11 +288,13 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         frontier_tp: usize,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
-        clean_up_0_b(self, frontier_tp, state)
+        let out = clean_up_0_b(self, frontier_tp, state);
+        self.checked(out)
     }
 
     fn clean_below(&mut self, frontier_tp: usize) -> CleanUp {
-        clean_up_0_b(self, frontier_tp, &mut NoReport)
+        let out = clean_up_0_b(self, frontier_tp, &mut NoReport);
+        self.checked(out)
     }
 
     fn next_death_tp(&self) -> Option<usize> {
@@ -379,7 +384,8 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        insert_variant_a_b(self, tp, self.interval, obs_seq)
+        let out = insert_variant_a_b(self, tp, self.interval, obs_seq);
+        self.checked(out)
     }
 
     fn update(
@@ -387,7 +393,8 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         obs_seq: &mut ObservationSequence,
         relevant_tp: Range<usize>,
     ) -> Vec<Range<usize>> {
-        update_variant_a_b(self, self.interval, obs_seq, relevant_tp)
+        let out = update_variant_a_b(self, self.interval, obs_seq, relevant_tp);
+        self.checked(out)
     }
 
     fn clean_up(
@@ -395,11 +402,13 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         frontier_tp: usize,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
-        clean_up_a_b(self, frontier_tp, state)
+        let out = clean_up_a_b(self, frontier_tp, state);
+        self.checked(out)
     }
 
     fn clean_below(&mut self, frontier_tp: usize) -> CleanUp {
-        clean_up_a_b(self, frontier_tp, &mut NoReport)
+        let out = clean_up_a_b(self, frontier_tp, &mut NoReport);
+        self.checked(out)
     }
 
     /// The earliest run's first position: once the cut passes it the rule
@@ -607,5 +616,28 @@ fn clean_up_a_b(
         }
     } else {
         CleanUp::Keep
+    }
+}
+
+// A bounded EVENTUALLY key's parked betas are sorted by time point between
+// operations; its runs are not checked yet (below).
+
+impl CheckedRuns for BetaSatisfaction0 {
+    // The runs are not checked yet: a beta whose reach meets the run below
+    // it lowers that run's first output without folding the runs further
+    // down into it, so outputs overlap or touch and positions are emitted
+    // twice (the verify matrix shows it); and a beta that arrives before its
+    // own timestamp, after a later one, builds a run whose outputs start
+    // above it. The merge primitive will fold them.
+    fn check(&self) {}
+}
+
+impl CheckedRuns for BetaSatisfactionA {
+    // The runs are not checked yet: a time update that raises a run's last
+    // output does not fold the run above it, so two runs can end up with
+    // touching outputs, and on the verify matrix once with overlapping ones
+    // (positions emitted twice). The merge primitive will fold them.
+    fn check(&self) {
+        check_keys(&self.parked);
     }
 }

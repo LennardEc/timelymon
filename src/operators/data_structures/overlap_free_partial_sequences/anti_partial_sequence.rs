@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals::{InfInterval, Interval, Literal};
+use crate::operators::data_structures::runs::record::{search, RunKey};
 
 #[derive(Hash, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
 pub enum AntiIntervals {
@@ -59,31 +60,27 @@ pub fn compare(interval: &AntiIntervals, time_point: usize) -> i8 {
     }
 }
 
-pub fn find_index_neg(tmp: &Vec<AntiIntervals>, k: usize) -> Option<usize> {
-    if tmp.len() == 1 {
-        return Some(0);
-    }
-    let mut start = 0i64;
-    let mut end = (tmp.len() - 1) as i64;
-    // Traverse the search space
-    while start <= end {
-        let mid = (start + end) / 2;
-        if mid < 0 {
-            return None;
-        }
-
-        let comp = compare(&tmp[mid as usize], k);
-        if comp == 0 {
-            return Some(mid as usize);
-        } else if comp == 1 {
-            start = mid + 1;
-        } else {
-            end = mid - 1;
+/// NOT-alpha runs are searched by their last time point, the open last run
+/// by none; a run alone in its list is the run every search lands on.
+impl RunKey for AntiIntervals {
+    fn search_key(&self) -> usize {
+        match self {
+            Literal(b) | Interval(_, b) => *b,
+            InfInterval(_) => usize::MAX,
         }
     }
-    return Some((end + 1) as usize);
+    fn single_is_succ(&self, _tp: usize) -> bool {
+        true
+    }
 }
 
+/// The run a search for `k` lands on.
+pub fn find_index_neg(tmp: &Vec<AntiIntervals>, k: usize) -> Option<usize> {
+    Some(search(tmp, k))
+}
+
+/// The run that holds `k`. A run alone in its list is answered without
+/// looking at `k`.
 pub fn find_existing_element(tmp: &Vec<AntiIntervals>, k: usize) -> Option<usize> {
     if tmp.len() == 1 {
         return Some(0);

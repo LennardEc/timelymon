@@ -1,17 +1,14 @@
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{
-    _maximum, _minimum,
-};
+use crate::operators::data_structures::runs::record::{check_keys, check_runs, Stretch};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA, FutureSeqA};
-use crate::types::Intervals;
 
-#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
+#[derive(Clone, Debug)]
 pub struct FutureSats0 {
     pub(crate) satisfactions: Vec<FutureSat0>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
 
-#[derive(Eq, PartialEq, Clone, Debug, Hash, Ord, PartialOrd)]
+#[derive(Clone, Debug)]
 pub struct FutureSatsA {
     pub(crate) satisfactions: Vec<FutureSatA>,
     pub(crate) parked: Vec<FutureSeqA>,
@@ -19,7 +16,23 @@ pub struct FutureSatsA {
     pub(crate) max_tp: Option<usize>,
 }
 
+impl FutureSats0 {
+    /// Asserts that the subscriber's runs are well-formed (see
+    /// `check_runs`); `stretch` says whether a run's `seq` is the end of its
+    /// alpha stretch.
+    pub(crate) fn check(&self, stretch: Stretch) {
+        check_runs(&self.satisfactions, stretch);
+    }
+}
+
 impl FutureSatsA {
+    /// Asserts that the subscriber's runs are well-formed and its parked
+    /// betas sorted by time point.
+    pub(crate) fn check(&self, stretch: Stretch) {
+        check_runs(&self.satisfactions, stretch);
+        check_keys(&self.parked);
+    }
+
     /// The earliest tp over the runs and the parked betas, computed exactly:
     /// run anchors ascend along the run list and `parked` is sorted by tp.
     /// For callers that drop parked betas, since folding the survivors'
@@ -37,11 +50,11 @@ impl FutureSatsA {
 /// O(1) key-level fast-reject for the positive-until agenda. Given the
 /// ceiling invariant (PO-U1: tp_ceiling >= every subscriber anchor —
 /// FutureSat0.tp / FutureSatA.current_tp / parked FutureSeqA.tp), `true`
-/// implies relevant_sats_0 / relevant_sats_a / relevant_seqs_a below all
-/// return None for Interval(lower, _): admission requires anchor >= lower
-/// (STRICT, no +1 — the future selectors' `sat.tp < lower` skip, unlike the
-/// past family's seq+1 connect). The emptiness arms are the structures' own
-/// bail lines. The seq/upper break axis is deliberately unused.
+/// implies the bounded until band (`Band::UntilReach`) selects nothing for
+/// Interval(lower, _): admission requires anchor >= lower (STRICT, no +1 —
+/// unlike the past family's seq+1 connect). The emptiness arms are the
+/// structures' own bail lines. The seq/upper break axis is deliberately
+/// unused.
 #[inline]
 pub fn until_band_rejects(
     alpha_seq_empty: bool,
@@ -67,131 +80,26 @@ pub fn until_band_edge(
     }
 }
 
-pub fn relevant_sats_0(sats: &[FutureSat0], relevant_range: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let (lower, upper) = relevant_range.flatten();
-
-    // Runs are sorted by tp and keep seq <= tp, so entries with tp < lower can
-    // never trigger the `upper + 1 < seq` break (seq <= tp < lower <= upper + 1):
-    // skip the leading prefix with a binary search.
-    let first = sats.partition_point(|sat| sat.tp < lower);
-
-    let mut start: Option<usize> = None;
-    let mut end: Option<usize> = None;
-    for (ind, sat) in sats.iter().enumerate().skip(first) {
-        if upper + 1 < sat.seq {
-            break;
-        }
-        if sat.tp < lower {
-            continue;
-        }
-        _minimum(&mut start, ind);
-        _maximum(&mut end, ind);
-    }
-
-    match (start, end) {
-        (None, None) => None,
-        (None, x) | (x, None) => x.map(|idx| (idx, idx)),
-        (Some(l), Some(u)) => Some((l, u)),
-    }
-}
-
-pub fn relevant_sats_a(sats: &[FutureSatA], intervals: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let (lower, upper) = intervals.flatten();
-
-    // Runs are sorted by current_tp and keep seq <= current_tp, so entries with
-    // current_tp < lower can never trigger the `upper + 1 < seq` break: skip the
-    // leading prefix with a binary search.
-    let first = sats.partition_point(|sat| sat.current_tp < lower);
-
-    let mut start: Option<usize> = None;
-    let mut end: Option<usize> = None;
-    for (ind, sat) in sats.iter().enumerate().skip(first) {
-        if upper + 1 < sat.seq {
-            break;
-        }
-        if sat.current_tp < lower {
-            continue;
-        }
-        _minimum(&mut start, ind);
-        _maximum(&mut end, ind);
-    }
-    match (start, end) {
-        (None, None) => None,
-        (None, x) | (x, None) => x.map(|idx| (idx, idx)),
-        (Some(l), Some(u)) => Some((l, u)),
-    }
-}
-
-pub fn relevant_seqs_a(sats: &[FutureSeqA], intervals: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let (lower, upper) = intervals.flatten();
-    let upper_succ = upper + 1;
-
-    // `parked` is inserted solely via `insert_into_park` (sorted by `tp`) and every
-    // entry keeps `seq <= tp`, so entries with `tp < lower` can never trigger the
-    // `upper + 1 < seq` break: skip the leading prefix with a binary search.
-    let first = sats.partition_point(|sat| sat.tp < lower);
-
-    let mut start: Option<usize> = None;
-    let mut end: Option<usize> = None;
-    for (ind, sat) in sats.iter().enumerate().skip(first) {
-        if upper_succ < sat.seq {
-            break;
-        }
-        if sat.tp < lower {
-            continue;
-        }
-        _minimum(&mut start, ind);
-        _maximum(&mut end, ind);
-    }
-    match (start, end) {
-        (None, None) => None,
-        (None, x) | (x, None) => x.map(|idx| (idx, idx)),
-        (Some(l), Some(u)) => Some((l, u)),
-    }
-}
-
-pub fn relevant_sats_inf(sats: &[FutureSatA], intervals: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let lower = intervals.minimum_of();
-    // connect ⇔ current_tp + 1 >= lower; current_tp is ascending, so the first
-    // connected entry is a partition point.
-    let first = sats.partition_point(|p| p.current_tp + 1 < lower);
-    if first < sats.len() {
-        Some((first, sats.len()))
-    } else {
-        None
-    }
-}
-
-pub fn relevant_seqs_inf(sats: &[FutureSeqA], intervals: Intervals) -> Option<(usize, usize)> {
-    if sats.is_empty() {
-        return None;
-    }
-    let lower = intervals.minimum_of();
-    // connect ⇔ tp + 1 >= lower; parked entries are sorted by tp, so the first
-    // connected entry is a partition point.
-    let first = sats.partition_point(|p| p.tp + 1 < lower);
-    if first < sats.len() {
-        Some((first, sats.len()))
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod relevant_search_tests {
     use super::*;
+    use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{
+        _maximum, _minimum,
+    };
+    use crate::operators::data_structures::runs::record::{band_span, Band, BetaRecord};
+    use crate::types::Intervals;
+
+    /// The bounded UNTIL band as the (first, last) pair the oracles answer.
+    fn until<R: BetaRecord>(runs: &[R], iv: Intervals) -> Option<(usize, usize)> {
+        let (lower, upper) = iv.flatten();
+        band_span(runs, Band::UntilReach, lower, upper).map(|s| (s.start, s.end - 1))
+    }
+
+    /// The unbounded UNTIL band as the (first, end) pair the oracles answer.
+    fn until_open<R: BetaRecord>(runs: &[R], iv: Intervals) -> Option<(usize, usize)> {
+        let (lower, upper) = iv.flatten();
+        band_span(runs, Band::UntilOpen, lower, upper).map(|s| (s.start, s.end))
+    }
 
     // Pre-conversion linear scans, kept verbatim as oracles.
     fn oracle_sats_0(sats: &[FutureSat0], relevant_range: Intervals) -> Option<(usize, usize)> {
@@ -304,15 +212,15 @@ mod relevant_search_tests {
             for lower in 0..=max_tp + 3 {
                 for upper in lower..=max_tp + 3 {
                     for iv in [Intervals::Interval(lower, upper), Intervals::Literal(lower)] {
-                        assert_eq!(oracle_sats_0(&sats0, iv), relevant_sats_0(&sats0, iv));
-                        assert_eq!(oracle_sats_a(&satsa, iv), relevant_sats_a(&satsa, iv));
+                        assert_eq!(oracle_sats_0(&sats0, iv), until(&sats0, iv));
+                        assert_eq!(oracle_sats_a(&satsa, iv), until(&satsa, iv));
                         assert_eq!(
                             oracle_inf(&tps, iv.minimum_of()).map(|l| (l, satsa.len())),
-                            relevant_sats_inf(&satsa, iv)
+                            until_open(&satsa, iv)
                         );
                         assert_eq!(
                             oracle_inf(&tps, iv.minimum_of()).map(|l| (l, seqsa.len())),
-                            relevant_seqs_inf(&seqsa, iv)
+                            until_open(&seqsa, iv)
                         );
                     }
                 }
@@ -358,9 +266,9 @@ mod relevant_search_tests {
                         if rejects && !runs.is_empty() && !subs_empty {
                             for upper in lower..=bound {
                                 let iv = Intervals::Interval(lower, upper);
-                                assert_eq!(relevant_sats_0(&sats0, iv), None);
-                                assert_eq!(relevant_sats_a(&satsa, iv), None);
-                                assert_eq!(relevant_seqs_a(&seqsa, iv), None);
+                                assert_eq!(until(&sats0, iv), None);
+                                assert_eq!(until(&satsa, iv), None);
+                                assert_eq!(until(&seqsa, iv), None);
                             }
                         }
                         if !rejects {

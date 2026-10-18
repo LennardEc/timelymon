@@ -2,7 +2,9 @@ use std::cmp::{max};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions_a;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{relevant_sats_inf, relevant_seqs_inf, PastSatsA};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
+use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceAInf};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a, perform_time_updates_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_past_ab, drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
@@ -71,8 +73,7 @@ pub fn insert_alpha_variant(
                 new_interval,
                 interval,
                 obs_seq,
-                relevant_seqs_inf,
-                relevant_sats_inf,
+                Band::SinceOpen,
                 unpark_sats,
                 insert_alpha_sats_update_sat,
             )
@@ -162,8 +163,8 @@ fn update_time_sats(
         interval,
         obs_seq,
         relevant_range,
-        |s, relevant_interval| relevant_sats_inf(&s.satisfactions, relevant_interval),
-        |s, _relevant_interval, new_interval| relevant_seqs_inf(&s.parked, new_interval),
+        |s, relevant_interval| select(&s.satisfactions, Band::SinceOpen, relevant_interval),
+        |s, _relevant_interval, new_interval| select(&s.parked, Band::SinceOpen, new_interval),
         unpark_sats,
         time_update_sats,
         compressed_updates_past_ab,
@@ -230,8 +231,7 @@ fn time_update_sats(
 
 fn unpark_sats(
     sats: &mut PastSatsA,
-    lower_ind: usize,
-    upper_ind: usize,
+    span: Range<usize>,
     new_interval: Intervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
@@ -240,7 +240,7 @@ fn unpark_sats(
     let mut to_remove = Vec::new();
     let mut new_sats = Vec::new();
 
-    for index in lower_ind..=upper_ind {
+    for index in span {
         let Some(sat) = sats.parked.get_mut(index) else {
             continue;
         };

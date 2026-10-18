@@ -1,3 +1,4 @@
+use crate::operators::data_structures::runs::record::{check_keys, check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::due_index::Finish;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
@@ -89,7 +90,7 @@ pub trait OverlapFreeSequencesPast {
     }
     /// True ONLY if `update(_, l..u)` is guaranteed to take its immediate
     /// empty-return path: no mutation, no emission (PO-2). Must be the same
-    /// code as the structure's own `range_generic` prefix. Default never
+    /// code as the structure's own `run_band` prefix. Default never
     /// skips. Any impl that adds a key-state vector MUST fold its band in
     /// here and in `agenda_edge`, or once_finite's agenda silently
     /// under-selects.
@@ -219,7 +220,7 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
     }
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
+#[derive(Clone, Debug)]
 pub struct BetaSatisfaction0 {
     pub(crate) satisfactions: Vec<PastSat0>,
     pub(crate) min_tp: Option<usize>,
@@ -235,7 +236,7 @@ pub struct BetaSatisfaction0Inf {
     pub(crate) max_tp: Option<usize>,
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
+#[derive(Clone, Debug)]
 pub struct BetaSatisfactionAInf {
     pub(crate) satisfactions: PastSatAInf,
     pub(crate) initialized: bool,
@@ -244,7 +245,7 @@ pub struct BetaSatisfactionAInf {
     pub(crate) interval: TimeInterval,
 }
 
-#[derive(Hash, Eq, Clone, Debug, PartialEq, PartialOrd, Ord)]
+#[derive(Clone, Debug)]
 pub struct BetaSatisfactionA {
     pub(crate) satisfactions: Vec<PastSatA>,
     pub(crate) parked: Vec<PastSatA>,
@@ -265,7 +266,8 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        insert_variant_0_b(self, tp, self.interval, obs_seq)
+        let out = insert_variant_0_b(self, tp, self.interval, obs_seq);
+        self.checked(out)
     }
 
     fn update(
@@ -273,7 +275,8 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
         obs_seq: &mut ObservationSequence,
         relevant_tp: Range<usize>,
     ) -> Vec<Range<usize>> {
-        update_variant_0_b(self, self.interval, obs_seq, relevant_tp)
+        let out = update_variant_0_b(self, self.interval, obs_seq, relevant_tp);
+        self.checked(out)
     }
 
     fn clean_up(
@@ -282,11 +285,13 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
         obs_seq: &mut ObservationSequence,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
-        clean_up_0_b(self, frontier_tp, self.interval, obs_seq, state)
+        let out = clean_up_0_b(self, frontier_tp, self.interval, obs_seq, state);
+        self.checked(out)
     }
 
     fn clean_below(&mut self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp {
-        clean_up_0_b(self, frontier_tp, self.interval, obs_seq, &mut NoReport)
+        let out = clean_up_0_b(self, frontier_tp, self.interval, obs_seq, &mut NoReport);
+        self.checked(out)
     }
 
     /// The rule drops the first run once its last beta, `tp`, has left the
@@ -389,7 +394,8 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        insert_variant_a_b(self, tp, self.interval, obs_seq)
+        let out = insert_variant_a_b(self, tp, self.interval, obs_seq);
+        self.checked(out)
     }
 
     fn update(
@@ -397,7 +403,8 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         obs_seq: &mut ObservationSequence,
         relevant_tp: Range<usize>,
     ) -> Vec<Range<usize>> {
-        update_variant_a_b(self, self.interval, obs_seq, relevant_tp)
+        let out = update_variant_a_b(self, self.interval, obs_seq, relevant_tp);
+        self.checked(out)
     }
 
     fn clean_up(
@@ -406,14 +413,16 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         obs_seq: &mut ObservationSequence,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
-        clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &[], state)
+        let out = clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &[], state);
+        self.checked(out)
     }
 
     /// The due-window rule also keeps every run a parked beta can still be
     /// placed into (`parked_reaches`).
     fn clean_below(&mut self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp {
         let reaches = parked_reaches(&self.parked, self.interval, obs_seq);
-        clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &reaches, &mut NoReport)
+        let out = clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &reaches, &mut NoReport);
+        self.checked(out)
     }
 
     /// The rule cuts the first run back to its last beta once its first
@@ -765,5 +774,25 @@ fn clean_up_a_b(
     } else {
         state.register_nothing();
         Keep
+    }
+}
+
+// A bounded ONCE key's runs are well-formed between operations (those of a
+// window starting above 0 not yet, below), and its parked betas sorted by
+// time point.
+
+impl CheckedRuns for BetaSatisfaction0 {
+    fn check(&self) {
+        check_runs(&self.satisfactions, Stretch::Unused);
+    }
+}
+
+impl CheckedRuns for BetaSatisfactionA {
+    // The runs are not checked yet: a time update that lowers a run's first
+    // output does not fold the run below it, so two runs can end up with
+    // touching outputs (the tests and the verify matrix show it; none
+    // overlapping there). The merge primitive will fold them.
+    fn check(&self) {
+        check_keys(&self.parked);
     }
 }
