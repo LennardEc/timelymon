@@ -10,6 +10,9 @@
 //!   updates of EVENTUALLY `[a, b]` and in every insert;
 //! - SINCE keeps the farther end of the two alpha stretches and UNTIL the
 //!   swallowed run's start; NOT SINCE and NOT UNTIL keep none;
+//! - the side a family does not fold: a two-ended SINCE run that lowers
+//!   swallows the runs below it that it reaches (whatever lies between is
+//!   that run's, so only the gap is emitted); every other run extends alone;
 //! - the cursor: ONCE by count; SINCE applies the extensions of the runs a
 //!   run swallows to the merged run; NOT SINCE skips them, reports it, and
 //!   its caller computes the merged run's extension anew; the future
@@ -22,7 +25,7 @@
 use std::cmp::{max, min};
 use std::ops::Range;
 
-use super::fold::{Absorb, Cursor, Emit, FoldRules, GroupKey, GroupRules, InsertRules, Lowering, Order, Pending};
+use super::fold::{Absorb, Alone, Cursor, Emit, FoldRules, GroupKey, GroupRules, InsertRules, Lowering, Order, Pending, Swallows};
 use crate::operators::data_structures::overlap_free_partial_sequences::types as ofps;
 use crate::operators::data_structures::overlap_free_sequences::types as ofs;
 
@@ -125,6 +128,17 @@ impl Absorb<ofps::PastSatA> for TakeLastFarthestStretch {
     }
 }
 
+/// SINCE, a run whose lowering swallows the run below it: the run takes that
+/// run's first witness and keeps the farther end of the two alpha stretches.
+pub struct TakeFirstFarthestStretch;
+
+impl Absorb<ofps::PastSatA> for TakeFirstFarthestStretch {
+    fn absorb(into: &mut ofps::PastSatA, swallowed: &ofps::PastSatA) {
+        into.prev_tp = swallowed.prev_tp;
+        into.seq = max(into.seq, swallowed.seq);
+    }
+}
+
 /// UNTIL updates: the run keeps the earlier first witness and takes the
 /// alpha stretch start of the run below it that it swallows.
 pub struct EarliestFirstTakeStretch;
@@ -179,6 +193,7 @@ macro_rules! fold_rules {
     ($family:ty, $record:ty, $absorb:ty, $cursor:expr, $order:expr) => {
         impl FoldRules<$record> for $family {
             type Absorb = $absorb;
+            type Other = Alone;
             const CURSOR: Cursor = $cursor;
             const ORDER: Order = $order;
         }
@@ -206,6 +221,7 @@ fn within_stretch(seq: usize, highest_out: usize, pending: &Pending) {
 
 impl FoldRules<ofps::PastSat0> for Since {
     type Absorb = TakeLastFarthestStretch;
+    type Other = Alone;
     const CURSOR: Cursor = Cursor::Keep;
     const ORDER: Order = Order::OtherFirst;
     fn check_pending(run: &ofps::PastSat0, pending: &Pending) {
@@ -214,6 +230,7 @@ impl FoldRules<ofps::PastSat0> for Since {
 }
 impl FoldRules<ofps::PastSatA> for Since {
     type Absorb = TakeLastFarthestStretch;
+    type Other = Swallows<TakeFirstFarthestStretch>;
     const CURSOR: Cursor = Cursor::Keep;
     const ORDER: Order = Order::OtherFirst;
     fn check_pending(run: &ofps::PastSatA, pending: &Pending) {
@@ -222,6 +239,7 @@ impl FoldRules<ofps::PastSatA> for Since {
 }
 impl FoldRules<ofps::PastSatA> for SinceTime {
     type Absorb = TakeLastFarthestStretch;
+    type Other = Swallows<TakeFirstFarthestStretch>;
     const CURSOR: Cursor = Cursor::Keep;
     const ORDER: Order = Order::OtherAfterFold;
     fn check_pending(run: &ofps::PastSatA, pending: &Pending) {

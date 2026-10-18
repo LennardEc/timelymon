@@ -195,7 +195,7 @@ mod merge_bridged_tests {
     fn extend(lowest: usize, highest: usize) -> (Vec<std::ops::Range<usize>>, FutureSatA) {
         let mut runs = vec![run(1, 1, 2, 3), run(6, 6, 6, 7), run(9, 10, 10, 12)];
         let mut out = Vec::new();
-        let (at, _) = extend_run::<_, Eventually>(&mut runs, 2, Some(lowest), Some(highest), &mut out);
+        let at = extend_run::<_, Eventually>(&mut runs, 2, Some(lowest), Some(highest), &mut out).at;
         assert_eq!((at, runs.len()), (0, 1));
         (out, runs[0].clone())
     }

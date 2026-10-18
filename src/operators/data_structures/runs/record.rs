@@ -108,13 +108,21 @@ pub enum Band {
     /// it falls between two runs, the last run when it lies above every run
     /// and the first run when it lies below every run.
     Witnesses,
-    /// Bounded SINCE: among the runs whose key is at most `hi`, the first to
-    /// the last whose alpha stretch reaches `lo - 1`. The keys ascend (every
-    /// insertion goes through the search, a merge keeps the absorbed run's
-    /// key or a larger one below the next run's, clean-up and unparking only
-    /// remove), so the cut at `hi` is a partition point; the stretch ends
-    /// need not ascend, so the reach test scans.
+    /// Bounded SINCE with a window starting at 0: among the runs whose key
+    /// (their last witness) is at most `hi`, the first to the last whose
+    /// alpha stretch reaches `lo - 1`. Such a run's outputs start at its
+    /// first beta, and only its last beta moves their end. The keys ascend
+    /// (every insertion goes through the search, a merge keeps the absorbed
+    /// run's key or a larger one below the next run's, clean-up and
+    /// unparking only remove), so the cut at `hi` is a partition point; the
+    /// stretch ends need not ascend, so the reach test scans.
     SinceReach,
+    /// Bounded SINCE with a window starting above 0: the same, among the
+    /// runs whose first witness is at most `hi`. A run's first beta decides
+    /// where its outputs start, so a run takes part as soon as that beta
+    /// reaches the band, also when its later betas do not. The first
+    /// witnesses ascend (see [`check_runs`]), so the cut is a partition point.
+    SinceReachByFirst,
     /// Bounded UNTIL: from the first run whose key is at least `lo`, up to
     /// the first whose alpha stretch starts above `hi + 1`.
     UntilReach,
@@ -157,8 +165,12 @@ pub fn band_span<R: BetaRecord>(runs: &[R], band: Band, lo: usize, hi: usize) ->
                 None
             }
         }
-        Band::SinceReach => {
-            let below = runs.partition_point(|r| r.search_key() <= hi);
+        Band::SinceReach | Band::SinceReachByFirst => {
+            let below = if band == Band::SinceReach {
+                runs.partition_point(|r| r.search_key() <= hi)
+            } else {
+                runs.partition_point(|r| r.witnesses().0 <= hi)
+            };
             let reaches = |r: &R| seq_of(r) + 1 >= lo;
             let first = runs[..below].iter().position(reaches)?;
             let last = runs[..below].iter().rposition(reaches)?;

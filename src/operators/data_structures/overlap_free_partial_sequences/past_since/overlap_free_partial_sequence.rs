@@ -1,5 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
-use crate::operators::data_structures::runs::record::{check_keys, CheckedRuns, Stretch};
+use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{
@@ -499,22 +499,9 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
     }
 }
 
-// Every SINCE key's subscriber runs are well-formed between operations (a
-// bounded window starting above 0 not yet, below); a run's `seq` is the end
-// of its alpha stretch.
+// Every SINCE key's subscriber runs are well-formed between operations; a
+// run's `seq` is the end of its alpha stretch.
 impl_checked_subscribers!(BetaAlphaSequence0, Stretch::Kept);
 impl_checked_subscribers!(BetaAlphaSequence0Inf, Stretch::Kept);
+impl_checked_subscribers!(BetaAlphaSequenceA, Stretch::Kept);
 impl_checked_subscribers!(BetaAlphaSequenceAInf, Stretch::Kept);
-
-impl CheckedRuns for BetaAlphaSequenceA {
-    // The runs of a bounded window starting above 0 are not checked yet: a
-    // time update that lowers a run's first output does not fold the run
-    // below it, so two runs end up with touching outputs (the verify matrix
-    // shows it). The merge primitive will fold them. The parked betas are
-    // checked.
-    fn check(&self) {
-        for s in self.subscribers.values() {
-            check_keys(&s.parked);
-        }
-    }
-}

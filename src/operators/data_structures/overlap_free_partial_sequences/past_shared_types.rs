@@ -217,13 +217,21 @@ mod relevant_search_tests {
     use crate::operators::data_structures::runs::record::{band_span, Band, BetaRecord};
     use crate::types::Intervals;
 
-    /// The bounded SINCE band as the (first, last) pair the oracles answer.
+    /// The bounded SINCE band of a window starting at 0 as the (first, last)
+    /// pair the oracles answer.
     fn since<R: BetaRecord>(runs: &[R], iv: Intervals) -> Option<(usize, usize)> {
         let (lower, upper) = iv.flatten();
         band_span(runs, Band::SinceReach, lower, upper).map(|s| (s.start, s.end - 1))
     }
 
-    // Pre-conversion linear scans, kept verbatim as oracles.
+    /// The same for a window starting above 0: runs and parked betas.
+    fn since_a<R: BetaRecord>(runs: &[R], iv: Intervals) -> Option<(usize, usize)> {
+        let (lower, upper) = iv.flatten();
+        band_span(runs, Band::SinceReachByFirst, lower, upper).map(|s| (s.start, s.end - 1))
+    }
+
+    // Pre-conversion linear scans, kept as oracles; the one for a window
+    // starting above 0 cuts at the first witness.
     fn oracle_sats_0(sats: &[PastSat0], relevant_range: Intervals) -> Option<(usize, usize)> {
         if sats.is_empty() {
             return None;
@@ -248,17 +256,17 @@ mod relevant_search_tests {
         }
     }
 
+    /// A run of a window starting above 0 takes part through its earliest
+    /// beta: every run up to the last whose first witness is at most `upper`.
     fn oracle_sats_a(sats: &[PastSatA], relevant_range: Intervals) -> Option<(usize, usize)> {
         if sats.is_empty() {
             return None;
         }
         let (lower, upper) = relevant_range.flatten();
+        let last = sats.iter().rposition(|sat| sat.prev_tp <= upper)?;
         let mut start: Option<usize> = None;
         let mut end: Option<usize> = None;
-        for (ind, sat) in sats.iter().enumerate() {
-            if upper < sat.current_tp {
-                break;
-            }
+        for (ind, sat) in sats.iter().enumerate().take(last + 1) {
             if sat.seq + 1 < lower {
                 continue;
             }
@@ -333,11 +341,12 @@ mod relevant_search_tests {
                 .iter()
                 .map(|&(tp, seq)| PastSat0 { tp, lowest_out: 0, seq, highest_out: 0 })
                 .collect();
+            // merged runs too: up to three betas past the first
             let satsa: Vec<PastSatA> = runs
                 .iter()
                 .map(|&(tp, seq)| PastSatA {
                     prev_tp: tp,
-                    current_tp: tp,
+                    current_tp: tp + lcg.next() % 4,
                     lowest_out: 0,
                     seq,
                     highest_out: 0,
@@ -350,12 +359,24 @@ mod relevant_search_tests {
                 for upper in lower..=bound {
                     for iv in [Intervals::Interval(lower, upper), Intervals::Literal(lower)] {
                         assert_eq!(oracle_sats_0(&sats0, iv), since(&sats0, iv));
-                        assert_eq!(oracle_sats_a(&satsa, iv), since(&satsa, iv));
-                        assert_eq!(oracle_seqs_a(&seqsa, iv), since(&seqsa, iv));
+                        assert_eq!(oracle_sats_a(&satsa, iv), since_a(&satsa, iv));
+                        assert_eq!(oracle_seqs_a(&seqsa, iv), since_a(&seqsa, iv));
                     }
                 }
             }
         }
+    }
+
+    /// One merged run with betas 2 to 9 whose alpha reach covers the band: a
+    /// time update whose relevant betas end at 5 selects it, since beta 2
+    /// decides positions that update dates. A run whose earliest beta lies
+    /// above the band stays out.
+    #[test]
+    fn a_merged_run_takes_part_through_its_earliest_beta() {
+        let sats = vec![PastSatA { prev_tp: 2, current_tp: 9, lowest_out: 4, seq: 12, highest_out: 6 }];
+        assert_eq!(since_a(&sats, Intervals::Interval(1, 5)), Some((0, 0)));
+        let later = vec![PastSatA { prev_tp: 7, current_tp: 9, lowest_out: 9, seq: 12, highest_out: 10 }];
+        assert_eq!(since_a(&later, Intervals::Interval(1, 5)), None);
     }
 
     #[test]
@@ -423,8 +444,8 @@ mod relevant_search_tests {
                             for upper in lower..=bound {
                                 let iv = Intervals::Interval(lower, upper);
                                 assert_eq!(since(&sats0, iv), None);
-                                assert_eq!(since(&satsa, iv), None);
-                                assert_eq!(since(&seqsa, iv), None);
+                                assert_eq!(since_a(&satsa, iv), None);
+                                assert_eq!(since_a(&seqsa, iv), None);
                             }
                         }
                         if !rejects {

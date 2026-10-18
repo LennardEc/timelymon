@@ -25,6 +25,7 @@
 //! (`super::rules`). They state each family's behaviour, also where the
 //! families differ.
 
+use std::marker::PhantomData;
 use std::ops::Range;
 
 use super::record::{neighbours, Direction, RunRecord};
@@ -201,19 +202,18 @@ impl Pending {
 /// had their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cursor {
-    /// A run that swallowed `n` runs skips the next `n` pending extensions
-    /// minus one: when the extensions are those of consecutive runs, the last
+    /// A run that swallowed `n` runs above it skips the next `n` pending
+    /// extensions minus one: when the extensions are those of consecutive runs, the last
     /// swallowed run's extension then applies to the merged run and the
     /// others are not applied. A run that swallowed none moves on by one.
     ByCount,
     /// The pending extensions of the runs a run swallowed, matched by their
     /// index, are not applied; [`fold_extend`] reports that it skipped some.
     ByIndex,
-    /// The pending extensions of the runs a run swallowed, matched by their
-    /// index, apply to the run that swallowed them, in turn: the merged run
-    /// holds every position each of them promised, and swallows whatever
-    /// that reach meets. For the past families, whose folds swallow the runs
-    /// above, whose extensions come later.
+    /// The pending extensions of the runs a run swallowed above it (those
+    /// come later), matched by their index, apply to the run that swallowed
+    /// them, in turn: the merged run holds every position each of them
+    /// promised, and swallows whatever that reach meets.
     Keep,
     /// Every pending extension in turn. A future fold only goes downwards,
     /// into runs whose extensions were applied before.
@@ -222,8 +222,8 @@ pub enum Cursor {
 
 /// The order of one extension's steps. The fold side is the side the
 /// family folds (past: the fold and the raise above; future: the fold and
-/// the lowering below), the other side is the plain extension on the other
-/// end.
+/// the lowering below), the other side is the extension on the other end
+/// (see [`OtherSide`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     /// The other side, then the fold side.
@@ -235,10 +235,60 @@ pub enum Order {
     OtherLastUnlessFolding,
 }
 
+/// How an extension meets the runs on the side its family does not fold
+/// (past: the lowering, below the run; future: the raise, above it).
+pub trait OtherSide<R> {
+    /// Extends run `at` on that side to `bound`; returns the run's index
+    /// afterwards and how many runs it swallowed.
+    fn extend(runs: &mut Vec<R>, at: usize, bound: usize, out: &mut Vec<Range<usize>>) -> (usize, usize);
+}
+
+/// The run extends alone on that side: its outputs can come to overlap or
+/// touch the neighbour's there.
+pub struct Alone;
+
+impl<R: RunRecord> OtherSide<R> for Alone {
+    fn extend(runs: &mut Vec<R>, at: usize, bound: usize, out: &mut Vec<Range<usize>>) -> (usize, usize) {
+        match R::DIRECTION {
+            Direction::Past => {
+                lower(&mut runs[at], bound, out);
+            }
+            Direction::Future => raise(&mut runs[at], bound, out),
+        }
+        (at, 0)
+    }
+}
+
+/// The run swallows the neighbours its extension reaches on that side, as on
+/// the side the family folds, and takes in their witnesses by `A`: what lies
+/// between the two is emitted once, and no two runs are left whose outputs
+/// overlap or touch.
+pub struct Swallows<A>(PhantomData<A>);
+
+impl<R: RunRecord, A: Absorb<R>> OtherSide<R> for Swallows<A> {
+    fn extend(runs: &mut Vec<R>, at: usize, bound: usize, out: &mut Vec<Range<usize>>) -> (usize, usize) {
+        match R::DIRECTION {
+            Direction::Past => {
+                let to = absorb_below::<R, A>(runs, at, bound, out);
+                lower(&mut runs[to], bound, out);
+                (to, at - to)
+            }
+            Direction::Future => {
+                let n = absorb_above::<R, A>(runs, at, bound, out);
+                raise(&mut runs[at], bound, out);
+                (at, n)
+            }
+        }
+    }
+}
+
 /// The rules of a family's pending extensions.
 pub trait FoldRules<R> {
-    /// How a run takes in the witnesses of a run it swallows.
+    /// How a run takes in the witnesses of a run it swallows on the side the
+    /// family folds.
     type Absorb: Absorb<R>;
+    /// How an extension meets the runs on the other side.
+    type Other: OtherSide<R>;
     const CURSOR: Cursor;
     const ORDER: Order;
     /// Asserts what the family's pending extensions guarantee about `run`
@@ -246,84 +296,102 @@ pub trait FoldRules<R> {
     fn check_pending(_run: &R, _pending: &Pending) {}
 }
 
+/// Where an extended run ended up, and how many runs it swallowed below and
+/// above it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extended {
+    pub at: usize,
+    pub below: usize,
+    pub above: usize,
+}
+
+/// The other side's extension of run `at` to `bound`, if it has one.
+fn other_side<R: RunRecord, F: FoldRules<R>>(
+    runs: &mut Vec<R>,
+    at: usize,
+    bound: Option<usize>,
+    out: &mut Vec<Range<usize>>,
+) -> (usize, usize) {
+    match bound {
+        Some(b) => F::Other::extend(runs, at, b, out),
+        None => (at, 0),
+    }
+}
+
 /// Extends run `at` to `[lowest, highest]` under `F` (see [`FoldRules`]):
-/// the side the family folds swallows the runs it reaches. Returns the run's
-/// index afterwards and how many runs it swallowed.
+/// the side the family folds swallows the runs it reaches, the other side
+/// as `F::Other` says.
 pub fn extend_run<R: RunRecord, F: FoldRules<R>>(
     runs: &mut Vec<R>,
     at: usize,
     lowest: Option<usize>,
     highest: Option<usize>,
     out: &mut Vec<Range<usize>>,
-) -> (usize, usize) {
+) -> Extended {
     match R::DIRECTION {
         Direction::Past => {
             let highest = highest.expect("a past extension reaches upwards");
-            let end = reach_above(runs, at, highest);
-            let other = |runs: &mut Vec<R>, out: &mut Vec<Range<usize>>| {
-                if let Some(lowest) = lowest {
-                    lower(&mut runs[at], lowest, out);
-                }
-            };
             match F::ORDER {
                 Order::OtherFirst => {
-                    other(runs, out);
+                    let (at, below) = other_side::<R, F>(runs, at, lowest, out);
+                    let end = reach_above(runs, at, highest);
                     merge_above::<R, F::Absorb>(runs, at, end, out);
                     raise(&mut runs[at], highest, out);
+                    Extended { at, below, above: end - at - 1 }
                 }
                 Order::OtherAfterFold => {
+                    let end = reach_above(runs, at, highest);
                     merge_above::<R, F::Absorb>(runs, at, end, out);
-                    other(runs, out);
-                    raise(&mut runs[at], highest, out);
+                    let (to, below) = other_side::<R, F>(runs, at, lowest, out);
+                    raise(&mut runs[to], highest, out);
+                    Extended { at: to, below, above: end - at - 1 }
                 }
                 Order::OtherLastUnlessFolding => {
+                    let end = reach_above(runs, at, highest);
                     if end == at + 1 {
                         raise(&mut runs[at], highest, out);
-                        other(runs, out);
+                        let (at, below) = other_side::<R, F>(runs, at, lowest, out);
+                        Extended { at, below, above: 0 }
                     } else {
-                        other(runs, out);
-                        merge_above::<R, F::Absorb>(runs, at, end, out);
-                        raise(&mut runs[at], highest, out);
+                        let (to, below) = other_side::<R, F>(runs, at, lowest, out);
+                        let end = end - below;
+                        merge_above::<R, F::Absorb>(runs, to, end, out);
+                        raise(&mut runs[to], highest, out);
+                        Extended { at: to, below, above: end - to - 1 }
                     }
                 }
             }
-            (at, end - at - 1)
         }
         Direction::Future => {
             let lowest = lowest.expect("a future extension reaches downwards");
             let start = reach_below(runs, at, lowest);
-            let other = |runs: &mut Vec<R>, at: usize, out: &mut Vec<Range<usize>>| {
-                if let Some(highest) = highest {
-                    raise(&mut runs[at], highest, out);
-                }
-            };
-            let to = match F::ORDER {
+            let below = at - start;
+            match F::ORDER {
                 Order::OtherFirst => {
-                    other(runs, at, out);
+                    let (_, above) = other_side::<R, F>(runs, at, highest, out);
                     let to = merge_below::<R, F::Absorb>(runs, start, at, out);
                     lower(&mut runs[to], lowest, out);
-                    to
+                    Extended { at: to, below, above }
                 }
                 Order::OtherAfterFold => {
                     let to = merge_below::<R, F::Absorb>(runs, start, at, out);
-                    other(runs, to, out);
+                    let (_, above) = other_side::<R, F>(runs, to, highest, out);
                     lower(&mut runs[to], lowest, out);
-                    to
+                    Extended { at: to, below, above }
                 }
                 Order::OtherLastUnlessFolding => {
                     if start == at {
                         lower(&mut runs[at], lowest, out);
-                        other(runs, at, out);
-                        at
+                        let (_, above) = other_side::<R, F>(runs, at, highest, out);
+                        Extended { at, below: 0, above }
                     } else {
-                        other(runs, at, out);
+                        let (_, above) = other_side::<R, F>(runs, at, highest, out);
                         let to = merge_below::<R, F::Absorb>(runs, start, at, out);
                         lower(&mut runs[to], lowest, out);
-                        to
+                        Extended { at: to, below, above }
                     }
                 }
-            };
-            (to, at - start)
+            }
         }
     }
 }
@@ -352,31 +420,30 @@ pub fn fold_extend<R: RunRecord, F: FoldRules<R>>(runs: &mut Vec<R>, pending: &[
         let at = p.index.saturating_sub(removed);
         #[cfg(any(test, debug_assertions, feature = "checks"))]
         F::check_pending(&runs[at], &p);
-        let (_, swallowed) = extend_run::<R, F>(runs, at, p.lowest, p.highest, &mut emitted);
-        removed += swallowed;
+        let e = extend_run::<R, F>(runs, at, p.lowest, p.highest, &mut emitted);
+        removed += e.below + e.above;
         match F::CURSOR {
-            Cursor::ByCount => k += swallowed.max(1),
+            Cursor::ByCount => k += e.above.max(1),
             Cursor::ByIndex => {
                 k += 1;
-                while k < pending.len() && pending[k].index > p.index && pending[k].index <= p.index + swallowed {
+                while k < pending.len() && pending[k].index > p.index && pending[k].index <= p.index + e.above {
                     skipped = true;
                     k += 1;
                 }
             }
             Cursor::Keep => {
-                #[cfg(any(test, debug_assertions, feature = "checks"))]
-                assert_eq!(R::DIRECTION, Direction::Past, "a run keeps the extensions of the runs above it");
-                // The merged run now stands for the runs at indices
-                // `p.index ..= covered` of the list the extensions refer to.
-                let mut covered = p.index + swallowed;
+                // The merged run now stands for the runs up to index
+                // `covered` of the list the extensions refer to.
+                let (mut at, mut covered) = (e.at, p.index + e.above);
                 k += 1;
                 while k < pending.len() && pending[k].index <= covered {
                     let q = pending[k];
                     #[cfg(any(test, debug_assertions, feature = "checks"))]
                     F::check_pending(&runs[at], &q);
-                    let (_, more) = extend_run::<R, F>(runs, at, q.lowest, q.highest, &mut emitted);
-                    removed += more;
-                    covered += more;
+                    let more = extend_run::<R, F>(runs, at, q.lowest, q.highest, &mut emitted);
+                    removed += more.below + more.above;
+                    covered += more.above;
+                    at = more.at;
                     k += 1;
                 }
             }

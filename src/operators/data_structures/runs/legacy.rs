@@ -606,17 +606,6 @@ pub(super) mod since {
         Some((start, end))
     }
 
-    pub fn relevant_sats_a(sats: &[PastSatA], relevant_range: Intervals) -> Option<(usize, usize)> {
-        if sats.is_empty() {
-            return None;
-        }
-        let (lower, upper) = relevant_range.flatten();
-        let last = sats.partition_point(|sat| sat.current_tp <= upper);
-        let start = sats[..last].iter().position(|sat| sat.seq + 1 >= lower)?;
-        let end = sats[..last].iter().rposition(|sat| sat.seq + 1 >= lower)?;
-        Some((start, end))
-    }
-
     pub fn relevant_seqs_a(sats: &[PastSeqA], relevant_range: Intervals) -> Option<(usize, usize)> {
         if sats.is_empty() {
             return None;
@@ -1200,9 +1189,20 @@ mod tests {
     }
 
     /// The SINCE and UNTIL bands equal the frozen selectors on every list,
-    /// with alpha stretch ends in any order, for every band on 0..=8.
+    /// with alpha stretch ends in any order, for every band on 0..=8. The
+    /// bounded SINCE band of a window starting above 0 selects by the runs'
+    /// first witness instead of their last; it equals that rule written as
+    /// linear scans, and on single betas (the parked list) the frozen
+    /// selector.
     #[test]
     fn since_until_bands_equal_the_frozen_selectors() {
+        fn since_by_first(sats: &[ps::PastSatA], iv: Intervals) -> Option<(usize, usize)> {
+            let (lower, upper) = iv.flatten();
+            let last = sats.iter().rposition(|sat| sat.prev_tp <= upper)? + 1;
+            let start = sats[..last].iter().position(|sat| sat.seq + 1 >= lower)?;
+            let end = sats[..last].iter().rposition(|sat| sat.seq + 1 >= lower)?;
+            Some((start, end))
+        }
         fn check<R: BetaRecord>(runs: &[R], band: Band, old: impl Fn(&[R], Intervals) -> Option<(usize, usize)>, open: bool) {
             for lo in 0..=MAX {
                 for hi in lo..=MAX {
@@ -1224,11 +1224,11 @@ mod tests {
             check(runs, Band::SinceReach, since::relevant_sats_0, false);
         }
         for runs in &pasta {
-            check(runs, Band::SinceReach, since::relevant_sats_a, false);
+            check(runs, Band::SinceReachByFirst, since_by_first, false);
             check(runs, Band::SinceOpen, since::relevant_sats_inf, true);
         }
         for runs in &pastq {
-            check(runs, Band::SinceReach, since::relevant_seqs_a, false);
+            check(runs, Band::SinceReachByFirst, since::relevant_seqs_a, false);
             check(runs, Band::SinceOpen, since::relevant_seqs_inf, true);
         }
         for runs in &fut0 {
