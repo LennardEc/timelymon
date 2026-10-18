@@ -160,7 +160,9 @@ pub struct ProgArgs {
     /// discards its verdicts; so does the lazy negated SINCE join where B and C
     /// hold at time points facts name only. A fact without a timestamp gets its
     /// tp; a fact whose timestamp differs from its tp breaks the promise and is
-    /// dropped, with a warning. An ELAPSED claim itself gives no timestamp
+    /// dropped, with a warning. An ELAPSED claim itself gives no timestamp. A
+    /// claim that would add more than 10,000,000 time points at once (one
+    /// timestamp message each) stops the run with exit code 2
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
     /// Evaluate `B AND ((NOT A) SINCE C)` as a negated SINCE joined with B
@@ -426,9 +428,11 @@ fn main() {
     }
 }
 
-/// A line the parser refuses (`>ELAPSED tp @ ts<`) stops the run with exit
-/// code 2: going on without its claim would report on other input than the
-/// one given. What was printed before stays printed.
+/// A line the parser refuses (`>ELAPSED tp @ ts<`), or under `--tp-eq-ts` a
+/// claim the source refuses (one that would add more time points to the trace
+/// than it gives timestamp messages for, `ClaimTooFar`), stops the run with
+/// exit code 2: going on without its claim would report on other input than
+/// the one given. What was printed before stays printed.
 fn stop_at_refused_line(message: &str) -> ! {
     let _ = io::stdout().flush();
     eprintln!("error: {message}");
@@ -500,13 +504,17 @@ fn execute_with_latency_markers(
                                 ParserReturn::Watermark(wm) => {
                                     // Propagate to RELEASE on this line, not
                                     // the next (see release_drain).
-                                    if feeder.watermark(wm) {
+                                    if feeder.watermark(wm).unwrap_or_else(|far| {
+                                        stop_at_refused_line(&format!("input line {}: `{line}`: {far}", line_no + 1))
+                                    }) {
                                         release_drain(worker);
                                     }
                                     event_count += 1;
                                 }
                                 ParserReturn::Elapsed(tp) => {
-                                    feeder.elapsed(tp);
+                                    if let Err(far) = feeder.elapsed(tp) {
+                                        stop_at_refused_line(&format!("input line {}: `{line}`: {far}", line_no + 1))
+                                    }
                                     // Same release drain as the watermark arm:
                                     // an elapse settles this point now, and its
                                     // verdicts must not wait for later input.
@@ -726,7 +734,9 @@ fn execute_from_stdin(
                                 }
                             }
                             ParserReturn::Watermark(wm) => {
-                                feeder.watermark(wm);
+                                if let Err(far) = feeder.watermark(wm) {
+                                    stop_at_refused_line(&format!("input line {lines_read}: `{line}`: {far}"))
+                                }
                                 // Same as the elapse below: propagate to release.
                                 drain!();
                                 if eager {
@@ -735,7 +745,9 @@ fn execute_from_stdin(
                                 }
                             }
                             ParserReturn::Elapsed(tp) => {
-                                feeder.elapsed(tp);
+                                if let Err(far) = feeder.elapsed(tp) {
+                                    stop_at_refused_line(&format!("input line {lines_read}: `{line}`: {far}"))
+                                }
                                 // Propagate the completeness signal far enough
                                 // to actually RELEASE, not just one hop: a lone
                                 // elapse otherwise sits until a higher point or
@@ -897,7 +909,9 @@ fn execute_from_file(
                 for segs in segments {
                     match segs {
                         Segment::Epoch(wm) => {
-                            feeder.watermark(wm);
+                            if let Err(far) = feeder.watermark(wm) {
+                                stop_at_refused_line(&format!("{} at >WATERMARK {wm}<: {far}", path_data.display()))
+                            }
                             worker.step();
                         }
                         Segment::Seg(tp, ts, val) => {

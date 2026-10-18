@@ -103,6 +103,12 @@ impl SourceGuard {
         }
     }
 
+    /// Whether [`SourceGuard::admit_watermark`] would admit `t` (it does not
+    /// regress).
+    pub fn admits_watermark(&self, t: usize) -> bool {
+        t >= self.watermark
+    }
+
     /// Watermark line (already clamped to usize): true = safe to downgrade to.
     pub fn admit_watermark(&mut self, t: usize) -> bool {
         if t < self.watermark {

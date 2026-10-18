@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 use crate::building_blocks::fast_hash::FastMap;
 use crate::constants::RESERVED_EXTRA_SPACE;
+use crate::progress::trace_domain::TraceDomain;
 use std::borrow::Cow;
 use crate::operators::data_structures::observation_sequence::InfinityIntervals::{
     InfInterval, Interval, Literal,
@@ -545,20 +546,22 @@ pub struct ObservationSequence {
     // drop whole leading segments; segments never merge)
     cleaned_below: usize,
     max_chunk: usize,
-    // tp = ts mode: every time point is dated with its own number as timestamp
-    // before it arrives, so the store stays empty and every query is answered in
-    // closed form, exactly as a store holding Literal(t, t) for every t >=
-    // cleaned_below would answer it. Only `cleaned_up` and `cleaned_below` are
-    // kept, because pruning stays observable (the future searches), plus
-    // `identity_clock`.
+    // tp = ts mode: the timestamp lookup is the identity. Every time point has
+    // its own number as timestamp before its time message arrives, so the store
+    // stays empty and every query is answered in closed form, exactly as a store
+    // holding Literal(t, t) for every t >= cleaned_below would answer it. Only
+    // `cleaned_up` and `cleaned_below` are kept, because pruning stays
+    // observable (the future searches), plus `trace`.
     identity: bool,
-    // tp = ts mode: the highest tp `insert` was called with (the time stream's
-    // clock). `highest_resolved_tp` answers it instead of an unbounded tp: its
-    // callers bound a range end by it and add one, and `time_domain_ceiling`
-    // closes the time domain there (the highest tp the time stream gave a
-    // timestamp, as for the stored sequence; under `--tp-eq-ts` the source
-    // gives one to every tp up to the highest one the input names).
-    identity_clock: Option<usize>,
+    // tp = ts mode: the trace domain the time messages named (`insert` names
+    // its tp). Which time points belong to the trace is a question of the
+    // input, not of timestamps, so the lookups above do not read it; the
+    // operator reads it where a verdict could fall outside the trace
+    // (`trace_domain`). `highest_resolved_tp` answers its highest instead of
+    // an unbounded tp: its callers bound a range end by it and add one, and
+    // `time_domain_ceiling` closes the time domain there, at the highest time
+    // point the input names, the end of the trace.
+    trace: TraceDomain,
     // ---- query caches --------------------------------------------------------
     // Everything below is DERIVED from `chunks`/`cleaned_up` and is thrown away by
     // `touch()`, which every mutating path calls. Between two mutations the store
@@ -589,8 +592,9 @@ enum TsQuery {
 }
 
 impl ObservationSequence {
-    /// The tp = ts sequence (see `identity`): nothing is stored, `insert` is a
-    /// no-op, and every time point counts as dated with ts = tp.
+    /// The tp = ts sequence (see `identity`): nothing is stored, `insert` only
+    /// names its time point in the trace domain, and every time point counts as
+    /// dated with ts = tp.
     pub fn init_identity() -> Self {
         let mut seq = Self::init();
         seq.identity = true;
@@ -604,6 +608,12 @@ impl ObservationSequence {
         } else {
             Self::init()
         }
+    }
+
+    /// The time points the time messages named, in tp = ts mode; `None` for the
+    /// dated store, whose time points are the ones it holds a timestamp for.
+    pub(crate) fn trace_domain(&self) -> Option<&TraceDomain> {
+        self.identity.then_some(&self.trace)
     }
 
     /// Closed forms of the queries on the store {Literal(t, t) | t >= cleaned_below}.
@@ -658,7 +668,7 @@ impl ObservationSequence {
             cleaned_below: 0,
             max_chunk,
             identity: false,
-            identity_clock: None,
+            trace: TraceDomain::default(),
             view_starts: Vec::new(),
             view_total: 0,
             view_valid: false,
@@ -772,7 +782,7 @@ impl ObservationSequence {
     /// trailing unresolved sentinel, so the last `Literal` sits at (or next to) the end.
     pub(crate) fn highest_resolved_tp(&self) -> Option<usize> {
         if self.identity {
-            return self.identity_clock;
+            return self.trace.highest();
         }
         self.chunks
             .iter()
@@ -1212,7 +1222,7 @@ impl TimeSeq for ObservationSequence {
     fn insert(self: &mut Self, time_point: usize, time_stamp: usize) {
         if self.identity {
             debug_assert_eq!(time_point, time_stamp, "tp = ts sequence fed a tp != ts");
-            self.identity_clock = self.identity_clock.max(Some(time_point));
+            self.trace.name(time_point);
             return;
         }
         // tps below cleaned_below were drained by clean_up_tp/clean_up_ts; reject
