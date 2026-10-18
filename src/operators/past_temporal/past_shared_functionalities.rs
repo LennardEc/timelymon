@@ -3,7 +3,8 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervalsReturn, ObservationSequence, TimeSeq,
 };
-use crate::operators::temporal_shared_functions::build_range;
+use crate::operators::temporal_shared_functions::{build_range, message_selector, with_undated_neighbours};
+use crate::progress::time_message::TimeMessage;
 use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
 use std::ops::Range;
@@ -75,6 +76,26 @@ pub fn once_relevant_range_0_b(
     } else {
         None
     }
+}
+
+/// The selector of a ONCE sweep over the time message `m` (ONCE and its
+/// aggregation): the time points whose betas a timestamp of `m` can place.
+/// A bounded window: the betas whose window reaches a timestamp of `m`, and
+/// those at the time points without a timestamp next to one. A window without
+/// an end: every beta, up to the last time point of `m`.
+pub fn once_message_selector(
+    m: &TimeMessage,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+) -> Option<Range<usize>> {
+    if interval.is_infinite() {
+        return Some(m.hi..m.hi);
+    }
+    let (lower, upper) = m.past_bounds(&interval);
+    let relevant_range = if interval.get_start() == 0 { once_relevant_range_0_b } else { once_relevant_range_a_b };
+    message_selector(m, |t| {
+        relevant_range(lower, upper, obs_seq, t).map(|range| with_undated_neighbours(range, t, obs_seq))
+    })
 }
 
 pub fn mem_since(beta_ts: usize, alpha_ts: usize, time_interval: TimeInterval) -> bool {

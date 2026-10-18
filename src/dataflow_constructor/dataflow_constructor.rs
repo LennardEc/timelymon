@@ -217,20 +217,22 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 // start to `highest`, as far as both were known.
                 let mut released = TraceDomain::default();
                 move |(times, times_frontier), (facts, facts_frontier), output| {
-                    let mut hear = |time: &TDataTime| {
-                        if let Some((tp, _)) = time.bounds() {
-                            highest = Some(highest.map_or(tp, |h| h.max(tp)));
-                        }
+                    let mut hear = |tp: usize| {
+                        highest = Some(highest.map_or(tp, |h| h.max(tp)));
                     };
+                    // A time message names its time points, a fact its own.
                     times.for_each_time(|time, _| {
-                        if let (Some(named), Some((lo, hi))) = (named.as_mut(), time.time().bounds()) {
-                            named.name(lo);
-                            named.name(hi);
+                        if let Some((lo, hi)) = time.time().bounds() {
+                            if let Some(named) = named.as_mut() {
+                                named.name_range(lo, hi);
+                            }
+                            hear(hi);
                         }
-                        hear(time.time());
                     });
                     facts.for_each_time(|time, _| {
-                        hear(time.time());
+                        if let Some((tp, _)) = time.time().bounds() {
+                            hear(tp);
+                        }
                     });
                     let start = match &named {
                         None => Some(0),

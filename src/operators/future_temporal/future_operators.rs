@@ -1,6 +1,5 @@
 use crate::operators::quantifiers::dedup_sequence::DedupSequence;
 use std::collections::BTreeSet;
-use std::cmp::{max};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use timely::dataflow::channels::pact::Pipeline;
@@ -28,10 +27,12 @@ use crate::operators::future_temporal::eventually_due::{file_or_lower, window_ma
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, release_cut_off, safe_cut_off};
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::operators::start_rule::StartRule;
-use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
+use crate::operators::temporal_shared_functions::{message_selector, ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
 use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
+use crate::progress::time_message::TimeMessage;
+use crate::progress::trace_domain::TraceDomain;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 
@@ -181,7 +182,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 // notification-driven advance; see the end of the activation.)
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                let mut fin_max_tp: Option<usize> = None;
+                // The time points the time messages named.
+                let mut named = TraceDomain::default();
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
 
                 move |(time_input, time_frontier),
@@ -190,27 +192,27 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                       output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            fin_max_tp = Some(fin_max_tp.map_or(tp, |m: usize| m.max(tp)));
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            named.name_range(m.lo, m.hi);
+                            obs_seq.name(&m);
                             if !sweeps && !cfg!(test) {
-                                due.dated(ts, &mut alphas, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                                 return;
                             }
+                            let (lower, upper) = m.future_bounds(&interval);
+                            // An alpha run at or before the message's last time
+                            // point can reach its time points.
+                            let tp = m.hi;
 
-                            if let Some(relevant_range) = relevant_range(
-                                ts + interval.get_start(),
-                                ts + interval.get_raw_end(),
-                                &mut obs_seq,
-                                tp,
-                            ) {
+                            if let Some(relevant_range) = message_selector(&m, |t| {
+                                relevant_range(lower, upper, &mut obs_seq, t)
+                            }) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
 
                                 if !sweeps {
                                     // tp = ts (see `sweeps`): the check of test builds.
-                                    check_skipped_sweep("UNTIL", tp, alphas.iter_mut(), |alpha| {
+                                    check_skipped_sweep("UNTIL", &m, alphas.iter_mut(), |alpha| {
                                         alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp)
                                     });
                                 } else if lo == 0 {
@@ -280,8 +282,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     }
                                 }
                             }
-                            // The date can make the end of a window known.
-                            due.dated(ts, &mut alphas, &mut obs_seq);
+                            // The timestamp can make the end of a window known.
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -440,7 +442,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     {
                         // `all` as the due pass read it; the eos comes from the time input.
                         let rdrained = all.drained();
-                        for Run { lo, hi } in all.cut(fin_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
+                        for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
                             let Some(a) =
                                 release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                             else {
@@ -546,22 +548,25 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                       output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            notificator.notify_at(time.delayed(&TimePoint(tp), 0));
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
-                            // The date can make the end of a window known.
-                            due.dated(ts, &mut alphas, &mut obs_seq);
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            // One notification for the message: the work it
+                            // wakes is monotone and clamped to the settled floor.
+                            notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
+                            obs_seq.name(&m);
+                            // The timestamp can make the end of a window known.
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
+                            // An alpha run at or before the message's last time
+                            // point can reach its time points.
+                            let tp = m.hi;
 
                             if interval.get_start() != 0 && (sweeps || cfg!(test)) {
-                                if let Some(relevant_range) = eventually_relevant_range_a_inf(
-                                    ts + interval.get_start(),
-                                    &mut obs_seq,
-                                    tp,
-                                ) {
+                                let (lower, _) = m.future_bounds(&interval);
+                                if let Some(relevant_range) = message_selector(&m, |t| {
+                                    eventually_relevant_range_a_inf(lower, &mut obs_seq, t)
+                                }) {
                                     if !sweeps {
                                         // tp = ts (see `sweeps`): the check of test builds.
-                                        check_skipped_sweep("UNTIL", tp, alphas.iter_mut(), |alpha| {
+                                        check_skipped_sweep("UNTIL", &m, alphas.iter_mut(), |alpha| {
                                             alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp)
                                         });
                                     } else {
@@ -793,8 +798,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
-        let mut highest_tp = 0usize;
-
         let relevant_range = if interval.get_start() == 0 {
             eventually_relevant_range_0_b
         } else {
@@ -830,7 +833,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         Some(capability),
                     )
                 };
-                let mut ua_max_tp: Option<usize> = None;
+                // The time points the time messages named.
+                let mut named = TraceDomain::default();
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
                 // Floor of the last open tail published; see the parked-state
                 // claim at the end of the activation.
@@ -844,34 +848,31 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                       output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            ua_max_tp = Some(ua_max_tp.map_or(tp, |m: usize| m.max(tp)));
-                            notificator.notify_at(time.delayed(&TimePoint(tp), 0));
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            named.name_range(m.lo, m.hi);
+                            // One notification for the message: the work it
+                            // wakes is monotone and clamped to the settled floor.
+                            notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
-                            notifier.register_time_point(tp);
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
-                            highest_tp = max(highest_tp, tp);
+                            notifier.register_time_points(m.lo, m.hi);
+                            obs_seq.name(&m);
                             if !sweeps && !cfg!(test) {
-                                due.dated(ts, &mut alphas, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                                 return;
                             }
+                            // An alpha run at or before the message's last time
+                            // point can reach its time points.
+                            let tp = m.hi;
 
-                            let relevant_range_opt = if interval.is_infinite() {
-                                eventually_relevant_range_a_inf(
-                                    ts + interval.get_start(),
-                                    &mut obs_seq,
-                                    tp,
-                                )
-                            } else {
-                                relevant_range(
-                                    ts + interval.get_start(),
-                                    ts + interval.get_raw_end(),
-                                    &mut obs_seq,
-                                    tp,
-                                )
-                            };
+                            let (lower, upper) = m.future_bounds(&interval);
+                            let relevant_range_opt = message_selector(&m, |t| {
+                                if interval.is_infinite() {
+                                    eventually_relevant_range_a_inf(lower, &mut obs_seq, t)
+                                } else {
+                                    relevant_range(lower, upper, &mut obs_seq, t)
+                                }
+                            });
                             // [0,inf): BetaAlphaSequence0Inf::insert_time is
                             // unconditionally vec![] and mutates nothing, so
                             // this sweep is pure O(keys) waste per
@@ -889,7 +890,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let hi = relevant_range.end;
                                 if !sweeps {
                                     // tp = ts (see `sweeps`): the check of test builds.
-                                    check_skipped_sweep("UNTIL aggregation", tp, alphas.iter_mut(), |alpha| {
+                                    check_skipped_sweep("UNTIL aggregation", &m, alphas.iter_mut(), |alpha| {
                                         alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp)
                                     });
                                 } else if !agenda_on || !reorder_safe || lo == 0 {
@@ -969,8 +970,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     }
                                 }
                             }
-                            // The date can make the end of a window known.
-                            due.dated(ts, &mut alphas, &mut obs_seq);
+                            // The timestamp can make the end of a window known.
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -1376,7 +1377,7 @@ let owed: Vec<TDataTime>;
                         {
                             // the eos comes from the time input
                             let rdrained = all.drained();
-                            for Run { lo, hi } in all.cut(ua_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
+                            for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
                                 let Some(a) =
                                     release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
@@ -1460,27 +1461,28 @@ let owed: Vec<TDataTime>;
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        if let Some((tp, _)) = time.time().bounds() {
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
                             state_cleaner.register_time(time.time().clone());
-                            notificator.notify_at(time.delayed(&TimePoint(tp), 0));
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
+                            // One notification for the message: the clean-up it
+                            // wakes only advances and is clamped to the floor.
+                            notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
+                            obs_seq.name(&m);
+                            // The predecessor of the first time point to the
+                            // last one: their own and their predecessors' verdicts.
+                            let relevant_range = m.lo.saturating_sub(1)..m.hi + 1;
 
                             if !sweeps {
                                 if cfg!(test) {
                                     // tp = ts (see `sweeps`): the check of test builds.
-                                    check_skipped_sweep("NEXT", tp, betas.iter_mut(), |sats| {
-                                        sats.update(&mut obs_seq, (if tp > 0 { tp - 1 } else { 0 })..tp + 1)
+                                    check_skipped_sweep("NEXT", &m, betas.iter_mut(), |sats| {
+                                        sats.update(&mut obs_seq, relevant_range.clone())
                                     });
                                 }
                                 return;
                             }
                             betas.iter_mut().for_each(|(tup, sats)| {
                                 let (old_min, old_max, old_n) = sats.min_max_len();
-                                let vals = sats.update(
-                                    &mut obs_seq,
-                                    (if tp > 0 { tp - 1 } else { 0 })..tp + 1,
-                                );
+                                let vals = sats.update(&mut obs_seq, relevant_range.clone());
                                 let (new_min, new_max, new_n) = sats.min_max_len();
                                 state_cleaner
                                     .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
@@ -1673,37 +1675,35 @@ let owed: Vec<TDataTime>;
                 let mut parked = ParkedReads::default();
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                let mut fin_max_tp: Option<usize> = None;
+                // The time points the time messages named.
+                let mut named = TraceDomain::default();
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            fin_max_tp = Some(fin_max_tp.map_or(tp, |m: usize| m.max(tp)));
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
-                            // A window end waiting for this date can be known now.
-                            due.dated(ts, &mut betas, &mut obs_seq);
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            named.name_range(m.lo, m.hi);
+                            obs_seq.name(&m);
+                            // A window end waiting for this timestamp can be known now.
+                            due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
                             if !sweeps && !cfg!(test) {
                                 return;
                             }
 
-                            if let Some(relevant_range) = eventually_relevant_range(
-                                ts + interval.get_start(),
-                                ts + interval.get_raw_end(),
-                                &mut obs_seq,
-                                tp,
-                            ) {
-                                // The date also bounds the undated time points next
-                                // to it: their betas can be placed now.
-                                let relevant_range = with_undated_neighbours(relevant_range, tp, &obs_seq);
+                            // A timestamp also bounds the time points without one
+                            // next to it: their betas can be placed now.
+                            let (lower, upper) = m.future_bounds(&interval);
+                            if let Some(relevant_range) = message_selector(&m, |t| {
+                                eventually_relevant_range(lower, upper, &mut obs_seq, t)
+                                    .map(|range| with_undated_neighbours(range, t, &obs_seq))
+                            }) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
 
                                 if !sweeps {
                                     // tp = ts (see `sweeps`): the check of test builds.
-                                    check_skipped_sweep("EVENTUALLY", tp, betas.iter_mut(), |beta_sats| {
+                                    check_skipped_sweep("EVENTUALLY", &m, betas.iter_mut(), |beta_sats| {
                                         beta_sats.update(&mut obs_seq, relevant_range.clone())
                                     });
                                     return;
@@ -1881,7 +1881,7 @@ let owed: Vec<TDataTime>;
                     {
                         // `all` as the due pass read it; the eos comes from the time input.
                         let rdrained = all.drained();
-                        for Run { lo, hi } in all.cut(fin_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
+                        for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
                             let Some(a) =
                                 release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                             else {
@@ -1974,11 +1974,12 @@ let owed: Vec<TDataTime>;
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            notifier.notify_at(time.delayed(&TimePoint(tp), 0));
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            // One notification for the message: the work it
+                            // wakes is monotone and clamped to the settled floor.
+                            notifier.notify_at(time.delayed(&TimePoint(m.hi), 0));
                             if interval.get_start() != 0 || !sweeps {
-                                obs_seq.insert(tp, ts);
+                                obs_seq.name(&m);
                             }
 
                             // [0,inf): BetaSatisfaction0Inf::update is
@@ -1990,7 +1991,7 @@ let owed: Vec<TDataTime>;
                             if interval.get_start() != 0 && !sweeps {
                                 if cfg!(test) {
                                     // tp = ts (see `sweeps`): the check of test builds.
-                                    check_skipped_sweep("EVENTUALLY", tp, betas.iter_mut(), |beta| {
+                                    check_skipped_sweep("EVENTUALLY", &m, betas.iter_mut(), |beta| {
                                         beta.update(&mut obs_seq, 0..0)
                                     });
                                 }
@@ -2154,7 +2155,7 @@ let owed: Vec<TDataTime>;
                 // Real EOS bound for the cut geometry (the neg_until fix): at
                 // the EOS transition the frontiers hold only covering TimePoint
                 // stamps, and a usize::MAX eos fabricates a phantom region.
-                let mut agg_max_tp: Option<usize> = None;
+                let mut named = TraceDomain::default();
                 // Monotone accumulated entitlement (rule floor): spans once
                 // released may never be re-claimed, so the complement is
                 // computed against this union, never from scratch.
@@ -2163,35 +2164,28 @@ let owed: Vec<TDataTime>;
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            agg_max_tp = Some(agg_max_tp.map_or(tp, |m: usize| m.max(tp)));
-                            notifier.register_time_point(tp);
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            named.name_range(m.lo, m.hi);
+                            notifier.register_time_points(m.lo, m.hi);
+                            obs_seq.name(&m);
                             if agenda_on {
-                                // A window end waiting for this date can be known now.
-                                due.dated(ts, &mut betas, &mut obs_seq);
+                                // A window end waiting for this timestamp can be known now.
+                                due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
                             }
                             if !sweeps && !cfg!(test) {
                                 return;
                             }
 
-                            let relevant_range_opt = if interval.is_infinite() {
-                                eventually_relevant_range_a_inf(
-                                    ts + interval.get_start(),
-                                    &mut obs_seq,
-                                    tp,
-                                )
-                            } else {
-                                eventually_relevant_range(
-                                    ts + interval.get_start(),
-                                    ts + interval.get_raw_end(),
-                                    &mut obs_seq,
-                                    tp,
-                                )
-                                // and the undated time points next to the date
-                                .map(|range| with_undated_neighbours(range, tp, &obs_seq))
-                            };
+                            let (lower, upper) = m.future_bounds(&interval);
+                            let relevant_range_opt = message_selector(&m, |t| {
+                                if interval.is_infinite() {
+                                    eventually_relevant_range_a_inf(lower, &mut obs_seq, t)
+                                } else {
+                                    eventually_relevant_range(lower, upper, &mut obs_seq, t)
+                                        // and the time points without a timestamp next to it
+                                        .map(|range| with_undated_neighbours(range, t, &obs_seq))
+                                }
+                            });
                             // [0,inf): BetaSatisfaction0Inf::update is unconditionally
                             // vec![] with zero mutation, so this sweep is pure O(keys)
                             // waste per time event (landed precedent:
@@ -2203,7 +2197,7 @@ let owed: Vec<TDataTime>;
 
                                 if !sweeps {
                                     // tp = ts (see `sweeps`): the check of test builds.
-                                    check_skipped_sweep("EVENTUALLY aggregation", tp, betas.iter_mut(), |beta_sats| {
+                                    check_skipped_sweep("EVENTUALLY aggregation", &m, betas.iter_mut(), |beta_sats| {
                                         beta_sats.update(&mut obs_seq, relevant_range.clone())
                                     });
                                 } else if !agenda_on || !reorder_safe || lo == 0 {
@@ -2383,7 +2377,7 @@ let owed: Vec<TDataTime>;
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() {
                         for Run { lo: stretch_lo, hi: stretch_hi } in
-                            all.cut(agg_max_tp.map_or(0, |m| m + 1)).settled_stretches()
+                            all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches()
                         {
                             let Some(a) =
                                 release_cut_off(stretch_hi, interval.get_raw_end(), &mut obs_seq)
@@ -2571,7 +2565,7 @@ let owed: Vec<TDataTime>;
                             // `all` as the erosion read it (`gapped` is a finite
                             // window); the eos comes from the time input.
                             let rdrained = all.drained();
-                            for Run { lo, hi } in all.cut(agg_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
+                            for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
                                 let Some(a) =
                                     release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {
@@ -2699,7 +2693,8 @@ let owed: Vec<TDataTime>;
 
         // Result: save time together with data, in each iteration iterate of each non empty entrance and send data
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        let mut max_tp: Option<usize> = None;
+        // The time points the operands named.
+        let mut named = TraceDomain::default();
 
         let output_stream = self.future_ternary_frontier(
             rhs_stream,
@@ -2744,23 +2739,20 @@ let owed: Vec<TDataTime>;
                       output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
-                            // The date can make the end of a window known.
-                            due.dated(ts, &mut alphas, &mut obs_seq);
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            // One notification for the message: the clean-up it
+                            // wakes only advances and is clamped to the floor.
+                            clean_up_notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
+                            obs_seq.name(&m);
+                            // The timestamp can make the end of a window known.
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            max_tp = if let Some(curr_max_tp) = max_tp {
-                                Some(max(curr_max_tp, tp))
-                            } else {
-                                Some(tp)
-                            };
+                            named.name(tp);
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let is_new = !alphas.contains_key(&tuple);
@@ -2797,11 +2789,7 @@ let owed: Vec<TDataTime>;
                     rhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            max_tp = if let Some(curr_max_tp) = max_tp {
-                                Some(max(curr_max_tp, tp))
-                            } else {
-                                Some(tp)
-                            };
+                            named.name(tp);
                             clean_up_notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
@@ -2863,7 +2851,7 @@ let owed: Vec<TDataTime>;
                     // same number for every hot key. The eos is fed by the data
                     // inputs only.
                     alpha.reread([lhs_frontier.frontier()]);
-                    let cut = alpha.cut(max_tp.unwrap_or(0) + 1);
+                    let cut = alpha.cut(named.highest().unwrap_or(0) + 1);
                     {
                         // Hot keys: anchored below the open TAIL rather than
                         // below the collapsed floor, so a key above a straggler
@@ -3066,7 +3054,7 @@ let owed: Vec<TDataTime>;
                             // `all` as the due pass read it; eos fed by the data
                             // inputs only.
                             let rdrained = all.drained();
-                            for Run { lo, hi } in all.cut(max_tp.map_or(0, |m| m + 1)).settled_stretches() {
+                            for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
                                 let Some(a) =
                                     release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
                                 else {

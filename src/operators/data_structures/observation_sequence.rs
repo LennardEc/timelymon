@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 use crate::building_blocks::fast_hash::FastMap;
 use crate::constants::RESERVED_EXTRA_SPACE;
+use crate::progress::time_message::TimeMessage;
 use crate::progress::trace_domain::TraceDomain;
 use std::borrow::Cow;
 use crate::operators::data_structures::observation_sequence::InfinityIntervals::{
@@ -607,6 +608,18 @@ impl ObservationSequence {
             Self::init_identity()
         } else {
             Self::init()
+        }
+    }
+
+    /// The time points of `m` have their timestamps: the store records the
+    /// one it carries, the identity names them in its trace domain.
+    pub fn name(&mut self, m: &TimeMessage) {
+        if self.identity {
+            debug_assert_eq!(m.ts, m.lo, "tp = ts sequence fed a tp != ts");
+            self.trace.name_range(m.lo, m.hi);
+        } else {
+            debug_assert_eq!(m.lo, m.hi, "the store takes one time point per message");
+            self.insert(m.lo, m.ts);
         }
     }
 

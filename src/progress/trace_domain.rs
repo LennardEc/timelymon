@@ -108,6 +108,15 @@ impl TraceDomain {
     pub fn name(&mut self, tp: usize) {
         let _ = self.reach(tp);
     }
+
+    /// The input names every time point of `lo..=hi` (an operator reading a
+    /// time message): the domain grows to cover them. Within one activation
+    /// an operator reads its time messages in the order of their stamps, not
+    /// of their arrival, so a range may lie apart from the domain until the
+    /// ranges between them are read too.
+    pub fn name_range(&mut self, lo: usize, hi: usize) {
+        let _ = self.reach_span(lo, hi);
+    }
 }
 
 #[cfg(test)]
@@ -146,6 +155,18 @@ mod tests {
         assert_eq!(d.reach_span(0, 3), [0..=1, TraceDomain::NONE]);
         assert_eq!(d.reach_span(9, 12), [TraceDomain::NONE, 10..=12]);
         assert_eq!(d.bounds(), Some((0, 12)));
+    }
+
+    #[test]
+    fn naming_a_range_covers_it() {
+        let mut d = TraceDomain::default();
+        d.name_range(5, 9);
+        assert_eq!(d.bounds(), Some((5, 9)));
+        d.name_range(10, 10);
+        d.name_range(1, 2);
+        assert_eq!(d.bounds(), Some((1, 10)));
+        d.name_range(3, 4);
+        assert_eq!(d.bounds(), Some((1, 10)));
     }
 
     #[test]

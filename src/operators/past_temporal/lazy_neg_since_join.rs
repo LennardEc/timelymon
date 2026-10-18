@@ -43,6 +43,7 @@ use crate::operators::past_temporal::neg_since_state::{
 };
 use crate::operators::support::support_operators::route_broadcast_all;
 use crate::progress::settled::SettledView;
+use crate::progress::time_message::TimeMessage;
 use crate::timeunits::TimeInterval;
 use crate::types::TransmissionRange::Single;
 use crate::types::{
@@ -126,16 +127,16 @@ pub fn lazy_neg_since_join<'scope>(
         move |frontiers| {
             let mut output = output.activate();
 
-            // A date is stamped at its own time point. The facts' stamps cover
-            // their payloads, an interval stamp several time points, so their
-            // time points are read off the payload; only Top carries none.
-            time_input.for_each(|time, data| match (window.dated(), time.time().bounds()) {
-                (true, Some((tp, _))) => {
-                    for ts in data.drain(..) {
-                        dates.insert(tp, ts);
-                    }
+            // A timestamp is stamped at its own time point. The facts' stamps
+            // cover their payloads, an interval stamp several time points, so
+            // their time points are read off the payload; only Top carries none.
+            time_input.for_each(|time, data| {
+                if !window.dated() {
+                    data.clear();
+                } else if let Some(m) = TimeMessage::read(time.time(), data.drain(..)) {
+                    debug_assert_eq!(m.lo, m.hi, "the lazy join reads one timestamp per message");
+                    dates.insert(m.lo, m.ts);
                 }
-                _ => data.clear(),
             });
             alpha_input.for_each(|time, data| {
                 if time.time().bounds().is_none() {
