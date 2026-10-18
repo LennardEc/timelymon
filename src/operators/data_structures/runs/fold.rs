@@ -22,8 +22,8 @@
 //!
 //! The rules of each family are zero-sized types implementing
 //! [`InsertRules`], [`FoldRules`] and [`GroupRules`]
-//! (`super::rules`). They state today's behaviour, also where the families
-//! differ.
+//! (`super::rules`). They state each family's behaviour, also where the
+//! families differ.
 
 use std::ops::Range;
 
@@ -209,6 +209,12 @@ pub enum Cursor {
     /// The pending extensions of the runs a run swallowed, matched by their
     /// index, are not applied; [`fold_extend`] reports that it skipped some.
     ByIndex,
+    /// The pending extensions of the runs a run swallowed, matched by their
+    /// index, apply to the run that swallowed them, in turn: the merged run
+    /// holds every position each of them promised, and swallows whatever
+    /// that reach meets. For the past families, whose folds swallow the runs
+    /// above, whose extensions come later.
+    Keep,
     /// Every pending extension in turn. A future fold only goes downwards,
     /// into runs whose extensions were applied before.
     Step,
@@ -354,6 +360,23 @@ pub fn fold_extend<R: RunRecord, F: FoldRules<R>>(runs: &mut Vec<R>, pending: &[
                 k += 1;
                 while k < pending.len() && pending[k].index > p.index && pending[k].index <= p.index + swallowed {
                     skipped = true;
+                    k += 1;
+                }
+            }
+            Cursor::Keep => {
+                #[cfg(any(test, debug_assertions, feature = "checks"))]
+                assert_eq!(R::DIRECTION, Direction::Past, "a run keeps the extensions of the runs above it");
+                // The merged run now stands for the runs at indices
+                // `p.index ..= covered` of the list the extensions refer to.
+                let mut covered = p.index + swallowed;
+                k += 1;
+                while k < pending.len() && pending[k].index <= covered {
+                    let q = pending[k];
+                    #[cfg(any(test, debug_assertions, feature = "checks"))]
+                    F::check_pending(&runs[at], &q);
+                    let (_, more) = extend_run::<R, F>(runs, at, q.lowest, q.highest, &mut emitted);
+                    removed += more;
+                    covered += more;
                     k += 1;
                 }
             }

@@ -1,10 +1,13 @@
 //! The fold module against the frozen loops, insert handlers and grouping
 //! passes it replaced (`legacy_fold`): on every small run list, the state
 //! and the emitted ranges (order and empty ranges included) are equal, and so
-//! is NOT SINCE's report of a skipped extension.
+//! is NOT SINCE's report of a skipped extension. Where a rule was changed,
+//! the new rule equals the frozen code on every case the change does not
+//! concern, and its properties below are asserted on the cases that are
+//! well-formed and grow in order.
 //!
-//! Each case also evaluates three properties of today's rules, recorded and
-//! printed (run with `--nocapture`), not asserted:
+//! Each case also evaluates three properties of the rules, recorded and
+//! printed (run with `--nocapture`), asserted only for the changed rules:
 //! - **duplicate**: a position is emitted that the runs already held, or
 //!   twice (the formal `novel_output`, OOOMon/Temporal.thy:313-314, is the
 //!   whole output);
@@ -24,10 +27,10 @@
 use std::fmt::Debug;
 use std::ops::Range;
 
-use super::fold::{fold_extend, fold_grouped, group_extensions, insert_run, FoldRules, GroupRules, InsertRules, Pending};
+use super::fold::{fold_extend, fold_grouped, group_extensions, insert_run, Cursor, FoldRules, GroupRules, InsertRules, Order, Pending};
 use super::legacy_fold::{once as old_once, since as old_since, until as old_until};
 use super::record::{violation, Direction, RunRecord, Stretch};
-use super::rules::{Eventually, NotSince, NotUntil, Once, Since, SinceTime, Until};
+use super::rules::{Eventually, NotSince, NotUntil, Once, Since, SinceTime, TakeLastFarthestStretch, Until};
 use crate::operators::data_structures::overlap_free_partial_sequences::types as ofps;
 use crate::operators::data_structures::overlap_free_sequences::types as ofs;
 
@@ -593,24 +596,184 @@ fn once_and_eventually_time_updates_as_before() {
     });
 }
 
+/// SINCE's fold as the frozen loops ran it: SINCE's rules with the cursor
+/// that skips the extensions of the runs a run swallows, and reports it.
+struct SinceSkipping;
+/// The same for SINCE's time updates with a lower bound above 0.
+struct SinceTimeSkipping;
+
+impl FoldRules<ofps::PastSat0> for SinceSkipping {
+    type Absorb = TakeLastFarthestStretch;
+    const CURSOR: Cursor = Cursor::ByIndex;
+    const ORDER: Order = Order::OtherFirst;
+}
+impl FoldRules<ofps::PastSatA> for SinceSkipping {
+    type Absorb = TakeLastFarthestStretch;
+    const CURSOR: Cursor = Cursor::ByIndex;
+    const ORDER: Order = Order::OtherFirst;
+}
+impl FoldRules<ofps::PastSatA> for SinceTimeSkipping {
+    type Absorb = TakeLastFarthestStretch;
+    const CURSOR: Cursor = Cursor::ByIndex;
+    const ORDER: Order = Order::OtherAfterFold;
+}
+
+/// Whether no extension lowers its run onto or right above the run below it:
+/// then the side a past family does not fold meets no other run.
+fn lowerings_clear<R: RunRecord>(runs: &[R], pending: &[Pending]) -> bool {
+    pending.iter().all(|p| match (p.lowest, p.index.checked_sub(1)) {
+        (Some(l), Some(below)) => l > runs[below].highest_out() + 1,
+        _ => true,
+    })
+}
+
+/// A fold whose cursor rule was changed, against the frozen loop: the frozen
+/// loop is the old rule (`skipping`, which reports when it skips an
+/// extension) on every case, and the new rule equals it on every case where
+/// nothing was skipped. On the cases that are well-formed and grow in order,
+/// the new rule loses no promised position; where, in addition, no lowering
+/// meets the run below, it emits no position twice (`novel_output`) and
+/// leaves the list well-formed. Returns how many cases the change concerns.
+fn compare_kept_folds<R: Rec>(
+    name: &str,
+    domains: &[Domain],
+    sides: Sides,
+    admit: &dyn Fn(&R, &Pending) -> bool,
+    new: &dyn Fn(&mut Vec<R>, &[Pending]) -> FoldResult,
+    skipping: &dyn Fn(&mut Vec<R>, &[Pending]) -> FoldResult,
+    old: &dyn Fn(&mut Vec<R>, &[Pending]) -> FoldResult,
+) -> u64 {
+    let (mut all, mut grown, mut clear) = (Tally::default(), Tally::default(), Tally::default());
+    let mut changed = 0;
+    let (mut a, mut b, mut c) = (Vec::new(), Vec::new(), Vec::new());
+    for d in domains {
+        let vals = values(sides, d.n + 1);
+        for runs in lists(&records::<R>(d.n), d.runs) {
+            let well_formed = violation(&runs, R::STRETCH).is_none();
+            for pending in pending_lists(&runs, d.entries, &vals, admit) {
+                a.clone_from(&runs);
+                b.clone_from(&runs);
+                c.clone_from(&runs);
+                let got = new(&mut a, &pending);
+                let skip = skipping(&mut b, &pending);
+                let want = old(&mut c, &pending);
+                assert!(
+                    skip.0 == want.0 && same(&b, &c),
+                    "{name}: the frozen loop is not the skipping cursor on {runs:?} with {pending:?}\n  skipping {skip:?} -> {b:?}\n  old {want:?} -> {c:?}"
+                );
+                if skip.1 {
+                    changed += 1;
+                } else {
+                    assert!(
+                        got.0 == want.0 && same(&a, &c),
+                        "{name}: {runs:?} with {pending:?} skips nothing, yet\n  new {got:?} -> {a:?}\n  old {want:?} -> {c:?}"
+                    );
+                }
+                let case = || format!("{runs:?} with {pending:?} emits {:?} -> {a:?}", got.0);
+                let promise = promised(&runs, &pending);
+                all.record(&runs, well_formed, &a, &got.0, promise, case);
+                if well_formed && ascending_growth(&runs, &pending) {
+                    grown.record(&runs, well_formed, &a, &got.0, promise, case);
+                    if lowerings_clear(&runs, &pending) {
+                        clear.record(&runs, well_formed, &a, &got.0, promise, case);
+                    }
+                }
+            }
+        }
+    }
+    assert!(all.cases > 1000 && changed > 0, "{name}: only {} cases, {changed} changed", all.cases);
+    all.print(name);
+    grown.print(&format!("{name}, well-formed and growing in order"));
+    clear.print(&format!("{name}, well-formed, growing in order, no lowering onto the run below"));
+    eprintln!("fold_tests {name}: the old cursor skipped an extension in {changed} cases");
+    assert_eq!(grown.lost, 0, "{name}: {:?}", grown.examples);
+    assert_eq!((clear.duplicate, clear.ill_formed), (0, 0), "{name}: {:?}", clear.examples);
+    changed
+}
+
 #[test]
-fn since_folds_as_before() {
-    compare_folds::<ofps::PastSat0>("SINCE [0,*] alpha", ONE_SIDED_OFPS, Sides::Up, &within_stretch, Applies::Extensions, &fold_unreported::<_, Since>, &|r, p| {
-        plain(old_since::perform_alpha_merge_updates_0(r, ups(p)))
-    });
-    compare_folds::<ofps::PastSat0>("SINCE [0,b] time", ONE_SIDED_OFPS, Sides::Up, &within_stretch, Applies::Extensions, &fold_unreported::<_, Since>, &|r, p| {
-        plain(old_since::since_time_0_b(r, ups(p)))
-    });
-    compare_folds::<ofps::PastSatA>("SINCE [a,*] alpha", TWO_SIDED_OFPS, Sides::Both, &within_stretch, Applies::Extensions, &fold_unreported::<_, Since>, &|r, p| {
-        plain(old_since::perform_alpha_updates_a(r, triples(p)))
-    });
-    compare_folds::<ofps::PastSatA>("SINCE [a,*] time", TWO_SIDED_OFPS, Sides::Both, &within_stretch, Applies::Extensions, &fold_unreported::<_, SinceTime>, &|r, p| {
-        plain(old_since::perform_time_updates_a(r, spans(p)))
-    });
+fn since_folds_keep_the_extensions_of_swallowed_runs() {
+    compare_kept_folds::<ofps::PastSat0>(
+        "SINCE [0,*] alpha",
+        ONE_SIDED_OFPS,
+        Sides::Up,
+        &within_stretch,
+        &fold_unreported::<_, Since>,
+        &fold::<_, SinceSkipping>,
+        &|r, p| plain(old_since::perform_alpha_merge_updates_0(r, ups(p))),
+    );
+    compare_kept_folds::<ofps::PastSat0>(
+        "SINCE [0,b] time",
+        ONE_SIDED_OFPS,
+        Sides::Up,
+        &within_stretch,
+        &fold_unreported::<_, Since>,
+        &fold::<_, SinceSkipping>,
+        &|r, p| plain(old_since::since_time_0_b(r, ups(p))),
+    );
+    compare_kept_folds::<ofps::PastSatA>(
+        "SINCE [a,*] alpha",
+        TWO_SIDED_OFPS,
+        Sides::Both,
+        &within_stretch,
+        &fold_unreported::<_, Since>,
+        &fold::<_, SinceSkipping>,
+        &|r, p| plain(old_since::perform_alpha_updates_a(r, triples(p))),
+    );
+    compare_kept_folds::<ofps::PastSatA>(
+        "SINCE [a,*] time",
+        TWO_SIDED_OFPS,
+        Sides::Both,
+        &within_stretch,
+        &fold_unreported::<_, SinceTime>,
+        &fold::<_, SinceTimeSkipping>,
+        &|r, p| plain(old_since::perform_time_updates_a(r, spans(p))),
+    );
+}
+
+#[test]
+fn since_groups_merge_as_before() {
     compare_folds::<ofps::PastSatA>("SINCE [a,*] grouping", TWO_SIDED_OFPS, Sides::Both, &within_stretch, Applies::GroupingOnly, &group::<_, SinceTime>, &|r, p| {
         let (left, out) = old_since::compressed_updates_past_ab(triples(p), r);
         (out, false, left.into_iter().map(|(i, s)| Pending::both(i, s.start, s.end)).collect())
     });
+}
+
+/// The recorded counterexample of the skipping cursor: run 0 reaches run 1
+/// and swallows it, and run 1's own extension then reaches one further.
+#[test]
+fn a_merged_since_run_takes_the_extension_of_the_run_it_swallowed() {
+    let runs = vec![
+        ofps::PastSat0 { tp: 0, lowest_out: 0, seq: 1, highest_out: 0 },
+        ofps::PastSat0 { tp: 2, lowest_out: 2, seq: 3, highest_out: 2 },
+    ];
+    let pending = [Pending::up(0, 1), Pending::up(1, 3)];
+    let (mut kept, mut frozen) = (runs.clone(), runs);
+    let out = fold_extend::<_, Since>(&mut kept, &pending).emitted;
+    assert_eq!(out, vec![1..2, 3..4]);
+    assert_eq!(kept.iter().map(|r| r.fields()).collect::<Vec<_>>(), vec![[2, 0, 3, 3, 0]]);
+    assert_eq!(old_since::perform_alpha_merge_updates_0(&mut frozen, ups(&pending)), vec![1..2]);
+    assert_eq!(frozen[0].highest_out, 2, "the frozen loop never emits position 3");
+
+    // Two-ended runs: the kept extension lowers nothing (the merged run
+    // starts below it), and its raise reaches a third run, which the merged
+    // run swallows in turn; the frozen loop leaves positions 4 and 5 out.
+    let runs = vec![
+        ofps::PastSatA { prev_tp: 0, current_tp: 0, lowest_out: 1, seq: 8, highest_out: 1 },
+        ofps::PastSatA { prev_tp: 2, current_tp: 2, lowest_out: 3, seq: 8, highest_out: 3 },
+        ofps::PastSatA { prev_tp: 4, current_tp: 4, lowest_out: 6, seq: 8, highest_out: 6 },
+    ];
+    for time in [false, true] {
+        let mut kept = runs.clone();
+        let pending = [Pending::both(0, 1, 2), Pending::both(1, 3, 5)];
+        let out = if time {
+            fold_extend::<_, SinceTime>(&mut kept, &pending).emitted
+        } else {
+            fold_extend::<_, Since>(&mut kept, &pending).emitted
+        };
+        assert_eq!(out, vec![2..3, 4..6], "time update: {time}");
+        assert_eq!(kept.iter().map(|r| r.fields()).collect::<Vec<_>>(), vec![[0, 4, 1, 8, 6]]);
+    }
 }
 
 #[test]
@@ -654,6 +817,8 @@ fn not_until_folds_as_before() {
 
 /// NOT SINCE and NOT UNTIL keep a stretch field that bounds nothing, and
 /// SINCE and UNTIL never read it in a fold: arbitrary values change nothing.
+/// SINCE's frozen loop is compared with the skipping cursor it equals; the
+/// kept extensions go through the same steps.
 #[test]
 fn folds_ignore_the_stretch_bound() {
     compare_folds_free_stretch::<ofps::PastSat0>("NOT SINCE [0,*]", Domain { n: 4, runs: 3, entries: 3 }, Sides::Up, &all_pendings, &fold::<_, NotSince>, &|r, p| {
@@ -664,7 +829,7 @@ fn folds_ignore_the_stretch_bound() {
         let (out, dropped) = old_since::update_loop_a(r, triples(p));
         (out, dropped, Vec::new())
     });
-    compare_folds_free_stretch::<ofps::PastSatA>("SINCE [a,*] time", Domain { n: 3, runs: 3, entries: 3 }, Sides::Both, &within_stretch, &fold_unreported::<_, SinceTime>, &|r, p| {
+    compare_folds_free_stretch::<ofps::PastSatA>("SINCE [a,*] time", Domain { n: 3, runs: 3, entries: 3 }, Sides::Both, &within_stretch, &fold_unreported::<_, SinceTimeSkipping>, &|r, p| {
         plain(old_since::perform_time_updates_a(r, spans(p)))
     });
     compare_folds_free_stretch::<ofps::FutureSat0>("NOT UNTIL [0,*]", Domain { n: 4, runs: 3, entries: 3 }, Sides::Down, &all_pendings, &fold::<_, NotUntil>, &|r, p| {

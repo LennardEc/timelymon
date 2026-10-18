@@ -2,8 +2,7 @@
 //! witnesses of a run it swallows, the cursor and order of its pending
 //! extensions, and how the run of a new beta goes in.
 //!
-//! These are today's rules, and they differ between the families where the
-//! code they replace differed:
+//! The families differ in:
 //! - a merged run's witness: a past run takes the last witness of the run
 //!   it swallows (ONCE's `[0, b]` grouping keeps the latest of all); a
 //!   future run keeps the earlier first witness in the updates of EVENTUALLY
@@ -11,8 +10,10 @@
 //!   updates of EVENTUALLY `[a, b]` and in every insert;
 //! - SINCE keeps the farther end of the two alpha stretches and UNTIL the
 //!   swallowed run's start; NOT SINCE and NOT UNTIL keep none;
-//! - the cursor: ONCE by count, SINCE and NOT SINCE by index, the future
-//!   families in turn;
+//! - the cursor: ONCE by count; SINCE applies the extensions of the runs a
+//!   run swallows to the merged run; NOT SINCE skips them, reports it, and
+//!   its caller computes the merged run's extension anew; the future
+//!   families take every extension in turn;
 //! - in an insert, the run below the new one: whether it emits up to the
 //!   new run's end even when that adds nothing, when it lowers to the new
 //!   run's start, and whether it folds the runs further down (UNTIL does,
@@ -205,7 +206,7 @@ fn within_stretch(seq: usize, highest_out: usize, pending: &Pending) {
 
 impl FoldRules<ofps::PastSat0> for Since {
     type Absorb = TakeLastFarthestStretch;
-    const CURSOR: Cursor = Cursor::ByIndex;
+    const CURSOR: Cursor = Cursor::Keep;
     const ORDER: Order = Order::OtherFirst;
     fn check_pending(run: &ofps::PastSat0, pending: &Pending) {
         within_stretch(run.seq, run.highest_out, pending);
@@ -213,7 +214,7 @@ impl FoldRules<ofps::PastSat0> for Since {
 }
 impl FoldRules<ofps::PastSatA> for Since {
     type Absorb = TakeLastFarthestStretch;
-    const CURSOR: Cursor = Cursor::ByIndex;
+    const CURSOR: Cursor = Cursor::Keep;
     const ORDER: Order = Order::OtherFirst;
     fn check_pending(run: &ofps::PastSatA, pending: &Pending) {
         within_stretch(run.seq, run.highest_out, pending);
@@ -221,7 +222,7 @@ impl FoldRules<ofps::PastSatA> for Since {
 }
 impl FoldRules<ofps::PastSatA> for SinceTime {
     type Absorb = TakeLastFarthestStretch;
-    const CURSOR: Cursor = Cursor::ByIndex;
+    const CURSOR: Cursor = Cursor::Keep;
     const ORDER: Order = Order::OtherAfterFold;
     fn check_pending(run: &ofps::PastSatA, pending: &Pending) {
         within_stretch(run.seq, run.highest_out, pending);
