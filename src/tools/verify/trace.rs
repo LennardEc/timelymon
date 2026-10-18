@@ -318,45 +318,43 @@ impl Trace {
         self.tp_eq_ts
     }
 
-    /// Why a `--tp-eq-ts` run on this trace has no oracle; `None` when every
-    /// time point from `origin` (the oracle's first) to the largest tp has a
-    /// fact line with ts = tp and no WATERMARK of the file names a time point
-    /// outside them. Under the flag the monitor gives every time point the
-    /// input names, and every one between them, its number as timestamp
-    /// (a WATERMARK w names w - 1), while VeriMon's completions and the
-    /// reference run without the flag give a time point without such a fact
-    /// line other timestamps or none: which verdicts the flag owes there is
-    /// not settled.
-    pub fn why_no_tp_eq_ts_oracle(&self, origin: usize) -> Option<String> {
-        let max_tp = self.max_tp()?;
-        let mut expected = origin;
-        for p in &self.points {
-            if p.tp > expected {
-                return Some(format!("no line names tp {expected}"));
-            }
-            if p.facts.is_empty() {
-                return Some(format!("only a claim names tp {}", p.tp));
-            }
-            match p.ts {
-                None => return Some(format!("the fact lines of tp {} carry no timestamp", p.tp)),
-                Some(ts) if ts != p.tp => return Some(format!("tp {} has timestamp {ts}", p.tp)),
-                Some(_) => {}
-            }
-            expected = p.tp + 1;
+    /// Under `--tp-eq-ts`, the trace's first and last time point: those of its
+    /// facts. The flag promises timestamp = time point for every time point
+    /// from the lowest to the highest one the input names, so every time point
+    /// in between has its number as timestamp: one without a fact line, one
+    /// only a claim names and one whose fact lines carry no `ts=` included.
+    /// The trace is the same in every cell only when no claim names a time
+    /// point outside the facts' (an ELAPSED, or an advancing WATERMARK w, which
+    /// names w - 1): the cells that feed the file's claims would otherwise
+    /// have a longer trace than the others. `Err` names that claim, or a fact
+    /// line whose timestamp is not its time point, which the flag drops.
+    pub fn tp_eq_ts_domain(&self) -> Result<(usize, usize), String> {
+        let mut facts = self.points.iter().filter(|p| !p.facts.is_empty()).map(|p| p.tp);
+        let first = facts.next().ok_or("the trace has no facts")?;
+        let last = facts.last().unwrap_or(first);
+        if let Some(p) = self.points.iter().find(|p| p.ts.is_some_and(|ts| ts != p.tp)) {
+            return Err(format!("tp {} has timestamp {}", p.tp, p.ts.unwrap()));
         }
+        let outside = |tp: usize| tp < first || tp > last;
         let mut watermark = 0i64;
         for claim in &self.claims {
-            let ClaimLine::Watermark(w) = claim.claim else { continue };
-            if w <= watermark {
-                continue;
-            }
-            watermark = w;
-            let named = (w - 1) as usize;
-            if named < origin || named > max_tp {
-                return Some(format!("the file's >WATERMARK {w}< names tp {named}, outside tps {origin}..={max_tp}"));
+            let named = match claim.claim {
+                ClaimLine::Elapsed(tp) => tp,
+                ClaimLine::Watermark(w) if w > watermark => {
+                    watermark = w;
+                    (w - 1) as usize
+                }
+                ClaimLine::Watermark(_) => continue,
+            };
+            if outside(named) {
+                let spelled = match claim.claim {
+                    ClaimLine::Elapsed(tp) => format!(">ELAPSED {tp}<"),
+                    ClaimLine::Watermark(w) => format!(">WATERMARK {w}<"),
+                };
+                return Err(format!("the file's {spelled} names tp {named}, outside the facts' tps {first}..={last}"));
             }
         }
-        None
+        Ok((first, last))
     }
 
     pub fn source(&self) -> &TraceSource {
@@ -508,37 +506,34 @@ mod tests {
         assert_eq!(t.ts_span(), Some((3, 5)));
     }
 
-    /// A `--tp-eq-ts` run has an oracle only when every time point from the
-    /// origin to the last has a fact line with ts = tp and no WATERMARK names
-    /// a time point outside them.
+    /// Under `--tp-eq-ts` the trace runs from the first to the last fact's
+    /// time point, gaps, time points only a claim names and fact lines without
+    /// `ts=` included; a claim naming a time point outside the facts, or a fact
+    /// line whose timestamp is not its time point, has no such trace.
     #[test]
-    fn a_tp_eq_ts_oracle_needs_a_fact_line_with_ts_eq_tp_everywhere() {
-        let why = |name: &str, text: &str, origin: usize| {
-            Trace::read(&TraceSource::new(write_tmp(name, text)), &[]).unwrap().why_no_tp_eq_ts_oracle(origin)
-        };
+    fn the_tp_eq_ts_trace_runs_from_the_first_to_the_last_fact() {
+        let domain = |name: &str, text: &str| Trace::read(&TraceSource::new(write_tmp(name, text)), &[]).unwrap().tp_eq_ts_domain();
         let full = "A, tp=3, ts=3, x0=1\n>WATERMARK 4<\nA, tp=4, ts=4, x0=1\n>ELAPSED 4<\nA, tp=5, ts=5, x0=2\n>WATERMARK 6<\n";
-        assert_eq!(why("full.csv", full, 3), None);
-        assert_eq!(why("full_zero.csv", full, 0), Some("no line names tp 0".into()), "the origin 0 lies below the trace");
-        assert_eq!(why("gap.csv", "A, tp=3, ts=3, x0=1\nA, tp=5, ts=5, x0=1\n", 3), Some("no line names tp 4".into()));
+        assert_eq!(domain("full.csv", full), Ok((3, 5)));
+        assert_eq!(domain("gap.csv", "A, tp=3, ts=3, x0=1\nA, tp=5, ts=5, x0=1\n"), Ok((3, 5)));
+        assert_eq!(domain("claimed.csv", "A, tp=3, ts=3, x0=1\n>ELAPSED 4<\nA, tp=5, ts=5, x0=1\n"), Ok((3, 5)));
+        assert_eq!(domain("no_ts.csv", "A, tp=3, ts=3, x0=1\nA, tp=4, x0=1\n"), Ok((3, 4)));
+        assert_eq!(domain("shifted.csv", "A, tp=3, ts=4, x0=1\n"), Err("tp 3 has timestamp 4".into()));
         assert_eq!(
-            why("claimed.csv", "A, tp=3, ts=3, x0=1\n>ELAPSED 4<\nA, tp=5, ts=5, x0=1\n", 3),
-            Some("only a claim names tp 4".into())
+            domain("above.csv", "A, tp=3, ts=3, x0=1\n>WATERMARK 6<\n"),
+            Err("the file's >WATERMARK 6< names tp 5, outside the facts' tps 3..=3".into())
         );
         assert_eq!(
-            why("no_ts.csv", "A, tp=3, ts=3, x0=1\nA, tp=4, x0=1\n", 3),
-            Some("the fact lines of tp 4 carry no timestamp".into())
-        );
-        assert_eq!(why("shifted.csv", "A, tp=3, ts=4, x0=1\n", 3), Some("tp 3 has timestamp 4".into()));
-        assert_eq!(
-            why("above.csv", "A, tp=3, ts=3, x0=1\n>WATERMARK 6<\n", 3),
-            Some("the file's >WATERMARK 6< names tp 5, outside tps 3..=3".into())
+            domain("below.csv", ">WATERMARK 3<\nA, tp=3, ts=3, x0=1\n"),
+            Err("the file's >WATERMARK 3< names tp 2, outside the facts' tps 3..=3".into())
         );
         assert_eq!(
-            why("below.csv", ">WATERMARK 3<\nA, tp=3, ts=3, x0=1\n", 3),
-            Some("the file's >WATERMARK 3< names tp 2, outside tps 3..=3".into())
+            domain("elapsed_below.csv", ">ELAPSED 1<\nA, tp=3, ts=3, x0=1\n"),
+            Err("the file's >ELAPSED 1< names tp 1, outside the facts' tps 3..=3".into())
         );
         let regressing = "A, tp=3, ts=3, x0=1\n>WATERMARK 4<\n>WATERMARK 2<\nA, tp=4, ts=4, x0=1\n";
-        assert_eq!(why("regressing.csv", regressing, 3), None, "a WATERMARK that does not advance names nothing");
+        assert_eq!(domain("regressing.csv", regressing), Ok((3, 4)), "a WATERMARK that does not advance names nothing");
+        assert_eq!(domain("claims_only.csv", ">ELAPSED 1<\n"), Err("the trace has no facts".into()));
     }
 
     #[test]

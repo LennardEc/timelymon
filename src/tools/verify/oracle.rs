@@ -449,6 +449,19 @@ impl Completions {
         Completions::over(origin, &known, horizon)
     }
 
+    /// The one completion of a `--tp-eq-ts` run: every time point of the
+    /// trace (`Trace::tp_eq_ts_domain`, from the first to the last fact's
+    /// time point) has its number as timestamp, the empty ones included. Its
+    /// origin is the first fact's time point, which is the trace's smallest
+    /// tp there (`OracleTpBase::Min`): the trace starts at the lowest time
+    /// point the input names, and nothing below it is a time point.
+    pub fn identity(trace: &Trace) -> Result<Completions, String> {
+        let (first, last) = trace.tp_eq_ts_domain()?;
+        debug_assert_eq!(OracleTpBase::Min.origin(trace), first, "a claim names a time point below the facts");
+        let known: Vec<Option<usize>> = (first..=last).map(Some).collect();
+        Ok(Completions::over(first, &known, IntervalHorizon::Unbounded))
+    }
+
     /// The completions of `known[i]`, the timestamp of tp `origin + i` or
     /// `None`, for a formula with `horizon`. The known timestamps never
     /// decrease.
@@ -968,6 +981,39 @@ mod tests {
         assert_eq!(fs::read_to_string(&out).unwrap(), "@100 A(1)\n@100\n@100\n@100\n@150 A(2)\n");
         assert_eq!(completions.next().unwrap().open(), &[(11, 100), (12, 100), (13, 101)], "the latest varies fastest");
         assert_eq!(Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded).open_time_points().len(), 13, "tps 0..10 too");
+    }
+
+    /// Under `--tp-eq-ts` the one completion gives every time point from the
+    /// first to the last fact its number, a skipped tp, one only a claim
+    /// names and one whose fact lines carry no `ts=` included, and starts at
+    /// the first fact (whatever the trace's own completions would do).
+    #[test]
+    fn the_identity_completion_fills_every_time_point_of_the_trace() {
+        let dir = std::env::temp_dir();
+        let csv = dir.join(format!("verify_identity_{}.csv", std::process::id()));
+        let out = dir.join(format!("verify_identity_{}.mlog", std::process::id()));
+        fs::write(&csv, "A, tp=10, ts=10, x0=1\n>ELAPSED 12<\nA, tp=13, x0=3\nA, tp=14, ts=14, x0=2\n").unwrap();
+        let trace = Trace::read(&TraceSource::new(csv.clone()), &[]).unwrap();
+        let mut identity = Completions::identity(&trace).unwrap();
+        assert_eq!(identity.number(), CompletionCount::Finite(1));
+        assert!(identity.open_time_points().is_empty());
+        assert_eq!(identity.timestamp_bounds(), Some((10, 14)));
+        let only = identity.next().unwrap();
+        assert!(identity.next().is_none());
+        assert_eq!((only.origin(), only.last_tp()), (10, 14));
+        assert_eq!(timestamps(&only), vec![10, 11, 12, 13, 14]);
+        assert_eq!(write_monpoly_log(&trace, &only, &out), Ok(1));
+        assert_eq!(fs::read_to_string(&out).unwrap(), "@10 A(1)\n@11\n@12\n@13 A(3)\n@14 A(2)\n");
+        // The trace's own completions leave tps 11 to 13 open.
+        assert_eq!(Completions::of(&trace, OracleTpBase::Min, IntervalHorizon::Unbounded).open_time_points(), vec![11, 12, 13]);
+        fs::write(&csv, "A, tp=10, ts=10, x0=1\n>WATERMARK 20<\n").unwrap();
+        let far = Trace::read(&TraceSource::new(csv.clone()), &[]).unwrap();
+        assert_eq!(
+            Completions::identity(&far).err(),
+            Some("the file's >WATERMARK 20< names tp 19, outside the facts' tps 10..=10".to_string())
+        );
+        let _ = fs::remove_file(&csv);
+        let _ = fs::remove_file(&out);
     }
 
     /// The completions are exactly the non-decreasing fillings of the open

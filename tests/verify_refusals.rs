@@ -1,5 +1,6 @@
-//! What verify refuses before it runs anything, and what it checks only by
-//! invariance. The tests read no ledger (a path that does not exist).
+//! What verify refuses before it runs anything, what it checks only by
+//! invariance, and which trace it judges --tp-eq-ts on. The tests read no
+//! ledger (a path that does not exist).
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -33,27 +34,73 @@ fn text(out: &Output) -> String {
     format!("stdout:\n{}\nstderr:\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
 }
 
-/// Under --tp-eq-ts every time point the input names has its number as
-/// timestamp, but VeriMon's completions and the reference run without the
-/// flag do not give one without a fact line that: verify refuses such a
-/// trace instead of judging the flag against them.
+/// Under --tp-eq-ts the trace runs from the first to the last fact's time
+/// point; verify refuses a log where a claim of the file names a time point
+/// outside them (the trace would then depend on the cell's claims) or a
+/// given timestamp differs from its time point (the flag drops that fact).
 #[test]
-fn tp_eq_ts_needs_a_fact_line_with_ts_eq_tp_at_every_time_point() {
+fn tp_eq_ts_refuses_a_trace_the_cells_disagree_on() {
     let formula = "ONCE [0,2] A(x0,x1)";
     for (name, log, why) in [
-        ("gap", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=2, ts=2, x0=1, x1=1\n", "no line names tp 1"),
-        ("claim", "A, tp=0, ts=0, x0=1, x1=1\n>ELAPSED 1<\nA, tp=2, ts=2, x0=1, x1=1\n", "only a claim names tp 1"),
-        ("watermark", "A, tp=0, ts=0, x0=1, x1=1\n>WATERMARK 4<\n", "names tp 3"),
+        ("watermark", "A, tp=0, ts=0, x0=1, x1=1\n>WATERMARK 4<\n", "the file's >WATERMARK 4< names tp 3, outside the facts' tps 0..=0"),
+        ("elapsed", ">ELAPSED 5<\nA, tp=0, ts=0, x0=1, x1=1\n", "the file's >ELAPSED 5< names tp 5, outside the facts' tps 0..=0"),
+        ("shifted", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=1, ts=3, x0=1, x1=1\n", "tp 1 has timestamp 3"),
     ] {
         let (out, reports) = verify(name, log, formula, "in-order", &["--tp-eq-ts", "--oracle", "invariance"]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(2), "{name}: {}", text(&out));
-        assert!(stderr.contains("--tp-eq-ts is verified only on a log") && stderr.contains(why), "{name}: {stderr}");
+        assert!(stderr.contains("under --tp-eq-ts the trace runs") && stderr.contains(why), "{name}: {stderr}");
         let _ = std::fs::remove_dir_all(&reports);
     }
-    let full = "A, tp=0, ts=0, x0=1, x1=1\nA, tp=1, ts=1, x0=2, x1=2\nA, tp=2, ts=2, x0=1, x1=1\n";
-    let (out, reports) = verify("full", full, formula, "in-order", &["--tp-eq-ts", "--oracle", "invariance"]);
+}
+
+/// Under --tp-eq-ts a time point without a fact line between two facts, one
+/// only a claim names and one whose fact lines carry no `ts=` are time points
+/// with their numbers as timestamps: VeriMon runs once, on that trace, and
+/// every run under the flag matches it and the flag's own reference run.
+/// `ONCE [1,1] A` holds at tp 1 only when tp 1's timestamp is 1, which
+/// without the flag is one completion of several. Skipped without VeriMon.
+#[test]
+fn tp_eq_ts_is_judged_on_the_trace_the_flag_monitors() {
+    if !std::path::Path::new(ooomonitor::tools::paths::PATH_TO_VERIMON).is_file() {
+        eprintln!("skipped: VeriMon not found at {}", ooomonitor::tools::paths::PATH_TO_VERIMON);
+        return;
+    }
+    let logs = [
+        ("gap", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=2, ts=2, x0=2, x1=2\nA, tp=5, ts=5, x0=1, x1=1\n"),
+        ("claim", "A, tp=0, ts=0, x0=1, x1=1\n>ELAPSED 1<\nA, tp=2, ts=2, x0=2, x1=2\n>ELAPSED 3<\nA, tp=5, ts=5, x0=1, x1=1\n"),
+        ("no_ts", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=1, x0=2, x1=2\nA, tp=4, x0=1, x1=1\nA, tp=5, ts=5, x0=1, x1=1\n"),
+    ];
+    let formulas = [
+        "ONCE [1,1] A(x0,x1)",
+        "EVENTUALLY [1,2] A(x0,x1)",
+        "(NOT B(x0,x1)) SINCE [1,3] A(x0,x1)",
+        "(NOT B(x0,x1)) UNTIL [0,2] A(x0,x1)",
+        "NEXT [1,1] A(x0,x1)",
+    ];
+    for (name, log) in logs {
+        for (i, formula) in formulas.iter().enumerate() {
+            let tag = format!("{name}_{i}");
+            let (out, reports) = verify(&tag, log, formula, "in-order,reverse,ooo-tuple", &["--tp-eq-ts", "--oracle", "both"]);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(out.status.code(), Some(0), "{tag} `{formula}`: {}", text(&out));
+            assert!(stdout.contains("(cli, --tp-eq-ts trace; 1 completion(s), 0 verdict(s) not in every one)"), "{tag}: {stdout}");
+            let runs = rows(&reports, "runs_");
+            assert!(column(&runs, "oracle").iter().all(|o| o == "verimon"), "{tag}: {runs:?}");
+            assert!(column(&runs, "completions").iter().all(|c| c == "1"), "{tag}: {runs:?}");
+            assert_eq!(column(&runs, "kinds"), vec!["-".to_string(); runs.len() - 1], "{tag}");
+            let _ = std::fs::remove_dir_all(&reports);
+        }
+    }
+    // tp 1 has no fact line: without the flag ONCE [1,1] A at tp 1 is not
+    // certain (tp 1 can take timestamp 0 to 2), under it it holds.
+    let (out, reports) = verify("once_plain", logs[0].1, formulas[0], "in-order", &["--oracle", "both"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("oracle:   0 timepoints"), "{}", text(&out));
+    let _ = std::fs::remove_dir_all(&reports);
+    let (out, reports) = verify("once_flag", logs[0].1, formulas[0], "in-order", &["--tp-eq-ts", "--oracle", "both"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("oracle:   2 timepoints, 2 tuples"), "{}", text(&out));
     let _ = std::fs::remove_dir_all(&reports);
 }
 

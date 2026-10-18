@@ -14,7 +14,9 @@ use super::trace::TraceSource;
 use crate::tools::external_inputs::InputRef;
 
 /// The reference of the permutation-invariance oracle: in tp order, every
-/// timestamp first, no claims, one worker, the subject's first flag set.
+/// timestamp first, no claims, one worker. Each flag set has its own, run
+/// under it: the flags may change the verdicts (`--tp-eq-ts` decides the
+/// empty time points of a trace, which the run without it cannot).
 pub const REFERENCE_CELL: &str = "in-order/first/none";
 /// The stream shape (arrival order, timestamps on the facts, the file's
 /// claims), which a cell sample always keeps.
@@ -30,7 +32,7 @@ pub struct Subject {
     pub monpoly_formula: String,
     pub sig: PathBuf,
     pub source: TraceSource,
-    /// Non-empty; the first is the reference's.
+    /// Non-empty; each is checked against its own oracles.
     pub flag_sets: Vec<MonitorFlags>,
     pub unbounded_as: Option<String>,
     pub knobs: ScheduleKnobs,
@@ -86,7 +88,7 @@ pub struct PlanDims {
     pub runs: usize,
     pub repeats: Repeats,
     pub base_seed: u64,
-    /// Add the reference run (the invariance oracle needs it).
+    /// Add a reference run per flag set (the invariance oracle needs them).
     pub reference: bool,
     /// A replayed schedule's seed, reported for every run.
     pub replayed_seed: Option<u64>,
@@ -117,7 +119,8 @@ impl PlannedRun {
     }
 }
 
-/// Every run of an invocation, subject by subject, the reference run first.
+/// Every run of an invocation, subject by subject and flag set by flag set,
+/// each flag set's reference run first.
 #[derive(Clone, Debug, Default)]
 pub struct RunPlan {
     runs: Vec<PlannedRun>,
@@ -130,8 +133,8 @@ impl RunPlan {
         let reference_cell = Cell::parse(REFERENCE_CELL).expect("the reference cell is valid");
         let mut runs = Vec::new();
         for (s, subject) in subjects.iter().enumerate() {
-            let block_start = runs.len();
             for (f, flags) in subject.flag_sets.iter().enumerate() {
+                let block_start = runs.len();
                 for pc in dims.cells.iter().filter(|pc| flags.admits(&pc.cell)) {
                     let seeds = match dims.repeats {
                         Repeats::Legacy => dims.runs,
@@ -152,29 +155,29 @@ impl RunPlan {
                                 Repeats::Rate { mw_runs } => mw_runs,
                             };
                             for repeat in 0..repeats {
-                                let reference = f == 0 && pc.cell == reference_cell && workers == 1 && run == 0 && repeat == 0;
+                                let reference = pc.cell == reference_cell && workers == 1 && run == 0 && repeat == 0;
                                 runs.push(PlannedRun { subject: s, flags: f, cell: pc.cell, workers, run, repeat, seed, reference });
                             }
                         }
                     }
                 }
-            }
-            match runs[block_start..].iter().position(|r| r.reference) {
-                Some(i) => runs[block_start..=block_start + i].rotate_right(1),
-                None if dims.reference => runs.insert(
-                    block_start,
-                    PlannedRun {
-                        subject: s,
-                        flags: 0,
-                        cell: reference_cell,
-                        workers: 1,
-                        run: 0,
-                        repeat: 0,
-                        seed: dims.replayed_seed,
-                        reference: true,
-                    },
-                ),
-                None => {}
+                match runs[block_start..].iter().position(|r| r.reference) {
+                    Some(i) => runs[block_start..=block_start + i].rotate_right(1),
+                    None if dims.reference => runs.insert(
+                        block_start,
+                        PlannedRun {
+                            subject: s,
+                            flags: f,
+                            cell: reference_cell,
+                            workers: 1,
+                            run: 0,
+                            repeat: 0,
+                            seed: dims.replayed_seed,
+                            reference: true,
+                        },
+                    ),
+                    None => {}
+                }
             }
         }
         RunPlan { runs }
@@ -272,6 +275,28 @@ mod tests {
         let cell = Cell::parse("ooo-tuple/first/none").unwrap();
         let seed = |f: usize| plan.runs().iter().find(|r| r.flags == f && r.cell == cell).unwrap().seed;
         assert_ne!(seed(0), seed(1));
+    }
+
+    /// Every flag set has its own reference run, first among its runs, also
+    /// where the plan's cells leave the reference cell out.
+    #[test]
+    fn every_flag_set_has_its_reference_first() {
+        let tp_eq_ts = MonitorFlags { tp_eq_ts: true, ..Default::default() };
+        let flag_sets = vec![MonitorFlags::default(), tp_eq_ts];
+        let check = |plan: &RunPlan| {
+            for f in 0..2 {
+                let first = plan.runs().iter().position(|r| r.flags == f).unwrap();
+                let run = &plan.runs()[first];
+                assert!(run.reference && run.cell.key() == REFERENCE_CELL && run.workers == 1, "flag set {f}: {run:?}");
+                assert_eq!(plan.runs().iter().filter(|r| r.flags == f && r.reference).count(), 1, "flag set {f}");
+            }
+            assert!(plan.runs().windows(2).all(|w| w[0].flags <= w[1].flags), "flag sets in blocks");
+        };
+        check(&RunPlan::build(&[subject(flag_sets.clone())], &dims(all_cells(), vec![1, 2], 1, Repeats::Rate { mw_runs: 1 })));
+        let without = vec![PlanCell { cell: Cell::parse("reverse/with-facts/epoch").unwrap(), legacy_label: None }];
+        let plan = RunPlan::build(&[subject(flag_sets)], &dims(without, vec![2], 1, Repeats::Rate { mw_runs: 1 }));
+        check(&plan);
+        assert_eq!(plan.len(), 4, "a reference inserted for each flag set");
     }
 
     /// Today's matrix: every cell `runs` times, with the mode-name seeds.

@@ -19,12 +19,11 @@ use crate::tools::claims::ClaimLine;
 use crate::types::{default_options, OperatorOptions, TDataTime, TransmissionType, Valuation};
 use crate::{create_dataflow, parse_formula};
 
-/// The monitor flags verify varies; their verdicts are documented equal, for
-/// `tp_eq_ts` where every time point the input names, and every one between
-/// them, has a timestamp from its facts (under the flag a gap and a time point
-/// only a claim names have their numbers as timestamps, without it none).
-/// verify refuses a `tp_eq_ts` flag set on any other trace
-/// ([`Trace::why_no_tp_eq_ts_oracle`]).
+/// The monitor flags verify varies. `tp_eq_ts` changes the trace: every time
+/// point from the lowest to the highest one the input names has its number as
+/// timestamp, the empty ones included, so a flag set with it is judged
+/// against VeriMon on that trace (`Completions::identity`) and a reference run
+/// under it; the others give the same verdicts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MonitorFlags {
     pub tp_eq_ts: bool,
