@@ -1321,10 +1321,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     data.reread([_lhs_frontier.frontier(), _rhs_frontier.frontier()]);
                     let drained = data.drained();
                     // Inside a LETPAST cycle a feedback input never drains --
-                    // its floor is this operator's own published capability
-                    // reflected back and raised by `By(1)` -- so `drained`
-                    // alone leaves the tail chasing itself for ever. The time
-                    // input is the non-circular authority that ends it.
+                    // its floor includes this operator's own published
+                    // capability reflected back and raised by the guards on
+                    // the loop -- so `drained` alone leaves the tail chasing
+                    // itself for ever. The time input is the non-circular
+                    // authority that ends it.
                     let ceiling =
                         time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
                     let owed = if drained {

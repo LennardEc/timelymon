@@ -1537,20 +1537,28 @@ Three layers to the answer, one per clause:
    `By(1)` summary, which widens `covering(0, e)` to `open(1)`. The loop edge re-injects that open
    element into every in-cycle frontier, so the live set is `[0,0] union [1, inf) = [0, inf)` and
    nothing above the straggler ever settles, inside the cycle or in what it publishes.
-3. **For genuine recursion this is CORRECT, not a defect.** `rec` at t depends on `rec` in a past
-   window, transitively chaining down to the straggler: even with bounded windows the dependency
-   CHAIN is unbounded, so no sound tracker could settle negative knowledge above an unresolved
-   time-point. The summary widening that pins the tail is the same widening that terminates
-   cyclic progress computation; a bound-preserving summary is either unsound (window reach
-   exceeds any static bound, OPEN ISSUE 2's original statement) or non-terminating (the antichain
-   closure grows). The progress plane is faithfully reporting the semantics.
+3. **For genuine recursion this prefix is what the fixed summaries force, not what the semantics
+   force** (corrected 2026-10-18; the clause first said that no sound tracker could settle
+   anything above an unresolved time point). With path summaries that know nothing of
+   timestamps, every bounded element that passes a guard's `By(1)` comes back as `open(lo+1)`, so
+   the loop frontier is prefix-shaped, and that prefix is the best a frontier-shaped release can
+   do. The semantics allow more. `rec` at t depends on `rec` in a past window, but a
+   bounded-window chain breaks at any timestamp gap wider than the window's end, and per key at
+   a breaker such as `NOT A`; above such a break a time point can be settled while a live
+   stretch below it is not. Releasing there needs a timestamp-aware release rule inside the
+   operators, not a different frontier. The summary widening that pins the tail is the same
+   widening that terminates cyclic progress computation; a bound-preserving static summary is
+   either unsound (window reach exceeds any static bound, OPEN ISSUE 2's original statement) or
+   non-terminating (the antichain closure grows). The progress plane reports what a
+   timestamp-free summary can know.
 
 Two footnotes that keep the result honest:
 
 - POSITIVE verdicts stream regardless: the recursive formula itself streams 7243 of 7243 before
   close under BOTH gates, because the in-cycle union/once emit satisfactions eagerly under
   message capabilities. Only settledness-GATED consumers (anti-join negation, aggregation
-  release) are pinned, and those are exactly the ones semantics forces to wait.
+  release) are pinned: they wait for the loop's prefix, which on a trace with no break in the
+  dependency chain is exactly what the semantics force (see clause 3 for where it is not).
 - The LETPAST formulas used throughout this campaign's aggregation work are DEGENERATE: their
   bodies never reference `rec` (verified in the routed plan), yet the planner wires the feedback
   loop anyway, so they inherit the pin vacuously. That is the one fixable artifact here, and the
@@ -1634,11 +1642,14 @@ never does), where everything below the straggler is semantically settleable.
 | non-recursive control (`ONCE [0,3] B`) | 310 | **595** of 605 |
 
 The control proves the fixture exposes a real, exploitable gap. The recursion row shows that
-every verdict in the set lives below the straggler, and ALL of them stream under the PREFIX gate
-already: the settled machinery has nothing to add because above-straggler knowledge is
-transitively poisoned by the recursion, exactly as the cycle analysis predicted. Recursion
-converts any gap into a prefix, so the pinned `open(straggler+1)` tail the cycle publishes is not
-merely what the summaries force, it is the SEMANTIC OPTIMUM for a frontier-shaped release.
+every verdict in the set lives below the late fact, and ALL of them stream under the PREFIX gate
+already: on this fixture the settled machinery has nothing to add. Corrected 2026-10-18: that
+is a fact of this fixture, which offers no verdict above the late fact; it does not show that no
+trace does. A bounded-window chain breaks at a timestamp gap wider than the window's end, and
+per key at a breaker such as `NOT A`, and above such a break the semantics settle time points
+that the loop's prefix-shaped frontier leaves live. The pinned `open(late fact + 1)` tail the
+cycle publishes is what the fixed summaries force, the best a frontier-shaped release can do,
+not the semantic optimum.
 
 One boundary case worth recording for the other research track: a recursion with a data-implied
 bound, e.g. `rec = B AND (...)`, has `rec(t) <= B(t)`, so `NOT rec` at a B-absent tp is knowable

@@ -2053,15 +2053,19 @@ fn build_let_past(name: String, args: Vec<Arg>, alpha: Expr, beta: Expr) -> Expr
     // shadowing by inner Lets already handled by the walk.
     //
     // Lowering matters beyond tidiness. The LETPAST arm wires a timely
-    // feedback loop and builds the whole subtree with `is_in_let_past`, which
-    // keeps the widening `By(1)` summaries and routes aggregations to the
-    // *_let_past operator variants. A loop that carries no dependency still
-    // pins progress: any bounded claim at a straggler held in-cycle returns
-    // through the strict-past guard's summary as `open(lo + 1)`, so the
-    // subtree's published frontier can never carry a gap (measured:
-    // `[TimePoint(0), Interval(1, MAX)]` pinned for a whole run). A
-    // non-recursive binding gets none of that machinery and inherits the gap
-    // transparency of its body.
+    // feedback loop and builds every operator whose operand reads the binding
+    // with its LETPAST roles, which keep the widening `By(1)` summaries and
+    // route aggregations to the *_let_past operator variants. A loop that
+    // carries no dependency still pins progress: any bounded claim at a late
+    // fact held in the loop returns through the strict-past guard's summary
+    // as `open(lo + 1)`, so the subtree's published frontier can never carry
+    // a gap (measured: `[TimePoint(0), Interval(1, MAX)]` pinned for a whole
+    // run). A non-recursive binding gets none of that machinery and inherits
+    // the gap transparency of its body. For a genuine recursion the prefix is
+    // what the fixed, timestamp-free summaries force, the best a
+    // frontier-shaped release can do; the semantics allow more, since a
+    // bounded-window chain breaks at a timestamp gap wider than the window's
+    // end, and per key at a breaker such as `NOT A`.
     if slp(&name, args.len(), &alpha) == RecSafety::U {
         return build_let_simple(name, args, alpha, beta);
     }

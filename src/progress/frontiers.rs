@@ -142,9 +142,9 @@ impl<'a> Frontiers<'a> {
 /// every message delivered (measured with the anti-join's `rel_max_tp`
 /// standing in: 2 verdicts where the uncapped run gave 92). It is also the
 /// only non-circular authority inside a LETPAST cycle, where a feedback
-/// input's floor is the operator's own published capability raised by the
-/// guard's `By(1)`; read as evidence, the owed tail chases itself one time
-/// point per activation (2.9M `SETTLED` lines on a 24-time-point trace). A
+/// input's floor includes the operator's own published capability raised by
+/// the guards on the loop; read as evidence, the owed tail chases itself one
+/// time point per activation (2.9M `SETTLED` lines on a 24-time-point trace). A
 /// claim wholly above the ceiling is vacuous, since an operator emits only at
 /// time points that exist, so dropping it loses nothing and breaks that
 /// recurrence. Each caller keeps its own strictness against the ceiling.

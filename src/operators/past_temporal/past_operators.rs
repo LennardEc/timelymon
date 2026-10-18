@@ -103,12 +103,19 @@ fn erosion_anchor_ts(obs_seq: &mut ObservationSequence, region_lo: usize) -> Opt
 /// nor at/above the time tail is resolved. Pendency is a TIME-side notion; a
 /// tp with a pending beta but a delivered date is resolved.
 ///
-/// The open part of the DATA frontier is deliberately ignored: waiting on the
-/// data input's open tail is the LETPAST deadlock. Bounded data islands ARE
-/// claimed. On a feedback input they mirror in-flight feedback messages and
-/// exact capabilities upstream on the loop, which retire with them, but also
-/// this operator's own bounded capabilities, reflected back unchanged through
-/// the `By(0)` feedback edge. Their reach is therefore always taken from the
+/// The open tail joins the time input and the ports of `tail_frontiers`: the
+/// deadlock-safe ports and, on the LETPAST cycle, a port read negated (the
+/// left operand of NOT SINCE) or the left operand of SINCE, whose floor
+/// climbs one trip round the loop per activation up to the time domain's
+/// ceiling. The open part of a feedback port's frontier is deliberately
+/// ignored: waiting on it is the LETPAST deadlock. Its bounded elements ARE
+/// claimed, as best effort. They are what can still arrive there: rounds in
+/// flight and exact capabilities upstream on the loop, which retire with
+/// them; live stretches of base predicates joined into the loop after the
+/// guard; live stretches of the time input passed through a two-input
+/// guard's time input; other operators' claims on the loop; and this
+/// operator's own bounded capabilities, reflected back unchanged through the
+/// `By(0)` feedback edge. Their reach is therefore always taken from the
 /// first resolved date ABOVE the island: a claim then ends strictly above its
 /// island, no capability parents the claim of its own reflection, and nothing
 /// pins teardown.
@@ -163,12 +170,12 @@ fn owed_hulls<'a, 'f: 'a>(
         }
     }
 
-    // The TIME DOMAIN CEILING. The tail below folds the deadlock-safe data
-    // inputs' open elements, and around a LETPAST cycle one of those is this
-    // operator's own output shifted up by the guard's `By(1)`: publish
-    // `open(f)`, it returns as `open(f+1)`, and the tail chases itself one tp
-    // per activation without bound (measured: 1.9M `SETTLED` lines on a 24-tp
-    // trace). A claim lying wholly above the ceiling is vacuous, because the
+    // The TIME DOMAIN CEILING. The tail below folds the tail ports' open
+    // elements, and on a LETPAST cycle a tail port that reads the feedback
+    // holds this operator's own output raised by the guards on the loop:
+    // publish `open(f)`, it returns as `open(f+1)`, and the tail chases itself
+    // one tp per activation without bound (measured: 1.9M `SETTLED` lines on a
+    // 24-tp trace). A claim lying wholly above the ceiling is vacuous, because the
     // time input is the sole authority on which tps exist and a past operator
     // only emits at existing tps, so dropping it loses nothing and breaks the
     // recurrence.
@@ -190,7 +197,7 @@ fn owed_hulls<'a, 'f: 'a>(
     };
 
     // One claim per island, tagged by source class. GUARANTEED islands come
-    // from the time input and the tail-joining data inputs: they can only
+    // from the time input and the tail ports: they can only
     // emerge from open elements already inside the floor, so their claims
     // (and unboundable-reach folds into the open floor) always have a
     // covering parent. BEST-EFFORT islands come from the feedback-capable
