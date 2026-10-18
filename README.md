@@ -11,6 +11,18 @@
 - **sed**
 - **jq**
 
+### memcap: a memory and time limit for a run
+macOS does not enforce `ulimit -v` or `ulimit -d`, so a run whose memory grows without bound can drive the machine into swap. `memcap`, built with the project (`target/release/memcap`), runs a command and kills every process of the run (SIGKILL) when one of them has a physical footprint above the per-process limit, when their footprints sum to more than the total limit, when the time limit passes, or when memcap itself receives SIGHUP, SIGINT or SIGTERM:
+```sh
+./target/release/memcap <per-process MB> <total MB> <seconds> [--peak FILE] -- command [args...]
+./target/release/memcap 8192 8192 600 --peak peak.txt -- ./target/release/timelymon "ONCE[0,10] A(a,b)" data/RV24/Linear/Linear_200.csv -w 1 -m 0
+./target/release/memcap 8192 8192 2400 -- cargo test --release
+```
+- The processes of a run are the command's process group (the command leads a new one) and every descendant of the command, also one that leads a process group of its own. When the command exits by itself, what is left of them is killed too: its process group, and the descendants in other groups that the last measurement saw.
+- The footprint is what Activity Monitor shows on macOS (resident and compressed memory) and resident plus swapped memory (`VmRSS` + `VmSwap`) on Linux. It is measured every 50 ms, so a process can pass a limit by what it allocates in that time before it is killed. On other systems only the time limit holds.
+- Exit code: the command's own (128 + n when signal n ended it); 123 when a memory limit stopped the run, 124 when the time limit did, 128 + n when memcap received signal n; 2 for a usage error, 127 when the command cannot be started. The reason for a stop goes to stderr.
+- `--peak FILE` writes the highest footprints seen, of one process and of all together: `peak_process_mb=P peak_total_mb=T`.
+
 
 ## Download the Project
 ### Clone Repository

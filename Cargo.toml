@@ -54,3 +54,7 @@ path = "src/bin/claim_gen.rs"
 [[bin]]
 name = "scale"
 path = "src/bin/scale.rs"
+
+[[bin]]
+name = "memcap"
+path = "src/bin/memcap.rs"

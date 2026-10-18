@@ -2,6 +2,7 @@ pub mod claims;
 pub mod count_ahead;
 pub mod deadline;
 pub mod external_inputs;
+pub mod memcap;
 pub mod paths;
 pub mod prefixed;
 pub mod scale;
