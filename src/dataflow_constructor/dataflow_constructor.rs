@@ -54,6 +54,7 @@ use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
 use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
 use crate::parser::signature_parser::{constant_to_sig_type, SigType};
+use crate::operators::data_structures::observation_sequence::TimestampLookup;
 use crate::progress::TraceDomain;
 use crate::timeunits::TimeInterval;
 use crate::types::DistributeOperator::{Relational, Temporal};
@@ -393,11 +394,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                 let mut new_options = options.clone();
                 new_options.set_is_in_let_past(true);
                 // The recursion unfolds one feedback round per time point the
-                // time stream gives a timestamp. Answering by arithmetic, the
-                // body would know every later timestamp at once and unfold the
-                // fixpoint ahead of the clock without end, so it keeps the
-                // observation sequence the time stream fills.
-                new_options.set_tp_eq_ts(false);
+                // time stream names. Answering by arithmetic, the body would
+                // know every later timestamp at once and unfold the fixpoint
+                // ahead of the clock without end, so it knows the timestamps of
+                // the time points the time stream named only.
+                new_options.set_lookup(options.lookup().in_trace());
 
                 let (alpha_sig, alpha_attrs, alpha_stream) =
                     self.create_stream_from_evaluation_plan(*alpha, new_options.clone(), let_map);
@@ -826,7 +827,11 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                     )
                 } else {
                     let mut once_options = options.clone();
-                    once_options.set_tp_eq_ts(answers_by_arithmetic(&plan, cut, let_map));
+                    once_options.set_lookup(if answers_by_arithmetic(&plan, cut, let_map) {
+                        TimestampLookup::Identity
+                    } else {
+                        options.lookup().in_trace()
+                    });
                     (
                         sig,
                         at.clone(),

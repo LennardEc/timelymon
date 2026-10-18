@@ -3,7 +3,8 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervalsReturn, ObservationSequence, TimeSeq,
 };
-use crate::operators::temporal_shared_functions::build_range;
+use crate::operators::temporal_shared_functions::{build_range, message_selector, with_undated_neighbours};
+use crate::progress::time_message::TimeMessage;
 use crate::timeunits::TimeInterval;
 use std::ops::Range;
 
@@ -57,6 +58,46 @@ pub(crate) fn eventually_relevant_range_a_inf(
         InfinityIntervalsReturn::Interval(a, b) => Some(build_range(a..b + 1, tp)),
         _ => Some(tp..tp),
     }
+}
+
+/// The selector of an UNTIL sweep over the time message `m` (UNTIL and its
+/// aggregation): the time points whose alphas a timestamp of `m` can reach.
+pub(crate) fn until_message_selector(
+    m: &TimeMessage,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+) -> Option<Range<usize>> {
+    let (lower, upper) = m.future_bounds(&interval);
+    message_selector(m, |t| {
+        if interval.is_infinite() {
+            eventually_relevant_range_a_inf(lower, obs_seq, t)
+        } else if interval.get_start() == 0 {
+            eventually_relevant_range_0_b(lower, upper, obs_seq, t)
+        } else {
+            eventually_relevant_range_a_b(lower, upper, obs_seq, t)
+        }
+    })
+}
+
+/// The selector of an EVENTUALLY sweep over the time message `m` (EVENTUALLY
+/// and its aggregation): the time points whose betas a timestamp of `m` can
+/// reach, and under a bounded window those at the time points without a
+/// timestamp next to one.
+pub(crate) fn eventually_message_selector(
+    m: &TimeMessage,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+) -> Option<Range<usize>> {
+    let (lower, upper) = m.future_bounds(&interval);
+    message_selector(m, |t| {
+        if interval.is_infinite() {
+            eventually_relevant_range_a_inf(lower, obs_seq, t)
+        } else {
+            let relevant_range =
+                if interval.get_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+            relevant_range(lower, upper, obs_seq, t).map(|range| with_undated_neighbours(range, t, obs_seq))
+        }
+    })
 }
 
 pub(crate) fn eventually_relevant_range_0_b_special(

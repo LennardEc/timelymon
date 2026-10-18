@@ -6,6 +6,8 @@ pub mod let_stream;
 pub mod non_temporal_shared_functions;
 pub mod past_temporal;
 pub mod quantifiers;
+#[cfg(test)]
+mod range_sweep_test;
 pub mod relational;
 pub mod skipped_sweep;
 pub mod source;

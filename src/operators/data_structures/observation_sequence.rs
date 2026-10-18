@@ -505,6 +505,10 @@ pub enum TimeMode {
     Past,
 }
 
+/// The widest `range_query` under the identities, which answer it with one
+/// segment per time point; its only caller under them asks for one.
+const RANGE_QUERY_SPAN: usize = 1 << 16;
+
 /// Maximum number of segments per inner chunk. Deliberately tiny in test builds so
 /// chunk splits, whole-chunk drops and chunk-boundary searches are exercised
 /// constantly by the existing unit tests and by the differential fuzz.
@@ -547,21 +551,20 @@ pub struct ObservationSequence {
     // drop whole leading segments; segments never merge)
     cleaned_below: usize,
     max_chunk: usize,
-    // tp = ts mode: the timestamp lookup is the identity. Every time point has
-    // its own number as timestamp before its time message arrives, so the store
-    // stays empty and every query is answered in closed form, exactly as a store
-    // holding Literal(t, t) for every t >= cleaned_below would answer it. Only
-    // `cleaned_up` and `cleaned_below` are kept, because pruning stays
-    // observable (the future searches), plus `trace`.
-    identity: bool,
-    // tp = ts mode: the trace domain the time messages named (`insert` names
-    // its tp). Which time points belong to the trace is a question of the
-    // input, not of timestamps, so the lookups above do not read it; the
-    // operator reads it where a verdict could fall outside the trace
-    // (`trace_domain`). `highest_resolved_tp` answers its highest instead of
-    // an unbounded tp: its callers bound a range end by it and add one, and
+    // How a timestamp is looked up (see `TimestampLookup`). Under both
+    // identities the store stays empty and every query is answered in closed
+    // form; only `cleaned_up` and `cleaned_below` are kept, because pruning
+    // stays observable (the future searches), plus `trace`.
+    lookup: TimestampLookup,
+    // Under the identities: the time points the time messages named. Under
+    // `Identity` the lookups do not read it: which time points belong to the
+    // trace is a question of the input, not of timestamps, and the operator
+    // reads it where a verdict could fall outside the trace (`trace_domain`).
+    // `highest_resolved_tp` answers its highest instead of an unbounded tp:
+    // its callers bound a range end by it and add one, and
     // `time_domain_ceiling` closes the time domain there, at the highest time
-    // point the input names, the end of the trace.
+    // point the input names, the end of the trace. Under `IdentityInTrace`
+    // it is the domain of the timestamps (`TraceView`).
     trace: TraceDomain,
     // ---- query caches --------------------------------------------------------
     // Everything below is DERIVED from `chunks`/`cleaned_up` and is thrown away by
@@ -592,42 +595,203 @@ enum TsQuery {
     Upper(usize),
 }
 
+/// How an operator looks up the timestamp of a time point.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimestampLookup {
+    /// Without `--tp-eq-ts`: the timestamps the time messages carry, kept in
+    /// the store.
+    #[default]
+    Given,
+    /// Under `--tp-eq-ts`: every time point's timestamp is its number, known
+    /// before any time message names it.
+    Identity,
+    /// Under `--tp-eq-ts`: every time point of the trace has its number as its
+    /// timestamp, and only those have one, as far as the time messages have
+    /// named them. It answers as the store that one message per time point
+    /// would fill (`TraceView`), whatever ranges the messages carry.
+    IdentityInTrace,
+}
+
+impl TimestampLookup {
+    /// The lookup of a run: `Identity` under `--tp-eq-ts`, else `Given`.
+    pub fn for_run(tp_eq_ts: bool) -> Self {
+        if tp_eq_ts {
+            TimestampLookup::Identity
+        } else {
+            TimestampLookup::Given
+        }
+    }
+
+    /// The lookup for an operator that knows a timestamp only once a time
+    /// message names its time point: `Identity` becomes `IdentityInTrace`.
+    pub fn in_trace(self) -> Self {
+        match self {
+            TimestampLookup::Identity => TimestampLookup::IdentityInTrace,
+            other => other,
+        }
+    }
+
+    /// Whether the run is under `--tp-eq-ts`.
+    pub fn tp_eq_ts(self) -> bool {
+        self != TimestampLookup::Given
+    }
+}
+
+/// A sequence of segments read by global index: the store's chunks
+/// (`GlobalView`) or the closed form of `IdentityInTrace` (`TraceView`). The
+/// timestamp-directed queries run on either.
+trait SegmentView {
+    fn len(&self) -> usize;
+    fn seg(&self, gi: usize) -> InfinityIntervals;
+}
+
+/// `IdentityInTrace` in closed form: the segments of the store fed
+/// `insert(t, t)` for every time point `t` the time messages named, one at a
+/// time. Before anything is named it is the sentinel `InfInterval(0, 0)`
+/// alone. Afterwards: the unknown stretch from 0 to below the lowest named
+/// time point, as long as no clean-up has passed it; one `Literal(t, t)` for
+/// every named time point from `cleaned_below` on (a clean-up drops the ones
+/// below, and the store refuses a time point below it later); the sentinel
+/// above the highest. Its size does not grow with the number of time points.
+#[derive(Clone, Copy, Debug)]
+struct TraceView {
+    /// The lowest and the highest named time point.
+    bounds: Option<(usize, usize)>,
+    cleaned_below: usize,
+}
+
+impl TraceView {
+    fn new(bounds: Option<(usize, usize)>, cleaned_below: usize) -> Self {
+        debug_assert!(
+            bounds.map_or(cleaned_below == 0, |(_, hi)| cleaned_below <= hi + 1),
+            "cleaned below {cleaned_below} of the trace {bounds:?}"
+        );
+        TraceView { bounds, cleaned_below }
+    }
+
+    /// The lowest named time point while the unknown stretch below it leads.
+    fn below(&self) -> Option<usize> {
+        self.bounds.map(|(lo, _)| lo).filter(|lo| *lo > 0 && self.cleaned_below == 0)
+    }
+
+    /// The first `Literal` and how many there are.
+    fn literals(&self) -> (usize, usize) {
+        match self.bounds {
+            None => (0, 0),
+            Some((lo, hi)) => {
+                let first = lo.max(self.cleaned_below);
+                (first, (hi + 1).saturating_sub(first))
+            }
+        }
+    }
+
+    /// The highest time point with a `Literal`.
+    fn highest_literal(&self) -> Option<usize> {
+        let (first, count) = self.literals();
+        (count > 0).then(|| first + count - 1)
+    }
+
+    /// The index of the segment containing `tp`, or of the first one above it.
+    fn locate_find(&self, tp: usize) -> usize {
+        let Some((_, hi)) = self.bounds else {
+            return 0;
+        };
+        if self.below().is_some_and(|lo| tp < lo) {
+            return 0;
+        }
+        let base = usize::from(self.below().is_some());
+        let (first, count) = self.literals();
+        if tp < first {
+            base
+        } else if tp <= hi {
+            base + (tp - first)
+        } else {
+            base + count
+        }
+    }
+
+    /// The index of the segment containing `tp`, or of the last one when none
+    /// does.
+    fn locate_bin(&self, tp: usize) -> usize {
+        let contained = self.bounds.is_none() || self.below().is_some() || tp >= self.literals().0;
+        if contained {
+            self.locate_find(tp)
+        } else {
+            self.len() - 1
+        }
+    }
+}
+
+impl SegmentView for TraceView {
+    fn len(&self) -> usize {
+        match self.bounds {
+            None => 1,
+            Some(_) => usize::from(self.below().is_some()) + self.literals().1 + 1,
+        }
+    }
+
+    fn seg(&self, gi: usize) -> InfinityIntervals {
+        debug_assert!(gi < self.len(), "segment {gi} of {self:?}");
+        let Some((_, hi)) = self.bounds else {
+            return InfInterval(0, 0);
+        };
+        let mut i = gi;
+        if let Some(lo) = self.below() {
+            if i == 0 {
+                return Interval(0, lo - 1, 0, lo);
+            }
+            i -= 1;
+        }
+        let (first, count) = self.literals();
+        if i < count {
+            Literal(first + i, first + i)
+        } else {
+            InfInterval(hi + 1, hi)
+        }
+    }
+}
+
 impl ObservationSequence {
-    /// The tp = ts sequence (see `identity`): nothing is stored, `insert` only
-    /// names its time point in the trace domain, and every time point has its
-    /// number as its timestamp.
-    pub fn init_identity() -> Self {
+    /// A sequence that looks timestamps up by `lookup`.
+    pub fn new(lookup: TimestampLookup) -> Self {
         let mut seq = Self::init();
-        seq.identity = true;
+        seq.lookup = lookup;
         seq
     }
 
-    /// `init_identity` when the input promises tp = ts, the dated store otherwise.
-    pub fn init_for(tp_eq_ts: bool) -> Self {
-        if tp_eq_ts {
-            Self::init_identity()
-        } else {
-            Self::init()
-        }
+    /// The tp = ts sequence: nothing is stored, `insert` only names its time
+    /// point in the trace domain, and every time point has its number as its
+    /// timestamp.
+    pub fn init_identity() -> Self {
+        Self::new(TimestampLookup::Identity)
+    }
+
+    pub fn lookup(&self) -> TimestampLookup {
+        self.lookup
     }
 
     /// The time points of `m` have their timestamps: the store records the
-    /// one it carries, the identity names them in its trace domain.
+    /// one it carries, the identities name them in their trace domain.
     pub fn name(&mut self, m: &TimeMessage) {
-        if self.identity {
-            debug_assert_eq!(m.ts, m.lo, "tp = ts sequence fed a tp != ts");
-            self.trace.name_range(m.lo, m.hi);
-        } else {
+        if self.lookup == TimestampLookup::Given {
             debug_assert_eq!(m.lo, m.hi, "the store takes one time point per message");
             self.insert(m.lo, m.ts);
+        } else {
+            debug_assert_eq!(m.ts, m.lo, "tp = ts sequence fed a tp != ts");
+            self.trace.name_range(m.lo, m.hi);
         }
     }
 
-    /// The time points the time messages named, in tp = ts mode; `None` for the
-    /// store the time stream fills, whose time points are the ones it holds a
-    /// timestamp for.
+    /// The time points the time messages named, when timestamps are answered
+    /// by the identity everywhere; `None` for the sequences that answer for
+    /// the time points they hold a timestamp for.
     pub(crate) fn trace_domain(&self) -> Option<&TraceDomain> {
-        self.identity.then_some(&self.trace)
+        (self.lookup == TimestampLookup::Identity).then_some(&self.trace)
+    }
+
+    /// The closed form of `IdentityInTrace`.
+    fn trace_view(&self) -> TraceView {
+        TraceView::new(self.trace.bounds(), self.cleaned_below)
     }
 
     /// Closed forms of the queries on the store {Literal(t, t) | t >= cleaned_below}.
@@ -681,7 +845,7 @@ impl ObservationSequence {
             cleaned_up: false,
             cleaned_below: 0,
             max_chunk,
-            identity: false,
+            lookup: TimestampLookup::Given,
             trace: TraceDomain::default(),
             view_starts: Vec::new(),
             view_total: 0,
@@ -795,8 +959,10 @@ impl ObservationSequence {
     /// Highest timepoint whose timestamp is already resolved. The sequence keeps a
     /// trailing unresolved sentinel, so the last `Literal` sits at (or next to) the end.
     pub(crate) fn highest_resolved_tp(&self) -> Option<usize> {
-        if self.identity {
-            return self.trace.highest();
+        match self.lookup {
+            TimestampLookup::Identity => return self.trace.highest(),
+            TimestampLookup::IdentityInTrace => return self.trace_view().highest_literal(),
+            TimestampLookup::Given => {}
         }
         self.chunks
             .iter()
@@ -908,8 +1074,13 @@ impl ObservationSequence {
     /// below the covered range (with the trailing sentinel every in-range tp is
     /// contained, so this is total in valid states).
     pub(crate) fn interval_at(&self, time_point: usize) -> InfinityIntervals {
-        if self.identity {
-            return self.identity_segment(time_point);
+        match self.lookup {
+            TimestampLookup::Identity => return self.identity_segment(time_point),
+            TimestampLookup::IdentityInTrace => {
+                let view = self.trace_view();
+                return view.seg(view.locate_find(time_point));
+            }
+            TimestampLookup::Given => {}
         }
         self.seg(self.locate_find(time_point))
     }
@@ -927,14 +1098,23 @@ impl ObservationSequence {
         time_point: usize,
         frontier_tp: usize,
     ) -> InfinityIntervals {
-        if self.identity {
-            let target = time_point.max(self.cleaned_below);
-            let frontier = frontier_tp.max(self.cleaned_below);
-            return if target <= frontier {
-                Literal(target, target)
-            } else {
-                Literal(frontier + 1, frontier + 1)
-            };
+        match self.lookup {
+            TimestampLookup::Identity => {
+                let target = time_point.max(self.cleaned_below);
+                let frontier = frontier_tp.max(self.cleaned_below);
+                return if target <= frontier {
+                    Literal(target, target)
+                } else {
+                    Literal(frontier + 1, frontier + 1)
+                };
+            }
+            TimestampLookup::IdentityInTrace => {
+                let view = self.trace_view();
+                let target = view.locate_find(time_point);
+                let frontier = view.locate_find(frontier_tp);
+                return view.seg(if target <= frontier { target } else { frontier + 1 });
+            }
+            TimestampLookup::Given => {}
         }
         let target = self.locate_find(time_point);
         let frontier = self.locate_find(frontier_tp);
@@ -978,20 +1158,23 @@ impl<'a> GlobalView<'a> {
         }
     }
 
+}
+
+impl SegmentView for GlobalView<'_> {
     #[inline]
     fn len(&self) -> usize {
         self.total
     }
 
     #[inline]
-    fn get(&self, gi: usize) -> &InfinityIntervals {
+    fn seg(&self, gi: usize) -> InfinityIntervals {
         let ci = self.starts.partition_point(|&s| s <= gi) - 1;
-        &self.chunks[ci][gi - self.starts[ci]]
+        self.chunks[ci][gi - self.starts[ci]]
     }
 }
 
 /// Verbatim copy of `find_index_ts` over the global view.
-fn find_index_ts_g(view: &GlobalView, k: usize) -> Option<usize> {
+fn find_index_ts_g(view: &impl SegmentView, k: usize) -> Option<usize> {
     let mut start = 0i64;
     // Safe form: empty view yields -1 -> Some(0) instead of a usize underflow.
     let mut end = view.len() as i64 - 1;
@@ -1001,7 +1184,7 @@ fn find_index_ts_g(view: &GlobalView, k: usize) -> Option<usize> {
             return None;
         }
 
-        let comp = compare_ts(view.get(mid as usize), k);
+        let comp = compare_ts(&view.seg(mid as usize), k);
         if comp == 0 {
             return Some(mid as usize);
         } else if comp == 1 {
@@ -1014,7 +1197,7 @@ fn find_index_ts_g(view: &GlobalView, k: usize) -> Option<usize> {
 }
 
 /// Verbatim copy of `search_lower_bound` over the global view.
-fn search_lower_bound_g(view: &GlobalView, k: usize, lower_ts: usize) -> Option<usize> {
+fn search_lower_bound_g(view: &impl SegmentView, k: usize, lower_ts: usize) -> Option<usize> {
     // `k` is the binary-search landing/insertion point: every segment before it
     // is strictly below `lower_ts`. Scan forward for the first resolved Literal
     // with ts >= `lower_ts` (the successor when `lower_ts` itself is a ts-hole,
@@ -1023,8 +1206,8 @@ fn search_lower_bound_g(view: &GlobalView, k: usize, lower_ts: usize) -> Option<
     // dropped the successor whenever the landing point was 0 (leading unresolved
     // gap, or query below the first resolved ts).
     for i in k..view.len() {
-        if compare_ts(view.get(i), lower_ts) <= 0 {
-            if let Literal(_, tmp_ts) = *view.get(i) {
+        if compare_ts(&view.seg(i), lower_ts) <= 0 {
+            if let Literal(_, tmp_ts) = view.seg(i) {
                 if tmp_ts >= lower_ts {
                     return Some(i);
                 }
@@ -1038,7 +1221,7 @@ fn search_lower_bound_g(view: &GlobalView, k: usize, lower_ts: usize) -> Option<
 
 /// Verbatim copy of `search_lowest_past` over the global view.
 fn search_lowest_past_g(
-    view: &GlobalView,
+    view: &impl SegmentView,
     k: usize,
     lower_ts: usize,
     upper_ts: usize,
@@ -1053,8 +1236,8 @@ fn search_lowest_past_g(
             (0..k + 1).rev()
         };
         for i in range {
-            if compare_ts(view.get(i), lower_ts) <= 0 {
-                if let Literal(_, tmp_ts) = *view.get(i) {
+            if compare_ts(&view.seg(i), lower_ts) <= 0 {
+                if let Literal(_, tmp_ts) = view.seg(i) {
                     if tmp_ts >= lower_ts && tmp_ts <= upper_ts {
                         last_literal_set = true;
                         last_literal = i;
@@ -1071,14 +1254,14 @@ fn search_lowest_past_g(
             None
         }
     } else {
-        match *view.get(0) {
+        match view.seg(0) {
             Literal(tp, ts) => {
                 // S2: mirror search_lowest_past — at the stream start the sole
                 // candidate must also be within the window's UPPER bound.
                 if tp == 0 && upper_ts < ts {
                     return None;
                 }
-                if compare_ts(view.get(0), lower_ts) <= 0 {
+                if compare_ts(&view.seg(0), lower_ts) <= 0 {
                     Some(0)
                 } else {
                     None
@@ -1098,7 +1281,7 @@ fn search_lowest_past_g(
 
 /// Verbatim copy of `search_lowest_future` over the global view.
 fn search_lowest_future_g(
-    view: &GlobalView,
+    view: &impl SegmentView,
     k: usize,
     lower_ts: usize,
     upper_ts: usize,
@@ -1115,8 +1298,8 @@ fn search_lowest_future_g(
             (0..k + 1).rev()
         };
         for i in range {
-            if compare_ts(view.get(i), lower_ts) <= 0 {
-                if let Literal(_, tmp_ts) = *view.get(i) {
+            if compare_ts(&view.seg(i), lower_ts) <= 0 {
+                if let Literal(_, tmp_ts) = view.seg(i) {
                     if tmp_ts >= lower_ts && tmp_ts <= upper_ts {
                         last_literal_set = true;
                         last_literal = i;
@@ -1135,12 +1318,12 @@ fn search_lowest_future_g(
     } else {
         // if self.cleaned_up, value has to be exact, cannot default to zero,
         // preventing future operators to incorrectly assume that the sequence starts there
-        match *view.get(0) {
+        match view.seg(0) {
             Literal(tp, ts) => {
                 if tp == 0 && upper_ts < ts {
                     return None;
                 }
-                let comp = compare_ts(view.get(0), lower_ts);
+                let comp = compare_ts(&view.seg(0), lower_ts);
                 if cleaned_up {
                     if comp == 0 {
                         Some(0)
@@ -1169,7 +1352,7 @@ fn search_lowest_future_g(
 
 /// Verbatim copy of `search_highest` over the global view.
 fn search_highest_g(
-    view: &GlobalView,
+    view: &impl SegmentView,
     k: usize,
     lower_ts: usize,
     upper_ts: usize,
@@ -1180,8 +1363,8 @@ fn search_highest_g(
     // if the index is the last element go left to find a literal as an upper bound
     if view.len() == k + 1 {
         for i in (0..k + 1).rev() {
-            if compare_ts(view.get(i), upper_ts) >= 0 {
-                if let Literal(_, return_ts) = *view.get(i) {
+            if compare_ts(&view.seg(i), upper_ts) >= 0 {
+                if let Literal(_, return_ts) = view.seg(i) {
                     if return_ts >= lower_ts && return_ts <= upper_ts {
                         last_literal_set = true;
                         last_literal = i;
@@ -1208,8 +1391,8 @@ fn search_highest_g(
             k..view.len()
         };
         for i in range {
-            if compare_ts(view.get(i), upper_ts) >= 0 {
-                if let Literal(_, return_ts) = *view.get(i) {
+            if compare_ts(&view.seg(i), upper_ts) >= 0 {
+                if let Literal(_, return_ts) = view.seg(i) {
                     if return_ts >= lower_ts && return_ts <= upper_ts {
                         last_literal_set = true;
                         last_literal = i;
@@ -1228,13 +1411,241 @@ fn search_highest_g(
     }
 }
 
+/// `associated_interval_ts_exact` on `view`.
+fn ts_exact_on(
+    view: &impl SegmentView,
+    lower_ts: usize,
+    upper_ts: usize,
+    is_past: bool,
+    cleaned_up: bool,
+) -> InfinityIntervalsReturn {
+    let new_ind_lower = match find_index_ts_g(view, lower_ts) {
+        None => None,
+        Some(x) => {
+            if is_past {
+                search_lowest_past_g(view, x, lower_ts, upper_ts)
+            } else {
+                search_lowest_future_g(view, x, lower_ts, upper_ts, cleaned_up)
+            }
+        }
+    };
+
+    let new_ind_upper = match find_index_ts_g(view, upper_ts) {
+        None => None,
+        Some(x) => search_highest_g(view, x, lower_ts, upper_ts),
+    };
+
+    match (new_ind_lower, new_ind_upper) {
+        (Some(low_ind), Some(up_ind)) => {
+            let lower_bound_tp = if let Literal(a, _) = view.seg(low_ind) {
+                a
+            } else {
+                0
+            };
+            let upper_bound_tp = if let Literal(a, _) = view.seg(up_ind) {
+                a
+            } else {
+                0
+            };
+
+            if lower_bound_tp != upper_bound_tp {
+                InfinityIntervalsReturn::Interval(lower_bound_tp, upper_bound_tp)
+            } else {
+                InfinityIntervalsReturn::Literal(lower_bound_tp)
+            }
+        }
+        (Some(ind), None) | (None, Some(ind)) => match view.seg(ind) {
+            Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+            Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
+            InfInterval(_, _) => Empty,
+        },
+        (None, None) => Empty,
+    }
+}
+
+/// `associated_lower_bound_ts` on `view`.
+fn lower_bound_on(view: &impl SegmentView, ts: usize) -> InfinityIntervalsReturn {
+    let ind = find_index_ts_g(view, ts).unwrap_or(0);
+    // Retreat for the exact-hit arms: the lower bound is the smallest
+    // RESOLVED tp with ts(tp) >= `ts`. Under OOO resolution the equal-ts
+    // Literal run can be interleaved with unresolved gap Intervals whose
+    // low_ts bound already pins every tp inside them at >= `ts` (a gap's
+    // ts range is [low_ts, up_ts] by ts monotonicity); such gaps are
+    // crossed without becoming the answer. Stopping at the first gap
+    // instead returned a too-high tp, which permanently parked
+    // SINCE/ONCE [a,*) betas whose alpha reach ends between the true
+    // bound and the gap (OOO verdict loss).
+    let retreat = |mut best: usize, mut i: usize| -> usize {
+        while i > 0 {
+            match view.seg(i - 1) {
+                Literal(a2, b2) if b2 == ts => {
+                    best = a2;
+                    i -= 1;
+                }
+                Interval(_, _, low_ts2, _) if low_ts2 >= ts => {
+                    i -= 1;
+                }
+                _ => break,
+            }
+        }
+        best
+    };
+    match view.seg(ind) {
+        Literal(tp, a) => {
+            if a == ts {
+                // Exact hit: the binary search may land on any Literal of a
+                // run of equal timestamps; retreat over the run (crossing
+                // pinned gaps) to its smallest resolved tp.
+                return InfinityIntervalsReturn::Literal(retreat(tp, ind));
+            }
+        }
+        Interval(tp, _, a, _) => {
+            if ind > 0 && a > 0 && a == ts && tp > 0 {
+                // The gap's low_ts ties with the query, so the Literal run
+                // ending at tp-1 (index ind-1) sits exactly at `ts`; retreat
+                // over it to the run's smallest tp, mirroring the Literal arm.
+                return InfinityIntervalsReturn::Literal(retreat(tp - 1, ind));
+            }
+        }
+        _ => {}
+    }
+
+    if let Some(new_ind) = search_lower_bound_g(view, ind, ts) {
+        match view.seg(new_ind) {
+            Literal(a, _) => InfinityIntervalsReturn::Literal(a),
+            Interval(a, _, _, _) => {
+                if new_ind > 0 && a > 0 {
+                    InfinityIntervalsReturn::Literal(a - 1)
+                } else {
+                    Empty
+                }
+            }
+            _ => Empty,
+        }
+    } else {
+        Empty
+    }
+}
+
+/// `associated_upper_bound_ts` on `view`.
+fn upper_bound_on(view: &impl SegmentView, ts: usize) -> InfinityIntervalsReturn {
+    let ind = find_index_ts_g(view, ts).unwrap_or(0);
+    match view.seg(ind) {
+        Literal(a, b) => {
+            if ts >= b {
+                // Exact hit: the binary search may land on any Literal of a
+                // run of equal timestamps; the upper bound is the greatest
+                // resolved tp with ts(tp) <= ts, so advance over the run.
+                let mut best = a;
+                let mut i = ind + 1;
+                while i < view.len() {
+                    if let Literal(a2, b2) = view.seg(i) {
+                        if b2 <= ts {
+                            best = a2;
+                            i += 1;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                InfinityIntervalsReturn::Literal(best)
+            } else if ind > 0 {
+                // `ts` absent from the trace (tie/jump hole): the insertion
+                // point is the first Literal above `ts`; fall back to the
+                // predecessor, mirroring the Interval/InfInterval arms.
+                if let Literal(a2, b2) = view.seg(ind - 1) {
+                    if ts >= b2 {
+                        InfinityIntervalsReturn::Literal(a2)
+                    } else {
+                        Empty
+                    }
+                } else {
+                    Empty
+                }
+            } else {
+                Empty
+            }
+        }
+        Interval(_, _, low_ts, up_ts) => {
+            if ts == low_ts {
+                let mut bound_tp: Option<usize> = None;
+                for i in (0..ind + 1).rev() {
+                    let tmp = view.seg(i);
+                    if compare_ts(&tmp, ts) == 0 {
+                        if let Literal(a, _) = tmp {
+                            bound_tp = Some(a);
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+
+                if let Some(b_tp) = bound_tp {
+                    InfinityIntervalsReturn::Literal(b_tp)
+                } else {
+                    Empty
+                }
+            } else if ts == up_ts {
+                // The gap ends at a run of tps dated `ts`: the bound is the
+                // LAST of them, as in the Literal arm, not the first.
+                let mut bound_tp: Option<usize> = None;
+                for i in ind + 1..view.len() {
+                    if compare_ts(&view.seg(i), ts) == 0 {
+                        if let Literal(a, _) = view.seg(i) {
+                            bound_tp = Some(a);
+                        }
+                    } else {
+                        break;
+                    }
+                }
+
+                if let Some(b_tp) = bound_tp {
+                    InfinityIntervalsReturn::Literal(b_tp)
+                } else {
+                    Empty
+                }
+            } else {
+                if ind == 0 {
+                    Empty
+                } else {
+                    if let Literal(a, b) = view.seg(ind - 1) {
+                        if ts >= b {
+                            InfinityIntervalsReturn::Literal(a)
+                        } else {
+                            Empty
+                        }
+                    } else {
+                        Empty
+                    }
+                }
+            }
+        }
+        InfInterval(_, _) => {
+            if ind == 0 {
+                Empty
+            } else {
+                if let Literal(a, b) = view.seg(ind - 1) {
+                    if ts >= b {
+                        InfinityIntervalsReturn::Literal(a)
+                    } else {
+                        Empty
+                    }
+                } else {
+                    Empty
+                }
+            }
+        }
+    }
+}
+
 impl TimeSeq for ObservationSequence {
     fn init() -> Self {
         Self::new_with_max_chunk(MAX_CHUNK)
     }
 
     fn insert(self: &mut Self, time_point: usize, time_stamp: usize) {
-        if self.identity {
+        if self.lookup != TimestampLookup::Given {
             debug_assert_eq!(time_point, time_stamp, "tp = ts sequence fed a tp != ts");
             self.trace.name(time_point);
             return;
@@ -1349,11 +1760,18 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn associated_interval_tp(&mut self, time_point: usize) -> InfinityIntervalsReturn {
-        if self.identity {
-            return self.identity_tp(time_point);
-        }
-        let pos = self.locate_bin_memo(time_point);
-        match self.seg(pos) {
+        let seg = match self.lookup {
+            TimestampLookup::Identity => return self.identity_tp(time_point),
+            TimestampLookup::IdentityInTrace => {
+                let view = self.trace_view();
+                view.seg(view.locate_bin(time_point))
+            }
+            TimestampLookup::Given => {
+                let pos = self.locate_bin_memo(time_point);
+                self.seg(pos)
+            }
+        };
+        match seg {
             Literal(_, b) => InfinityIntervalsReturn::Literal(b),
             Interval(_, _, a, b) => InfinityIntervalsReturn::Interval(a, b),
             InfInterval(_, _) => Empty,
@@ -1361,11 +1779,20 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn new_associated_interval_tp(&mut self, time_point: usize) -> Option<(usize, usize)> {
-        if self.identity {
-            return (time_point >= self.cleaned_below).then_some((time_point, time_point));
-        }
-        let pos = self.locate_bin_memo(time_point);
-        match self.seg(pos) {
+        let seg = match self.lookup {
+            TimestampLookup::Identity => {
+                return (time_point >= self.cleaned_below).then_some((time_point, time_point))
+            }
+            TimestampLookup::IdentityInTrace => {
+                let view = self.trace_view();
+                view.seg(view.locate_bin(time_point))
+            }
+            TimestampLookup::Given => {
+                let pos = self.locate_bin_memo(time_point);
+                self.seg(pos)
+            }
+        };
+        match seg {
             Literal(_, b) => Some((b, b)),
             Interval(_, _, a, b) => Some((a, b)),
             InfInterval(_, _) => None,
@@ -1379,259 +1806,49 @@ impl TimeSeq for ObservationSequence {
         direction: TimeMode,
     ) -> InfinityIntervalsReturn {
         let is_past = matches!(direction, TimeMode::Past);
-        if self.identity {
-            return self.identity_ts_exact(lower_ts, upper_ts, direction);
+        match self.lookup {
+            TimestampLookup::Identity => return self.identity_ts_exact(lower_ts, upper_ts, direction),
+            TimestampLookup::IdentityInTrace => {
+                return ts_exact_on(&self.trace_view(), lower_ts, upper_ts, is_past, self.cleaned_up)
+            }
+            TimestampLookup::Given => {}
         }
         let key = TsQuery::Exact(lower_ts, upper_ts, is_past);
         if let Some(hit) = self.ts_memo.get(&key) {
             return *hit;
         }
         self.ensure_view();
-        let res = {
-            let view = self.view();
-            let new_ind_lower = match find_index_ts_g(&view, lower_ts) {
-                None => None,
-                Some(x) => {
-                    if is_past {
-                        search_lowest_past_g(&view, x, lower_ts, upper_ts)
-                    } else {
-                        search_lowest_future_g(&view, x, lower_ts, upper_ts, self.cleaned_up)
-                    }
-                }
-            };
-
-            let new_ind_upper = match find_index_ts_g(&view, upper_ts) {
-                None => None,
-                Some(x) => search_highest_g(&view, x, lower_ts, upper_ts),
-            };
-
-            match (new_ind_lower, new_ind_upper) {
-                (Some(low_ind), Some(up_ind)) => {
-                    let lower_bound_tp = if let Literal(a, _) = *view.get(low_ind) {
-                        a
-                    } else {
-                        0
-                    };
-                    let upper_bound_tp = if let Literal(a, _) = *view.get(up_ind) {
-                        a
-                    } else {
-                        0
-                    };
-
-                    if lower_bound_tp != upper_bound_tp {
-                        InfinityIntervalsReturn::Interval(lower_bound_tp, upper_bound_tp)
-                    } else {
-                        InfinityIntervalsReturn::Literal(lower_bound_tp)
-                    }
-                }
-                (Some(ind), None) | (None, Some(ind)) => match *view.get(ind) {
-                    Literal(a, _) => InfinityIntervalsReturn::Literal(a),
-                    Interval(a, b, _, _) => InfinityIntervalsReturn::Interval(a, b),
-                    InfInterval(_, _) => Empty,
-                },
-                (None, None) => Empty,
-            }
-        };
+        let res = ts_exact_on(&self.view(), lower_ts, upper_ts, is_past, self.cleaned_up);
         self.ts_memo.insert(key, res);
         res
     }
 
     fn associated_lower_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
-        if self.identity {
-            return InfinityIntervalsReturn::Literal(ts.max(self.cleaned_below));
+        match self.lookup {
+            TimestampLookup::Identity => return InfinityIntervalsReturn::Literal(ts.max(self.cleaned_below)),
+            TimestampLookup::IdentityInTrace => return lower_bound_on(&self.trace_view(), ts),
+            TimestampLookup::Given => {}
         }
         if let Some(hit) = self.ts_memo.get(&TsQuery::Lower(ts)) {
             return *hit;
         }
         self.ensure_view();
-        // Immediately-invoked closure so the body's early `return`s stay as they
-        // were while the result is still captured for the memo.
-        let res = (|| -> InfinityIntervalsReturn {
-        let view = self.view();
-        let ind = find_index_ts_g(&view, ts).unwrap_or(0);
-        // Retreat for the exact-hit arms: the lower bound is the smallest
-        // RESOLVED tp with ts(tp) >= `ts`. Under OOO resolution the equal-ts
-        // Literal run can be interleaved with unresolved gap Intervals whose
-        // low_ts bound already pins every tp inside them at >= `ts` (a gap's
-        // ts range is [low_ts, up_ts] by ts monotonicity); such gaps are
-        // crossed without becoming the answer. Stopping at the first gap
-        // instead returned a too-high tp, which permanently parked
-        // SINCE/ONCE [a,*) betas whose alpha reach ends between the true
-        // bound and the gap (OOO verdict loss).
-        let retreat = |mut best: usize, mut i: usize| -> usize {
-            while i > 0 {
-                match *view.get(i - 1) {
-                    Literal(a2, b2) if b2 == ts => {
-                        best = a2;
-                        i -= 1;
-                    }
-                    Interval(_, _, low_ts2, _) if low_ts2 >= ts => {
-                        i -= 1;
-                    }
-                    _ => break,
-                }
-            }
-            best
-        };
-        match *view.get(ind) {
-            Literal(tp, a) => {
-                if a == ts {
-                    // Exact hit: the binary search may land on any Literal of a
-                    // run of equal timestamps; retreat over the run (crossing
-                    // pinned gaps) to its smallest resolved tp.
-                    return InfinityIntervalsReturn::Literal(retreat(tp, ind));
-                }
-            }
-            Interval(tp, _, a, _) => {
-                if ind > 0 && a > 0 && a == ts && tp > 0 {
-                    // The gap's low_ts ties with the query, so the Literal run
-                    // ending at tp-1 (index ind-1) sits exactly at `ts`; retreat
-                    // over it to the run's smallest tp, mirroring the Literal arm.
-                    return InfinityIntervalsReturn::Literal(retreat(tp - 1, ind));
-                }
-            }
-            _ => {}
-        }
-
-        if let Some(new_ind) = search_lower_bound_g(&view, ind, ts) {
-            match *view.get(new_ind) {
-                Literal(a, _) => InfinityIntervalsReturn::Literal(a),
-                Interval(a, _, _, _) => {
-                    if new_ind > 0 && a > 0 {
-                        InfinityIntervalsReturn::Literal(a - 1)
-                    } else {
-                        Empty
-                    }
-                }
-                _ => Empty,
-            }
-        } else {
-            Empty
-        }
-        })();
+        let res = lower_bound_on(&self.view(), ts);
         self.ts_memo.insert(TsQuery::Lower(ts), res);
         res
     }
 
     fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
-        if self.identity {
-            return self.identity_tp(ts);
+        match self.lookup {
+            TimestampLookup::Identity => return self.identity_tp(ts),
+            TimestampLookup::IdentityInTrace => return upper_bound_on(&self.trace_view(), ts),
+            TimestampLookup::Given => {}
         }
         if let Some(hit) = self.ts_memo.get(&TsQuery::Upper(ts)) {
             return *hit;
         }
         self.ensure_view();
-        let res = {
-        let view = self.view();
-        let ind = find_index_ts_g(&view, ts).unwrap_or(0);
-        match *view.get(ind) {
-            Literal(a, b) => {
-                if ts >= b {
-                    // Exact hit: the binary search may land on any Literal of a
-                    // run of equal timestamps; the upper bound is the greatest
-                    // resolved tp with ts(tp) <= ts, so advance over the run.
-                    let mut best = a;
-                    let mut i = ind + 1;
-                    while i < view.len() {
-                        if let Literal(a2, b2) = *view.get(i) {
-                            if b2 <= ts {
-                                best = a2;
-                                i += 1;
-                                continue;
-                            }
-                        }
-                        break;
-                    }
-                    InfinityIntervalsReturn::Literal(best)
-                } else if ind > 0 {
-                    // `ts` absent from the trace (tie/jump hole): the insertion
-                    // point is the first Literal above `ts`; fall back to the
-                    // predecessor, mirroring the Interval/InfInterval arms.
-                    if let Literal(a2, b2) = *view.get(ind - 1) {
-                        if ts >= b2 {
-                            InfinityIntervalsReturn::Literal(a2)
-                        } else {
-                            Empty
-                        }
-                    } else {
-                        Empty
-                    }
-                } else {
-                    Empty
-                }
-            }
-            Interval(_, _, low_ts, up_ts) => {
-                if ts == low_ts {
-                    let mut bound_tp: Option<usize> = None;
-                    for i in (0..ind + 1).rev() {
-                        let tmp = *view.get(i);
-                        if compare_ts(&tmp, ts) == 0 {
-                            if let Literal(a, _) = tmp {
-                                bound_tp = Some(a);
-                                break;
-                            }
-                        } else {
-                            break;
-                        }
-                    }
-
-                    if let Some(b_tp) = bound_tp {
-                        InfinityIntervalsReturn::Literal(b_tp)
-                    } else {
-                        Empty
-                    }
-                } else if ts == up_ts {
-                    // The gap ends at a run of tps dated `ts`: the bound is the
-                    // LAST of them, as in the Literal arm, not the first.
-                    let mut bound_tp: Option<usize> = None;
-                    for i in ind + 1..view.len() {
-                        if compare_ts(view.get(i), ts) == 0 {
-                            if let Literal(a, _) = *view.get(i) {
-                                bound_tp = Some(a);
-                            }
-                        } else {
-                            break;
-                        }
-                    }
-
-                    if let Some(b_tp) = bound_tp {
-                        InfinityIntervalsReturn::Literal(b_tp)
-                    } else {
-                        Empty
-                    }
-                } else {
-                    if ind == 0 {
-                        Empty
-                    } else {
-                        if let Literal(a, b) = *view.get(ind - 1) {
-                            if ts >= b {
-                                InfinityIntervalsReturn::Literal(a)
-                            } else {
-                                Empty
-                            }
-                        } else {
-                            Empty
-                        }
-                    }
-                }
-            }
-            InfInterval(_, _) => {
-                if ind == 0 {
-                    Empty
-                } else {
-                    if let Literal(a, b) = *view.get(ind - 1) {
-                        if ts >= b {
-                            InfinityIntervalsReturn::Literal(a)
-                        } else {
-                            Empty
-                        }
-                    } else {
-                        Empty
-                    }
-                }
-            }
-        }
-        };
+        let res = upper_bound_on(&self.view(), ts);
         self.ts_memo.insert(TsQuery::Upper(ts), res);
         res
     }
@@ -1640,10 +1857,21 @@ impl TimeSeq for ObservationSequence {
     /// consumers (truncation_functions.rs) keep running the flat module-level
     /// helpers over the returned Vec.
     fn range_query(&mut self, low: usize, up: usize) -> Vec<InfinityIntervals> {
-        if self.identity {
-            let first = low.max(self.cleaned_below);
-            let last = up.max(self.cleaned_below);
-            return (first..=last).map(|t| Literal(t, t)).collect();
+        // Under the identities a segment per time point: only short ranges.
+        match self.lookup {
+            TimestampLookup::Identity => {
+                let first = low.max(self.cleaned_below);
+                let last = up.max(self.cleaned_below);
+                debug_assert!(last - first < RANGE_QUERY_SPAN, "range_query({low}, {up}) under the identity");
+                return (first..=last).map(|t| Literal(t, t)).collect();
+            }
+            TimestampLookup::IdentityInTrace => {
+                let view = self.trace_view();
+                let (first, last) = (view.locate_find(low), view.locate_find(up));
+                debug_assert!(last.saturating_sub(first) < RANGE_QUERY_SPAN, "range_query({low}, {up}) in the trace");
+                return (first..=last).map(|gi| view.seg(gi)).collect();
+            }
+            TimestampLookup::Given => {}
         }
         let lower = self.locate_find(low);
         let upper = self.locate_find(up);
@@ -1660,12 +1888,25 @@ impl TimeSeq for ObservationSequence {
 
     /* Frontier tp is always a Literal */
     fn clean_up_tp(&mut self, frontier_tp: usize) {
-        if self.identity {
-            if frontier_tp > self.cleaned_below {
-                self.cleaned_below = frontier_tp;
-                self.cleaned_up = true;
+        match self.lookup {
+            TimestampLookup::Identity => {
+                if frontier_tp > self.cleaned_below {
+                    self.cleaned_below = frontier_tp;
+                    self.cleaned_up = true;
+                }
+                return;
             }
-            return;
+            TimestampLookup::IdentityInTrace => {
+                // The store drops the segments below the frontier's Literal.
+                let view = self.trace_view();
+                let pos = view.locate_bin(frontier_tp);
+                if let Literal(_, _) = view.seg(pos) {
+                    self.cleaned_up |= pos > 0;
+                    self.cleaned_below = self.cleaned_below.max(frontier_tp);
+                }
+                return;
+            }
+            TimestampLookup::Given => {}
         }
         let (ci, si) = self.locate_bin(frontier_tp);
         // Drops segments and moves the bounds below: invalidate the derived caches
@@ -1694,12 +1935,31 @@ impl TimeSeq for ObservationSequence {
     }
 
     fn clean_up_ts(&mut self, frontier_ts: usize) {
-        if self.identity {
-            if frontier_ts >= self.cleaned_below {
-                self.cleaned_below = frontier_ts + 1;
-                self.cleaned_up = true;
+        match self.lookup {
+            TimestampLookup::Identity => {
+                if frontier_ts >= self.cleaned_below {
+                    self.cleaned_below = frontier_ts + 1;
+                    self.cleaned_up = true;
+                }
+                return;
             }
-            return;
+            TimestampLookup::IdentityInTrace => {
+                // The store's scan below drops the leading unknown stretch and
+                // the Literals up to the bound, as long as each ends at most
+                // at it: everything up to the bound, once the first does.
+                let view = self.trace_view();
+                let (first, count) = view.literals();
+                let leads = match view.below() {
+                    Some(lowest) => lowest <= frontier_ts,
+                    None => count > 0 && first <= frontier_ts,
+                };
+                if let (true, Some(highest)) = (leads, view.highest_literal()) {
+                    self.cleaned_below = self.cleaned_below.max(frontier_ts.min(highest) + 1);
+                    self.cleaned_up = true;
+                }
+                return;
+            }
+            TimestampLookup::Given => {}
         }
         // Scan of the leading run of segments at or below the bound, over the
         // global view: known time points with a timestamp at most `frontier_ts`,
@@ -1714,7 +1974,7 @@ impl TimeSeq for ObservationSequence {
             let view = self.view();
             let mut running_index = 0usize;
             loop {
-                match *view.get(running_index) {
+                match view.seg(running_index) {
                     Literal(tp, ts) if ts <= frontier_ts => {
                         index = Some((running_index, tp));
                     }
@@ -2509,5 +2769,120 @@ mod identity_tests {
                 assert_eq!(real.highest_resolved_tp(), ident.highest_resolved_tp(), "highest_resolved_tp: {ctx}");
             }
         }
+    }
+
+    /// `IdentityInTrace` answers every query as the store fed `insert(t, t)`
+    /// for every time point the time messages named, one time point at a
+    /// time. The domain grows by ranges from a random start, upwards and
+    /// downwards, as the source names them; an activation reads its messages
+    /// in the order of their stamps; clean-ups, queries and growth interleave,
+    /// growth below a clean-up included. The states are compared between
+    /// activations, as the operators read them.
+    #[test]
+    fn identity_in_trace_matches_a_store_fed_one_time_point_at_a_time() {
+        for seed in 1..400u64 {
+            let mut rng = XorShift(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let start = rng.below(40);
+            let mut domain: Option<(usize, usize)> = None;
+            let mut real = ObservationSequence::init();
+            let mut trace = ObservationSequence::new(TimestampLookup::IdentityInTrace);
+            for step in 0..300 {
+                let top = domain.map_or(start, |(_, hi)| hi) + 8;
+                let a = rng.below(top);
+                let b = rng.below(top);
+                let ctx = format!(
+                    "seed {seed}, step {step}, a {a}, b {b}, domain {domain:?}, cleaned_below {}",
+                    real.cleaned_below
+                );
+                match rng.below(16) {
+                    0..=2 => {
+                        // One activation: the ranges the source named since
+                        // the last one, read in the order of their stamps.
+                        let mut batch = Vec::new();
+                        for _ in 0..1 + rng.below(3) {
+                            let range = match domain {
+                                None => (start, start + rng.below(4)),
+                                Some((lo, _)) if lo > 0 && rng.below(3) == 0 => {
+                                    (lo - 1 - rng.below(lo.min(5)), lo - 1)
+                                }
+                                Some((_, hi)) => (hi + 1, hi + 1 + rng.below(5)),
+                            };
+                            domain = Some(domain.map_or(range, |(lo, hi)| (lo.min(range.0), hi.max(range.1))));
+                            batch.push(range);
+                        }
+                        batch.sort_unstable();
+                        for (lo, hi) in batch {
+                            for t in lo..=hi {
+                                real.insert(t, t);
+                            }
+                            trace.name(&TimeMessage::identity(lo, hi));
+                        }
+                    }
+                    3 => {
+                        real.clean_up_tp(a);
+                        trace.clean_up_tp(a);
+                    }
+                    4 => {
+                        real.clean_up_ts(a);
+                        trace.clean_up_ts(a);
+                    }
+                    5 => assert_eq!(real.associated_interval_tp(a), trace.associated_interval_tp(a), "interval_tp: {ctx}"),
+                    6 => assert_eq!(real.new_associated_interval_tp(a), trace.new_associated_interval_tp(a), "new_interval_tp: {ctx}"),
+                    7 => assert_eq!(
+                        real.associated_interval_ts_exact(a, b, TimeMode::Past),
+                        trace.associated_interval_ts_exact(a, b, TimeMode::Past),
+                        "ts_exact past: {ctx}"
+                    ),
+                    8 => assert_eq!(
+                        real.associated_interval_ts_exact(a, b, TimeMode::Future),
+                        trace.associated_interval_ts_exact(a, b, TimeMode::Future),
+                        "ts_exact future: {ctx}"
+                    ),
+                    9 => assert_eq!(real.associated_lower_bound_ts(a), trace.associated_lower_bound_ts(a), "lower_bound: {ctx}"),
+                    10 => assert_eq!(real.associated_upper_bound_ts(a), trace.associated_upper_bound_ts(a), "upper_bound: {ctx}"),
+                    11 => assert_eq!(real.interval_at(a), trace.interval_at(a), "interval_at: {ctx}"),
+                    12 => assert_eq!(real.interval_at_capped(a, b), trace.interval_at_capped(a, b), "interval_at_capped: {ctx}"),
+                    13 => assert_eq!(real.range_query(a.min(b), a.max(b)), trace.range_query(a.min(b), a.max(b)), "range_query: {ctx}"),
+                    _ => {
+                        // a time point the trace already has: named again
+                        if let Some((lo, hi)) = domain {
+                            let t = lo + a % (hi - lo + 1);
+                            real.insert(t, t);
+                            trace.name(&TimeMessage::identity(t, t));
+                        }
+                    }
+                }
+                assert_eq!(real.cleaned_below, trace.cleaned_below, "cleaned_below: {ctx}");
+                assert_eq!(real.cleaned_up, trace.cleaned_up, "cleaned_up: {ctx}");
+                assert_eq!(real.highest_resolved_tp(), trace.highest_resolved_tp(), "highest_resolved_tp: {ctx}");
+                let flat = real.to_flat();
+                let view = trace.trace_view();
+                assert_eq!(flat, (0..view.len()).map(|gi| view.seg(gi)).collect::<Vec<_>>(), "segments: {ctx}");
+            }
+        }
+    }
+
+    /// The closed form stays small: a range of 10^10 time points is three
+    /// segments, and the queries answer without walking it.
+    #[test]
+    fn identity_in_trace_names_a_far_range_in_constant_space() {
+        let far = 10_000_000_000usize;
+        let mut trace = ObservationSequence::new(TimestampLookup::IdentityInTrace);
+        trace.name(&TimeMessage::identity(5, 5));
+        trace.name(&TimeMessage::identity(6, far));
+        assert_eq!(trace.trace_view().len(), 1 + (far - 4) + 1);
+        assert_eq!(trace.associated_interval_tp(far - 3), InfinityIntervalsReturn::Literal(far - 3));
+        assert_eq!(trace.associated_interval_tp(far + 3), Empty);
+        assert_eq!(trace.associated_interval_tp(2), InfinityIntervalsReturn::Interval(0, 5));
+        assert_eq!(
+            trace.associated_interval_ts_exact(far - 7, far - 2, TimeMode::Past),
+            InfinityIntervalsReturn::Interval(far - 7, far - 2)
+        );
+        assert_eq!(trace.associated_upper_bound_ts(far + 9), InfinityIntervalsReturn::Literal(far));
+        assert_eq!(trace.associated_lower_bound_ts(3), InfinityIntervalsReturn::Literal(5));
+        trace.clean_up_ts(far - 1);
+        assert_eq!((trace.cleaned_below, trace.highest_resolved_tp()), (far, Some(far)));
+        trace.clean_up_tp(far);
+        assert_eq!(trace.interval_at(far + 1), InfInterval(far + 1, far));
     }
 }

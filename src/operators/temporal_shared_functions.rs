@@ -110,6 +110,13 @@ pub fn message_selector(
     }
 }
 
+/// The selector of a PREVIOUS or NEXT sweep over the time message `m`: from
+/// the time point before its first one to its last one, each of whose
+/// verdicts a timestamp of `m` can decide.
+pub fn step_selector(m: &TimeMessage) -> Range<usize> {
+    m.lo.saturating_sub(1)..m.hi + 1
+}
+
 pub fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {
     if tp < range.end {
         tp..range.end
