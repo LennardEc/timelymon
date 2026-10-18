@@ -30,7 +30,7 @@ use std::cmp::min;
 use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
-use crate::core::run::Run;
+use crate::core::run::{Run, RunSet};
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
 use crate::progress::settled::{SettledView, TopRule};
@@ -181,6 +181,120 @@ pub(crate) fn relational_owed(data: &SettledView, eos: usize) -> Vec<TDataTime> 
     let above = data.live_stretches().as_slice().iter().filter(|run| run.lo >= cursor);
     owed.extend(above.map(|run| TDataTime::covering(run.lo, run.hi)));
     owed
+}
+
+/// The end of an activation of a LETPAST relational operator (the two
+/// anti-joins and the cross product on the loop): its owed set becomes what it
+/// still owes, or empty once it is `finished`.
+///
+/// It owes every time point that is not settled on both inputs (`settled`
+/// lists the settled stretches below the inputs' tail, ascending) and every
+/// time point at which it still holds a parked alpha (`parked`, the alpha
+/// halves of an anti-join; a cross product parks nothing). Never declare
+/// settled what is still parked: a parked alpha is emitted when the negated
+/// side moves, however far both inputs have got, and an emission at a time
+/// point the set no longer covers is relabelled upward, to a time above its
+/// own. The LETPAST aggregations follow the same rule in tail form: they
+/// publish the lower of their safe floor and their lowest parked position.
+/// Nothing above the time domain's `ceiling` is owed, since an operator emits
+/// only at time points that exist.
+///
+/// The elements are the maximal stretches of what is owed, the last one open.
+/// Each lies inside one element the set already holds, so the downgrade keeps
+/// it whole: the inputs' settled sets only grow, an alpha is parked only at a
+/// time point its input had not settled yet, and the previous activation
+/// claimed every maximal stretch of what was owed then.
+///
+/// Holding a parked time point cannot hold the loop for ever. When the
+/// negated side reads the feedback, every element the operator holds starts
+/// at or above its lowest owed time point `s` and comes back to the negated
+/// side raised by at least one guard (VeriMon's condition), so nothing of the
+/// operator's own keeps the negated side live at `s`; once the negated side
+/// settles `s`, the alpha parked there is released and the lowest owed time
+/// point rises. When the negated side does not read the feedback, it settles
+/// whatever the loop holds and at the latest drains, which releases every
+/// parked alpha.
+pub(crate) fn downgrade_letpast_relational<'a, P>(
+    caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
+    settled: &[(usize, usize)],
+    parked: P,
+    ceiling: Option<usize>,
+    finished: bool,
+) where
+    P: IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha> + Clone,
+{
+    let owed = if finished { Vec::new() } else { letpast_owed(settled, parked.clone(), ceiling) };
+    crate::types::downgrade_owed_hulls(caps, (owed, Vec::new()));
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    {
+        let mut held = RunSet::new();
+        collect_parked(parked, usize::MAX, &mut held);
+        let mut covered = RunSet::new();
+        for (lo, hi) in caps.iter().filter_map(|c| c.time().bounds()) {
+            covered.insert(Run::new(lo, hi));
+        }
+        assert!(
+            held.is_subset_of(&covered),
+            "a LETPAST relational operator gave up time points it holds parked alphas at: parked {:?}, owed {:?}",
+            held.as_slice(),
+            caps.iter().map(|c| c.time().clone()).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// The owed set of [`downgrade_letpast_relational`], before the downgrade.
+fn letpast_owed<'a>(
+    settled: &[(usize, usize)],
+    parked: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
+    ceiling: Option<usize>,
+) -> Vec<TDataTime> {
+    let mut declared = RunSet::new();
+    declared.extend_sorted(settled.iter().map(|&(lo, hi)| Run::new(lo, hi)));
+    // Only a parked time point inside a settled stretch changes anything.
+    if let Some(top) = declared.end().checked_sub(1) {
+        let mut held = RunSet::new();
+        collect_parked(parked, top, &mut held);
+        if !held.is_empty() {
+            let settled = std::mem::take(&mut declared);
+            settled.subtract_into(&held, &mut declared);
+        }
+    }
+    let mut owed = Vec::new();
+    let mut cursor = 0usize;
+    for run in declared.as_slice() {
+        if run.lo > cursor {
+            // The ceiling only ever shrinks an element, so it stays inside
+            // the one that held it.
+            let end = ceiling.map_or(run.lo - 1, |c| (run.lo - 1).min(c));
+            if cursor <= end {
+                owed.push(TDataTime::covering(cursor, end));
+            }
+        }
+        cursor = cursor.max(run.hi.saturating_add(1));
+    }
+    // At `cursor == ceiling` the open element is still published, so the
+    // operator's own capability comes back as `open(ceiling + 1)` and the
+    // alphas at the last time point keep a capability for one more round.
+    // Leaving it out there loses every verdict at that time point.
+    if ceiling.map_or(true, |c| cursor <= c) {
+        owed.push(TDataTime::open(cursor));
+    }
+    owed
+}
+
+/// Adds to `out` every parked stretch of `alphas` that starts at or below
+/// `top`.
+fn collect_parked<'a>(
+    alphas: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
+    top: usize,
+    out: &mut RunSet,
+) {
+    for alpha in alphas {
+        for stretch in alpha.parked_starting_in(0, top) {
+            let (lo, hi) = stretch.flatten();
+            out.insert(Run::new(lo, hi));
+        }
+    }
 }
 
 impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
@@ -1328,29 +1442,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // authority that ends it.
                     let ceiling =
                         time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
-                    let owed = if drained {
-                        Vec::new()
-                    } else {
-                        let mut o: Vec<TDataTime> = Vec::new();
-                        let mut cursor = 0usize;
-                        for (lo, hi) in rc.settled_regions() {
-                            if lo > cursor {
-                                // Only ever SHRINKS a claim, so it stays
-                                // parentable; same clamp as `owed_hulls`.
-                                let end = ceiling.map_or(lo - 1, |c| (lo - 1).min(c));
-                                if cursor <= end {
-                                    o.push(TDataTime::covering(cursor, end));
-                                }
-                            }
-                            cursor = cursor.max(hi.saturating_add(1));
-                        }
-                        // STRICTLY greater; see `anti_join_let_past`.
-                        if ceiling.map_or(true, |c| cursor <= c) {
-                            o.push(TDataTime::open(cursor));
-                        }
-                        o
-                    };
-                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    downgrade_letpast_relational(
+                        &mut caps,
+                        &rc.settled_regions(),
+                        std::iter::empty::<&dyn AntiSatisfactionSequenceAlpha>(),
+                        ceiling,
+                        drained,
+                    );
                 }
             },
         );
@@ -1656,35 +1754,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // quiescence can never fire at all).
                     let ceiling =
                         time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
-                    let owed = if drained || quiescent {
-                        Vec::new()
-                    } else {
-                        let mut o: Vec<TDataTime> = Vec::new();
-                        let mut cursor = 0usize;
-                        for (lo, hi) in rc.settled_regions() {
-                            if lo > cursor {
-                                // The same clamp `owed_hulls` applies to a
-                                // bounded claim: it only ever SHRINKS one, so
-                                // a claim stays parentable.
-                                let end = ceiling.map_or(lo - 1, |c| (lo - 1).min(c));
-                                if cursor <= end {
-                                    o.push(TDataTime::covering(cursor, end));
-                                }
-                            }
-                            cursor = cursor.max(hi.saturating_add(1));
-                        }
-                        // STRICTLY greater, and that is load-bearing. At
-                        // `cursor == ceiling` the tail is still published, so
-                        // the reflection returns `open(ceiling + 1)` and the
-                        // alphas at the last time-point keep a parent for one
-                        // more round. `>=` here drops every verdict at that
-                        // time-point, and drops it silently in release.
-                        if ceiling.map_or(true, |c| cursor <= c) {
-                            o.push(TDataTime::open(cursor));
-                        }
-                        o
-                    };
-                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    downgrade_letpast_relational(
+                        &mut caps,
+                        &rc.settled_regions(),
+                        alpha_stash.values().map(|a| &**a),
+                        ceiling,
+                        drained || quiescent,
+                    );
                 }
             },
         );
@@ -1973,35 +2049,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // quiescence can never fire at all).
                     let ceiling =
                         time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
-                    let owed = if drained || quiescent {
-                        Vec::new()
-                    } else {
-                        let mut o: Vec<TDataTime> = Vec::new();
-                        let mut cursor = 0usize;
-                        for (lo, hi) in rc.settled_regions() {
-                            if lo > cursor {
-                                // The same clamp `owed_hulls` applies to a
-                                // bounded claim: it only ever SHRINKS one, so
-                                // a claim stays parentable.
-                                let end = ceiling.map_or(lo - 1, |c| (lo - 1).min(c));
-                                if cursor <= end {
-                                    o.push(TDataTime::covering(cursor, end));
-                                }
-                            }
-                            cursor = cursor.max(hi.saturating_add(1));
-                        }
-                        // STRICTLY greater, and that is load-bearing. At
-                        // `cursor == ceiling` the tail is still published, so
-                        // the reflection returns `open(ceiling + 1)` and the
-                        // alphas at the last time-point keep a parent for one
-                        // more round. `>=` here drops every verdict at that
-                        // time-point, and drops it silently in release.
-                        if ceiling.map_or(true, |c| cursor <= c) {
-                            o.push(TDataTime::open(cursor));
-                        }
-                        o
-                    };
-                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    downgrade_letpast_relational(
+                        &mut caps,
+                        &rc.settled_regions(),
+                        stash.values().map(|(a, _)| &**a),
+                        ceiling,
+                        drained || quiescent,
+                    );
                 }
             },
         );
@@ -2922,6 +2976,160 @@ mod relational_owed_set {
                 "lhs={lhs:?} rhs={rhs:?} eos={eos}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod letpast_owed_set {
+    //! The owed set of the LETPAST relational operators: what is not settled
+    //! on both inputs, and every time point at which an alpha is still parked.
+    use super::letpast_owed;
+    use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{
+        init_anti_satisfaction_sequence_alpha, AntiSatisfactionSequenceAlpha,
+    };
+    use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::NoneElapsed;
+    use crate::types::TDataTime::{self, TimePoint};
+    use crate::types::TransmissionRange::{self, Multiple, Single};
+    use timely::order::PartialOrder;
+
+    /// An alpha half with `stretches` parked: nothing of the negated side is
+    /// settled, so every arriving stretch is parked.
+    fn parked(stretches: &[(usize, usize)]) -> Box<dyn AntiSatisfactionSequenceAlpha> {
+        let mut alpha = init_anti_satisfaction_sequence_alpha();
+        let ranges: Vec<TransmissionRange> =
+            stretches.iter().map(|&(lo, hi)| if lo == hi { Single(lo) } else { Multiple(lo, hi) }).collect();
+        assert!(alpha.insert_alpha(ranges, NoneElapsed).is_empty());
+        alpha
+    }
+
+    fn owed(settled: &[(usize, usize)], alphas: &[Box<dyn AntiSatisfactionSequenceAlpha>], ceiling: Option<usize>) -> Vec<TDataTime> {
+        letpast_owed(settled, alphas.iter().map(|a| &**a), ceiling)
+    }
+
+    /// With nothing parked the set is the gaps between the settled stretches
+    /// and the open element above them, cut at the time domain's ceiling;
+    /// the open element stays while it starts at the ceiling.
+    #[test]
+    fn nothing_parked_owes_what_is_not_settled_up_to_the_ceiling() {
+        let settled = [(0, 2), (5, 9)];
+        let both = vec![TDataTime::covering(3, 4), TDataTime::open(10)];
+        assert_eq!(owed(&settled, &[], None), both);
+        assert_eq!(owed(&settled, &[], Some(12)), both);
+        assert_eq!(owed(&settled, &[], Some(10)), both);
+        assert_eq!(owed(&settled, &[], Some(9)), vec![TDataTime::covering(3, 4)]);
+        assert_eq!(owed(&settled, &[], Some(3)), vec![TimePoint(3)]);
+        assert_eq!(owed(&[], &[], None), vec![TDataTime::open(0)]);
+    }
+
+    /// The traced cell (lp-1, ooo-epoch/shuffled/watermark, one worker): both
+    /// inputs settled up to 18 while two keys still held alphas parked at 8
+    /// and above. Owing only what is not settled published `open(19)`, and
+    /// the later release of [8,12] and [8,11] was relabelled to 19.
+    #[test]
+    fn the_traced_cell_keeps_its_parked_alphas_owed() {
+        let alphas = vec![parked(&[(8, 12), (19, 22)]), parked(&[(8, 11), (17, 18), (20, 20)])];
+        assert_eq!(owed(&[(0, 18)], &[], None), vec![TDataTime::open(19)]);
+        assert_eq!(
+            owed(&[(0, 18)], &alphas, None),
+            vec![TDataTime::covering(8, 12), TDataTime::open(17)]
+        );
+    }
+
+    /// A parked stretch that starts in a live stretch and reaches into the
+    /// settled stretch above it keeps its part there owed.
+    #[test]
+    fn a_parked_stretch_reaching_into_a_settled_stretch_stays_owed() {
+        let alphas = vec![parked(&[(3, 6)])];
+        assert_eq!(
+            owed(&[(5, 9)], &alphas, None),
+            vec![TDataTime::covering(0, 6), TDataTime::open(10)]
+        );
+    }
+
+    /// Every settled set and parked set on the time points 0..6, the tail at
+    /// 6, each ceiling: a time point up to the ceiling is owed exactly when it
+    /// is not settled or an alpha is parked there, and the elements are the
+    /// maximal stretches of that, so no two of them touch. The parked set is
+    /// spread over two alphas, so the stretches of several keys are joined.
+    #[test]
+    fn a_time_point_is_owed_when_it_is_not_settled_or_parked() {
+        const N: usize = 6;
+        for settled_bits in 0u32..(1 << N) {
+            let settled = stretches(settled_bits);
+            for parked_bits in 0u32..(1 << N) {
+                let alphas = split(parked_bits);
+                for ceiling in [None, Some(0), Some(3), Some(N - 1), Some(N), Some(N + 2)] {
+                    let els = owed(&settled, &alphas, ceiling);
+                    for tp in 0..N + 3 {
+                        if ceiling.is_some_and(|c| tp > c) {
+                            continue;
+                        }
+                        let expected = tp >= N || settled_bits & (1 << tp) == 0 || parked_bits & (1 << tp) != 0;
+                        let covered = els.iter().any(|e| e.bounds().is_some_and(|(lo, hi)| lo <= tp && tp <= hi));
+                        assert_eq!(
+                            covered, expected,
+                            "tp {tp}: settled {settled:?}, parked {parked_bits:b}, ceiling {ceiling:?}: {els:?}"
+                        );
+                    }
+                    for pair in els.windows(2) {
+                        let (_, hi) = pair[0].bounds().unwrap();
+                        let (lo, _) = pair[1].bounds().unwrap();
+                        assert!(hi + 1 < lo, "{els:?} has touching elements");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The downgrade keeps every element whole: from one activation to the
+    /// next the inputs settle more and an alpha is parked only at a time point
+    /// its input had not settled, and then every new element lies inside an
+    /// element of the previous set, also when the time domain closes between
+    /// the two. Every such pair on the time points 0..5.
+    #[test]
+    fn every_element_lies_inside_one_the_set_held() {
+        const N: usize = 5;
+        let all = (1u32 << N) - 1;
+        for before in 0u32..(1 << N) {
+            for after in (0u32..(1 << N)).filter(|after| after & before == before) {
+                for parked_before in 0u32..(1 << N) {
+                    // released, kept, or parked anew where nothing was settled
+                    let may_park = parked_before | (all & !before);
+                    for parked_after in (0u32..(1 << N)).filter(|p| p & may_park == *p) {
+                        for (ceiling_before, ceiling_after) in [(None, None), (None, Some(3)), (Some(3), Some(3))] {
+                            let held = owed(&stretches(before), &split(parked_before), ceiling_before);
+                            let next = owed(&stretches(after), &split(parked_after), ceiling_after);
+                            for el in &next {
+                                assert!(
+                                    held.iter().any(|h| h.less_equal(el)),
+                                    "{el:?} lies inside nothing of {held:?} (settled {before:b} -> {after:b}, parked {parked_before:b} -> {parked_after:b})"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The maximal stretches of the set bits of `bits`.
+    fn stretches(bits: u32) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for tp in (0..32).filter(|tp| bits & (1 << tp) != 0) {
+            match out.last_mut() {
+                Some((_, hi)) if *hi + 1 == tp => *hi = tp,
+                _ => out.push((tp, tp)),
+            }
+        }
+        out
+    }
+
+    /// The stretches of `bits` parked alternately on two alphas.
+    fn split(bits: u32) -> Vec<Box<dyn AntiSatisfactionSequenceAlpha>> {
+        let runs = stretches(bits);
+        let (even, odd): (Vec<_>, Vec<_>) = runs.iter().enumerate().partition(|(i, _)| i % 2 == 0);
+        let pick = |v: Vec<(usize, &(usize, usize))>| v.into_iter().map(|(_, r)| *r).collect::<Vec<_>>();
+        vec![parked(&pick(even)), parked(&pick(odd))]
     }
 }
 
