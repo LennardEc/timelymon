@@ -12,19 +12,26 @@
 //! coming back through `connect_loop` (raised by the guards on the way), so
 //! its floor is no evidence that anything is settled: waiting for it is the
 //! LETPAST deadlock. Its other elements are what can still arrive there: a
-//! round still travelling (bounded, or open once it has passed a guard),
-//! another operator's capability or claim on the loop, a live stretch joined
-//! into the loop. The safe inputs' floor and whether a feedback input holds
-//! a bounded element ([`CycleInputs::round_in_flight`]) are what the
-//! quiescence tests of the LETPAST operators read; each operator keeps its
-//! own quiescence rule. Which output time points nothing still to come on
-//! the cycle can change is read from every element of every feedback input,
-//! bounded or open ([`CycleInputs::final_below`]).
+//! round still travelling (bounded, or open once it has passed a guard
+//! inside the operand), another operator's capability or claim on the loop,
+//! a live stretch joined into the loop (from a base predicate joined in after
+//! the guard, or from the time input through a two-input guard's time input).
+//! The shape of an element does not tell these apart: a live stretch is
+//! bounded like a round, and a round past a guard inside the operand is open
+//! like the operator's own capability. Its position does: the own capability
+//! comes back at or above the floor the operator published, raised by at
+//! least the guards on the loop, so whatever lies below that is something
+//! else still to come ([`CycleInputs::loop_busy`]). The safe inputs' floor
+//! and that test are what the end-of-input tests of the LETPAST operators
+//! read; each operator keeps its own end-of-input rule. Which output time
+//! points nothing still to come on the cycle can change is read from every
+//! element of every feedback input, bounded or open
+//! ([`CycleInputs::final_below`]).
 
 use crate::progress::frontiers::{Frontiers, Input, InputSet, Port};
 use crate::progress::settled::{Prefix, SettledView};
 use crate::types::{TDataTime, TpOffset};
-use timely::dataflow::operators::{Capability, InputCapability};
+use timely::dataflow::operators::{Capability, CapabilitySet, InputCapability};
 use timely::progress::frontier::AntichainRef;
 
 /// An operator as the LETPAST loop sees it: at which time points it reads
@@ -150,6 +157,10 @@ pub struct CycleInputs {
     roles: [PortRole; 2],
     /// [`port_lag`] of each port, in port order.
     lags: [usize; 2],
+    /// For each port on the cycle, the fewest time points by which this
+    /// operator's own published capability is raised on its way round the
+    /// loop back to the port ([`reflection`]); 0 for a port off the cycle.
+    reflections: [usize; 2],
     base: TpOffset,
     safe_inputs: InputSet,
     feedback_inputs: InputSet,
@@ -157,6 +168,10 @@ pub struct CycleInputs {
     /// Each data port on the cycle as last read, in port order; a port off
     /// the cycle is never read and stays empty.
     feedback: [SettledView; 2],
+    /// The lowest capability the operator held at the start of the
+    /// activation of the last reread ([`published_floor`]), `None` when it
+    /// held none.
+    published: Option<usize>,
 }
 
 impl CycleInputs {
@@ -184,11 +199,13 @@ impl CycleInputs {
         CycleInputs {
             roles: Port::ALL.map(|port| role(op, port, ports.reads_feedback(port))),
             lags: Port::ALL.map(|port| port_lag(op, port)),
+            reflections: Port::ALL.map(|port| reflection(port_lag(op, port), ports.guards_below(port))),
             base: base_summary(op, on_cycle),
             safe_inputs: inputs.minus(on_cycle),
             feedback_inputs: on_cycle,
             safe: SettledView::new(),
             feedback: [SettledView::new(), SettledView::new()],
+            published: None,
         }
     }
 
@@ -260,8 +277,11 @@ impl CycleInputs {
         self.feedback_inputs.has(Input::Data(port))
     }
 
-    /// Reads the safe inputs and each feedback input of `fr` afresh.
-    pub fn reread(&mut self, fr: Frontiers<'_>) {
+    /// Reads the safe inputs and each feedback input of `fr` afresh, with
+    /// `published` the lowest capability the operator held at the start of
+    /// this activation, before any arrival minted ([`published_floor`]).
+    pub fn reread(&mut self, fr: Frontiers<'_>, published: Option<usize>) {
+        self.published = published;
         self.safe.reread(fr.select(self.safe_inputs));
         for port in Port::ALL {
             if self.reads_feedback(port) {
@@ -341,11 +361,44 @@ impl CycleInputs {
         }
     }
 
-    /// A bounded element on an input on the cycle, wherever it lies (also
-    /// above another input's tail): a round still in flight.
-    pub fn round_in_flight(&self) -> bool {
-        self.feedback.iter().any(|view| view.stretch_elements().next().is_some())
+    /// Is something other than this operator's own capability still to come
+    /// on a feedback input?
+    ///
+    /// The capability the operator published comes back to a feedback input
+    /// at or above the published floor raised by that input's
+    /// [`reflection`], so an element lying below that is something else: a
+    /// round still travelling (bounded, or open once it has passed a guard
+    /// inside the operand), a live stretch joined into the loop, or another
+    /// operator's capability or claim on the loop. An element at or above it
+    /// counts as the own capability; in an antichain that also holds the own
+    /// capability nothing else lies there. With nothing published, every
+    /// element is something else. An input with nothing to come (empty, or
+    /// only `Top`) is not busy.
+    pub fn loop_busy(&self) -> bool {
+        Port::ALL.into_iter().filter(|port| self.reads_feedback(*port)).any(|port| {
+            self.feedback[port.index()].floor().is_some_and(|floor| {
+                self.published.map_or(true, |p| floor < p.saturating_add(self.reflections[port.index()]))
+            })
+        })
     }
+}
+
+/// The lowest time point among the capabilities in `caps`: the floor the
+/// operator has published, which comes back on its feedback inputs. Read at
+/// the start of an activation, before an arrival mints, and passed to
+/// [`CycleInputs::reread`].
+pub fn published_floor(caps: &CapabilitySet<TDataTime>) -> Option<usize> {
+    caps.iter().filter_map(|c| c.time().bounds()).map(|(lo, _)| lo).min()
+}
+
+/// The fewest time points by which an operator's own capability is raised on
+/// its way round the loop back to a port with lag `lag`, `guards_below` the
+/// fewest guards between a read of the feedback and the port (`None`: the
+/// port is off the cycle, 0). Every way back passes at least `guards_below`
+/// guards, and together with the port's own lag at least one (VeriMon's
+/// condition on LETPAST); each guard raises a time point by one.
+fn reflection(lag: usize, guards_below: Option<usize>) -> usize {
+    guards_below.map_or(0, |guards| guards.max(1usize.saturating_sub(lag)))
 }
 
 /// The role of `port` of `op`; see [`CycleInputs::new`].
@@ -401,16 +454,15 @@ mod tests {
     use timely::progress::frontier::AntichainRef;
     use timely::progress::Antichain;
 
-    /// The four LETPAST quiescence blocks' readings, frozen: the safe and
+    /// The four LETPAST end-of-input blocks' readings, frozen: the safe and
     /// feedback frontier lists split per site (past since_agg_let_past and
     /// once_agg_let_past put time among the safe inputs, the relational
-    /// twins leave it out), the safe floor and loop floor through
-    /// `settled_floor`, and the round in flight spelled inline.
+    /// twins leave it out), and the safe floor and loop floor through
+    /// `settled_floor`.
     struct Frozen {
         safe_empty: bool,
         safe_floor: Option<usize>,
         loop_floor: Option<usize>,
-        round_in_flight: bool,
         feedback_empty: bool,
     }
 
@@ -431,9 +483,6 @@ mod tests {
             safe_empty: safe_fs.is_empty(),
             safe_floor: settled_floor(safe_fs.iter().copied()),
             loop_floor: settled_floor(feedback_fs.iter().copied()),
-            round_in_flight: feedback_fs
-                .iter()
-                .any(|f| f.iter().filter_map(|el| el.bounds()).any(|(_, hi)| hi != usize::MAX)),
             feedback_empty: feedback_fs.is_empty(),
         }
     }
@@ -443,7 +492,6 @@ mod tests {
         assert_eq!(cycle.safe().floor(), want.safe_floor, "safe floor, {at}");
         let loop_floor = Port::ALL.into_iter().filter_map(|port| cycle.feedback(port).floor()).min();
         assert_eq!(loop_floor, want.loop_floor, "loop floor, {at}");
-        assert_eq!(cycle.round_in_flight(), want.round_in_flight, "round in flight, {at}");
         assert_eq!(cycle.feedback_inputs().is_empty(), want.feedback_empty, "feedback set empty, {at}");
     }
 
@@ -489,14 +537,14 @@ mod tests {
                 for starts_at_zero in [false, true] {
                     let since_agg = CycleOperator::SinceAggregation { starts_at_zero };
                     let mut past = CycleInputs::new(since_agg, InputSet::ALL, ports(lhs_cyc, rhs_cyc));
-                    past.reread(fr);
+                    past.reread(fr, None);
                     let at = format!("{since_agg:?} {at}");
                     assert_reads_like(&past, frozen(Some(time.borrow()), &data), &at);
                     assert_final_below(&past, since_agg, &data, &at);
                 }
                 let mut relational =
                     CycleInputs::new(CycleOperator::Pointwise, InputSet::DATA, ports(lhs_cyc, rhs_cyc));
-                relational.reread(fr);
+                relational.reread(fr, None);
                 assert_reads_like(&relational, frozen(None, &data), &format!("relational {at}"));
                 assert_final_below(&relational, CycleOperator::Pointwise, &data, &format!("relational {at}"));
             }
@@ -507,7 +555,7 @@ mod tests {
                     let once_agg = CycleOperator::OnceAggregation { starts_at_zero };
                     let mut once =
                         CycleInputs::new(once_agg, InputSet::TIME.union(InputSet::ALPHA), ports(on_cycle, false));
-                    once.reread(fr);
+                    once.reread(fr, None);
                     let at = format!("{once_agg:?} {time:?} {lhs:?} on cycle {on_cycle}");
                     let data = [(lhs.borrow(), on_cycle)];
                     assert_reads_like(&once, frozen(Some(time.borrow()), &data), &at);
@@ -653,7 +701,7 @@ mod tests {
             let mut cycle =
                 CycleInputs::new(OnceAggregation { starts_at_zero }, InputSet::TIME.union(InputSet::ALPHA), ports(true, false));
             let time = Antichain::new();
-            cycle.reread(Frontiers { time: time.borrow(), data: &[data.borrow()] });
+            cycle.reread(Frontiers { time: time.borrow(), data: &[data.borrow()] }, None);
             cycle.final_below()
         };
         assert_eq!(once(true, &open(4)), Some(4), "a round at 4 before the inner guard holds 4");
@@ -665,11 +713,11 @@ mod tests {
 
         let mut since = CycleInputs::new(SinceAggregation { starts_at_zero: false }, InputSet::ALL, ports(true, true));
         let (alpha, beta, time) = (open(6), Antichain::from_elem(TDataTime::Interval(3, 4)), Antichain::new());
-        since.reread(Frontiers { time: time.borrow(), data: &[alpha.borrow(), beta.borrow()] });
+        since.reread(Frontiers { time: time.borrow(), data: &[alpha.borrow(), beta.borrow()] }, None);
         assert_eq!(since.final_below(), Some(4), "the right operand at 3 reaches 4, below the left operand's 6");
         let mut off = CycleInputs::new(SinceAggregation { starts_at_zero: false }, InputSet::ALL, ports(false, true));
         let alpha = open(0);
-        off.reread(Frontiers { time: time.borrow(), data: &[alpha.borrow(), beta.borrow()] });
+        off.reread(Frontiers { time: time.borrow(), data: &[alpha.borrow(), beta.borrow()] }, None);
         assert_eq!(off.final_below(), Some(4), "a port off the cycle bounds nothing");
     }
 
@@ -705,14 +753,140 @@ mod tests {
         );
         let time = Antichain::new();
         let data = Antichain::from_elem(TDataTime::open(5));
-        cycle.reread(Frontiers { time: time.borrow(), data: &[data.borrow()] });
+        cycle.reread(Frontiers { time: time.borrow(), data: &[data.borrow()] }, None);
         assert_eq!(cycle.release_gate(true, Some(4)), Prefix::Below(5));
         assert_eq!(cycle.release_gate(true, Some(5)), Prefix::Blocked, "a message at 5 is read at 5");
         assert_eq!(cycle.release_gate(false, Some(4)), Prefix::Blocked, "the safe inputs are live");
         assert_eq!(cycle.release_gate(true, None), Prefix::Blocked, "nothing parked");
         let drained = Antichain::new();
-        cycle.reread(Frontiers { time: time.borrow(), data: &[drained.borrow()] });
+        cycle.reread(Frontiers { time: time.borrow(), data: &[drained.borrow()] }, None);
         assert_eq!(cycle.release_gate(true, Some(9)), Prefix::Below(10), "nothing can come on the cycle");
+    }
+
+    /// `loop_busy` against the frontiers spelled out: some element of a port
+    /// on the cycle starts below the published floor plus that port's
+    /// reflection (the guards below the port, and at least one with the
+    /// port's own lag), or, with nothing published, some element at all.
+    /// Over every pair of data frontiers of at most one element on 0..=5
+    /// (the empty one and `{Top}` included) and of at most two elements on
+    /// 0..=3, every on-cycle combination, 0 to 2 guards below each port and
+    /// every published floor on 0..=5 or none, for the SINCE aggregation of
+    /// both windows (whose ports have both lags) and an operator that reads
+    /// both ports at its output time point; and for the ONCE aggregation of
+    /// both windows over the one-element frontiers.
+    #[test]
+    fn loop_busy_reads_what_lies_below_the_own_capability() {
+        use CycleOperator::*;
+        let time = Antichain::from_elem(TDataTime::open(0));
+        let oracle = |op: CycleOperator, data: &[(AntichainRef<'_, TDataTime>, bool)], guards: usize, published: Option<usize>| {
+            Port::ALL.into_iter().zip(data).filter(|(_, (_, on_cycle))| *on_cycle).any(|(port, (f, _))| {
+                let reflection = guards.max(1 - port_lag(op, port));
+                f.iter()
+                    .filter_map(|el| el.bounds())
+                    .any(|(lo, _)| published.map_or(true, |p| lo < p + reflection))
+            })
+        };
+        let published_floors: Vec<Option<usize>> = std::iter::once(None).chain((0..=5).map(Some)).collect();
+        let mut check = |lhs: &Antichain<TDataTime>, rhs: &Antichain<TDataTime>| {
+            let data_ports = [lhs.borrow(), rhs.borrow()];
+            let fr = Frontiers { time: time.borrow(), data: &data_ports };
+            for (lhs_cyc, rhs_cyc) in [(false, false), (true, false), (false, true), (true, true)] {
+                let data = [(lhs.borrow(), lhs_cyc), (rhs.borrow(), rhs_cyc)];
+                for guards in 0..=2 {
+                    let mut ports = CyclePorts::NONE;
+                    if lhs_cyc {
+                        ports = ports.with(Port::Alpha, guards);
+                    }
+                    if rhs_cyc {
+                        ports = ports.with(Port::Beta, guards);
+                    }
+                    for (op, inputs) in [
+                        (SinceAggregation { starts_at_zero: false }, InputSet::ALL),
+                        (SinceAggregation { starts_at_zero: true }, InputSet::ALL),
+                        (Pointwise, InputSet::DATA),
+                    ] {
+                        let mut cycle = CycleInputs::new(op, inputs, ports);
+                        for &published in &published_floors {
+                            cycle.reread(fr, published);
+                            assert_eq!(
+                                cycle.loop_busy(),
+                                oracle(op, &data, guards, published),
+                                "{op:?} {lhs:?} {rhs:?} on cycle {lhs_cyc}/{rhs_cyc}, {guards} guards, published {published:?}"
+                            );
+                        }
+                    }
+                }
+            }
+            let unary = [lhs.borrow()];
+            let fr = Frontiers { time: time.borrow(), data: &unary };
+            for guards in 0..=2 {
+                for starts_at_zero in [false, true] {
+                    let op = OnceAggregation { starts_at_zero };
+                    let mut cycle =
+                        CycleInputs::new(op, InputSet::TIME.union(InputSet::ALPHA), CyclePorts::NONE.with(Port::Alpha, guards));
+                    for &published in &published_floors {
+                        cycle.reread(fr, published);
+                        let data = [(lhs.borrow(), true)];
+                        assert_eq!(
+                            cycle.loop_busy(),
+                            oracle(op, &data, guards, published),
+                            "{op:?} {lhs:?}, {guards} guards, published {published:?}"
+                        );
+                    }
+                }
+            }
+        };
+        let ones = antichains(5, 1);
+        for lhs in &ones {
+            for rhs in &ones {
+                check(lhs, rhs);
+            }
+        }
+        let pairs = antichains(3, 2);
+        for lhs in &pairs {
+            for rhs in &pairs {
+                check(lhs, rhs);
+            }
+        }
+    }
+
+    /// `loop_busy` on the frontiers the LETPAST operators meet at the end of
+    /// their input, for an operator that reads its feedback input at its
+    /// output time point (a window starting at 0) with one guard inside the
+    /// operand, having published `open(4)`: its own capability comes back
+    /// through that guard as `open(5)` and is not busy; a round at 3 that has
+    /// passed the guard comes back open below it and is busy (the shape that
+    /// tells it from a live stretch is gone: bounded or open, below the own
+    /// capability is busy); a live stretch below it is busy too. A port read
+    /// strictly before the output time point with no guard inside the
+    /// operand gets its own capability back unraised.
+    #[test]
+    fn loop_busy_tells_the_own_capability_from_what_is_still_to_come() {
+        use CycleOperator::*;
+        let busy = |starts_at_zero, guards, published, data: Antichain<TDataTime>| {
+            let mut cycle = CycleInputs::new(
+                OnceAggregation { starts_at_zero },
+                InputSet::TIME.union(InputSet::ALPHA),
+                CyclePorts::NONE.with(Port::Alpha, guards),
+            );
+            let time = Antichain::new();
+            cycle.reread(Frontiers { time: time.borrow(), data: &[data.borrow()] }, published);
+            cycle.loop_busy()
+        };
+        let open = |lo| Antichain::from_elem(TDataTime::open(lo));
+        assert!(!busy(true, 1, Some(4), open(5)), "the own capability back through the guard");
+        assert!(busy(true, 1, Some(4), open(4)), "a round past the guard, open below the own capability");
+        assert!(busy(true, 1, Some(4), Antichain::from_elem(TDataTime::Interval(2, 3))), "a live stretch below it");
+        let mut both = Antichain::from_elem(TDataTime::TimePoint(3));
+        both.insert(TDataTime::open(5));
+        assert!(busy(true, 1, Some(4), both), "a round in flight next to the own capability");
+        assert!(!busy(true, 1, Some(4), Antichain::new()), "nothing to come");
+        assert!(!busy(true, 1, Some(4), Antichain::from_elem(TDataTime::Top)), "only Top");
+        assert!(busy(true, 1, None, open(9)), "nothing published: every element is still to come");
+        assert!(!busy(false, 0, Some(4), open(4)), "a strict-past window with no guard inside");
+        assert!(busy(false, 0, Some(4), open(3)), "below the unraised own capability");
+        assert!(!busy(true, 2, Some(4), open(6)), "two guards inside the operand raise by two");
+        assert!(busy(true, 2, Some(4), open(5)), "below the own capability raised by two");
     }
 
     #[test]

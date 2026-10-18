@@ -38,7 +38,7 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 };
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
-use crate::progress::cycle::{CycleInputs, CycleOperator};
+use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
 use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
 
@@ -1560,6 +1560,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
                       output| {
+                    // What this operator has published, before this
+                    // activation's arrivals mint (`CycleInputs::loop_busy`).
+                    let published = published_floor(&caps);
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
@@ -1820,17 +1823,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // still goes through the single covering `emit_cover_from_set`
                     // whose owed set keeps an open tail, so the extra releases are
                     // covered by the existing clamp waiver.
-                    // QUIESCENCE, the three-input mirror of once_agg_let_past.
-                    // EITHER operand can carry the feedback: the rhs is the
-                    // strict-past guard, but that guard may equally sit inside
-                    // the lhs subtree, which is what the old "tail over
-                    // time+lhs" comment missed.
+                    // The safe inputs' floor and END OF INPUT, as in
+                    // once_agg_let_past. EITHER operand can carry the
+                    // feedback: the rhs is the strict-past guard, but that
+                    // guard may equally sit inside the lhs subtree.
                     let ceiling = time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp());
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     let fr = Frontiers { time: time_frontier.frontier(), data: &ports };
-                    cycle.reread(fr);
+                    cycle.reread(fr, published);
                     let safe_floor = cycle.safe().floor().filter(|v| ceiling.map_or(true, |c| *v <= c));
-                    let quiescent = safe_floor.is_none() && !cycle.round_in_flight();
+                    let quiescent = safe_floor.is_none() && !cycle.loop_busy();
                     let parked_before = aggreg
                         .values()
                         .filter_map(|a| a.lowest_pending_tp())
@@ -3134,6 +3136,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut all = TimedView::new();
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
+                    // What this operator has published, before this
+                    // activation's arrivals mint (`CycleInputs::loop_busy`).
+                    let published = published_floor(&caps);
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
                         if let Some((tp, _)) = time.time().bounds() {
@@ -3229,18 +3234,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // The deadlock-safe inputs' floor (a floor above the time
                     // domain's ceiling counts as drained), and QUIESCENCE,
                     // which only the end of input below reads: the safe inputs
-                    // drained and no round in flight
-                    // (`CycleInputs::round_in_flight`). The feedback input's
-                    // floor alone is no evidence that anything is settled (it
-                    // holds this operator's own capability coming back), which
-                    // is why the old all-inputs-drained test could never fire.
+                    // drained and nothing but this operator's own capability
+                    // still to come on the cycle (`CycleInputs::loop_busy`).
+                    // The feedback input's floor alone is no evidence that
+                    // anything is settled (it holds this operator's own
+                    // capability coming back), which is why the old
+                    // all-inputs-drained test could never fire.
                     let ceiling = time_domain_ceiling(time_frontier.frontier(), || obs_seq.highest_resolved_tp());
                     let on_cycle = cycle.reads_feedback(Port::Alpha);
                     let ports = [data_frontier.frontier()];
                     let fr = Frontiers { time: time_frontier.frontier(), data: &ports };
-                    cycle.reread(fr);
+                    cycle.reread(fr, published);
                     let safe_floor = cycle.safe().floor().filter(|v| ceiling.map_or(true, |c| *v <= c));
-                    let quiescent = safe_floor.is_none() && !cycle.round_in_flight();
+                    let quiescent = safe_floor.is_none() && !cycle.loop_busy();
                     let parked_before = aggreg
                         .values()
                         .filter_map(|a| a.lowest_pending_tp())

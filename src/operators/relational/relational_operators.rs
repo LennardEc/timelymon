@@ -31,7 +31,7 @@ use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
 use crate::core::run::Run;
-use crate::progress::cycle::{CycleInputs, CycleOperator};
+use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
 use crate::progress::settled::{SettledView, TopRule};
 use timely::dataflow::channels::pact::Pipeline;
@@ -1422,6 +1422,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
                       output| {
+                    // What this operator has published, which comes back on
+                    // a feedback input (`CycleInputs::loop_busy`).
+                    let published = published_floor(&caps);
                     // The domain bound. Drained every activation so the time
                     // frontier keeps advancing; the timestamps are irrelevant
                     // here, only WHICH time-points exist.
@@ -1608,23 +1611,28 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // off-cycle operand is non-circular: once it drains no
                     // further alpha can arrive and no further verdict is
                     // possible, whatever the loop edge still claims. The loop
-                    // edge cannot serve, because its floor is this operator's
-                    // own published capability reflected back through
-                    // `connect_loop` and raised by the guard's `By(1)`:
-                    // publish `open(c)`, receive `open(c+1)`. That ratchet
-                    // needs no message -- 2.9M SETTLED lines on a 24-tp trace
-                    // while every verdict stayed complete and correct.
+                    // edge cannot serve, because its floor includes this
+                    // operator's own published capability reflected back
+                    // through `connect_loop` and raised by the guards on the
+                    // loop: publish `open(c)`, receive `open(c+1)`. That
+                    // ratchet needs no message -- 2.9M SETTLED lines on a
+                    // 24-tp trace while every verdict stayed complete and
+                    // correct.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
-                    cycle.reread(Frontiers { time: time_frontier.frontier(), data: &ports });
-                    // A BOUNDED element on a feedback edge is a round still
-                    // travelling; an OPEN one is our own declaration coming
-                    // back. Parked alphas are what no frontier describes, so
-                    // they gate teardown too. Only the ALPHA side can be
-                    // concluded from: draining the negated side says nothing
-                    // about termination when the loop feeds alpha, because
-                    // more alphas keep arriving and each may still emit
-                    // (measured: reverse delivery lost 30 verdicts that way).
-                    // So require the emitting side to be off-cycle and drained.
+                    cycle.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, published);
+                    // What lies on a feedback input below the own capability
+                    // coming back is still to come there, bounded or open: a
+                    // round, a live stretch, another operator's capability or
+                    // claim (`CycleInputs::loop_busy`). Parked alphas are what
+                    // no frontier describes, so they gate teardown too. Only
+                    // the ALPHA side can be concluded from: draining the
+                    // negated side says nothing about termination when the
+                    // loop feeds alpha, because more alphas keep arriving and
+                    // each may still emit (measured: reverse delivery lost 30
+                    // verdicts that way). So require the emitting side to be
+                    // off-cycle and drained. That, with nothing parked, is
+                    // what makes emptying the owed set sound; the feedback
+                    // test only keeps the set while the loop still runs.
                     //
                     // Quiescence is the FAST path, not the only one. It does
                     // not fire when the loop feeds alpha, and with both
@@ -1634,7 +1642,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     let quiescent = !cycle.reads_feedback(Port::Alpha)
                         && !cycle.safe_inputs().is_empty()
                         && cycle.safe().floor().is_none()
-                        && !cycle.round_in_flight()
+                        && !cycle.loop_busy()
                         && alpha_stash
                             .values()
                             .filter_map(|a| a.lowest_stashed_tp())
@@ -1744,6 +1752,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
                       output| {
+                    // What this operator has published, which comes back on
+                    // a feedback input (`CycleInputs::loop_busy`).
+                    let published = published_floor(&caps);
                     // The domain bound. Drained every activation so the time
                     // frontier keeps advancing; the timestamps are irrelevant
                     // here, only WHICH time-points exist.
@@ -1917,23 +1928,28 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // off-cycle operand is non-circular: once it drains no
                     // further alpha can arrive and no further verdict is
                     // possible, whatever the loop edge still claims. The loop
-                    // edge cannot serve, because its floor is this operator's
-                    // own published capability reflected back through
-                    // `connect_loop` and raised by the guard's `By(1)`:
-                    // publish `open(c)`, receive `open(c+1)`. That ratchet
-                    // needs no message -- 2.9M SETTLED lines on a 24-tp trace
-                    // while every verdict stayed complete and correct.
+                    // edge cannot serve, because its floor includes this
+                    // operator's own published capability reflected back
+                    // through `connect_loop` and raised by the guards on the
+                    // loop: publish `open(c)`, receive `open(c+1)`. That
+                    // ratchet needs no message -- 2.9M SETTLED lines on a
+                    // 24-tp trace while every verdict stayed complete and
+                    // correct.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
-                    cycle.reread(Frontiers { time: time_frontier.frontier(), data: &ports });
-                    // A BOUNDED element on a feedback edge is a round still
-                    // travelling; an OPEN one is our own declaration coming
-                    // back. Parked alphas are what no frontier describes, so
-                    // they gate teardown too. Only the ALPHA side can be
-                    // concluded from: draining the negated side says nothing
-                    // about termination when the loop feeds alpha, because
-                    // more alphas keep arriving and each may still emit
-                    // (measured: reverse delivery lost 30 verdicts that way).
-                    // So require the emitting side to be off-cycle and drained.
+                    cycle.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, published);
+                    // What lies on a feedback input below the own capability
+                    // coming back is still to come there, bounded or open: a
+                    // round, a live stretch, another operator's capability or
+                    // claim (`CycleInputs::loop_busy`). Parked alphas are what
+                    // no frontier describes, so they gate teardown too. Only
+                    // the ALPHA side can be concluded from: draining the
+                    // negated side says nothing about termination when the
+                    // loop feeds alpha, because more alphas keep arriving and
+                    // each may still emit (measured: reverse delivery lost 30
+                    // verdicts that way). So require the emitting side to be
+                    // off-cycle and drained. That, with nothing parked, is
+                    // what makes emptying the owed set sound; the feedback
+                    // test only keeps the set while the loop still runs.
                     //
                     // Quiescence is the FAST path, not the only one. It does
                     // not fire when the loop feeds alpha, and with both
@@ -1943,7 +1959,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     let quiescent = !cycle.reads_feedback(Port::Alpha)
                         && !cycle.safe_inputs().is_empty()
                         && cycle.safe().floor().is_none()
-                        && !cycle.round_in_flight()
+                        && !cycle.loop_busy()
                         && stash
                             .values()
                             .filter_map(|(a, _)| a.lowest_stashed_tp())

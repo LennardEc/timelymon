@@ -152,3 +152,45 @@ fn once_aggregation_loops_exit_with_every_position_released() {
         }
     }
 }
+
+/// The verdicts of `lines` one time point at a time, sorted, duplicates
+/// kept: how a run groups a valuation's time points into ranges varies from
+/// run to run.
+fn per_time_point(lines: &[String]) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    for line in lines {
+        let (valuation, points) = line.split_once("): Time point(s) ").expect("a verdict line");
+        for part in points.split(", ") {
+            let (lo, hi) = part.split_once('-').unwrap_or((part, part));
+            let (lo, hi): (usize, usize) = (lo.trim().parse().unwrap(), hi.trim().parse().unwrap());
+            out.extend((lo..=hi).map(|tp| (valuation.to_string(), tp)));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// An anti-join on the loop whose left operand is off the cycle ends through
+/// its end-of-input test once that operand is drained and nothing is parked,
+/// whatever the feedback input still holds. The relational replays of
+/// tools/regression_replays.sh, whose differentials against VeriMon cover
+/// the verdicts: here every run exits, and two and four workers, on both
+/// inputs, give the one-worker verdicts.
+#[test]
+fn anti_join_loops_exit_with_every_verdict() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    let (sig, log) = (data.join("Linear/sig.sig"), data.join("Regression/letpast_cov.csv"));
+    for formula in [
+        "LETPAST rec(x,y) = (ONCE[1,5] (A(x,y) AND (NOT rec(x,y)))) IN rec(x,y)",
+        "LETPAST rec(x,y) = (ONCE[1,5] (A(x,y) AND (NOT (rec(x,y) OR B(x,y))))) IN rec(x,y)",
+    ] {
+        let want = per_time_point(&run(formula, &sig, &log, 1, false));
+        assert!(!want.is_empty(), "{formula}: no verdicts at one worker");
+        for workers in [2, 4] {
+            for stdin in [false, true] {
+                let got = per_time_point(&run(formula, &sig, &log, workers, stdin));
+                assert_eq!(got, want, "{formula} at {workers} worker(s), stdin: {stdin}");
+            }
+        }
+    }
+}
