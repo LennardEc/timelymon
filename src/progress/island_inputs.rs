@@ -58,18 +58,23 @@ impl IslandInputs {
         }
     }
 
-    fn mint(held: &[ActivateCapability<TDataTime>], tp: usize) -> Option<ActivateCapability<TDataTime>> {
-        held.iter()
-            .find(|c| c.time().less_equal(&TimePoint(tp)))
-            .map(|c| c.delayed(&TimePoint(tp)))
+    /// A capability at `stamp`, from the held one whose live stretch covers
+    /// it; `None` when none does (part of it is settled).
+    fn mint(held: &[ActivateCapability<TDataTime>], stamp: &TDataTime) -> Option<ActivateCapability<TDataTime>> {
+        held.iter().find(|c| c.time().less_equal(stamp)).map(|c| c.delayed(stamp))
     }
 
     pub fn mint_data(&self, tp: usize) -> Option<ActivateCapability<TDataTime>> {
-        Self::mint(&self.data, tp)
+        Self::mint(&self.data, &TimePoint(tp))
     }
 
     pub fn mint_time(&self, tp: usize) -> Option<ActivateCapability<TDataTime>> {
-        Self::mint(&self.time, tp)
+        self.mint_time_stamp(&TimePoint(tp))
+    }
+
+    /// A time capability at `stamp`, a time point or a range of them.
+    pub fn mint_time_stamp(&self, stamp: &TDataTime) -> Option<ActivateCapability<TDataTime>> {
+        Self::mint(&self.time, stamp)
     }
 
     /// What the claims have settled so far.
@@ -312,7 +317,9 @@ mod island_inputs {
 
     /// The real `IslandInputs` on 2,000 seeded sequences of eight claims on
     /// 0..16: both held lists (the retire loop included) are the legacy live
-    /// antichain, by spelling, after every claim.
+    /// antichain, by spelling, after every claim. A time capability for a
+    /// range is minted exactly when no time point of it is settled, so that
+    /// it lies in one live stretch, and carries the range's stamp.
     #[test]
     fn held_capabilities_are_the_legacy_live_antichain() {
         let seeds = test_seeds!();
@@ -344,6 +351,17 @@ mod island_inputs {
                         let live = !inputs.settled().contains(tp);
                         assert_eq!(inputs.mint_data(tp).is_some(), live, "mint_data({tp}) after {path:?}");
                         assert_eq!(inputs.mint_time(tp).is_some(), live, "mint_time({tp}) after {path:?}");
+                    }
+                    for lo in 0..18 {
+                        for hi in lo..18 {
+                            let stamp = TDataTime::covering(lo, hi);
+                            let live = (lo..=hi).all(|tp| !inputs.settled().contains(tp));
+                            let minted = inputs.mint_time_stamp(&stamp);
+                            assert_eq!(minted.is_some(), live, "mint_time_stamp({lo}..={hi}) after {path:?}");
+                            if let Some(cap) = minted {
+                                assert_eq!(spelled([cap.time().clone()]), spelled([stamp]), "{lo}..={hi}");
+                            }
+                        }
                     }
                 }
             }

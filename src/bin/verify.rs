@@ -479,6 +479,10 @@ fn knobs_of(args: &ProgArgs) -> ScheduleKnobs {
 }
 
 fn flags_of(args: &ProgArgs) -> MonitorFlags {
+    if args.tp_eq_ts && args.merged_connectives {
+        die("--merged-connectives cannot be combined with --tp-eq-ts: the merged connectives read one time point per \
+             time message, and under --tp-eq-ts a time message names a range of them");
+    }
     MonitorFlags {
         tp_eq_ts: args.tp_eq_ts,
         eager_neg_since: args.eager_neg_since,

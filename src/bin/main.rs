@@ -36,7 +36,7 @@ use ooomonitor::parser::csv_parser::{
     Segment,
 };
 use ooomonitor::parser::signature_parser::parse_signature;
-use ooomonitor::progress::{release_drain, InputFeeder};
+use ooomonitor::progress::{release_drain, InputFeeder, Timestamps};
 
 #[derive(Debug, StructOpt)]
 #[structopt(
@@ -284,6 +284,13 @@ fn main() {
     options.set_past_temporal_clean_up(args.past_temporal_clean_up);
     options.set_relational_clean_up(args.relational_clean_up);
     options.set_clean_up_step(args.clean_up_step);
+    if args.merged_connectives && args.tp_eq_ts {
+        eprintln!(
+            "error: --merged-connectives cannot be combined with --tp-eq-ts: the merged connectives read one \
+             time point per time message, and under --tp-eq-ts a time message names a range of them"
+        );
+        std::process::exit(2);
+    }
     options.set_merged_connectives(args.merged_connectives);
     options.set_tp_eq_ts(args.tp_eq_ts);
     options.set_lazy_neg_since(!args.eager_neg_since);
@@ -354,7 +361,7 @@ fn main() {
 
     // (monitorability checked above)
 
-    let (res, tp_to_ts) = if let Some(path_data) = some_path_data {
+    let (res, timestamps) = if let Some(path_data) = some_path_data {
         if args.progress {
             eprintln!("error: --progress reports stdin input; file input runs without it");
             std::process::exit(2);
@@ -402,8 +409,8 @@ fn main() {
             .collect::<Vec<String>>()
             .join(" ");
 
-        let ts = tp_to_ts
-            .get(tp)
+        let ts = timestamps
+            .get(*tp)
             .map(|v| v.to_string())
             .unwrap_or_else(|| "?".to_string());
         rendered.push_str(&format!("@{ts} (time point {tp}): {}\n", out));
@@ -433,11 +440,9 @@ fn main() {
     }
 }
 
-/// A line the parser refuses (`>ELAPSED tp @ ts<`), or under `--tp-eq-ts` a
-/// claim the source refuses (one that would add more time points to the trace
-/// than it gives timestamp messages for, `ClaimTooFar`), stops the run with
-/// exit code 2: going on without its claim would report on other input than
-/// the one given. What was printed before stays printed.
+/// A line the parser refuses (`>ELAPSED tp @ ts<`) stops the run with exit
+/// code 2: going on without its claim would report on other input than the
+/// one given. What was printed before stays printed.
 fn stop_at_refused_line(message: &str) -> ! {
     let _ = io::stdout().flush();
     eprintln!("error: {message}");
@@ -447,7 +452,7 @@ fn stop_at_refused_line(message: &str) -> ! {
 fn execute_with_latency_markers(
     policy: String,
     options: OperatorOptions,
-) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
+) -> (Vec<(usize, Vec<Valuation>)>, Timestamps) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -509,17 +514,13 @@ fn execute_with_latency_markers(
                                 ParserReturn::Watermark(wm) => {
                                     // Propagate to RELEASE on this line, not
                                     // the next (see release_drain).
-                                    if feeder.watermark(wm).unwrap_or_else(|far| {
-                                        stop_at_refused_line(&format!("input line {}: `{line}`: {far}", line_no + 1))
-                                    }) {
+                                    if feeder.watermark(wm) {
                                         release_drain(worker);
                                     }
                                     event_count += 1;
                                 }
                                 ParserReturn::Elapsed(tp) => {
-                                    if let Err(far) = feeder.elapsed(tp) {
-                                        stop_at_refused_line(&format!("input line {}: `{line}`: {far}", line_no + 1))
-                                    }
+                                    feeder.elapsed(tp);
                                     // Same release drain as the watermark arm:
                                     // an elapse settles this point now, and its
                                     // verdicts must not wait for later input.
@@ -547,12 +548,10 @@ fn execute_with_latency_markers(
                         println!("Event count {event_count}");
                     }
                 }
-                let (tp_to_ts, _) = feeder.finish();
+                let (timestamps, _) = feeder.finish();
 
                 if output_mode == 0 {
-                    for tp_ts in tp_to_ts {
-                        let _ = tp_send.send(tp_ts);
-                    }
+                    let _ = tp_send.send(timestamps);
                 }
             }
         },
@@ -560,10 +559,8 @@ fn execute_with_latency_markers(
 
     if output_mode == 0 {
         x.unwrap();
-        let mut tp_to_ts = HashMap::with_capacity(8);
-        for (tp, ts) in tp_recv.iter() {
-            tp_to_ts.entry(tp).or_insert(ts);
-        }
+        // Worker 0 sends the timestamps it gave, once.
+        let timestamps = tp_recv.recv().unwrap_or(Timestamps::Map(HashMap::new()));
 
         let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
@@ -580,10 +577,10 @@ fn execute_with_latency_markers(
         }
 
         let res = tmp_res.into_iter().collect();
-        return (res, tp_to_ts.clone());
+        return (res, timestamps);
     }
 
-    (vec![], HashMap::new())
+    (vec![], Timestamps::Map(HashMap::new()))
 }
 
 /// Stdin is read in chunks of this many bytes, larger than `Stdin`'s own
@@ -629,7 +626,7 @@ fn execute_from_stdin(
     options: OperatorOptions,
     eager: bool,
     progress: bool,
-) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
+) -> (Vec<(usize, Vec<Valuation>)>, Timestamps) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -739,9 +736,7 @@ fn execute_from_stdin(
                                 }
                             }
                             ParserReturn::Watermark(wm) => {
-                                if let Err(far) = feeder.watermark(wm) {
-                                    stop_at_refused_line(&format!("input line {lines_read}: `{line}`: {far}"))
-                                }
+                                feeder.watermark(wm);
                                 // Same as the elapse below: propagate to release.
                                 drain!();
                                 if eager {
@@ -750,9 +745,7 @@ fn execute_from_stdin(
                                 }
                             }
                             ParserReturn::Elapsed(tp) => {
-                                if let Err(far) = feeder.elapsed(tp) {
-                                    stop_at_refused_line(&format!("input line {lines_read}: `{line}`: {far}"))
-                                }
+                                feeder.elapsed(tp);
                                 // Propagate the completeness signal far enough
                                 // to actually RELEASE, not just one hop: a lone
                                 // elapse otherwise sits until a higher point or
@@ -804,12 +797,10 @@ fn execute_from_stdin(
                 } else {
                     worker.step();
                 }
-                let (tp_to_ts, _) = feeder.finish();
+                let (timestamps, _) = feeder.finish();
 
                 if output_mode == 0 {
-                    for tp_ts in tp_to_ts {
-                        let _ = tp_send.send(tp_ts);
-                    }
+                    let _ = tp_send.send(timestamps);
                 }
             }
         },
@@ -817,10 +808,8 @@ fn execute_from_stdin(
 
     if output_mode == 0 {
         x.unwrap();
-        let mut tp_to_ts = HashMap::with_capacity(8);
-        for (tp, ts) in tp_recv.iter() {
-            tp_to_ts.entry(tp).or_insert(ts);
-        }
+        // Worker 0 sends the timestamps it gave, once.
+        let timestamps = tp_recv.recv().unwrap_or(Timestamps::Map(HashMap::new()));
 
         let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
@@ -837,17 +826,17 @@ fn execute_from_stdin(
         }
 
         let res = tmp_res.into_iter().collect();
-        return (res, tp_to_ts.clone());
+        return (res, timestamps);
     }
 
-    (vec![], HashMap::new())
+    (vec![], Timestamps::Map(HashMap::new()))
 }
 
 fn execute_from_file(
     policy: String,
     path_data: PathBuf,
     options: OperatorOptions,
-) -> (Vec<(usize, Vec<Valuation>)>, HashMap<usize, usize>) {
+) -> (Vec<(usize, Vec<Valuation>)>, Timestamps) {
     let (send, recv) = std::sync::mpsc::channel();
     let send = std::sync::Arc::new(std::sync::Mutex::new(send));
 
@@ -914,9 +903,7 @@ fn execute_from_file(
                 for segs in segments {
                     match segs {
                         Segment::Epoch(wm) => {
-                            if let Err(far) = feeder.watermark(wm) {
-                                stop_at_refused_line(&format!("{} at >WATERMARK {wm}<: {far}", path_data.display()))
-                            }
+                            feeder.watermark(wm);
                             worker.step();
                         }
                         Segment::Seg(tp, ts, val) => {
@@ -943,12 +930,10 @@ fn execute_from_file(
                 }
 
                 worker.step();
-                let (tp_to_ts, _) = feeder.finish();
+                let (timestamps, _) = feeder.finish();
 
                 if output_mode == 0 {
-                    for tp_ts in tp_to_ts {
-                        let _ = tp_send.send(tp_ts);
-                    }
+                    let _ = tp_send.send(timestamps);
                 }
             }
         },
@@ -956,10 +941,8 @@ fn execute_from_file(
 
     if output_mode == 0 {
         x.unwrap();
-        let mut tp_to_ts = HashMap::with_capacity(8);
-        for (tp, ts) in tp_recv.iter() {
-            tp_to_ts.entry(tp).or_insert(ts);
-        }
+        // Worker 0 sends the timestamps it gave, once.
+        let timestamps = tp_recv.recv().unwrap_or(Timestamps::Map(HashMap::new()));
 
         let mut tmp_res: HashMap<usize, Vec<Valuation>> = HashMap::new();
         for event in recv {
@@ -976,8 +959,8 @@ fn execute_from_file(
         }
 
         let res = tmp_res.into_iter().collect();
-        return (res, tp_to_ts.clone());
+        return (res, timestamps);
     }
 
-    (vec![], HashMap::new())
+    (vec![], Timestamps::Map(HashMap::new()))
 }

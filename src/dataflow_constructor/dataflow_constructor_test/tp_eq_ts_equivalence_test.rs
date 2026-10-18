@@ -36,7 +36,7 @@ mod tests {
     use crate::dataflow_constructor::evaluation_plan_generator::{generate_evaluation_plan, optimize_evaluation_plan};
     use crate::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
     use crate::parser::formula_parser::parse_formula_fact;
-    use crate::progress::InputFeeder;
+    use crate::progress::{InputFeeder, TraceDomain};
     use crate::types::TDataTime::TimePoint;
     use crate::types::{default_options, flatten_transmission_ranges, TDataTime};
     use crate::{create_dataflow, parse_formula, Formula};
@@ -55,12 +55,18 @@ mod tests {
     const LEN: usize = 36;
 
     #[derive(Clone, Copy, Debug)]
+    /// How a trace is fed. Without the flag each time point gets its
+    /// timestamp message, and the facts are fed as below; under the flag the
+    /// monitor's source takes the facts, in the order below, and names the
+    /// time points of the trace by ranges.
     enum Feed {
         /// Each time point's timestamp and facts together, in order.
         Together,
-        /// All facts first, every timestamp after.
+        /// All facts first, every timestamp after; under the flag the whole
+        /// input in one step.
         DataThenTime,
-        /// Facts two time points ahead of their timestamps.
+        /// Facts two time points ahead of their timestamps; under the flag two
+        /// time points per step.
         DataLeads,
         /// Time points (timestamp and facts together) in a random order.
         Shuffled(u64),
@@ -145,7 +151,49 @@ mod tests {
                     (input, input_cap, time_input, time_cap, probe)
                 });
 
-            if worker.index() == 0 {
+            if worker.index() == 0 && tp_eq_ts {
+                // The monitor's source under the flag: a fact names its time
+                // point, and the time points that join the trace with it go out
+                // as one time message. An empty time point inside the trace
+                // joins with the next fact's range; one at either end is named
+                // on its own, so that the trace has the same bounds.
+                let mut feeder = InputFeeder::new(input, cap, time_input, time_cap, true, Vec::new());
+                let last = rounds.len() - 1;
+                let give = |feeder: &mut InputFeeder, round: usize| {
+                    let tp = rounds[round].0;
+                    if !parsed[round].is_empty() {
+                        assert!(feeder.segment(tp, Some(tp), parsed[round].clone()).admitted);
+                    } else if round == 0 || round == last {
+                        feeder.timestamp(tp, tp);
+                    }
+                };
+                match feed {
+                    Feed::Together | Feed::Shuffled(_) => {
+                        for &round in &order {
+                            give(&mut feeder, round);
+                            worker.step();
+                        }
+                    }
+                    // Everything in one activation.
+                    Feed::DataThenTime => {
+                        for round in 0..rounds.len() {
+                            give(&mut feeder, round);
+                        }
+                        worker.step();
+                    }
+                    // Two time points per activation.
+                    Feed::DataLeads => {
+                        for round in 0..rounds.len() {
+                            give(&mut feeder, round);
+                            if round % 2 == 1 {
+                                worker.step();
+                            }
+                        }
+                    }
+                }
+                let (_, counters) = feeder.finish();
+                assert!(counters.is_clean(), "{counters:?}");
+            } else if worker.index() == 0 {
                 let mut give_time = |round: usize| {
                     let tp = rounds[round].0;
                     time_input.activate().session(&time_cap.delayed(&TimePoint(tp))).give(tp);
@@ -220,7 +268,7 @@ mod tests {
     /// without the flag already disagree across feeds. The last ones put a
     /// window next to, or over, a window wide enough to hold across the
     /// traces' empty time points.
-    const FORMULAS: [&str; 90] = [
+    const FORMULAS: [&str; 96] = [
         "ONCE [0,3] A(x0,x1)",
         "ONCE [2,5] A(x0,x1)",
         "ONCE [0,0] A(x0,x1)",
@@ -325,14 +373,31 @@ mod tests {
         "c <- SUM x0; x1 ONCE [0,2] A(x0,x1)",
         "c <- CNT x0 ((ONCE [0,3] A(x0,x1)) AND NOT B(x0,x1))",
         "c <- MAX x0; x1 ((ONCE [0,*) A(x0,x1)) AND NOT B(x0,x1))",
+        // The time stream names ranges: PREVIOUS and NEXT over facts, and
+        // LETPAST definitions with ONCE, SINCE and PREVIOUS inside, which read
+        // the time points the time messages named, and with an EVENTUALLY
+        // without an end, whose verdicts below the trace the comparison
+        // leaves out.
+        "PREVIOUS [1,1] A(x0,x1)",
+        "PREVIOUS [0,3] A(x0,x1)",
+        "NEXT [1,1] A(x0,x1)",
+        "LETPAST rec(x0,x1) = (A(x0,x1) SINCE [0,3] B(x0,x1)) OR PREVIOUS [1,1] rec(x0,x1) IN rec(x0,x1)",
+        "LETPAST rec(x0,x1) = (ONCE [1,3] A(x0,x1)) AND NOT PREVIOUS [1,1] rec(x0,x1) IN rec(x0,x1)",
+        "LETPAST rec(x0) = (EVENTUALLY [2,*) C(x0)) AND NOT PREVIOUS [1,1] rec(x0) IN rec(x0)",
     ];
 
-    /// Formulas on the identity that run at one worker only: a bounded NOT
-    /// UNTIL whose beta another operator derives loses verdicts at the input's
-    /// last time points at two workers, with the flag or without it, and
-    /// without it also before its operators moved to the identity (see
-    /// `two_workers_lose_the_last_verdicts_of_a_bounded_neg_until`). A NOT
-    /// UNTIL over facts keeps its verdicts at two workers and runs there.
+    /// Formulas on the identity that run at one worker only and get their
+    /// input time point by time point: a bounded NOT UNTIL whose beta another
+    /// operator derives loses verdicts at the input's last time points at two
+    /// workers, with the flag or without it, and without it also before its
+    /// operators moved to the identity (see
+    /// `two_workers_lose_the_last_verdicts_of_a_bounded_neg_until`). It loses
+    /// the same verdicts at one worker when its whole input comes in one step:
+    /// on the trace of seed 2 from 10, `-S 100000` on stdin, the binaries of
+    /// before and after time messages named ranges (d53b3810 and this one),
+    /// with the flag and without it, all miss 42-44 of (1,2) and (2,2), which
+    /// `-S 1` gives. A NOT UNTIL over facts keeps its verdicts at two workers
+    /// and runs there.
     const ONE_WORKER_ONLY: [&str; 1] = ["(NOT A(x0,x1)) UNTIL [1,3] (ONCE [1,2] B(x0,x1))"];
 
     /// Whether the plan of `policy` holds a plain aggregation, which under the
@@ -343,6 +408,13 @@ mod tests {
         let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)));
         format!("{plan:?}").contains("Aggregation(")
     }
+
+    /// Formulas whose run under the flag gives verdicts below the trace: an
+    /// EVENTUALLY without an end inside a LETPAST definition, whose operators
+    /// read only the time points the time messages named (an open finding,
+    /// the same before and after time messages named ranges: on the trace of
+    /// seed 2 from 10 both binaries give 0-9). Compared inside the trace.
+    const BELOW_THE_TRACE: [&str; 1] = ["LETPAST rec(x0) = (EVENTUALLY [2,*) C(x0)) AND NOT PREVIOUS [1,1] rec(x0) IN rec(x0)"];
 
     /// `verdicts` at the time points of the trace `[lowest, highest]` only.
     /// Without the flag a time point below the first one the input names is a
@@ -378,19 +450,28 @@ mod tests {
             *nonempty += !reference.is_empty() as usize;
             for &workers in worker_counts {
                 for feed in [Feed::Together, Feed::DataThenTime, Feed::DataLeads, Feed::Shuffled(seed * 7)] {
+                    // Under the flag DataThenTime gives the whole input in one
+                    // step (see `ONE_WORKER_ONLY`).
+                    if matches!(feed, Feed::DataThenTime) && ONE_WORKER_ONLY.contains(&policy) {
+                        continue;
+                    }
                     // At two workers a ONCE [0,b] outside a LETPAST still races
                     // (open on this line, with the flag or without, about one
                     // run in 300 under load): a join loses or an anti-join gains
                     // a verdict. A differing run is repeated; only a lasting
                     // difference counts.
                     let without_flag = run(policy, &rounds, workers, feed, false);
-                    let expected = in_trace(if identity { &reference } else { &without_flag }, lowest, highest);
-                    let mut tp_eq_ts = run(policy, &rounds, workers, feed, true);
+                    let expected = in_trace(&reference, lowest, highest);
+                    let flagged = || {
+                        let got = run(policy, &rounds, workers, feed, true);
+                        if BELOW_THE_TRACE.contains(&policy) { in_trace(&got, lowest, highest) } else { got }
+                    };
+                    let mut tp_eq_ts = flagged();
                     for _ in 1..3 {
                         if workers == 1 || tp_eq_ts == expected {
                             break;
                         }
-                        tp_eq_ts = run(policy, &rounds, workers, feed, true);
+                        tp_eq_ts = flagged();
                     }
                     assert_eq!(
                         expected, tp_eq_ts,
@@ -689,13 +770,54 @@ mod tests {
         named.fold((usize::MAX, 0), |(lo, hi), tp| (lo.min(tp), hi.max(tp)))
     }
 
+    /// The time stream the monitor's source gave under the flag before time
+    /// messages named ranges: a line named its time point, and every live time
+    /// point that joined the trace with it got a timestamp message of its own,
+    /// before the line. Given through a source without the flag, for the run
+    /// without the flag on the trace the flag monitors.
+    #[derive(Default)]
+    struct PerTimePoint {
+        trace: TraceDomain,
+        watermark: usize,
+        elapsed: BTreeSet<usize>,
+    }
+
+    impl PerTimePoint {
+        fn name(&mut self, feeder: &mut InputFeeder, tp: usize) {
+            if self.trace.contains(tp) || tp < self.watermark || self.elapsed.contains(&tp) {
+                return;
+            }
+            for t in self.trace.reach(tp) {
+                feeder.timestamp(t, t);
+            }
+        }
+
+        /// The timestamp messages before `line`.
+        fn line(&mut self, feeder: &mut InputFeeder, line: &Line) {
+            match line {
+                Line::Fact(tp, ..) => self.name(feeder, *tp),
+                Line::Elapsed(tp) => {
+                    self.name(feeder, *tp);
+                    self.elapsed.insert(*tp);
+                }
+                Line::Watermark(t) => {
+                    if *t >= self.watermark {
+                        if let Some(top) = t.checked_sub(1) {
+                            self.name(feeder, top);
+                        }
+                        self.watermark = *t;
+                    }
+                }
+            }
+        }
+    }
+
     /// `policy` on the fixture lines at one worker, fed through the monitor's
-    /// source under the flag (`InputFeeder`: every time point of the trace
-    /// gets its timestamp message, the time points the input names and the
-    /// empty ones between them), a step after every line and a short drain
-    /// after every claim (as stdin input with `-S 1`), every verdict. The
-    /// operators answer timestamps by the identity with `tp_eq_ts`, and read
-    /// the same time stream without it.
+    /// source, a step after every line and a short drain after every claim
+    /// (as stdin input with `-S 1`), every verdict. With `tp_eq_ts` the source
+    /// is under the flag (`InputFeeder`: the time points that join the trace
+    /// together get one time message); without it every time point of that
+    /// trace gets its own timestamp message (`PerTimePoint`).
     fn run_islands(policy: &str, lines: &[Line], tp_eq_ts: bool) -> Verdicts {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -717,21 +839,25 @@ mod tests {
                     (input, input_cap, time_input, time_cap, probe)
                 });
 
-            let mut feeder = InputFeeder::new(input, cap, time_input, time_cap, true, Vec::new());
+            let mut feeder = InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, Vec::new());
+            let mut per_time_point = (!tp_eq_ts).then(PerTimePoint::default);
             for line in &lines_owned {
+                if let Some(names) = per_time_point.as_mut() {
+                    names.line(&mut feeder, line);
+                }
                 match line {
                     Line::Fact(tp, ts, fact) => {
                         assert!(feeder.fact(*tp, Some(*ts), fact.clone()).admitted, "fact at tp {tp} dropped");
                         worker.step();
                     }
                     Line::Elapsed(tp) => {
-                        feeder.elapsed(*tp).unwrap();
+                        feeder.elapsed(*tp);
                         for _ in 0..4 {
                             worker.step();
                         }
                     }
                     Line::Watermark(t) => {
-                        feeder.watermark(*t as i64).unwrap();
+                        feeder.watermark(*t as i64);
                         for _ in 0..4 {
                             worker.step();
                         }

@@ -91,19 +91,6 @@ impl TraceDomain {
         [self.reach(lo), self.reach(hi)]
     }
 
-    /// How many time points naming `tp` would add, without naming it.
-    pub fn would_add(&self, tp: usize) -> usize {
-        if tp == usize::MAX {
-            return 0;
-        }
-        match self.bounds {
-            None => 1,
-            Some((lo, _)) if tp < lo => lo - tp,
-            Some((_, hi)) if tp > hi => tp - hi,
-            Some(_) => 0,
-        }
-    }
-
     /// The input names `tp` (an operator reading a timestamp message).
     pub fn name(&mut self, tp: usize) {
         let _ = self.reach(tp);
@@ -127,18 +114,13 @@ mod tests {
     fn the_domain_grows_from_below_and_from_above() {
         let mut d = TraceDomain::default();
         assert!(d.below_start(0) && !d.contains(5));
-        assert_eq!(d.would_add(5), 1);
         assert_eq!(d.reach(5), 5..=5);
         assert_eq!(d.reach(5), TraceDomain::NONE);
-        assert_eq!(d.would_add(8), 3);
         assert_eq!(d.reach(8), 6..=8);
-        assert_eq!(d.would_add(3), 2);
         assert_eq!(d.reach(3), 3..=4);
         assert_eq!(d.reach(7), TraceDomain::NONE);
-        assert_eq!(d.would_add(7), 0);
         assert_eq!(d.reach(10), 9..=10);
         assert_eq!(d.reach(usize::MAX), TraceDomain::NONE);
-        assert_eq!(d.would_add(usize::MAX), 0);
         assert_eq!(d.bounds(), Some((3, 10)));
         assert_eq!((d.lowest(), d.highest()), (Some(3), Some(10)));
         assert!(d.contains(3) && d.contains(10) && !d.contains(2) && !d.contains(11));

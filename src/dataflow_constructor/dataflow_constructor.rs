@@ -111,6 +111,13 @@ pub fn create_dataflow<'scope, T: Timestamp>(
     time_stream: TimeStream<'scope, TDataTime>,
     options: OperatorOptions,
 ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
+    // The merged connectives read one time point per time message; under
+    // --tp-eq-ts a time message names a range of them. The binaries refuse
+    // the combination with exit code 2.
+    assert!(
+        !(options.get_merged_connectives() && options.lookup().tp_eq_ts()),
+        "--merged-connectives cannot be combined with --tp-eq-ts"
+    );
     let plan = generate_evaluation_plan(&policy);
     // Merged-connective routing (Phase-2 revival): a pure no-op unless
     // options.get_merged_connectives() is set, so flag-off plans stay

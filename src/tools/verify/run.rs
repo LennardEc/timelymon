@@ -192,12 +192,11 @@ pub fn run_in_process(
                     }
                 }
                 Delivery::Claim(claim) => {
-                    let fed = match *claim {
-                        ClaimLine::Watermark(w) => feeder.watermark(w).map(|_| ()),
+                    match *claim {
+                        ClaimLine::Watermark(w) => {
+                            feeder.watermark(w);
+                        }
                         ClaimLine::Elapsed(tp) => feeder.elapsed(tp),
-                    };
-                    if let Err(far) = fed {
-                        panic!("{claim:?}: {far}");
                     }
                     if cadence.drain_after_claim {
                         release_drain(worker);

@@ -1,10 +1,11 @@
-//! The monitor's input source as one struct: both input handles, the island
-//! capabilities, the source guard and the tp -> timestamp map. Every path that
-//! gives the dataflow facts, timestamps or claims goes through
-//! [`InputFeeder`]: the three input loops of `src/bin/main.rs` (latency
-//! `-l`, stdin and file) and `verify`'s schedule runner.
+//! The monitor's input source as one struct: both input handles, the
+//! capabilities of the live stretches, the source guard and the timestamps it
+//! gave. Every path that gives the dataflow facts, timestamps or claims goes
+//! through [`InputFeeder`]: the three input loops of `src/bin/main.rs`
+//! (latency `-l`, stdin and file) and `verify`'s schedule runner.
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 
 use timely::dataflow::operators::vec::unordered_input::UnorderedHandle;
 use timely::dataflow::operators::ActivateCapability;
@@ -13,6 +14,7 @@ use timely::worker::Worker;
 use super::island_inputs::IslandInputs;
 use crate::core::run::Run;
 use super::source_guard::{SourceCounters, SourceGuard};
+use super::time_message::TimeMessage;
 use super::trace_domain::TraceDomain;
 use crate::parser::csv_parser::apply_signature_to_fact;
 use crate::parser::formula_syntax_tree::Formula;
@@ -33,35 +35,21 @@ pub struct FactFed {
     pub gave_ts: bool,
 }
 
-/// Under `--tp-eq-ts`, a claim (ELAPSED or WATERMARK) that names a time point
-/// so far from the trace that it would add more than this many time points
-/// stops the run ([`ClaimTooFar`]): the source gives every time point that
-/// joins the trace its own timestamp message (timestamp ranges are planned).
-pub const MAX_TIME_POINTS_PER_CLAIM: usize = 100_000;
-
-/// A claim refused under `--tp-eq-ts`: it names `named`, which would add
-/// `adds` time points to the trace, more than [`MAX_TIME_POINTS_PER_CLAIM`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ClaimTooFar {
-    pub named: usize,
-    pub adds: usize,
-    /// The lowest and the highest time point named before the claim.
-    pub trace: Option<(usize, usize)>,
+/// The timestamps the source gave the time points, as `-m 0` prints them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Timestamps {
+    /// Without `--tp-eq-ts`: each time point's first timestamp.
+    Map(HashMap<usize, usize>),
+    /// Under it: every time point of the trace has its number.
+    Identity(TraceDomain),
 }
 
-impl std::fmt::Display for ClaimTooFar {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let trace = match self.trace {
-            Some((lo, hi)) => format!("time points {lo}..={hi} so far"),
-            None => "no time point so far".to_string(),
-        };
-        write!(
-            f,
-            "under --tp-eq-ts this claim names tp {}, which would add {} time points to the trace ({trace}); \
-             the source gives each time point its own timestamp message and refuses more than {} for one \
-             claim (timestamp ranges are planned)",
-            self.named, self.adds, MAX_TIME_POINTS_PER_CLAIM
-        )
+impl Timestamps {
+    pub fn get(&self, tp: usize) -> Option<usize> {
+        match self {
+            Timestamps::Map(map) => map.get(&tp).copied(),
+            Timestamps::Identity(trace) => trace.contains(tp).then_some(tp),
+        }
     }
 }
 
@@ -72,17 +60,17 @@ pub struct InputFeeder {
     time: TimeHandle,
     islands: IslandInputs,
     guard: SourceGuard,
-    /// tp -> ts for every time point whose timestamp was given (main's
-    /// `tp_to_ts`; std HashMap, as there).
+    /// Without `--tp-eq-ts`: tp -> ts for every time point whose timestamp
+    /// was given (main's `tp_to_ts`; std HashMap, as there).
     timestamps: HashMap<usize, usize>,
-    /// Under `--tp-eq-ts`, the time points of the trace: every one between
-    /// the lowest and the highest named has been given its number as its
-    /// timestamp, one message per time point, so the operators that read the
-    /// time stream see every time point of the trace (empty time points and
-    /// time points only a claim names included). A time point between a live one and the
-    /// domain is live too (a claim that settled one would have named it, and a
-    /// WATERMARK settles a prefix), so every one that joins gets its message.
-    /// `None` without the flag.
+    /// Under `--tp-eq-ts`, the time points of the trace. The time points that
+    /// join it together (a fact, an ELAPSED claim or a WATERMARK names one
+    /// outside it, and every one between it and the trace joins with it) go
+    /// out as one time message, stamped with their range and carrying the
+    /// first one's number; the others' timestamps follow by the identity. So
+    /// the operators that read the time stream learn every time point of the
+    /// trace, empty ones and ones only a claim names included, with one
+    /// message per range, whatever its length. `None` without the flag.
     trace: Option<TraceDomain>,
     /// Applied to each fact given by [`InputFeeder::fact`]; empty = no
     /// signature (or one already applied by the caller).
@@ -121,9 +109,9 @@ impl InputFeeder {
     }
 
     /// The input names `tp`. Under `--tp-eq-ts`, if `tp` is live, the trace
-    /// grows to it ([`TraceDomain::reach`]), and each time point that joins is
-    /// given its timestamp, its own number. Returns whether a timestamp was
-    /// given; without the flag none is.
+    /// grows to it ([`TraceDomain::reach`]), and the time points that join go
+    /// out as one time message. Returns whether a time point joined; without
+    /// the flag none does.
     fn name(&mut self, tp: usize) -> bool {
         let Some(trace) = self.trace.as_mut() else {
             return false;
@@ -131,29 +119,32 @@ impl InputFeeder {
         if trace.contains(tp) || self.islands.settled().contains(tp) {
             return false;
         }
-        let mut gave = false;
-        for t in trace.reach(tp) {
-            gave |= self.give_timestamp_if_new(t, t);
-        }
-        gave
+        let joined = trace.reach(tp);
+        !joined.is_empty() && self.give_range(joined)
     }
 
-    /// [`InputFeeder::name`] for a claim, which under `--tp-eq-ts` may add at
-    /// most [`MAX_TIME_POINTS_PER_CLAIM`] time points; a claim that would add
-    /// more names nothing and is refused.
-    fn name_claimed(&mut self, tp: usize) -> Result<(), ClaimTooFar> {
-        if let Some(trace) = self.trace {
-            let adds = if self.islands.settled().contains(tp) { 0 } else { trace.would_add(tp) };
-            if adds > MAX_TIME_POINTS_PER_CLAIM {
-                return Err(ClaimTooFar { named: tp, adds, trace: trace.bounds() });
+    /// The time message of the time points `joined`, which join the trace
+    /// together. They are live in full: a claim names the time point it
+    /// settles before it settles it (a WATERMARK the highest one), so outside
+    /// the trace only a prefix below it can be settled, and a range next to
+    /// the trace lies above that prefix. A contiguous live range lies in one
+    /// live stretch, whose capability covers its stamp.
+    fn give_range(&mut self, joined: RangeInclusive<usize>) -> bool {
+        let m = TimeMessage::identity(*joined.start(), *joined.end());
+        let cap = self.islands.mint_time_stamp(&m.stamp());
+        debug_assert!(cap.is_some(), "time points {joined:?} join the trace but lie in no live stretch");
+        match cap {
+            Some(cap) => {
+                self.time.activate().session(&cap).give(m.ts);
+                true
             }
+            None => false,
         }
-        self.name(tp);
-        Ok(())
     }
 
     /// Give `tp` its timestamp unless one was given already or `tp` lies in
-    /// no held island (it elapsed). Returns whether it was given.
+    /// no held live stretch (it elapsed). Returns whether it was given.
+    /// Without `--tp-eq-ts` only.
     fn give_timestamp_if_new(&mut self, tp: usize, ts: usize) -> bool {
         if self.timestamps.contains_key(&tp) {
             return false;
@@ -186,14 +177,16 @@ impl InputFeeder {
 
     /// The admission and timestamp steps a fact and a segment share: the
     /// timestamp belongs to the tp and is given even if the record is dropped
-    /// later. Under `--tp-eq-ts` the record names its time point first.
+    /// later. Under `--tp-eq-ts` the record names its time point instead:
+    /// admitting it already checked that its timestamp, if it has one, is its
+    /// number, which is monotone.
     fn admit_and_timestamp(&mut self, tp: usize, ts: Option<usize>) -> Option<FactFed> {
         let ts = self.admit(tp, ts)?;
-        let mut fed = FactFed { admitted: true, gave_ts: self.name(tp) };
-        if let Some(ts) = ts {
-            fed.gave_ts |= self.give_and_check_timestamp(tp, ts);
+        if self.trace.is_some() {
+            return Some(FactFed { admitted: true, gave_ts: self.name(tp) });
         }
-        Some(fed)
+        let gave_ts = ts.is_some_and(|ts| self.give_and_check_timestamp(tp, ts));
+        Some(FactFed { admitted: true, gave_ts })
     }
 
     /// The file-mode timestamp warm-up and verify's `first` placement: give
@@ -203,16 +196,14 @@ impl InputFeeder {
     /// (a sampled record that breaks the promise is dropped when it is fed),
     /// and `tp` is named.
     pub fn prefeed_timestamp(&mut self, tp: usize, ts: usize) {
-        if self.timestamps.contains_key(&tp) {
-            return;
-        }
-        let given = if self.trace.is_some() {
-            self.name(tp);
-            self.timestamps.contains_key(&tp)
-        } else {
-            self.give_timestamp_if_new(tp, ts)
+        let given = match self.trace {
+            Some(_) => {
+                self.name(tp);
+                self.trace.is_some_and(|trace| trace.contains(tp))
+            }
+            None => self.timestamps.contains_key(&tp) || self.give_timestamp_if_new(tp, ts),
         };
-        assert!(given, "prefeed_timestamp: tp {tp} lies in no held island (pre-fed after a claim?)");
+        assert!(given, "prefeed_timestamp: tp {tp} lies in no live stretch (pre-fed after a claim?)");
     }
 
     /// One fact line (stdin, latency): admission, the timestamp, the
@@ -251,26 +242,26 @@ impl InputFeeder {
     /// this one, or under `--tp-eq-ts` one of the time points that join the
     /// trace with it.
     pub fn timestamp(&mut self, tp: usize, ts: usize) -> bool {
-        assert!(self.trace.is_none() || ts == tp, "timestamp {ts} for tp {tp} under --tp-eq-ts");
-        let joined = self.name(tp);
-        self.give_and_check_timestamp(tp, ts) || joined
+        if self.trace.is_some() {
+            assert_eq!(ts, tp, "timestamp {ts} for tp {tp} under --tp-eq-ts");
+            return self.name(tp);
+        }
+        self.give_and_check_timestamp(tp, ts)
     }
 
     /// `>WATERMARK wm<`: settles every tp < wm. A regressing watermark is
     /// ignored (the guard warns). Returns whether it was admitted. Under
-    /// `--tp-eq-ts` it names wm - 1 first, the highest time point it settles;
-    /// `Err` (nothing named, nothing settled) when that would add more than
-    /// [`MAX_TIME_POINTS_PER_CLAIM`] time points to the trace.
-    pub fn watermark(&mut self, wm: i64) -> Result<bool, ClaimTooFar> {
+    /// `--tp-eq-ts` it names wm - 1 first, the highest time point it settles.
+    pub fn watermark(&mut self, wm: i64) -> bool {
         let t = if wm < 0 { 0 } else { wm as usize };
         if let Some(top) = t.checked_sub(1).filter(|_| self.guard.admits_watermark(t)) {
-            self.name_claimed(top)?;
+            self.name(top);
         }
         if self.guard.admit_watermark(t) {
             self.islands.watermark(t);
-            Ok(true)
+            true
         } else {
-            Ok(false)
+            false
         }
     }
 
@@ -278,25 +269,27 @@ impl InputFeeder {
     /// line gave before stays, and without `--tp-eq-ts` a time point without
     /// one stays without (a fact line arriving later is refused, its timestamp
     /// with it). Under the flag the claim names `tp` first, so a live `tp`
-    /// joins the trace and has its timestamp by the promise; `Err` (nothing
-    /// named, nothing settled) when that would add more than
-    /// [`MAX_TIME_POINTS_PER_CLAIM`] time points.
-    pub fn elapsed(&mut self, tp: usize) -> Result<(), ClaimTooFar> {
-        self.name_claimed(tp)?;
+    /// joins the trace and has its timestamp by the promise.
+    pub fn elapsed(&mut self, tp: usize) {
+        self.name(tp);
         self.islands.elapse(Run::point(tp));
-        Ok(())
     }
 
     pub fn counters(&self) -> SourceCounters {
         self.guard.counters()
     }
 
-    /// The end of the input: the guard's summary on stderr, then the tp -> ts
-    /// map and the counters. The handles and capabilities drop here.
-    pub fn finish(self) -> (HashMap<usize, usize>, SourceCounters) {
+    /// The end of the input: the guard's summary on stderr, then the
+    /// timestamps given and the counters. The handles and capabilities drop
+    /// here.
+    pub fn finish(self) -> (Timestamps, SourceCounters) {
         self.guard.report();
         let counters = self.guard.counters();
-        (self.timestamps, counters)
+        let timestamps = match self.trace {
+            Some(trace) => Timestamps::Identity(trace),
+            None => Timestamps::Map(self.timestamps),
+        };
+        (timestamps, counters)
     }
 }
 
@@ -321,7 +314,8 @@ pub fn release_drain(worker: &mut Worker) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClaimTooFar, FactFed, InputFeeder, MAX_TIME_POINTS_PER_CLAIM};
+    use super::{FactFed, InputFeeder, Timestamps};
+    use crate::progress::TraceDomain;
     use crate::parser::formula_syntax_tree::{Arg, Constant, Formula};
     use crate::parser::signature_parser::{PredSig, SigType};
     use crate::types::TDataTime;
@@ -339,6 +333,7 @@ mod tests {
         time: Vec<(TDataTime, Vec<usize>)>,
         data: Vec<(TDataTime, Vec<Formula>)>,
         counters: super::SourceCounters,
+        timestamps: Timestamps,
     }
 
     fn run(
@@ -350,7 +345,7 @@ mod tests {
         let (data_send, data_recv) = std::sync::mpsc::channel();
         let time_send = std::sync::Arc::new(std::sync::Mutex::new(time_send));
         let data_send = std::sync::Arc::new(std::sync::Mutex::new(data_send));
-        let counters = timely::execute(timely::Config::thread(), move |worker| {
+        let (timestamps, counters) = timely::execute(timely::Config::thread(), move |worker| {
             let time_send = time_send.lock().unwrap().clone();
             let data_send = data_send.lock().unwrap().clone();
             let (data, data_cap, time, time_cap) = worker.dataflow::<TDataTime, _, _>(|scope| {
@@ -362,7 +357,7 @@ mod tests {
             });
             let mut feeder = InputFeeder::new(data, data_cap, time, time_cap, tp_eq_ts, signature.clone());
             drive(&mut feeder);
-            feeder.finish().1
+            feeder.finish()
         })
         .unwrap()
         .join()
@@ -382,6 +377,7 @@ mod tests {
             time: messages(time_recv.iter().collect()),
             data: messages(data_recv.iter().collect()),
             counters,
+            timestamps,
         }
     }
 
@@ -404,7 +400,7 @@ mod tests {
     #[test]
     fn an_elapse_gives_no_timestamp_and_drops_a_later_fact() {
         let got = run(false, Vec::new(), |f| {
-            f.elapsed(2).unwrap();
+            f.elapsed(2);
             let fed = f.fact(2, Some(20), fact("A", &[1, 2]));
             assert_eq!(fed, FactFed { admitted: true, gave_ts: false });
         });
@@ -421,7 +417,7 @@ mod tests {
     fn a_dropped_late_fact_leaves_no_timestamp_in_the_guard() {
         let got = run(false, Vec::new(), |f| {
             f.fact(1, Some(10), fact("A", &[1, 2]));
-            f.elapsed(2).unwrap();
+            f.elapsed(2);
             let late = f.fact(2, Some(50), fact("A", &[3, 4]));
             assert_eq!(late, FactFed { admitted: true, gave_ts: false });
             let next = f.fact(3, Some(30), fact("A", &[5, 6]));
@@ -435,122 +431,115 @@ mod tests {
     /// Without `--tp-eq-ts` the timestamp of a time point comes from its fact
     /// lines only: an elapse keeps the one a fact gave. Under the flag the
     /// claim gives none either, but it names the time point it settles, which
-    /// joins the trace, so it is given its number, and so is the empty time
-    /// point below it.
+    /// joins the trace together with the empty time point below it: one time
+    /// message for both.
     #[test]
     fn an_elapse_keeps_the_timestamp_a_fact_gave() {
         let got = run(false, Vec::new(), |f| {
             f.fact(2, Some(20), fact("A", &[1, 2]));
-            f.elapsed(2).unwrap();
+            f.elapsed(2);
         });
         assert_eq!(got.time, vec![(TimePoint(2), vec![20])]);
         assert_eq!(got.data, vec![(TimePoint(2), vec![fact("A", &[1, 2])])]);
         assert!(got.counters.is_clean());
+        assert_eq!(got.timestamps.get(2), Some(20));
         let got = run(true, Vec::new(), |f| {
             f.fact(1, None, fact("A", &[1, 2]));
-            f.elapsed(1).unwrap();
-            f.elapsed(3).unwrap();
+            f.elapsed(1);
+            f.elapsed(3);
         });
-        assert_eq!(got.time, vec![(TimePoint(1), vec![1]), (TimePoint(2), vec![2]), (TimePoint(3), vec![3])]);
+        assert_eq!(spelled(&got.time), vec![(true, 1, 1, vec![1]), (false, 2, 3, vec![2])]);
         assert!(got.counters.is_clean());
     }
 
+    /// The time messages as (stamped at one time point, lo, hi, payload):
+    /// `==` on `TDataTime` compares bounds only.
+    fn spelled(time: &[(TDataTime, Vec<usize>)]) -> Vec<(bool, usize, usize, Vec<usize>)> {
+        time.iter()
+            .map(|(t, payload)| {
+                let (lo, hi) = t.bounds().unwrap();
+                (matches!(t, TimePoint(_)), lo, hi, payload.clone())
+            })
+            .collect()
+    }
+
     /// Under `--tp-eq-ts` every live time point the input names joins the
-    /// trace, and each time point that joins is given its number as its
-    /// timestamp, in the order the trace grows: the empty time points between
-    /// two facts, a time point only a claim settles, one below the first fact
-    /// that a later fact names, and the time points up to a WATERMARK's
-    /// highest. A claim of a settled time point adds none.
+    /// trace, with every time point between it and the trace: the time points
+    /// that join together go out as one time message, stamped with their
+    /// range and carrying the first one's number. In the order the trace
+    /// grows: the empty time points between two facts with the second fact, a
+    /// time point only a claim settles, one below the first fact that a later
+    /// fact names, the time points up to a WATERMARK's highest, and a claim
+    /// ten billion time points ahead, as one message. A claim of a settled
+    /// time point adds none, and neither does a fact inside the trace.
     #[test]
-    fn tp_eq_ts_gives_every_time_point_of_the_trace_its_number() {
-        let got = run(true, Vec::new(), |f| {
+    fn tp_eq_ts_names_each_range_that_joins_the_trace_in_one_message() {
+        let far = 10_000_000_000usize;
+        let got = run(true, Vec::new(), move |f| {
             assert_eq!(f.fact(4, None, fact("A", &[1, 1])), FactFed { admitted: true, gave_ts: true });
             assert_eq!(f.fact(7, Some(7), fact("A", &[2, 2])), FactFed { admitted: true, gave_ts: true });
             assert_eq!(f.fact(5, None, fact("A", &[3, 3])), FactFed { admitted: true, gave_ts: false });
-            f.elapsed(9).unwrap();
+            f.elapsed(9);
             assert_eq!(f.fact(2, None, fact("A", &[4, 4])), FactFed { admitted: true, gave_ts: true });
-            assert!(f.watermark(13).unwrap());
-            f.elapsed(1).unwrap();
+            assert!(f.watermark(13));
+            f.elapsed(1);
             assert!(!f.timestamp(8, 8), "inside the trace already");
+            f.elapsed(far);
         });
-        let given: Vec<usize> = got
-            .time
-            .iter()
-            .map(|(t, ts)| {
-                assert_eq!(ts, &vec![t.bounds().unwrap().0], "{t:?}");
-                t.bounds().unwrap().0
-            })
-            .collect();
-        assert_eq!(given, vec![4, 5, 6, 7, 8, 9, 2, 3, 10, 11, 12]);
+        assert_eq!(
+            spelled(&got.time),
+            vec![
+                (true, 4, 4, vec![4]),
+                (false, 5, 7, vec![5]),
+                (false, 8, 9, vec![8]),
+                (false, 2, 3, vec![2]),
+                (false, 10, 12, vec![10]),
+                (false, 13, far, vec![13]),
+            ]
+        );
         assert!(got.counters.is_clean(), "{:?}", got.counters);
+        let mut trace = TraceDomain::default();
+        trace.name_range(2, far);
+        assert_eq!(got.timestamps, Timestamps::Identity(trace));
+        assert_eq!((got.timestamps.get(far), got.timestamps.get(1)), (Some(far), None));
     }
 
     /// A WATERMARK names the highest time point it settles: before any fact
     /// it starts the trace there, below the trace it grows it down to there.
-    /// Nothing below the trace is given a timestamp.
+    /// Nothing below the trace gets a time message.
     #[test]
     fn tp_eq_ts_a_watermark_names_its_highest_time_point() {
         let got = run(true, Vec::new(), |f| {
-            assert!(f.watermark(5).unwrap());
-            f.elapsed(2).unwrap();
+            assert!(f.watermark(5));
+            f.elapsed(2);
             f.fact(6, None, fact("A", &[1, 1]));
         });
-        assert_eq!(got.time, vec![(TimePoint(4), vec![4]), (TimePoint(5), vec![5]), (TimePoint(6), vec![6])]);
+        assert_eq!(spelled(&got.time), vec![(true, 4, 4, vec![4]), (false, 5, 6, vec![5])]);
         let got = run(true, Vec::new(), |f| {
             f.fact(6, None, fact("A", &[1, 1]));
-            assert!(f.watermark(4).unwrap());
+            assert!(f.watermark(4));
         });
-        assert_eq!(got.time, vec![(TimePoint(6), vec![6]), (TimePoint(3), vec![3]), (TimePoint(4), vec![4]), (TimePoint(5), vec![5])]);
+        assert_eq!(spelled(&got.time), vec![(true, 6, 6, vec![6]), (false, 3, 5, vec![3])]);
     }
 
-    /// Under `--tp-eq-ts` a claim that would add more than
-    /// `MAX_TIME_POINTS_PER_CLAIM` time points is refused: it names nothing
-    /// and settles nothing. One that adds exactly that many is admitted, and
-    /// so is any claim of a time point that is already settled, or inside the
-    /// trace; without the flag no claim names a time point.
+    /// Without `--tp-eq-ts` no claim gives a timestamp, however far it lies.
     #[test]
-    fn tp_eq_ts_refuses_a_claim_that_adds_too_many_time_points() {
-        let max = MAX_TIME_POINTS_PER_CLAIM;
-        let got = run(true, Vec::new(), move |f| {
-            f.fact(3, None, fact("A", &[1, 1]));
-            let far = 3 + max + 1;
-            assert_eq!(f.elapsed(far), Err(ClaimTooFar { named: far, adds: max + 1, trace: Some((3, 3)) }));
-            assert_eq!(
-                f.watermark(far as i64 + 1),
-                Err(ClaimTooFar { named: far, adds: max + 1, trace: Some((3, 3)) })
-            );
-            // nothing was settled: tp 4 still takes a fact
-            assert_eq!(f.fact(4, None, fact("A", &[2, 2])), FactFed { admitted: true, gave_ts: true });
-            assert!(f.watermark(2).unwrap(), "a WATERMARK below the trace adds two time points");
-            assert_eq!(f.elapsed(0), Ok(()), "a settled time point names nothing");
-            assert_eq!(f.elapsed(4 + max), Ok(()), "a claim adding exactly the limit is admitted");
-        });
-        let given: Vec<usize> = got.time.iter().map(|(t, _)| t.bounds().unwrap().0).collect();
-        assert_eq!(given[..4], [3, 4, 1, 2]);
-        assert_eq!(given[4..], (5..=4 + max).collect::<Vec<_>>()[..], "one timestamp message per added time point");
-        assert_eq!(got.data.len(), 2);
-        let message = ClaimTooFar { named: 20_000_004, adds: 20_000_000, trace: Some((0, 4)) }.to_string();
-        assert!(
-            message.contains("names tp 20000004")
-                && message.contains("add 20000000 time points")
-                && message.contains("0..=4")
-                && message.contains(&max.to_string()),
-            "{message}"
-        );
+    fn without_the_flag_a_claim_gives_no_timestamp() {
         let got = run(false, Vec::new(), move |f| {
-            assert_eq!(f.elapsed(3 * max), Ok(()));
-            assert_eq!(f.watermark(4 * max as i64), Ok(true));
+            f.elapsed(30_000_000_000);
+            assert!(f.watermark(40_000_000_000));
         });
         assert!(got.time.is_empty(), "without the flag a claim gives no timestamp");
+        assert_eq!(got.timestamps, Timestamps::Map(Default::default()));
     }
 
     #[test]
     fn a_fact_below_the_watermark_is_dropped() {
         let got = run(false, Vec::new(), |f| {
-            assert!(f.watermark(3).unwrap());
+            assert!(f.watermark(3));
             let fed = f.fact(2, Some(2), fact("A", &[1, 2]));
             assert_eq!(fed, FactFed::default());
-            assert!(!f.watermark(1).unwrap(), "a regressing watermark is ignored");
+            assert!(!f.watermark(1), "a regressing watermark is ignored");
         });
         assert!(got.time.is_empty() && got.data.is_empty());
         assert_eq!((got.counters.dropped_facts, got.counters.ignored_watermarks), (1, 1));

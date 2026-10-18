@@ -335,46 +335,132 @@ fn tp_eq_ts_binary_without_claims() {
     same_verdicts("pf_straggler without claims", &input, "1000");
 }
 
-/// A claim that would add more than 100,000 time points to the trace stops
-/// the run with exit code 2 and says why; what was printed before stays. One
-/// that adds exactly 100,000 is admitted. Without the flag the same claims are
-/// plain claims.
-#[test]
-fn tp_eq_ts_binary_refuses_a_claim_far_above_the_trace() {
-    let run = |input: &str, tp_eq_ts: bool| {
-        let mut args = vec!["A(x0,x1)", "--sig-file", signature(), "-w", "1", "-m", "1", "-S", "1"];
-        if tp_eq_ts {
-            args.push("--tp-eq-ts");
+/// One run of `policy` on `input` under the flag, through memcap at 256 MB
+/// and 30 s: its exit code, its stdout and the highest total footprint (MB).
+fn capped(policy: &str, input: &str, workers: &str, extra: &[&str]) -> (Option<i32>, String, usize) {
+    let peak = std::env::temp_dir().join(format!("tp_eq_ts_binary_peak_{}_{workers}", std::process::id()));
+    let mut args = vec!["256", "256", "30", "--peak", peak.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_timelymon")];
+    args.extend([policy, "--sig-file", signature(), "-w", workers, "-m", "1", "-S", "1", "--tp-eq-ts"]);
+    args.extend(extra);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_memcap"))
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("memcap");
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let total = std::fs::read_to_string(&peak)
+        .ok()
+        .and_then(|p| p.split_whitespace().find_map(|f| f.strip_prefix("peak_total_mb=")?.parse().ok()))
+        .unwrap_or(0);
+    (output.status.code(), String::from_utf8(output.stdout).unwrap(), total)
+}
+
+/// The verdicts of `-m 1` output by valuation, as merged ranges: a range of
+/// ten billion time points stays one pair.
+fn merged_ranges(stdout: &str) -> std::collections::BTreeMap<String, Vec<(usize, usize)>> {
+    let mut by_valuation: std::collections::BTreeMap<String, Vec<(usize, usize)>> = Default::default();
+    for line in stdout.lines() {
+        let Some((valuation, tps)) = line.split_once(": Time point(s) ") else { continue };
+        if valuation == "SETTLED" {
+            continue;
         }
-        let mut child = Command::new(env!("CARGO_BIN_EXE_timelymon"))
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("timelymon binary");
-        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-        child.wait_with_output().unwrap()
-    };
-    let input = |claim: &str| format!("A, tp=3, ts=3, x0=1, x1=1\n>ELAPSED 3<\n{claim}\nA, tp=4, ts=4, x0=1, x1=1\n");
-    let far = 3 + 100_000 + 1;
-    for claim in [format!(">ELAPSED {far}<"), format!(">WATERMARK {}<", far + 1)] {
-        let out = run(&input(&claim), true);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(2), "{claim}: stdout {stdout}, stderr {stderr}");
-        assert!(
-            stderr.contains("input line 3") && stderr.contains(&format!("names tp {far}")) && stderr.contains("100000"),
-            "{claim}: {stderr}"
-        );
-        assert!(stdout.contains("(1,1): Time point(s) 3"), "{claim}: the verdict before the claim stays: {stdout}");
-        assert!(!stdout.contains("Time point(s) 4"), "{claim}: nothing after the claim: {stdout}");
-        let plain = run(&input(&claim), false);
-        assert!(plain.status.success(), "{claim} without the flag: {}", String::from_utf8_lossy(&plain.stderr));
+        let (lo, hi) = match tps.split_once('-') {
+            Some((lo, hi)) => (lo.parse().unwrap(), hi.parse().unwrap()),
+            None => (tps.parse().unwrap(), tps.parse().unwrap()),
+        };
+        by_valuation.entry(valuation.to_string()).or_default().push((lo, hi));
     }
-    let at_limit = format!(">ELAPSED {}<", far - 1);
-    let out = run(&input(&at_limit), true);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{at_limit}: {}", String::from_utf8_lossy(&out.stderr));
-    assert!(stdout.contains("(1,1): Time point(s) 3"), "{at_limit}: {stdout}");
+    for ranges in by_valuation.values_mut() {
+        ranges.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        for (lo, hi) in ranges.drain(..) {
+            match merged.last_mut() {
+                Some((_, last)) if lo <= *last + 1 => *last = (*last).max(hi),
+                _ => merged.push((lo, hi)),
+            }
+        }
+        *ranges = merged;
+    }
+    by_valuation
+}
+
+/// A claim ten billion time points away adds them to the trace as one time
+/// message: the run finishes under 256 MB with every verdict, the ones over
+/// the claimed stretch as one range. A fact and a claim far above it closed by
+/// a WATERMARK; the same claim before the fact (the time points between join
+/// with the fact); and a WATERMARK far below a fact. At one and two workers.
+/// Not here: a formula whose verdicts over the stretch feed another temporal
+/// operator or a cross product, which take them time point by time point; and
+/// the LETPAST below on the last input, whose cycle advances one time point
+/// per round across the stretch below the fact (constant memory, about 10 us
+/// a time point here, the same before time messages named ranges).
+#[test]
+fn tp_eq_ts_binary_claims_ten_billion_time_points_away_in_constant_memory() {
+    const FAR: usize = 10_000_000_000;
+    let fact = |p: &str, tp: usize| format!("{p}, tp={tp}, ts={tp}, x0=1, x1=1\n");
+    let above = fact("A", 0) + &fact("B", 0) + &format!(">ELAPSED {FAR}<\n>WATERMARK {}<\n", FAR + 1);
+    let before_the_fact = format!(">ELAPSED {FAR}<\n") + &fact("A", 0) + &fact("B", 0);
+    let below = fact("B", FAR) + &fact("A", FAR) + ">WATERMARK 5<\n";
+    let on = |valuation: &str, ranges: &[(usize, usize)]| (valuation.to_string(), ranges.to_vec());
+    // (formula, verdicts after the fact at 0, verdicts with the fact at FAR)
+    let cases: [(&str, Vec<(String, Vec<(usize, usize)>)>, Vec<(String, Vec<(usize, usize)>)>); 11] = [
+        ("TRUE", vec![on("()", &[(0, FAR)])], vec![on("()", &[(4, FAR)])]),
+        ("A(x0,x1)", vec![on("(1,1)", &[(0, 0)])], vec![on("(1,1)", &[(FAR, FAR)])]),
+        ("ONCE [2,5] A(x0,x1)", vec![on("(1,1)", &[(2, 5)])], vec![]),
+        ("ONCE [0,*) A(x0,x1)", vec![on("(1,1)", &[(0, FAR)])], vec![on("(1,1)", &[(FAR, FAR)])]),
+        ("PREVIOUS A(x0,x1)", vec![on("(1,1)", &[(1, 1)])], vec![]),
+        ("NEXT A(x0,x1)", vec![], vec![on("(1,1)", &[(FAR - 1, FAR - 1)])]),
+        ("EVENTUALLY [0,3] A(x0,x1)", vec![on("(1,1)", &[(0, 0)])], vec![on("(1,1)", &[(FAR - 3, FAR)])]),
+        ("A(x0,x1) SINCE [0,5] B(x0,x1)", vec![on("(1,1)", &[(0, 0)])], vec![on("(1,1)", &[(FAR, FAR)])]),
+        ("(NOT A(x0,x1)) SINCE [0,*) B(x0,x1)", vec![on("(1,1)", &[(0, FAR)])], vec![on("(1,1)", &[(FAR, FAR)])]),
+        ("c <- CNT x0 A(x0,x1)", vec![on("(0)", &[(1, FAR)]), on("(1)", &[(0, 0)])], vec![on("(0)", &[(4, FAR - 1)]), on("(1)", &[(FAR, FAR)])]),
+        ("LETPAST r(x0) = A(x0,x0) AND NOT PREVIOUS r(x0) IN r(x0)", vec![on("(1)", &[(0, 0)])], vec![]),
+    ];
+    for (policy, at_zero, at_far) in cases {
+        let inputs = [("above", &above, Some(at_zero.clone())), ("before the fact", &before_the_fact, Some(at_zero)), ("below", &below, (!policy.starts_with("LETPAST")).then_some(at_far))];
+        for (name, input, expected) in inputs {
+            let Some(expected) = expected else { continue };
+            for workers in ["1", "2"] {
+                let (code, stdout, total) = capped(policy, input, workers, &[]);
+                assert_eq!(code, Some(0), "`{policy}` {name} -w {workers}: {stdout}");
+                assert!(total < 64, "`{policy}` {name} -w {workers}: {total} MB");
+                assert_eq!(merged_ranges(&stdout).into_iter().collect::<Vec<_>>(), expected, "`{policy}` {name} -w {workers}");
+            }
+        }
+    }
+}
+
+/// `-m 0` under the flag prints every verdict with its time point's number as
+/// its timestamp, also at an empty time point; no map of timestamps is kept.
+#[test]
+fn tp_eq_ts_binary_mode_0_prints_the_number_as_the_timestamp() {
+    let input = "A, tp=3, ts=3, x0=1, x1=1\nA, tp=6, ts=6, x0=1, x1=1\n";
+    let mut child = Command::new(env!("CARGO_BIN_EXE_timelymon"))
+        .args(["ONCE [0,2] A(x0,x1)", "--sig-file", signature(), "-w", "1", "-m", "0", "--tp-eq-ts"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("timelymon binary");
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let expected: String = (3..=6).map(|tp| format!("@{tp} (time point {tp}): (1,1)\n")).collect();
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+/// `--merged-connectives` reads one time point per time message: with the
+/// flag, whose time messages name ranges, the binary refuses the combination.
+#[test]
+fn tp_eq_ts_binary_refuses_the_merged_connectives() {
+    let output = Command::new(env!("CARGO_BIN_EXE_timelymon"))
+        .args(["A(x0,x1)", "--sig-file", signature(), "--tp-eq-ts", "--merged-connectives"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("timelymon binary");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--merged-connectives cannot be combined with --tp-eq-ts"));
 }
