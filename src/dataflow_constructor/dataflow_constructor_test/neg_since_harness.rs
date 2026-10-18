@@ -50,12 +50,6 @@ pub(super) enum Feed {
     /// after a later one, so the nearest timestamp delivered after a time
     /// point without one need not be its neighbour's yet.
     MissingTimestampsShuffled(u64, u64),
-    /// In order, and the time points without facts get no timestamp: gaps.
-    /// Under `--tp-eq-ts` every fact has its time point as its timestamp, so
-    /// a time point without one is one no fact names; the harness feeds the
-    /// dataflow directly and gives it none (the monitor's source would give
-    /// it its number).
-    Gaps,
 }
 
 pub(super) struct XorShift(pub(super) u64);
@@ -198,8 +192,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
                 | Feed::Shuffled(_)
                 | Feed::Elapsed(_)
                 | Feed::MissingTimestamps(_)
-                | Feed::MissingTimestampsShuffled(..)
-                | Feed::Gaps => {
+                | Feed::MissingTimestampsShuffled(..) => {
                     steps.extend(order.iter().map(|&round| (Some(round), Some(round))));
                 }
                 Feed::DataThenTime => {
@@ -261,11 +254,6 @@ pub(super) fn rounds_without_timestamp(feed: Feed, rounds: &[Round]) -> Vec<bool
         Feed::MissingTimestamps(seed) | Feed::MissingTimestampsShuffled(seed, _) => {
             let mut rng = XorShift(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
             without.iter_mut().for_each(|u| *u = rng.below(5) == 0);
-        }
-        Feed::Gaps => {
-            for (u, (_, _, facts)) in without.iter_mut().zip(rounds) {
-                *u = facts.is_empty();
-            }
         }
         _ => {}
     }

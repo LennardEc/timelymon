@@ -3,7 +3,7 @@
 //! with B: on random traces (repeated timestamps, gaps), under every feed order,
 //! watermarked or settled time point by time point, and worker count, against
 //! the plain plan in order at one worker; and under `--tp-eq-ts` on traces
-//! that keep its promise, gaps included.
+//! that keep its promise, empty time points included.
 #[cfg(test)]
 mod tests {
     use super::super::neg_since_harness::{run, trace, Feed, Round, Verdicts};
@@ -227,14 +227,14 @@ mod tests {
         assert!(nonempty > FORMULAS.len() * 4, "only {nonempty} references had verdicts");
     }
 
-    /// `--tp-eq-ts` across gaps (time points the input never delivers). The
-    /// window is arithmetic only where B and C hold at delivered time points
-    /// alone (the first four, the fourth with A a window); a C that can hold
-    /// in a gap keeps the dated window. The last two catch arithmetic there:
-    /// it would put a C in a gap at exactly the distance a = b, which the
-    /// timestamps around the gap do not guarantee. Windows inside have a lower
-    /// bound a > 0: a `[0,b]` or `[0,*)` ONCE at two workers is a known
-    /// multi-worker defect of this line.
+    /// `--tp-eq-ts` across empty time points (time points without facts,
+    /// between ones the input names): under the flag each is a time point of
+    /// the trace with its number as timestamp, which the monitor's source
+    /// gives it. B, C and the windows inside (ONCE, which keeps the time
+    /// stream's sequence) hold only at time points of the trace, so the
+    /// window is arithmetic. Windows inside have a lower bound a > 0: a
+    /// `[0,b]` or `[0,*)` ONCE at two workers is a known multi-worker defect
+    /// of this line.
     const GAP_FORMULAS: [&str; 10] = [
         "B(x0,x1) AND ((NOT A(x0)) SINCE [0,3] C(x0))",
         "B(x0,x1) AND ((NOT A(x0)) SINCE [2,5] C(x0))",
@@ -248,42 +248,42 @@ mod tests {
         "B(x0,x1) AND ((NOT A(x0)) SINCE [1,1] (ONCE [1,3] C(x0)))",
     ];
 
-    /// Under `--tp-eq-ts` the verdicts are those without it, gaps included:
-    /// the lazy join with the flag at one and two workers against the lazy
-    /// join without it at one, and that against the plain plan where its
-    /// negated SINCE does not panic.
+    /// Under `--tp-eq-ts` the verdicts are those without it on the same time
+    /// stream, every time point fed its timestamp, the empty ones included:
+    /// the lazy join with the flag at one and two workers, in order, shuffled
+    /// and settled time point by time point, against the lazy join without it
+    /// in order at one, and that against the plain plan.
     #[test]
-    fn tp_eq_ts_keeps_the_verdicts_of_the_dated_window_across_gaps() {
+    fn tp_eq_ts_keeps_the_verdicts_across_empty_time_points() {
         let mut nonempty = 0;
-        let mut skipped = 0;
         for policy in GAP_FORMULAS {
             let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)));
             assert!(has_lazy_shape(&plan), "`{policy}` is not routed to the lazy join: {plan:?}");
             for seed in 1..=4u64 {
                 let rounds = trace(seed, true);
-                let dated = run(policy, &rounds, 1, Feed::Gaps, true, false);
+                assert!(rounds.iter().any(|(_, _, facts)| facts.is_empty()), "seed {seed}: no empty time point");
+                let dated = run(policy, &rounds, 1, Feed::Together, true, false);
                 nonempty += !dated.is_empty() as usize;
-                match plain_unless_it_panics(policy, &rounds, 1, Feed::Gaps) {
-                    Some(plain) => assert_eq!(
-                        plain, dated,
-                        "`{policy}`, seed {seed}, gaps: lazy misses {:?}, adds {:?}",
-                        plain.difference(&dated).collect::<Vec<_>>(),
-                        dated.difference(&plain).collect::<Vec<_>>()
-                    ),
-                    None => skipped += 1,
-                }
+                let plain = run(policy, &rounds, 1, Feed::Together, false, false);
+                assert_eq!(
+                    plain, dated,
+                    "`{policy}`, seed {seed}: lazy misses {:?}, adds {:?}",
+                    plain.difference(&dated).collect::<Vec<_>>(),
+                    dated.difference(&plain).collect::<Vec<_>>()
+                );
                 for workers in [1, 2] {
-                    let eq = run(policy, &rounds, workers, Feed::Gaps, true, true);
-                    assert_eq!(
-                        dated, eq,
-                        "`{policy}`, seed {seed}, gaps, {workers} worker(s): --tp-eq-ts misses {:?}, adds {:?}",
-                        dated.difference(&eq).collect::<Vec<_>>(),
-                        eq.difference(&dated).collect::<Vec<_>>()
-                    );
+                    for feed in [Feed::Together, Feed::Shuffled(seed * 5), Feed::Elapsed(seed * 3)] {
+                        let eq = run(policy, &rounds, workers, feed, true, true);
+                        assert_eq!(
+                            dated, eq,
+                            "`{policy}`, seed {seed}, {workers} worker(s), {feed:?}: --tp-eq-ts misses {:?}, adds {:?}",
+                            dated.difference(&eq).collect::<Vec<_>>(),
+                            eq.difference(&dated).collect::<Vec<_>>()
+                        );
+                    }
                 }
             }
         }
-        eprintln!("note: the plain plan panicked on {skipped} runs with gaps");
         assert!(nonempty > GAP_FORMULAS.len() * 3, "only {nonempty} references had verdicts");
     }
 }

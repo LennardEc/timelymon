@@ -1,0 +1,226 @@
+//! Under `--tp-eq-ts` the trace starts at its lowest known time point (see
+//! `progress::trace_domain`). An operator that puts verdicts at or before its
+//! operand (EVENTUALLY, NEXT, NOT UNTIL) and answers timestamps by the
+//! identity gives a time point below that one a timestamp too, but such a
+//! time point is not a time point of the trace unless the input names it, or
+//! one below it, later. [`StartRule`] holds a verdict there back: it goes out
+//! once its time point joins the trace, and is dropped once the time input
+//! settles its time point without having named it, after which no line can
+//! name it any more.
+//!
+//! A verdict at or above the lowest known time point goes out at once: it lies
+//! at or below its operand's time point, which belongs to the trace, so every
+//! time point between the two does too. A held time point is never settled on
+//! the time input, so the owed set of an operator that releases only what the
+//! time input has settled still covers it until it is resolved.
+
+use std::ops::Range;
+
+use timely::progress::frontier::AntichainRef;
+
+use crate::building_blocks::fast_hash::FastMap;
+use crate::core::run::{Run, RunSet};
+use crate::progress::settled::SettledView;
+use crate::progress::trace_domain::TraceDomain;
+use crate::types::{TDataTime, Valuation};
+
+/// The verdicts held below the trace's lowest known time point (see the
+/// module doc). Without a trace domain (an operator on the dated observation
+/// sequence) it holds nothing and lets every verdict through.
+#[derive(Default)]
+pub struct StartRule {
+    /// Per valuation, the time points of its held verdicts.
+    held: FastMap<Valuation, RunSet>,
+    /// The time input's settled set, reread at every `resolve`.
+    time: SettledView,
+}
+
+impl StartRule {
+    pub fn new() -> StartRule {
+        StartRule::default()
+    }
+
+    /// The verdicts of `tuple` at `vals` that may go out now: under a trace
+    /// domain, those at or above its lowest known time point; the ones below
+    /// it (all, before anything is named) are held.
+    pub fn admit(&mut self, tuple: &Valuation, vals: Vec<Range<usize>>, trace: Option<&TraceDomain>) -> Vec<Range<usize>> {
+        let Some(trace) = trace else {
+            return vals;
+        };
+        let start = trace.lowest();
+        if start.is_some_and(|lo| vals.iter().all(|r| r.start >= lo || r.is_empty())) {
+            return vals;
+        }
+        let mut out = Vec::with_capacity(vals.len());
+        for r in vals.into_iter().filter(|r| !r.is_empty()) {
+            let split = start.map_or(r.end, |lo| lo.clamp(r.start, r.end));
+            if split > r.start {
+                self.held.entry(tuple.clone()).or_default().insert(Run::new(r.start, split - 1));
+            }
+            if split < r.end {
+                out.push(split..r.end);
+            }
+        }
+        out
+    }
+
+    /// After an activation's input: every held verdict whose time point has
+    /// joined the trace goes to `out`; every one whose time point the time
+    /// input (`time_frontier`) has settled is dropped, since that time point
+    /// was not named (it lies below the lowest named one) and cannot be any
+    /// more.
+    pub fn resolve(
+        &mut self,
+        trace: Option<&TraceDomain>,
+        time_frontier: AntichainRef<'_, TDataTime>,
+        mut out: impl FnMut(Valuation, Vec<Range<usize>>),
+    ) {
+        let Some(trace) = trace else {
+            return;
+        };
+        if self.held.is_empty() {
+            return;
+        }
+        self.time.reread([time_frontier]);
+        let start = trace.lowest();
+        let time = &self.time;
+        self.held.retain(|tuple, runs| {
+            let mut joined = Vec::new();
+            let mut kept = RunSet::new();
+            for &run in runs.as_slice() {
+                let below = match start {
+                    Some(lo) if run.hi >= lo => {
+                        joined.push(run.lo.max(lo)..run.hi + 1);
+                        if run.lo >= lo {
+                            continue;
+                        }
+                        Run::new(run.lo, lo - 1)
+                    }
+                    _ => run,
+                };
+                keep_live(time, below, &mut kept);
+            }
+            if !joined.is_empty() {
+                out(tuple.clone(), joined);
+            }
+            *runs = kept;
+            !runs.is_empty()
+        });
+    }
+
+    /// The lowest held time point.
+    pub fn lowest_held(&self) -> Option<usize> {
+        self.held.values().filter_map(|runs| runs.as_slice().first().map(|r| r.lo)).min()
+    }
+}
+
+/// Adds to `kept` the time points of `run` that are live in `view`: inside a
+/// live stretch, or at or above the tail.
+fn keep_live(view: &SettledView, run: Run, kept: &mut RunSet) {
+    let mut x = run.lo;
+    loop {
+        if view.tail().is_some_and(|t| t <= x) {
+            kept.insert(Run::new(x, run.hi));
+            return;
+        }
+        match view.live_stretches().successor(x) {
+            Some(s) if s.lo <= run.hi => {
+                let hi = s.hi.min(run.hi);
+                kept.insert(Run::new(s.lo.max(x), hi));
+                if hi == run.hi {
+                    return;
+                }
+                x = hi + 1;
+            }
+            _ => {
+                if let Some(t) = view.tail().filter(|t| *t <= run.hi) {
+                    kept.insert(Run::new(t.max(x), run.hi));
+                }
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StartRule;
+    use crate::parser::formula_syntax_tree::Constant;
+    use crate::progress::trace_domain::TraceDomain;
+    use crate::types::TDataTime;
+    use std::ops::Range;
+    use timely::progress::Antichain;
+
+    fn v(x: i64) -> Vec<Constant> {
+        vec![Constant::Int(x)]
+    }
+
+    fn frontier(elements: &[TDataTime]) -> Antichain<TDataTime> {
+        let mut a = Antichain::new();
+        for e in elements {
+            a.insert(e.clone());
+        }
+        a
+    }
+
+    fn resolved(rule: &mut StartRule, trace: &TraceDomain, time: &Antichain<TDataTime>) -> Vec<(Vec<Constant>, Vec<Range<usize>>)> {
+        let mut out = Vec::new();
+        rule.resolve(Some(trace), time.borrow(), |t, r| out.push((t, r)));
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// Without a trace domain every verdict goes out.
+    #[test]
+    fn without_a_domain_nothing_is_held() {
+        let mut rule = StartRule::new();
+        assert_eq!(rule.admit(&v(1), vec![0..5], None), vec![0..5]);
+        assert_eq!(rule.lowest_held(), None);
+    }
+
+    /// A verdict below the lowest known time point waits; it goes out once
+    /// the trace reaches down to it, and is dropped once the time input
+    /// settles it without its time point having been named.
+    #[test]
+    fn held_verdicts_join_the_trace_or_are_dropped() {
+        let mut rule = StartRule::new();
+        let mut trace = TraceDomain::default();
+        // nothing named yet: everything waits
+        assert_eq!(rule.admit(&v(1), vec![2..6], Some(&trace)), Vec::<Range<usize>>::new());
+        trace.name(5);
+        assert_eq!(rule.admit(&v(2), vec![3..4, 6..8], Some(&trace)), vec![6..8]);
+        assert_eq!(rule.lowest_held(), Some(2));
+        // everything live on the time input: what joined goes out
+        let live = frontier(&[TDataTime::open(0)]);
+        assert_eq!(resolved(&mut rule, &trace, &live), vec![(v(1), vec![5..6])]);
+        // tp 3 is named: 3 and 4 joined
+        trace.name(3);
+        assert_eq!(resolved(&mut rule, &trace, &live), vec![(v(1), vec![3..5]), (v(2), vec![3..4])]);
+        assert_eq!(rule.lowest_held(), Some(2));
+        // the time input settles tp 2 (a WATERMARK 3 that named nothing new)
+        let settled = frontier(&[TDataTime::open(3)]);
+        assert_eq!(resolved(&mut rule, &trace, &settled), vec![]);
+        assert_eq!(rule.lowest_held(), None);
+        assert_eq!(rule.admit(&v(3), vec![4..6], Some(&trace)), vec![4..6]);
+    }
+
+    /// Only the time points the time input settled are dropped: a live
+    /// stretch below the trace keeps its held verdicts, and so does the open
+    /// tail; at the end of the input everything held is dropped.
+    #[test]
+    fn only_settled_time_points_are_dropped() {
+        let mut rule = StartRule::new();
+        let mut trace = TraceDomain::default();
+        trace.name(20);
+        assert_eq!(rule.admit(&v(1), vec![0..20], Some(&trace)), Vec::<Range<usize>>::new());
+        let islands = frontier(&[TDataTime::covering(4, 6), TDataTime::covering(9, 9), TDataTime::open(15)]);
+        assert_eq!(resolved(&mut rule, &trace, &islands), vec![]);
+        trace.name(16);
+        assert_eq!(resolved(&mut rule, &trace, &islands), vec![(v(1), vec![16..20])]);
+        trace.name(5);
+        assert_eq!(resolved(&mut rule, &trace, &islands), vec![(v(1), vec![5..7, 9..10, 15..16])]);
+        assert_eq!(rule.lowest_held(), Some(4));
+        assert_eq!(resolved(&mut rule, &trace, &frontier(&[])), vec![]);
+        assert_eq!(rule.lowest_held(), None);
+    }
+}

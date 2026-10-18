@@ -26,6 +26,8 @@ use crate::operators::operator_templates::future_operators_template::FutureOpera
 use crate::operators::due_clean::{DueClean, HistoryCut};
 use crate::operators::future_temporal::eventually_due::{file_or_lower, window_marks, ParkedReads};
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_relevant_range_0_b, eventually_relevant_range_a_b, eventually_relevant_range_a_inf, release_cut_off, safe_cut_off};
+use crate::operators::skipped_sweep::check_skipped_sweep;
+use crate::operators::start_rule::StartRule;
 use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
@@ -138,7 +140,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -154,7 +156,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut all = TimedView::new();
         // After each pass the history below what is still read is dropped.
         let mut prune = HistoryCut::new(interval);
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
+        // tp = ts: the per-time-message sweep and the agenda index that steers
+        // it are skipped (see `skipped_sweep`); test builds still run the sweep
+        // and check that it would not have changed a key.
+        let sweeps = !options.tp_eq_ts();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let relevant_range = if interval.get_start() == 0 {
@@ -188,6 +194,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             fin_max_tp = Some(fin_max_tp.map_or(tp, |m: usize| m.max(tp)));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
+                            if !sweeps && !cfg!(test) {
+                                due.dated(ts, &mut alphas, &mut obs_seq);
+                                return;
+                            }
 
                             if let Some(relevant_range) = relevant_range(
                                 ts + interval.get_start(),
@@ -198,7 +208,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
 
-                                if lo == 0 {
+                                if !sweeps {
+                                    // tp = ts (see `sweeps`): the check of test builds.
+                                    check_skipped_sweep("UNTIL", tp, alphas.iter_mut(), |alpha| {
+                                        alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp)
+                                    });
+                                } else if lo == 0 {
                                     // Genuine stretch-to-0 queries only (the
                                     // future family has no full-rescan fallback); the
                                     // only skips are the structures' own
@@ -294,9 +309,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     });
                                 file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), old_u.is_none(), first_alpha, arrived, &mut obs_seq);
                                 // Index maintenance (slot = agenda edge): insert_alpha can
-                                // flip emptiness disjuncts and unpark.
+                                // flip emptiness disjuncts and unpark. Only the
+                                // sweep reads it.
                                 let new_u = alphas.get(&tuple).unwrap().agenda_edge();
                                 match old_u {
+                                    _ if !sweeps => {}
                                     None => {
                                         key_index.insert((new_u, tuple.clone()));
                                     }
@@ -335,10 +352,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     .collect::<Vec<Range<usize>>>();
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), old_u.is_none(), &mut obs_seq);
                                 // Index maintenance (slot = agenda edge): insert_beta folds
-                                // the tp ceiling.
+                                // the tp ceiling. Only the sweep reads it.
                                 let new_u =
                                     alphas.get(&key_assignments).unwrap().agenda_edge();
                                 match old_u {
+                                    _ if !sweeps => {}
                                     None => {
                                         key_index.insert((new_u, key_assignments.clone()));
                                     }
@@ -370,7 +388,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // set covers and keeps the agenda index in sync per key.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    if let Some(cut) = due.clean(&all, &mut alphas, Some(&mut key_index), &mut obs_seq) {
+                    if let Some(cut) = due.clean(&all, &mut alphas, sweeps.then_some(&mut key_index), &mut obs_seq) {
                         if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
                             obs_seq.clean_up_tp(bound);
                         }
@@ -463,13 +481,16 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     #[cfg(debug_assertions)]
                     if !caps.is_empty() {
                         // Activation-end tripwires (cap-gated: the EOS flush
-                        // mutates edges after the index is last queried).
-                        debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
-                        for (tup, alpha) in alphas.iter() {
-                            debug_assert!(
-                                key_index.contains(&(alpha.agenda_edge(), tup.clone())),
-                                "I1 slot desync"
-                            );
+                        // mutates edges after the index is last queried; tp = ts
+                        // keeps no agenda index).
+                        if sweeps {
+                            debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
+                            for (tup, alpha) in alphas.iter() {
+                                debug_assert!(
+                                    key_index.contains(&(alpha.agenda_edge(), tup.clone())),
+                                    "I1 slot desync"
+                                );
+                            }
                         }
                         debug_assert_eq!(due.len(), alphas.len(), "due index desync");
                     }
@@ -487,7 +508,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
@@ -500,7 +521,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // After each pass the history below what is still read is dropped
         // ([0,*) reads no past timestamp; [a,*) keeps its history).
         let mut prune = HistoryCut::new(interval);
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
+        // tp = ts: the per-time-message sweep is skipped (see `skipped_sweep`);
+        // test builds still run it and check that it would not have changed a
+        // key.
+        let sweeps = !options.tp_eq_ts();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let output_stream = self.future_ternary_frontier(
@@ -528,24 +553,31 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             // The date can make the end of a window known.
                             due.dated(ts, &mut alphas, &mut obs_seq);
 
-                            if interval.get_start() != 0 {
+                            if interval.get_start() != 0 && (sweeps || cfg!(test)) {
                                 if let Some(relevant_range) = eventually_relevant_range_a_inf(
                                     ts + interval.get_start(),
                                     &mut obs_seq,
                                     tp,
                                 ) {
-                                    alphas.values_mut().for_each(|alpha| {
-                                        alpha
-                                            .insert_time(
-                                                &mut obs_seq,
-                                                relevant_range.clone(),
-                                                tp,
-                                            )
-                                            .into_iter()
-                                            .for_each(|(tup, vals)| {
-                                                ranges_to_result(tup, vals, &mut results);
-                                            });
-                                    });
+                                    if !sweeps {
+                                        // tp = ts (see `sweeps`): the check of test builds.
+                                        check_skipped_sweep("UNTIL", tp, alphas.iter_mut(), |alpha| {
+                                            alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp)
+                                        });
+                                    } else {
+                                        alphas.values_mut().for_each(|alpha| {
+                                            alpha
+                                                .insert_time(
+                                                    &mut obs_seq,
+                                                    relevant_range.clone(),
+                                                    tp,
+                                                )
+                                                .into_iter()
+                                                .for_each(|(tup, vals)| {
+                                                    ranges_to_result(tup, vals, &mut results);
+                                                });
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -727,7 +759,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -740,7 +772,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // Wave 3 expiry agenda (General cleaner; mirror of since_agg).
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
-        let agenda_on = !interval.is_infinite();
+        // tp = ts: the per-time-message sweep and the agenda index that steers
+        // it are skipped (see `skipped_sweep`); test builds still run the sweep
+        // and check that it would not have changed a key.
+        let sweeps = !options.tp_eq_ts();
+        let agenda_on = !interval.is_infinite() && sweeps;
         // Clean-up agenda: every key of `alphas`, filed under its due window.
         let mut due = DueClean::new(interval);
         let mut all = TimedView::new();
@@ -750,7 +786,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // index order is admissible only for commuting aggregators; Sum/Avg take
         // the order-preserving filtered-full arm.
         let reorder_safe = !matches!(agg_f, AggFunc::Sum | AggFunc::Avg);
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         let group_by_indices = get_group_by_indices(&rhs_attrs, &group_by);
@@ -817,6 +853,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
                             highest_tp = max(highest_tp, tp);
+                            if !sweeps && !cfg!(test) {
+                                due.dated(ts, &mut alphas, &mut obs_seq);
+                                return;
+                            }
 
                             let relevant_range_opt = if interval.is_infinite() {
                                 eventually_relevant_range_a_inf(
@@ -847,7 +887,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
-                                if !agenda_on || !reorder_safe || lo == 0 {
+                                if !sweeps {
+                                    // tp = ts (see `sweeps`): the check of test builds.
+                                    check_skipped_sweep("UNTIL aggregation", tp, alphas.iter_mut(), |alpha| {
+                                        alpha.insert_time(&mut obs_seq, relevant_range.clone(), tp)
+                                    });
+                                } else if !agenda_on || !reorder_safe || lo == 0 {
                                     alphas.iter_mut().for_each(|(tuple, alpha)| {
                                         if agenda_on && alpha.band_reject(lo, hi) {
                                             return;
@@ -1384,7 +1429,14 @@ let owed: Vec<TDataTime>;
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
+        // tp = ts: the verdict at i is known when the fact at i + 1 arrives, so
+        // the per-time-message sweep is skipped (see `skipped_sweep`; test
+        // builds still run it and check that it would not have changed a key),
+        // and a verdict below the trace's lowest known time point waits
+        // (`StartRule`).
+        let sweeps = !options.tp_eq_ts();
+        let mut start = StartRule::new();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
@@ -1414,6 +1466,15 @@ let owed: Vec<TDataTime>;
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
                             obs_seq.insert(tp, ts);
 
+                            if !sweeps {
+                                if cfg!(test) {
+                                    // tp = ts (see `sweeps`): the check of test builds.
+                                    check_skipped_sweep("NEXT", tp, betas.iter_mut(), |sats| {
+                                        sats.update(&mut obs_seq, (if tp > 0 { tp - 1 } else { 0 })..tp + 1)
+                                    });
+                                }
+                                return;
+                            }
                             betas.iter_mut().for_each(|(tup, sats)| {
                                 let (old_min, old_max, old_n) = sats.min_max_len();
                                 let vals = sats.update(
@@ -1465,6 +1526,7 @@ let owed: Vec<TDataTime>;
                                 state_cleaner
                                     .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
 
+                                let vals = start.admit(&tuple, vals, obs_seq.trace_domain());
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
@@ -1481,6 +1543,21 @@ let owed: Vec<TDataTime>;
                             }
                         }
                     });
+
+                    // The held verdicts whose time points joined the trace.
+                    start.resolve(obs_seq.trace_domain(), time_frontier.frontier(), |tup, vals| {
+                        ranges_to_result(tup, vals, &mut results)
+                    });
+                    if !results.is_empty() {
+                        let send_result = results
+                            .drain()
+                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                        for (emit_cap, mut part) in
+                            crate::types::emit_cover_partitioned(&caps, send_result)
+                        {
+                            output.session(&emit_cap).give_container(&mut part);
+                        }
+                    }
 
                     // A NEXT verdict at i depends on i + 1 only, so the bound is
                     // one step behind the frontier whatever the interval. Letting
@@ -1549,12 +1626,15 @@ let owed: Vec<TDataTime>;
         // tp = ts: a beta's whole window [j-b, j-a] is known when it arrives and
         // is emitted then, so a time event cannot add to any key (no window is
         // incomplete; a beta parks only when j < a, and then for good). The
-        // per-time-event sweep and the agenda index that steers it are skipped;
-        // the time path keeps the clock, the clean-up registration and the
-        // rule-floor release (the downgrade below reads the frontiers, not the
-        // sweep). Test builds still run the sweep and check that it would not
-        // have changed a key.
+        // per-time-event sweep and the agenda index that steers it are skipped
+        // (see `skipped_sweep`); the time path keeps the trace domain, the
+        // clean-up registration and the rule-floor release (the downgrade below
+        // reads the frontiers, not the sweep). Test builds still run the sweep
+        // and check that it would not have changed a key.
         let sweeps = !options.tp_eq_ts();
+        // tp = ts: a verdict lies at or before its beta; below the trace's
+        // lowest known time point it waits (`StartRule`).
+        let mut start = StartRule::new();
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> =
@@ -1621,16 +1701,9 @@ let owed: Vec<TDataTime>;
 
                                 if !sweeps {
                                     // tp = ts (see `sweeps`): the check of test builds.
-                                    for (tup, beta_sats) in betas.iter_mut() {
-                                        let before = (beta_sats.agenda_edge(), beta_sats.min_max_len());
-                                        let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
-                                        let after = (beta_sats.agenda_edge(), beta_sats.min_max_len());
-                                        assert!(
-                                            vals.is_empty() && before == after,
-                                            "tp = ts: the skipped EVENTUALLY sweep would have changed key \
-                                             {tup:?}: emitted {vals:?}, (edge, min/max/len) {before:?} -> {after:?}"
-                                        );
-                                    }
+                                    check_skipped_sweep("EVENTUALLY", tp, betas.iter_mut(), |beta_sats| {
+                                        beta_sats.update(&mut obs_seq, relevant_range.clone())
+                                    });
                                     return;
                                 }
 
@@ -1751,11 +1824,17 @@ let owed: Vec<TDataTime>;
                                     _ => {}
                                 }
 
+                                let vals = start.admit(&tuple, vals, obs_seq.trace_domain());
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple, vals, &mut results);
                                 }
                             }
                         }
+                    });
+
+                    // The held verdicts whose time points joined the trace.
+                    start.resolve(obs_seq.trace_domain(), time_frontier.frontier(), |tup, vals| {
+                        ranges_to_result(tup, vals, &mut results)
                     });
 
                     if !results.is_empty() {
@@ -1863,9 +1942,16 @@ let owed: Vec<TDataTime>;
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
+        // tp = ts: a beta's window reaches back to the start of the trace and is
+        // known when it arrives, so the [a,*) sweep is skipped (see
+        // `skipped_sweep`; test builds still run it and check that it would not
+        // have changed a key), and a verdict below the trace's lowest known time
+        // point waits (`StartRule`).
+        let sweeps = !options.tp_eq_ts();
+        let mut start = StartRule::new();
         // The time and data frontiers, read once per activation.
         let mut all = TimedView::new();
 
@@ -1887,7 +1973,7 @@ let owed: Vec<TDataTime>;
                         if let Some((tp, _)) = time.time().bounds() {
                             notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            if interval.get_start() != 0 {
+                            if interval.get_start() != 0 || !sweeps {
                                 obs_seq.insert(tp, ts);
                             }
 
@@ -1897,7 +1983,14 @@ let owed: Vec<TDataTime>;
                             // brackets, so this sweep was pure O(keys) waste
                             // per time event. Mirror the obs_seq gate above
                             // (and until_infinite's same-shaped gate).
-                            if interval.get_start() != 0 {
+                            if interval.get_start() != 0 && !sweeps {
+                                if cfg!(test) {
+                                    // tp = ts (see `sweeps`): the check of test builds.
+                                    check_skipped_sweep("EVENTUALLY", tp, betas.iter_mut(), |beta| {
+                                        beta.update(&mut obs_seq, 0..0)
+                                    });
+                                }
+                            } else if interval.get_start() != 0 {
                                 betas.iter_mut().for_each(|(tup, beta)| {
                                     let vals = beta.update(&mut obs_seq, 0..0);
                                     if !vals.is_empty() {
@@ -1925,9 +2018,15 @@ let owed: Vec<TDataTime>;
                                     .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
                                     .collect::<Vec<Range<usize>>>();
 
+                                let vals = start.admit(&tuple, vals, obs_seq.trace_domain());
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
+                    });
+
+                    // The held verdicts whose time points joined the trace.
+                    start.resolve(obs_seq.trace_domain(), time_frontier.frontier(), |tup, vals| {
+                        ranges_to_result(tup, vals, &mut results)
                     });
 
                     if !results.is_empty() {
@@ -1965,13 +2064,20 @@ let owed: Vec<TDataTime>;
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
+        // tp = ts: the per-time-message sweep and the agenda index that steers
+        // it are skipped (see `skipped_sweep`; test builds still run the sweep
+        // and check that it would not have changed a key), and a verdict below
+        // the trace's lowest known time point waits before it is aggregated
+        // (`StartRule`).
+        let sweeps = !options.tp_eq_ts();
+        let mut start = StartRule::new();
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
@@ -1983,6 +2089,8 @@ let owed: Vec<TDataTime>;
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
         let agenda_on = !interval.is_infinite();
+        // Only the sweep reads the agenda index.
+        let indexed = agenda_on && sweeps;
         // PO-3: many keys fold into ONE GroupAggregationSeqs, so the hot arm's
         // index order is only admissible for commuting aggregators. Sum/Avg go
         // float on first Flt and f64 addition is not associative, so they take
@@ -2058,6 +2166,9 @@ let owed: Vec<TDataTime>;
                                 // A window end waiting for this date can be known now.
                                 due.dated(ts, &mut betas, &mut obs_seq);
                             }
+                            if !sweeps && !cfg!(test) {
+                                return;
+                            }
 
                             let relevant_range_opt = if interval.is_infinite() {
                                 eventually_relevant_range_a_inf(
@@ -2084,7 +2195,12 @@ let owed: Vec<TDataTime>;
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
 
-                                if !agenda_on || !reorder_safe || lo == 0 {
+                                if !sweeps {
+                                    // tp = ts (see `sweeps`): the check of test builds.
+                                    check_skipped_sweep("EVENTUALLY aggregation", tp, betas.iter_mut(), |beta_sats| {
+                                        beta_sats.update(&mut obs_seq, relevant_range.clone())
+                                    });
+                                } else if !agenda_on || !reorder_safe || lo == 0 {
                                     betas.iter_mut().for_each(|(tup, beta_sats)| {
                                         if agenda_on && beta_sats.band_reject(lo, hi) {
                                             return;
@@ -2202,7 +2318,7 @@ let owed: Vec<TDataTime>;
                                     parked.note(&tuple, beta_sats.as_ref(), &mut obs_seq);
                                 }
 
-                                if agenda_on {
+                                if indexed {
                                     let new_u = beta_sats.agenda_edge();
                                     match old_u {
                                         None => {
@@ -2216,6 +2332,7 @@ let owed: Vec<TDataTime>;
                                     }
                                 }
 
+                                let vals = start.admit(&tuple, vals, obs_seq.trace_domain());
                                 if !vals.is_empty() {
                                     let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
                                     let cst = tuple[term_index].clone();
@@ -2226,6 +2343,14 @@ let owed: Vec<TDataTime>;
                                 }
                             }
                         }
+                    });
+
+                    // The held verdicts whose time points joined the trace are
+                    // aggregated now.
+                    start.resolve(obs_seq.trace_domain(), time_frontier.frontier(), |tuple, vals| {
+                        let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
+                        let cst = tuple[term_index].clone();
+                        aggreg.entry(val_key).or_insert(GroupAggregationSeqs::init(agg_f)).insert(cst, vals);
                     });
 
                     // DUAL EROSION (future aggregation release). Today's gate
@@ -2348,7 +2473,7 @@ let owed: Vec<TDataTime>;
                         // covers (`all`, read before the erosion); the agenda
                         // index (kept for finite windows, as here) follows each
                         // visited key's slot.
-                        if let Some(cut) = due.clean(&all, &mut betas, Some(&mut key_index), &mut obs_seq) {
+                        if let Some(cut) = due.clean(&all, &mut betas, indexed.then_some(&mut key_index), &mut obs_seq) {
                             if let Some(bound) = history
                                 .as_mut()
                                 .and_then(|h| h.bound_open(parked.lowest(), &cut, &mut obs_seq))
@@ -2520,7 +2645,7 @@ let owed: Vec<TDataTime>;
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
@@ -2543,7 +2668,12 @@ let owed: Vec<TDataTime>;
         // Bounded windows and [0,*) drop the history below what is still read
         // after each pass.
         let mut prune = HistoryCut::new(interval);
-        let mut obs_seq = ObservationSequence::init();
+        // tp = ts: the identity answers every timestamp; this operator has no
+        // per-time-message sweep (it resolves its pending betas at every
+        // activation). A verdict lies at or before its beta, so below the
+        // trace's lowest known time point it waits (`StartRule`).
+        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
+        let mut start = StartRule::new();
         // Finding 15: for an UNBOUNDED interval a later beta witness re-derives
         // absence positions an earlier witness already certified, so the same
         // (tp, tuple) verdict was emitted twice (observed as overlapping ranges
@@ -2703,6 +2833,7 @@ let owed: Vec<TDataTime>;
                                 }
                                 let vals = dedup_new_ranges(&mut emitted_ranges, &tuple, vals);
                                 dedup_added += vals.len();
+                                let vals = start.admit(&tuple, vals, obs_seq.trace_domain());
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
@@ -2759,6 +2890,7 @@ let owed: Vec<TDataTime>;
                             {
                                 let vals = dedup_new_ranges(&mut emitted_ranges, &tup, vals);
                                 dedup_added += vals.len();
+                                let vals = start.admit(&tup, vals, obs_seq.trace_domain());
                                 ranges_to_result(tup, vals, &mut results);
                             }
                             let new_min = betas.min_tp();
@@ -2783,6 +2915,11 @@ let owed: Vec<TDataTime>;
                             );
                         }
                     }
+
+                    // The held verdicts whose time points joined the trace.
+                    start.resolve(obs_seq.trace_domain(), time_frontier.frontier(), |tup, vals| {
+                        ranges_to_result(tup, vals, &mut results)
+                    });
 
                     if !results.is_empty() {
                         let lowest_tp =

@@ -822,8 +822,6 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                             .1,
                     )
                 } else {
-                    let mut eventually_options = options.clone();
-                    eventually_options.set_tp_eq_ts(answers_by_arithmetic(&plan, cut, let_map));
                     (
                         sig,
                         at.clone(),
@@ -833,7 +831,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
                                 self.broadcast_time_stream(),
                                 &at,
                                 interval,
-                                eventually_options,
+                                options,
                             )
                             .1,
                     )
@@ -1343,17 +1341,9 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         };
         let out_sig = merge_signature(at.clone(), sig, at1.clone(), sig1);
         let out_attrs = merge_variables_string(at, at1);
-        // tp = ts: the window is arithmetic only where it measures between time
-        // points facts name: B's (the question) and C's (the witness). A C
-        // that can hold where no fact is (a window, TRUE) keeps the window the
-        // time stream gives, which has no timestamp below the time points the
-        // input names.
-        let mut join_options = options.clone();
-        join_options.set_tp_eq_ts(
-            options.tp_eq_ts()
-                && holds_only_at_fact_time_points(b_plan, let_map)
-                && holds_only_at_fact_time_points(beta_plan, let_map),
-        );
+        // tp = ts: the window is arithmetic. It measures between B's time point
+        // (the question) and C's (the witness), and both are time points of the
+        // trace, whose timestamp is its number.
         let stream = lazy_neg_since_join(
             b_stream,
             alpha_stream,
@@ -1364,7 +1354,7 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             &beta_attrs,
             &out_attrs,
             interval,
-            &join_options,
+            &options,
         );
         Some((out_sig, out_attrs, stream))
     }
@@ -1420,16 +1410,16 @@ pub fn assign_d_vars(f_args: &[Arg], d_args: Vec<Constant>) -> Option<Vec<Consta
 }
 
 /// tp = ts: the domain cuts (see `OperatorOptions::domain_cut`) the operands of
-/// `plan` are built under, given the cut on `plan` itself. Arithmetic also
-/// answers for the time points outside the time domain, below the time points
-/// the input names and above them, which the time stream gives no timestamp,
-/// and a bounded ONCE or EVENTUALLY answering by it holds there where one the
-/// time stream feeds does not. A verdict there is harmless only once something
-/// meets it with a side that holds only at time points facts name: a join
-/// partner, or the positive side of an anti-join for its negated side.
-/// Projections, extensions, filters and unions keep their operands' time
-/// points, so a cut on them passes through; every other operator needs exact
-/// operands.
+/// `plan` are built under, given the cut on `plan` itself. A bounded ONCE that
+/// answers by arithmetic also answers for the time points after the trace,
+/// and holds there where one the time stream feeds does not. A verdict there
+/// is harmless only once something meets it with a side that holds only at
+/// time points facts name: a join partner, or the positive side of an
+/// anti-join for its negated side. Projections, extensions, filters and
+/// unions keep their operands' time points, so a cut on them passes through;
+/// every other operator needs exact operands. (Only ONCE reads the cut: every
+/// other operator on the identity puts its verdicts where its operands hold,
+/// or at or before them, inside the trace.)
 fn operand_cuts<V>(
     plan: &Expr,
     cut: bool,
@@ -1464,17 +1454,14 @@ fn operand_cuts<V>(
     }
 }
 
-/// tp = ts: does the bounded ONCE or EVENTUALLY `plan` answer by arithmetic?
-/// Only under a cut, and only over an operand that holds at time points facts
-/// name alone: a beta there has, at every time point a fact names, exactly the
-/// window the time stream gives it. Every other bounded ONCE and EVENTUALLY,
-/// among them one over another window, keeps the observation sequence the
-/// time stream fills.
+/// tp = ts: does the bounded ONCE `plan` answer by arithmetic? Only under a
+/// cut, and only over an operand that holds at time points facts name alone:
+/// a beta there has, at every time point a fact names, exactly the window the
+/// time stream gives it. Every other bounded ONCE, among them one over another
+/// window, keeps the observation sequence the time stream fills.
 fn answers_by_arithmetic<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, usize), V>) -> bool {
     match plan {
-        Once(a, interval) | Eventually(a, interval) => {
-            cut && !interval.is_infinite() && holds_only_at_fact_time_points(a, let_map)
-        }
+        Once(a, interval) => cut && !interval.is_infinite() && holds_only_at_fact_time_points(a, let_map),
         _ => false,
     }
 }
@@ -1482,9 +1469,9 @@ fn answers_by_arithmetic<V>(plan: &Expr, cut: bool, let_map: &HashMap<(String, u
 /// tp = ts: does every verdict of `e` lie at a time point a fact names?
 /// Conservative, true only where each verdict sits at a fact's time point:
 /// base predicates and the relational connectives over them. Not a temporal
-/// operator: a window also holds at a time point no fact names (in a gap, at
-/// one only a claim settles, after the last fact), and TRUE or
-/// `EVENTUALLY [0,*)` also before the first one. Nor a let-bound name.
+/// operator: a window also holds at a time point no fact names (an empty one,
+/// one only a claim settles, one after the last fact), and TRUE also before
+/// the first one. Nor a let-bound name.
 fn holds_only_at_fact_time_points<V>(e: &Expr, let_map: &HashMap<(String, usize), V>) -> bool {
     match e {
         EMPTY => true,
@@ -1501,68 +1488,83 @@ fn holds_only_at_fact_time_points<V>(e: &Expr, let_map: &HashMap<(String, usize)
     }
 }
 
-/// tp = ts: the bounded ONCE and EVENTUALLY of `policy`'s plan that answer by
-/// arithmetic, decided by the same rules as the constructor's walk.
+/// tp = ts: the operators of `policy`'s plan that answer timestamps by the
+/// identity under the flag, decided by the same rules as the constructor's
+/// walk: SINCE, UNTIL, their negations and aggregations (the lazy negated
+/// SINCE join is its NegSince), EVENTUALLY, its aggregation and NEXT, and the
+/// bounded ONCE that answer by arithmetic. A LETPAST body keeps the time
+/// stream's sequence.
 #[cfg(test)]
-pub(crate) fn identity_windows(policy: &str) -> Vec<Expr> {
-    fn walk(e: &Expr, cut: bool, bound: &mut HashMap<(String, usize), ()>, out: &mut Vec<Expr>) {
-        if answers_by_arithmetic(e, cut, bound) {
+pub(crate) fn identity_operators(policy: &str) -> Vec<Expr> {
+    fn walk(e: &Expr, cut: bool, identity: bool, bound: &mut HashMap<(String, usize), ()>, out: &mut Vec<Expr>) {
+        let cut = cut && identity;
+        let on_identity = match e {
+            Since(..)
+            | Until(..)
+            | NegSince(..)
+            | NegUntil(..)
+            | SinceAgg(..)
+            | UntilAgg(..)
+            | Eventually(..)
+            | EventuallyAgg(..)
+            | Next(..) => identity,
+            _ => answers_by_arithmetic(e, cut, bound),
+        };
+        if on_identity {
             out.push(e.clone());
         }
-        let (cut1, cut2) = operand_cuts(e, cut, true, bound);
+        let (cut1, cut2) = operand_cuts(e, cut, identity, bound);
         match e {
             Join(a, b) | UnionJoin(a, b) | Antijoin(a, b) => {
-                walk(a, cut1, bound, out);
-                walk(b, cut2, bound, out);
+                walk(a, cut1, identity, bound, out);
+                walk(b, cut2, identity, bound, out);
             }
             Project(_, a)
             | ExtendVar(_, _, a)
             | ExtendVal(_, _, a)
             | Filter(_, _, a, _)
-            | NegFilter(_, _, a) => walk(a, cut1, bound, out),
+            | NegFilter(_, _, a) => walk(a, cut1, identity, bound, out),
             Once(a, _)
             | Eventually(a, _)
             | Prev(a, _)
             | Next(a, _)
             | Aggregation(_, _, _, _, a)
             | OnceAgg(_, _, _, _, a, _)
-            | EventuallyAgg(_, _, _, _, a, _) => walk(a, cut1, bound, out),
+            | EventuallyAgg(_, _, _, _, a, _) => walk(a, cut1, identity, bound, out),
             Since(a, b, _)
             | Until(a, b, _)
             | NegSince(a, b, _)
             | NegUntil(a, b, _)
             | SinceAgg(_, _, _, _, a, b, _)
             | UntilAgg(_, _, _, _, a, b, _) => {
-                walk(a, cut1, bound, out);
-                walk(b, cut2, bound, out);
+                walk(a, cut1, identity, bound, out);
+                walk(b, cut2, identity, bound, out);
             }
             // A LETPAST body keeps the time stream's sequence; both bodies bind the
             // name for the IN part.
-            LetPast(name, args, _, b) | LetSimple(name, args, _, b) => {
-                if let LetSimple(_, _, a, _) = e {
-                    walk(a, false, bound, out);
-                }
+            LetPast(name, args, a, b) | LetSimple(name, args, a, b) => {
+                walk(a, false, identity && matches!(e, LetSimple(..)), bound, out);
                 let key = (name.clone(), args.len());
                 let shadowed = bound.insert(key.clone(), ());
-                walk(b, false, bound, out);
+                walk(b, false, identity, bound, out);
                 if shadowed.is_none() {
                     bound.remove(&key);
                 }
             }
             FULL | EMPTY | Fact(_, _) | Equals(_, _, _) | VarEquals(_, _, _) => {}
-            other => panic!("identity_windows does not cover {other:?}"),
+            other => panic!("identity_operators does not cover {other:?}"),
         }
     }
     let plan = optimize_evaluation_plan(generate_evaluation_plan(&parse_formula(policy)));
     let mut out = Vec::new();
-    walk(&plan, false, &mut HashMap::default(), &mut out);
+    walk(&plan, false, true, &mut HashMap::default(), &mut out);
     out
 }
 
-/// tp = ts: can a cut on `e` reach a bounded ONCE or EVENTUALLY?
+/// tp = ts: can a cut on `e` reach a bounded ONCE?
 fn reaches_window(e: &Expr) -> bool {
     match e {
-        Once(_, interval) | Eventually(_, interval) => !interval.is_infinite(),
+        Once(_, interval) => !interval.is_infinite(),
         Project(_, a)
         | ExtendVar(_, _, a)
         | ExtendVal(_, _, a)

@@ -13,8 +13,8 @@
 //! neg_since_state, and every fact of B asks once, at its own time point i, when
 //! A, B and C are complete at i (and the timestamps, where the window needs
 //! them); see neg_since_state for the answer and the clean-up. Under
-//! `--tp-eq-ts`, where B and C hold at time points facts name only, nothing
-//! waits for the time stream.
+//! `--tp-eq-ts` the window is arithmetic and nothing waits for the time
+//! stream.
 //!
 //! Questions come at time points >= P, the probe floor (B's frontier, or a B
 //! still waiting below it). Keys are pruned for it when touched and in a sweep

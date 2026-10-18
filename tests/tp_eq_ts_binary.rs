@@ -1,22 +1,24 @@
 //! `--tp-eq-ts` through the binary: every time point of the trace (from the
 //! lowest to the highest time point a fact, an ELAPSED claim or a WATERMARK
-//! names while it is live) has its number as its timestamp. The
-//! verdicts are those of the run without the flag on the same input with a
-//! line that gives each of these time points its number first, so the gaps
-//! and the time points only a claim settles have a timestamp there too. The
-//! library's equivalence tests run in test builds, where a bounded ONCE or
-//! EVENTUALLY that answers by arithmetic still runs its per-time-event sweep
-//! (to check that it changes nothing); the binary is built without it and
-//! skips the sweep, which is what this covers.
+//! names while it is live) has its number as its timestamp. The verdicts are
+//! those of the run without the flag on the same input with a line that gives
+//! each of these time points its number first, so the empty time points and
+//! the time points only a claim settles have a timestamp there too, at the
+//! time points of the trace: without the flag a time point below the lowest
+//! named one still exists, without a timestamp, and an operator whose window
+//! holds whatever its timestamp gives a verdict there (EVENTUALLY [0,*)); under
+//! the flag the trace starts at the lowest named time point. The library's
+//! equivalence tests run in test builds, where the operators on the identity
+//! still run their per-time-message sweep (to check that it changes nothing);
+//! the binary is built without it and skips the sweep, which is what this
+//! covers.
 //!
 //! Each case feeds a late-fact fixture (`pf_straggler.csv`,
 //! `pf_straggler_mid.csv`) on stdin (`-w 1 -m 1 -S 1`): as it is, closed by a
 //! WATERMARK above the trace, and moved up to start at 10 with and without a
-//! leading WATERMARK; with a gap of ten time points that no line names, left
+//! leading WATERMARK; with ten empty time points that no line names, left
 //! pending, closed by a WATERMARK, and without claims; and once without its
-//! ELAPSED claims at the default step. The formulas answer by
-//! arithmetic (a window joined with, or negated under, a fact) or by the
-//! time stream (a window alone, over another window or next to one).
+//! ELAPSED claims at the default step.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -26,7 +28,7 @@ use std::sync::OnceLock;
 /// (time point, rendered valuation)
 type Verdicts = BTreeSet<(usize, String)>;
 
-const FORMULAS: [&str; 23] = [
+const FORMULAS: [&str; 35] = [
     "(ONCE [1,4] A(x0,x1)) AND B(x0,x1)",
     "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))",
     "B(x0,x1) AND ONCE [1,4] (C(x0,x1) AND ONCE [1,3] A(x0,x1))",
@@ -50,6 +52,18 @@ const FORMULAS: [&str; 23] = [
     "((ONCE [0,20] A(x0,x1)) AND NOT B(x0,x1)) AND (ONCE [1,3] C(x0,x1))",
     "B(x0,x1) AND ONCE [2,20] A(x0,x1)",
     "B(x0,x1) AND NOT EVENTUALLY [0,20] A(x0,x1)",
+    "A(x0,x1) SINCE [0,4] B(x0,x1)",
+    "A(x0,x1) SINCE [2,*) B(x0,x1)",
+    "(NOT A(x0,x1)) SINCE [1,3] B(x0,x1)",
+    "C(x0,x1) AND ((NOT A(x0,x1)) SINCE [2,6] B(x0,x1))",
+    "A(x0,x1) UNTIL [1,4] B(x0,x1)",
+    "(NOT A(x0,x1)) UNTIL [2,5] B(x0,x1)",
+    "(NOT A(x0,x1)) UNTIL [1,*) B(x0,x1)",
+    "z <- CNT x; y (A(x,y) SINCE [0,4] B(x,y))",
+    "z <- MAX x; y (A(x,y) UNTIL [1,4] B(x,y))",
+    "z <- CNT x; y (EVENTUALLY [2,5] A(x,y))",
+    "EVENTUALLY [0,*) A(x0,x1)",
+    "NEXT [1,1] A(x0,x1)",
 ];
 
 fn fixture(name: &str) -> String {
@@ -201,13 +215,15 @@ fn run(policy: &str, input: &str, step: &str, tp_eq_ts: bool) -> Verdicts {
 }
 
 /// Every formula on `input` gives the same verdicts with the flag as without
-/// it on the input whose trace has its timestamps, and most give
-/// some.
+/// it on the input whose trace has its timestamps, at the time points of the
+/// trace, and most give some.
 fn same_verdicts(case: &str, input: &str, step: &str) {
     let completed = with_identity_timestamps(input);
+    let (lowest, highest) = trace_bounds(input).expect("a trace");
     let mut nonempty = 0;
     for policy in FORMULAS {
-        let expected = run(policy, &completed, step, false);
+        let expected: Verdicts =
+            run(policy, &completed, step, false).into_iter().filter(|(tp, _)| (lowest..=highest).contains(tp)).collect();
         let tp_eq_ts = run(policy, input, step, true);
         assert_eq!(
             expected, tp_eq_ts,
@@ -243,8 +259,9 @@ fn tp_eq_ts_binary_from_10() {
     same_verdicts("pf_straggler_mid from 10 after WATERMARK 10", &(">WATERMARK 10<\n".to_string() + &input), "1");
 }
 
-/// Time points 100-109 have no line: without the flag their timestamps lie in
-/// an interval, under it each has its number.
+/// Time points 100-109 have no line: they are empty time points of the trace,
+/// each with its number as timestamp (without the flag their timestamps lie
+/// in an interval).
 #[test]
 fn tp_eq_ts_binary_with_a_gap() {
     let text = fixture("pf_straggler_mid.csv");

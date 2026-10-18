@@ -148,21 +148,22 @@ pub struct ProgArgs {
 
     /// The input promises tp = ts: a time point's number is its timestamp and
     /// every timestamp unit is a time point (a feed numbered by the second with
-    /// every second populated). Every time point from the lowest to the highest
-    /// one that a fact, an ELAPSED claim or a WATERMARK names (WATERMARK w names
-    /// w - 1, the highest it settles) then has its number as its timestamp,
-    /// also one that only a claim settles and one that no line names (a gap),
-    /// and the time domain ends at that highest time point. Time points below
-    /// the lowest one named have no timestamp, as without the flag. A bounded
-    /// ONCE or EVENTUALLY over facts whose verdicts the formula meets with
-    /// facts (joined with them, or negated under them) answers its window
-    /// queries by arithmetic, also outside the time domain, where that meeting
-    /// discards its verdicts; so does the lazy negated SINCE join where B and C
-    /// hold at time points facts name only. A fact without a timestamp gets its
-    /// tp; a fact whose timestamp differs from its tp breaks the promise and is
-    /// dropped, with a warning. An ELAPSED claim itself gives no timestamp. A
-    /// claim that would add more than 10,000,000 time points at once (one
-    /// timestamp message each) stops the run with exit code 2
+    /// every second populated). The trace then runs from the lowest time point
+    /// that a fact, an ELAPSED claim or a WATERMARK names (WATERMARK w names
+    /// w - 1, the highest it settles) to the highest one named, and every time
+    /// point in between has its number as its timestamp, also one that only a
+    /// claim settles and an empty one that no line names: verdicts there are
+    /// given even where the run without the flag cannot decide them. Time
+    /// points below the lowest one named are not part of the trace and get no
+    /// verdict. SINCE, UNTIL, their negations and aggregations, EVENTUALLY and
+    /// NEXT answer timestamps by arithmetic, without waiting for them; a
+    /// bounded ONCE does too where the formula meets its verdicts with facts
+    /// (joined with them, or negated under them); ONCE otherwise and PREVIOUS
+    /// read every timestamp off the time stream. A fact without a timestamp
+    /// gets its tp; a fact whose timestamp differs from its tp breaks the
+    /// promise and is dropped, with a warning. An ELAPSED claim itself gives no
+    /// timestamp. A claim that would add more than 10,000,000 time points at
+    /// once (one timestamp message each) stops the run with exit code 2
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,
     /// Evaluate `B AND ((NOT A) SINCE C)` as a negated SINCE joined with B
