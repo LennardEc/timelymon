@@ -162,7 +162,7 @@ pub struct ProgArgs {
     /// read every timestamp off the time stream. A fact without a timestamp
     /// gets its tp; a fact whose timestamp differs from its tp breaks the
     /// promise and is dropped, with a warning. An ELAPSED claim itself gives no
-    /// timestamp. A claim that would add more than 10,000,000 time points at
+    /// timestamp. A claim that would add more than 100,000 time points at
     /// once (one timestamp message each) stops the run with exit code 2
     #[structopt(long = "tp-eq-ts")]
     tp_eq_ts: bool,

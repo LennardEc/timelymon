@@ -295,40 +295,46 @@ fn tp_eq_ts_binary_without_claims() {
     same_verdicts("pf_straggler without claims", &input, "1000");
 }
 
-/// A claim that would add more than 10,000,000 time points to the trace stops
-/// the run with exit code 2 and says why; what was printed before stays.
-/// Without the flag the same claims are plain claims.
+/// A claim that would add more than 100,000 time points to the trace stops
+/// the run with exit code 2 and says why; what was printed before stays. One
+/// that adds exactly 100,000 is admitted. Without the flag the same claims are
+/// plain claims.
 #[test]
 fn tp_eq_ts_binary_refuses_a_claim_far_above_the_trace() {
-    let far = 3 + 10_000_000 + 1;
+    let run = |input: &str, tp_eq_ts: bool| {
+        let mut args = vec!["A(x0,x1)", "--sig-file", signature(), "-w", "1", "-m", "1", "-S", "1"];
+        if tp_eq_ts {
+            args.push("--tp-eq-ts");
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_timelymon"))
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("timelymon binary");
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let input = |claim: &str| format!("A, tp=3, ts=3, x0=1, x1=1\n>ELAPSED 3<\n{claim}\nA, tp=4, ts=4, x0=1, x1=1\n");
+    let far = 3 + 100_000 + 1;
     for claim in [format!(">ELAPSED {far}<"), format!(">WATERMARK {}<", far + 1)] {
-        let input = format!("A, tp=3, ts=3, x0=1, x1=1\n>ELAPSED 3<\n{claim}\nA, tp=4, ts=4, x0=1, x1=1\n");
-        let run = |tp_eq_ts: bool| {
-            let mut args = vec!["A(x0,x1)", "--sig-file", signature(), "-w", "1", "-m", "1", "-S", "1"];
-            if tp_eq_ts {
-                args.push("--tp-eq-ts");
-            }
-            let mut child = Command::new(env!("CARGO_BIN_EXE_timelymon"))
-                .args(&args)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .expect("timelymon binary");
-            child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-            child.wait_with_output().unwrap()
-        };
-        let out = run(true);
+        let out = run(&input(&claim), true);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(2), "{claim}: stdout {stdout}, stderr {stderr}");
         assert!(
-            stderr.contains("input line 3") && stderr.contains(&format!("names tp {far}")) && stderr.contains("10000000"),
+            stderr.contains("input line 3") && stderr.contains(&format!("names tp {far}")) && stderr.contains("100000"),
             "{claim}: {stderr}"
         );
         assert!(stdout.contains("(1,1): Time point(s) 3"), "{claim}: the verdict before the claim stays: {stdout}");
         assert!(!stdout.contains("Time point(s) 4"), "{claim}: nothing after the claim: {stdout}");
-        let plain = run(false);
+        let plain = run(&input(&claim), false);
         assert!(plain.status.success(), "{claim} without the flag: {}", String::from_utf8_lossy(&plain.stderr));
     }
+    let at_limit = format!(">ELAPSED {}<", far - 1);
+    let out = run(&input(&at_limit), true);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{at_limit}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("(1,1): Time point(s) 3"), "{at_limit}: {stdout}");
 }

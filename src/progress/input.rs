@@ -37,7 +37,7 @@ pub struct FactFed {
 /// so far from the trace that it would add more than this many time points
 /// stops the run ([`ClaimTooFar`]): the source gives every time point that
 /// joins the trace its own timestamp message (timestamp ranges are planned).
-pub const MAX_TIME_POINTS_PER_CLAIM: usize = 10_000_000;
+pub const MAX_TIME_POINTS_PER_CLAIM: usize = 100_000;
 
 /// A claim refused under `--tp-eq-ts`: it names `named`, which would add
 /// `adds` time points to the trace, more than [`MAX_TIME_POINTS_PER_CLAIM`].
@@ -522,9 +522,11 @@ mod tests {
             assert_eq!(f.fact(4, None, fact("A", &[2, 2])), FactFed { admitted: true, gave_ts: true });
             assert!(f.watermark(2).unwrap(), "a WATERMARK below the trace adds two time points");
             assert_eq!(f.elapsed(0), Ok(()), "a settled time point names nothing");
+            assert_eq!(f.elapsed(4 + max), Ok(()), "a claim adding exactly the limit is admitted");
         });
         let given: Vec<usize> = got.time.iter().map(|(t, _)| t.bounds().unwrap().0).collect();
-        assert_eq!(given, vec![3, 4, 1, 2]);
+        assert_eq!(given[..4], [3, 4, 1, 2]);
+        assert_eq!(given[4..], (5..=4 + max).collect::<Vec<_>>()[..], "one timestamp message per added time point");
         assert_eq!(got.data.len(), 2);
         let message = ClaimTooFar { named: 20_000_004, adds: 20_000_000, trace: Some((0, 4)) }.to_string();
         assert!(
