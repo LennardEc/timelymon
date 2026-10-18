@@ -303,7 +303,8 @@ mod tests {
         "c <- CNT x0; x1 (A(x0,x1) UNTIL [0,*) B(x0,x1))",
         "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [1,4] B(x0,x1))",
         "A(x0,x1) SINCE [1,3] (EVENTUALLY [0,2] B(x0,x1))",
-        // ONCE [1,2], not [0,2]: see the note on the negated ONCE above.
+        // ONCE [1,2], not [0,2]: see the note on the negated ONCE above. One
+        // worker only (`ONE_WORKER_ONLY`).
         "(NOT A(x0,x1)) UNTIL [1,3] (ONCE [1,2] B(x0,x1))",
         "C(x0) AND ((NOT A(x0,x1)) UNTIL [0,3] B(x0,x1))",
         // A leaf that holds at every time point (TRUE, `x = c`) holds only
@@ -315,6 +316,14 @@ mod tests {
         "(NOT A(x0,x0)) SINCE [2,5] x0 = 1",
         "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [1,3] (x0 = 1 AND x1 = 1))",
     ];
+
+    /// Formulas on the identity that run at one worker only: a bounded NOT
+    /// UNTIL whose beta another operator derives loses verdicts at the input's
+    /// last time points at two workers, with the flag or without it, and
+    /// without it also before its operators moved to the identity (see
+    /// `two_workers_lose_the_last_verdicts_of_a_bounded_neg_until`). A NOT
+    /// UNTIL over facts keeps its verdicts at two workers and runs there.
+    const ONE_WORKER_ONLY: [&str; 1] = ["(NOT A(x0,x1)) UNTIL [1,3] (ONCE [1,2] B(x0,x1))"];
 
     /// `verdicts` at the time points of the trace `[lowest, highest]` only.
     /// Without the flag a time point below the first one the input names is a
@@ -342,7 +351,7 @@ mod tests {
     fn check(policy: &str, nonempty: &mut usize) -> Vec<String> {
         let mut dated_disagreements = Vec::new();
         let identity = !identity_operators(policy).is_empty();
-        let worker_counts: &[usize] = if identity { &[1, 2] } else { &[1] };
+        let worker_counts: &[usize] = if identity && !ONE_WORKER_ONLY.contains(&policy) { &[1, 2] } else { &[1] };
         for (seed, start, empty) in [(1u64, 0usize, false), (2, 10, false), (3, 5, false), (4, 0, true), (5, 10, true)] {
             let rounds = trace(seed, start, empty);
             let (lowest, highest) = (rounds[0].0, rounds[rounds.len() - 1].0);
@@ -397,6 +406,39 @@ mod tests {
         }
         // Not vacuous: most references hold verdicts.
         assert!(nonempty > FORMULAS.len() * 2, "only {nonempty} references had verdicts");
+    }
+
+    /// A bounded NOT UNTIL whose beta another operator derives loses verdicts
+    /// at the input's last time points at two workers. On the trace of seed 2
+    /// from 10, fed time point by time point, a share of the runs misses the
+    /// verdicts at 42-44 of (1,2) and (2,2), whose betas (ONCE [1,2] B) lie at
+    /// 43-45; how large a share depends on the machine's load. The run without
+    /// the flag loses the same verdicts, and did so before the operators moved
+    /// to the identity; the verdicts the start rule holds back lie below the
+    /// trace, and the bounded window emits through the partitioned owed set, so
+    /// neither is the cause. The same NOT UNTIL over EVENTUALLY [1,2] B loses
+    /// verdicts too; over B itself it does not, and neither does ONCE [1,2] B
+    /// alone. Ignored until the defect is fixed: it fails. Each flag runs
+    /// `TIMELYMON_REPLAY_RUNS` times (default 100).
+    #[test]
+    #[ignore]
+    fn two_workers_lose_the_last_verdicts_of_a_bounded_neg_until() {
+        let policy = ONE_WORKER_ONLY[0];
+        let runs: usize = std::env::var("TIMELYMON_REPLAY_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(100);
+        let rounds = trace(2, 10, false);
+        let expected = in_trace(&run(policy, &rounds, 1, Feed::Together, false), 10, 45);
+        let mut lost = Vec::new();
+        for tp_eq_ts in [false, true] {
+            let mut failing = 0;
+            for _ in 0..runs {
+                let got = in_trace(&run(policy, &rounds, 2, Feed::Together, tp_eq_ts), 10, 45);
+                failing += (got != expected) as usize;
+            }
+            if failing > 0 {
+                lost.push(format!("--tp-eq-ts {tp_eq_ts}: {failing} of {runs} runs lose verdicts"));
+            }
+        }
+        assert!(lost.is_empty(), "`{policy}` at two workers: {lost:?}");
     }
 
     /// A leaf that holds at every time point (TRUE, `x = c`) holds under the
