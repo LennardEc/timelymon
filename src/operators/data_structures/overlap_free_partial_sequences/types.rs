@@ -34,9 +34,9 @@ pub struct PastSatA {
 /// subscriber.
 ///
 /// A single beta at `tp` outputs `[seq, tp]`, so `tp == highest_out` on
-/// arrival. Merging is ASYMMETRIC and the two tp-ish fields drift apart:
-/// `insert_handle_pred` / `insert_handle_succ` / `perform_alpha_merge_updates_0`
-/// all MIN-fold `tp` while max-folding `highest_out`. So for a merged entry
+/// arrival. Merging is ASYMMETRIC and the two tp-ish fields drift apart: an
+/// insert (into the run below or above) and an alpha or time update all
+/// MIN-fold `tp` while max-folding `highest_out`. So for a merged entry
 ///
 ///   tp          = the LOWEST beta tp in the group,
 ///   highest_out = the HIGHEST beta tp in the group  (>= tp, always),

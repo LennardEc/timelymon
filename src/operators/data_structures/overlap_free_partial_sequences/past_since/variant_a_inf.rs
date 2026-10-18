@@ -1,13 +1,14 @@
 use std::cmp::{max};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions_a;
+use crate::operators::data_structures::runs::fold::{fold_extend, group_extensions, insert_run};
+use crate::operators::data_structures::runs::rules::{Since, SinceTime};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceAInf};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a, perform_time_updates_a};
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_past_ab, drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSatA, PastSeqA};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
@@ -167,9 +168,9 @@ fn update_time_sats(
         |s, _relevant_interval, new_interval| select(&s.parked, Band::SinceOpen, new_interval),
         unpark_sats,
         time_update_sats,
-        compressed_updates_past_ab,
-        perform_time_updates_a,
-        insert_into_satisfactions_a,
+        |s, pending| group_extensions::<_, SinceTime>(&mut s.satisfactions, pending),
+        |s, pending| fold_extend::<_, SinceTime>(&mut s.satisfactions, pending).emitted,
+        |s, sat| insert_run::<_, Since>(&mut s.satisfactions, sat),
     )
 }
 

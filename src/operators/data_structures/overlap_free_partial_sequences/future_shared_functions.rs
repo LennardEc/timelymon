@@ -7,165 +7,14 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
 use crate::types::{Intervals, Valuation};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA, FutureSeqA};
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_future_generic};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 use std::cmp::{max, min};
 use std::ops::Range;
-use crate::operators::data_structures::runs::record::{insertion_point, neighbours};
+use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+use crate::operators::data_structures::runs::record::insertion_point;
+use crate::operators::data_structures::runs::rules::{NotUntil, Until};
 use crate::progress::settled::SettledCut;
-
-#[inline]
-pub fn perform_alpha_merge_updates_0(
-    sats: &mut FutureSats0,
-    pending_updates: Vec<(usize, usize)>,
-) -> Vec<Range<usize>> {
-    if pending_updates.is_empty() {
-        return vec![];
-    }
-
-    let number_of_updates = pending_updates.len() - 1;
-    let mut update_counter = 0;
-
-    // pending updates are consecutive
-    let mut off_set = 0usize;
-    let mut results = Vec::new();
-
-    while number_of_updates >= update_counter {
-        let (beta_index, new_lowest) = pending_updates[update_counter];
-        let adjusted_beta_index = beta_index.saturating_sub(off_set);
-
-        let (remove_stack, new_off_set, new_update_counter) =
-            remove_loop_future_generic(&mut sats.satisfactions, adjusted_beta_index, new_lowest);
-        off_set += new_off_set;
-        update_counter += new_update_counter;
-
-        let new_ind = beta_index.saturating_sub(off_set);
-        let new_beta = &mut sats.satisfactions[new_ind];
-
-        // nearest-first (descending): each gap push assumes the pred lies just below
-        // the current bottom; ascending order over-emits and strands lowest_out/seq
-        for next_pred in remove_stack.into_iter().rev() {
-            results.push(next_pred.highest_out + 1..new_beta.lowest_out);
-            new_beta.lowest_out = next_pred.lowest_out;
-            new_beta.tp = min(next_pred.tp, new_beta.tp);
-            new_beta.seq = next_pred.seq;
-        }
-
-        if new_lowest < new_beta.lowest_out {
-            results.push(new_lowest..new_beta.lowest_out);
-            new_beta.lowest_out = new_lowest;
-        }
-    }
-
-    results
-}
-
-pub fn insert_into_satisfactions(betas: &mut FutureSats0, sat: FutureSat0) -> Vec<Range<usize>> {
-    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, sat.tp);
-
-    let pred_overlap = opt_pred.map_or(false, |pred_idx| {
-        overlaps_or_adjacent(betas.satisfactions[pred_idx].highest_out, sat.lowest_out)
-    });
-
-    let succ_overlap = opt_succ.map_or(false, |succ_idx| {
-        overlaps_or_adjacent(sat.highest_out, betas.satisfactions[succ_idx].lowest_out)
-    });
-
-    if !pred_overlap && !succ_overlap {
-        let index = if betas.satisfactions.is_empty() {
-            0
-        } else {
-            opt_succ.unwrap_or_else(|| opt_pred.unwrap() + 1)
-        };
-        let res = vec![sat.lowest_out..sat.highest_out + 1];
-        betas.satisfactions.insert(index, sat);
-        res
-    } else if pred_overlap && !succ_overlap {
-        insert_handle_pred(betas, sat, opt_pred.unwrap())
-    } else if !pred_overlap && succ_overlap {
-        insert_handle_succ(betas, sat, opt_succ.unwrap())
-    } else {
-        insert_handle_pred_succ(betas, sat, opt_pred.unwrap(), opt_succ.unwrap())
-    }
-}
-
-fn insert_handle_pred(betas: &mut FutureSats0, sat: FutureSat0, index: usize) -> Vec<Range<usize>> {
-    let mut range = Vec::new();
-    let mut offset: usize = 0;
-
-    let (remove_stack, tmp_offset, _) =
-        remove_loop_future_generic(&mut betas.satisfactions, index, sat.lowest_out);
-    offset += tmp_offset;
-
-    let pred = &mut betas.satisfactions[index - offset];
-    // nearest-first (descending): each gap push assumes the pred lies just below
-    // the current bottom; ascending order over-emits and strands lowest_out/seq
-    for prev_next in remove_stack.iter().rev() {
-        range.push(prev_next.highest_out + 1..pred.lowest_out);
-        pred.lowest_out = prev_next.lowest_out;
-        pred.seq = prev_next.seq;
-        pred.tp = prev_next.tp;
-    }
-
-    if pred.highest_out < sat.highest_out {
-        range.push(pred.highest_out + 1..sat.highest_out + 1);
-        pred.highest_out = sat.highest_out;
-    }
-
-    if sat.lowest_out < pred.lowest_out {
-        range.push(sat.lowest_out..pred.lowest_out);
-        pred.lowest_out = sat.lowest_out;
-        pred.seq = sat.seq;
-    }
-
-    pred.tp = min(pred.tp, sat.tp);
-    range
-}
-
-fn insert_handle_succ(betas: &mut FutureSats0, sat: FutureSat0, index: usize) -> Vec<Range<usize>> {
-    let succ = &mut betas.satisfactions[index];
-    let mut ranges = Vec::new();
-    if sat.lowest_out < succ.lowest_out {
-        ranges.push(sat.lowest_out..succ.lowest_out);
-        succ.lowest_out = sat.lowest_out;
-        succ.seq = sat.seq;
-    }
-    succ.tp = min(succ.tp, sat.tp);
-    ranges
-}
-
-fn insert_handle_pred_succ(
-    betas: &mut FutureSats0,
-    sat: FutureSat0,
-    pred_index: usize,
-    succ_index: usize,
-) -> Vec<Range<usize>> {
-    let mut new_elem = betas.satisfactions.remove(succ_index);
-    let mut res = Vec::new();
-
-    let (remove_stack, offset, _) =
-        remove_loop_future_generic(&mut betas.satisfactions, pred_index + 1, sat.lowest_out);
-    // nearest-first (descending): each gap push assumes the pred lies just below
-    // the current bottom; ascending order over-emits and strands lowest_out/seq
-    for prev_next in remove_stack.iter().rev() {
-        res.push(prev_next.highest_out + 1..new_elem.lowest_out);
-        new_elem.lowest_out = prev_next.lowest_out;
-        new_elem.seq = prev_next.seq;
-        new_elem.tp = prev_next.tp;
-    }
-
-    if sat.lowest_out < new_elem.lowest_out {
-        res.push(sat.lowest_out..new_elem.lowest_out);
-        new_elem.lowest_out = sat.lowest_out;
-        new_elem.seq = sat.seq;
-    }
-
-    let insert_idx = pred_index
-        .saturating_sub(offset.saturating_sub(1))
-        .min(betas.satisfactions.len());
-    betas.satisfactions.insert(insert_idx, new_elem);
-    res
-}
 
 /// Shared insert-beta for the negative-Until 0-shape variants (0_b, 0_inf).
 #[inline]
@@ -191,16 +40,15 @@ pub fn insert_beta_neg_0(
 
     beta.min_tp = min_tp(beta.min_tp, tp);
     beta.max_tp = max_tp(beta.max_tp, tp);
-    let res = insert_into_satisfactions(
-        beta,
+    insert_run::<_, Until>(
+        &mut beta.satisfactions,
         FutureSat0 {
             tp,
             seq: 0,
             lowest_out: tp,
             highest_out: tp,
         },
-    );
-    res
+    )
 }
 
 /// Shared insert-beta for the negative-Until a-shape variants (a_b, a_inf).
@@ -235,168 +83,6 @@ pub fn insert_into_park(sats: &mut FutureSatsA, sat: FutureSeqA) -> Vec<Range<us
     vec![]
 }
 
-pub fn insert_into_satisfactions_a(betas: &mut FutureSatsA, sat: FutureSatA) -> Vec<Range<usize>> {
-    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, sat.current_tp);
-
-    let pred_overlap = opt_pred.map_or(false, |pred_idx| {
-        overlaps_or_adjacent(betas.satisfactions[pred_idx].highest_out, sat.lowest_out)
-    });
-
-    let succ_overlap = opt_succ.map_or(false, |succ_idx| {
-        overlaps_or_adjacent(sat.highest_out, betas.satisfactions[succ_idx].lowest_out)
-    });
-
-    if !pred_overlap && !succ_overlap {
-        let index = if betas.satisfactions.is_empty() {
-            0
-        } else {
-            opt_succ.unwrap_or_else(|| opt_pred.unwrap() + 1)
-        };
-        let res = vec![sat.lowest_out..sat.highest_out + 1];
-        betas.satisfactions.insert(index, sat);
-        res
-    } else if pred_overlap && !succ_overlap {
-        insert_handle_pred_a(betas, sat, opt_pred.unwrap())
-    } else if !pred_overlap && succ_overlap {
-        insert_handle_succ_a(betas, sat, opt_succ.unwrap())
-    } else {
-        insert_handle_pred_succ_a(betas, sat, opt_pred.unwrap(), opt_succ.unwrap())
-    }
-}
-
-fn insert_handle_pred_a(
-    betas: &mut FutureSatsA,
-    sat: FutureSatA,
-    index: usize,
-) -> Vec<Range<usize>> {
-    let mut range = Vec::new();
-    let mut offset: usize = 0;
-
-    let (remove_stack, tmp_offset, _) =
-        remove_loop_future_generic(&mut betas.satisfactions, index, sat.lowest_out);
-    offset += tmp_offset;
-
-    let pred = &mut betas.satisfactions[index - offset];
-    // nearest-first (descending): each gap push assumes the pred lies just below
-    // the current bottom; ascending order over-emits and strands lowest_out/seq
-    for prev_next in remove_stack.iter().rev() {
-        range.push(prev_next.highest_out + 1..pred.lowest_out);
-        pred.lowest_out = prev_next.lowest_out;
-        pred.seq = prev_next.seq;
-        pred.prev_tp = prev_next.prev_tp;
-    }
-
-    if pred.highest_out < sat.highest_out {
-        range.push(pred.highest_out + 1..sat.highest_out + 1);
-        pred.highest_out = sat.highest_out;
-    }
-
-    if sat.lowest_out < pred.lowest_out {
-        range.push(sat.lowest_out..pred.lowest_out);
-        pred.lowest_out = sat.lowest_out;
-        pred.seq = sat.seq;
-    }
-
-    pred.prev_tp = min(pred.prev_tp, sat.prev_tp);
-    pred.current_tp = max(pred.current_tp, sat.current_tp);
-    range
-}
-
-fn insert_handle_succ_a(
-    betas: &mut FutureSatsA,
-    sat: FutureSatA,
-    index: usize,
-) -> Vec<Range<usize>> {
-    let succ = &mut betas.satisfactions[index];
-    let mut ranges = Vec::new();
-    if sat.lowest_out < succ.lowest_out {
-        ranges.push(sat.lowest_out..succ.lowest_out);
-        succ.lowest_out = sat.lowest_out;
-        succ.seq = sat.seq;
-    }
-    succ.prev_tp = min(succ.prev_tp, sat.prev_tp);
-    ranges
-}
-
-fn insert_handle_pred_succ_a(
-    betas: &mut FutureSatsA,
-    sat: FutureSatA,
-    pred_index: usize,
-    succ_index: usize,
-) -> Vec<Range<usize>> {
-    let mut new_elem = betas.satisfactions.remove(succ_index);
-    let mut res = Vec::new();
-
-    let (remove_stack, offset, _) =
-        remove_loop_future_generic(&mut betas.satisfactions, pred_index + 1, sat.lowest_out);
-    // nearest-first (descending): each gap push assumes the pred lies just below
-    // the current bottom; ascending order over-emits and strands lowest_out/seq
-    for prev_next in remove_stack.iter().rev() {
-        res.push(prev_next.highest_out + 1..new_elem.lowest_out);
-        new_elem.lowest_out = prev_next.lowest_out;
-        new_elem.seq = prev_next.seq;
-        new_elem.prev_tp = prev_next.prev_tp;
-    }
-
-    if sat.lowest_out < new_elem.lowest_out {
-        res.push(sat.lowest_out..new_elem.lowest_out);
-        new_elem.lowest_out = sat.lowest_out;
-        new_elem.seq = sat.seq;
-    }
-
-    let insert_idx = pred_index
-        .saturating_sub(offset.saturating_sub(1))
-        .min(betas.satisfactions.len());
-    betas.satisfactions.insert(insert_idx, new_elem);
-    res
-}
-
-pub fn perform_time_updates_a(
-    sats: &mut FutureSatsA,
-    pending_updates: Vec<(usize, Range<usize>)>,
-) -> Vec<Range<usize>> {
-    let number_of_updates = pending_updates.len() - 1;
-    let mut update_counter = 0;
-
-    let mut off_set = 0usize;
-    let mut results = Vec::new();
-
-    while number_of_updates >= update_counter {
-        let (beta_index, range) = pending_updates[update_counter].clone();
-        let new_lowest = range.start;
-        let new_highest = range.end;
-        let adjusted_beta_index = beta_index.saturating_sub(off_set);
-
-        let (remove_stack, new_off_set, new_update_counter) =
-            remove_loop_future_generic(&mut sats.satisfactions, adjusted_beta_index, new_lowest);
-        off_set += new_off_set;
-        update_counter += new_update_counter;
-
-        let new_ind = beta_index.saturating_sub(off_set);
-        let new_beta = &mut sats.satisfactions[new_ind];
-
-        if new_beta.highest_out < new_highest {
-            results.push(new_beta.highest_out + 1..new_highest + 1);
-            new_beta.highest_out = new_highest;
-        }
-
-        // nearest-first (descending): each gap push assumes the pred lies just below
-        // the current bottom; ascending order over-emits and strands lowest_out/seq
-        for next_pred in remove_stack.into_iter().rev() {
-            results.push(next_pred.highest_out + 1..new_beta.lowest_out);
-            new_beta.lowest_out = next_pred.lowest_out;
-            new_beta.prev_tp = min(next_pred.prev_tp, new_beta.prev_tp);
-            new_beta.seq = next_pred.seq;
-        }
-
-        if new_lowest < new_beta.lowest_out {
-            results.push(new_lowest..new_beta.lowest_out);
-            new_beta.lowest_out = new_lowest;
-        }
-    }
-    results
-}
-
 pub fn overlap_a(
     tp: usize,
     seq_low: usize,
@@ -411,50 +97,6 @@ pub fn overlap_a(
     } else {
         (seq_low..seq_low, false)
     }
-}
-
-pub fn perform_alpha_updates_a(
-    sats: &mut FutureSatsA,
-    pending_updates: Vec<(usize, usize, usize)>,
-) -> Vec<Range<usize>> {
-    let number_of_updates = pending_updates.len() - 1;
-    let mut update_counter = 0;
-
-    let mut results = Vec::new();
-    let mut off_set = 0usize;
-
-    while number_of_updates >= update_counter {
-        let (beta_index, new_lowest, new_highest) = pending_updates[update_counter];
-        let adjusted_beta_index = beta_index.saturating_sub(off_set);
-
-        let (remove_stack, new_off_set, new_update_counter) =
-            remove_loop_future_generic(&mut sats.satisfactions, adjusted_beta_index, new_lowest);
-        off_set += new_off_set;
-        update_counter += new_update_counter;
-
-        let new_ind = beta_index.saturating_sub(off_set);
-        let new_beta = &mut sats.satisfactions[new_ind];
-
-        if new_beta.highest_out < new_highest {
-            results.push(new_beta.highest_out + 1..new_highest + 1);
-            new_beta.highest_out = new_highest;
-        }
-
-        // nearest-first (descending): each gap push assumes the pred lies just below
-        // the current bottom; ascending order over-emits and strands lowest_out/seq
-        for next_pred in remove_stack.into_iter().rev() {
-            results.push(next_pred.highest_out + 1..new_beta.lowest_out);
-            new_beta.lowest_out = next_pred.lowest_out;
-            new_beta.prev_tp = min(next_pred.prev_tp, new_beta.prev_tp);
-            new_beta.seq = next_pred.seq;
-        }
-
-        if new_lowest < new_beta.lowest_out {
-            results.push(new_lowest..new_beta.lowest_out);
-            new_beta.lowest_out = new_lowest;
-        }
-    }
-    results
 }
 
 pub fn generic_time_update_sats<F>(
@@ -676,7 +318,7 @@ pub fn clean_up_neg_future_0(
                 &mut subs.satisfactions,
                 &mut subs.min_tp,
                 // Expire on the OUTPUT top, not on `tp` (see FutureSat0). The
-                // neg 0-shape merges through the same insert_into_satisfactions
+                // neg 0-shape merges through the same insert
                 // that min-folds `tp`, so it inherits the same hazard: an entry
                 // dropped while its emitted output still reaches at or above
                 // the gap gets its positions re-derived and re-emitted.
@@ -763,21 +405,18 @@ pub fn clean_up_neg_future_a(
 }
 
 /// Shared negative-Until compute_beta for the 0-lower-bound variants (0_b / 0_inf).
-/// `make_update` maps (beta tp, alpha anti-interval) to the variant's update
-/// payload (0_b: time-window-capped new lowest; 0_inf: the raw anti-interval);
-/// `extract` reduces that payload to the new lowest output tp inside the
-/// update loop, at exactly the point the old per-variant update_loop did.
-pub(crate) fn compute_beta_neg_0<T, F>(
+/// `make_update` maps (beta tp, alpha anti-interval) to the run's new
+/// lowest output (0_b: capped by the time window; 0_inf: the start of the
+/// anti-interval).
+pub(crate) fn compute_beta_neg_0<F>(
     subscribers: &mut HashMap<Vec<Constant>, FutureSats0>,
     alpha_sats: &mut AntiPartialSequence,
     cut: &SettledCut,
     cursor: Option<&mut usize>,
     mut make_update: F,
-    mut extract: impl FnMut(T) -> usize,
 ) -> Vec<(Valuation, Vec<Range<usize>>)>
 where
-    T: Clone,
-    F: FnMut(usize, AntiIntervals) -> Option<T>,
+    F: FnMut(usize, AntiIntervals) -> Option<usize>,
 {
     // Frontier-finality scan cursor (0_inf only; 0_b passes None because its
     // make_update consults obs_seq, whose answers refine over time). The
@@ -787,9 +426,8 @@ where
     // result is frozen and re-processing is a strict no-op (new_lowest >=
     // lowest_out, no adjacent pred to merge, no emission). The prefix with
     // tp < cursor can therefore be skipped verbatim; dropping its no-op
-    // updates leaves update_loop's off_set/emissions byte-identical because
-    // remove_loop_future_generic always advances the pending cursor by
-    // exactly one and no-ops contribute zero offset.
+    // updates leaves the fold's emissions unchanged because a future fold
+    // applies every pending extension in turn and a no-op swallows nothing.
     let skip_below = cursor.as_ref().map_or(0, |c| **c);
     let mut result = Vec::new();
     for (tuple, beta) in subscribers.iter_mut() {
@@ -816,13 +454,13 @@ where
             let low = cut.settled_down_from(b.tp);
             if low < b.tp {
                 if let Some(intervals) = alpha_sats.future_from_to(b.tp) {
-                    if let Some(update) = make_update(b.tp, intervals.clamp_lower(low)) {
-                        updates.push((index, update));
+                    if let Some(new_low) = make_update(b.tp, intervals.clamp_lower(low)) {
+                        updates.push(Pending::down(index, new_low));
                     }
                 }
             }
         }
-        let res = update_loop_neg_0(beta, updates, &mut extract);
+        let res = fold_extend::<_, NotUntil>(&mut beta.satisfactions, &updates).emitted;
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
@@ -833,100 +471,6 @@ where
         *c = max(*c, cut.floor());
     }
     result
-}
-
-fn update_loop_neg_0<T: Clone>(
-    sats: &mut FutureSats0,
-    updates: Vec<(usize, T)>,
-    extract: &mut impl FnMut(T) -> usize,
-) -> Vec<Range<usize>> {
-    if updates.is_empty() {
-        return vec![];
-    }
-
-    let number_of_updates = updates.len() - 1;
-    let mut update_counter = 0;
-
-    let mut off_set = 0usize;
-    let mut results = Vec::new();
-
-    while number_of_updates >= update_counter {
-        let (beta_index, payload) = updates[update_counter].clone();
-        let new_lowest = extract(payload);
-
-        let adjusted_beta_index = beta_index.saturating_sub(off_set);
-        let (remove_stack, new_off_set, new_update_counter) =
-            remove_loop_future_generic(&mut sats.satisfactions, adjusted_beta_index, new_lowest);
-        off_set += new_off_set;
-        update_counter += new_update_counter;
-
-        let new_ind = beta_index.saturating_sub(off_set);
-        let new_beta = &mut sats.satisfactions[new_ind];
-
-        // nearest-first (descending): each gap push assumes the pred lies just below
-        // the current bottom; ascending order over-emits and strands lowest_out/seq
-        for next_pred in remove_stack.into_iter().rev() {
-            results.push(next_pred.highest_out + 1..new_beta.lowest_out);
-            new_beta.lowest_out = next_pred.lowest_out;
-            new_beta.tp = min(next_pred.tp, new_beta.tp);
-        }
-
-        if new_lowest < new_beta.lowest_out {
-            results.push(new_lowest..new_beta.lowest_out);
-            new_beta.lowest_out = new_lowest;
-        }
-    }
-    results
-}
-
-/// Shared negative-Until update loop for the a-lower-bound variants (a_b / a_inf);
-/// the two per-variant local copies were byte-identical.
-pub(crate) fn update_loop_neg_a(
-    sats: &mut FutureSatsA,
-    pending_updates: Vec<(usize, usize, usize)>,
-) -> Vec<Range<usize>> {
-    if pending_updates.is_empty() {
-        return vec![];
-    }
-
-    let number_of_updates = pending_updates.len() - 1;
-    let mut update_counter = 0;
-
-    // pending updates are consecutive
-    let mut off_set = 0usize;
-    let mut results = Vec::new();
-
-    while number_of_updates >= update_counter {
-        let (beta_index, new_lowest, new_highest) = pending_updates[update_counter].clone();
-        let adjusted_beta_index = beta_index.saturating_sub(off_set);
-
-        let (remove_stack, new_off_set, new_update_counter) =
-            remove_loop_future_generic(&mut sats.satisfactions, adjusted_beta_index, new_lowest);
-        off_set += new_off_set;
-        update_counter += new_update_counter;
-
-        let new_ind = beta_index.saturating_sub(off_set);
-        let new_beta = &mut sats.satisfactions[new_ind];
-
-        if new_beta.highest_out < new_highest {
-            results.push(new_beta.highest_out + 1..new_highest + 1);
-            new_beta.highest_out = new_highest;
-        }
-
-        // nearest-first (descending): each gap push assumes the pred lies just below
-        // the current bottom; ascending order over-emits and strands lowest_out/seq
-        for next_pred in remove_stack.into_iter().rev() {
-            results.push(next_pred.highest_out + 1..new_beta.lowest_out);
-            new_beta.lowest_out = next_pred.lowest_out;
-            new_beta.prev_tp = min(next_pred.prev_tp, new_beta.prev_tp);
-        }
-
-        if new_lowest < new_beta.lowest_out {
-            results.push(new_lowest..new_beta.lowest_out);
-            new_beta.lowest_out = new_lowest;
-        }
-    }
-    results
 }
 
 #[cfg(test)]
@@ -948,7 +492,7 @@ mod merge_update_tests {
     #[test]
     fn multi_pred_merge_extension_inside_deepest() {
         let mut s = sats(vec![sat(1, 1, 2, 3), sat(6, 6, 6, 7), sat(10, 9, 10, 12)]);
-        let res = perform_alpha_merge_updates_0(&mut s, vec![(2, 3)]);
+        let res = fold_extend::<_, Until>(&mut s.satisfactions, &[Pending::down(2, 3)]).emitted;
         assert_eq!(res, vec![8..10, 4..6]);
         assert_eq!(s.satisfactions.len(), 1);
         let m = &s.satisfactions[0];
@@ -960,7 +504,7 @@ mod merge_update_tests {
     #[test]
     fn multi_pred_merge_extension_below_all() {
         let mut s = sats(vec![sat(1, 1, 2, 3), sat(6, 6, 6, 7), sat(10, 9, 10, 12)]);
-        let res = perform_alpha_merge_updates_0(&mut s, vec![(2, 0)]);
+        let res = fold_extend::<_, Until>(&mut s.satisfactions, &[Pending::down(2, 0)]).emitted;
         assert_eq!(res, vec![8..10, 4..6, 0..2]);
         let m = &s.satisfactions[0];
         assert_eq!((m.tp, m.seq, m.lowest_out, m.highest_out), (1, 1, 0, 12));

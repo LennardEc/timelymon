@@ -30,8 +30,7 @@ pub fn compute_beta(
         &mut betas.satisfactions,
         cut,
         Some(&mut betas.scan_cursor),
-        |_, intervals| Some(intervals),
-        |anti_interval| anti_interval.lower(),
+        |_, intervals| Some(intervals.lower()),
     )
 }
 

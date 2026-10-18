@@ -2,7 +2,6 @@ use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{overlap_0, update_time_subscribers};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::perform_alpha_merge_updates_0;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSats0;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
 use crate::operators::data_structures::runs::record::Band;
@@ -11,7 +10,8 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_un
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::insert_alpha_subscribers_generic;
-use crate::operators::data_structures::shared_functionalities::remove_loop_future_generic;
+use crate::operators::data_structures::runs::fold::{fold_extend, Pending};
+use crate::operators::data_structures::runs::rules::Until;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
@@ -78,15 +78,15 @@ fn insert_alpha_sats(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<Range<usize>> {
-    let mut pending_updates = Vec::with_capacity(span.len());
+    let mut pending = Vec::with_capacity(span.len());
     for index in span {
-        if let Some(new_upper) =
+        if let Some(new_lower) =
             insert_alpha_sats_update(sats, new_interval, interval, obs_seq, index)
         {
-            pending_updates.push((index, new_upper));
+            pending.push(Pending::down(index, new_lower));
         }
     }
-    perform_alpha_merge_updates_0(sats, pending_updates)
+    fold_extend::<_, Until>(&mut sats.satisfactions, &pending).emitted
 }
 
 fn insert_alpha_sats_update(
@@ -157,50 +157,13 @@ fn update_time_sats(
     let Some(span) = select(&sats.satisfactions, Band::UntilReach, new_interval) else {
         return vec![];
     };
-    let mut pending_updates = Vec::with_capacity(span.len());
+    let mut pending = Vec::with_capacity(span.len());
     for index in span {
         if let Some(new_lower) = time_update(sats, new_interval, interval, obs_seq, index) {
-            pending_updates.push((index, new_lower));
+            pending.push(Pending::down(index, new_lower));
         }
     }
-
-    if pending_updates.is_empty() {
-        return vec![];
-    }
-
-    let number_of_updates = pending_updates.len() - 1;
-    let mut update_counter = 0;
-
-    let mut off_set = 0usize;
-    let mut results = Vec::new();
-
-    while number_of_updates >= update_counter {
-        let (beta_index, new_lowest) = pending_updates[update_counter];
-        let adjusted_beta_index = beta_index.saturating_sub(off_set);
-
-        let (remove_stack, new_off_set, new_update_counter) =
-            remove_loop_future_generic(&mut sats.satisfactions, adjusted_beta_index, new_lowest);
-        off_set += new_off_set;
-        update_counter += new_update_counter;
-
-        let new_ind = beta_index.saturating_sub(off_set);
-        let new_beta = &mut sats.satisfactions[new_ind];
-
-        // nearest-first (descending): each gap push assumes the pred lies just below
-        // the current bottom; ascending order over-emits and strands lowest_out/seq
-        for next_pred in remove_stack.into_iter().rev() {
-            results.push(next_pred.highest_out + 1..new_beta.lowest_out);
-            new_beta.tp = std::cmp::min(next_pred.tp, new_beta.tp);
-            new_beta.lowest_out = next_pred.lowest_out;
-            new_beta.seq = next_pred.seq;
-        }
-
-        if new_lowest < new_beta.lowest_out {
-            results.push(new_lowest..new_beta.lowest_out);
-            new_beta.lowest_out = new_lowest;
-        }
-    }
-    results
+    fold_extend::<_, Until>(&mut sats.satisfactions, &pending).emitted
 }
 
 fn time_update(

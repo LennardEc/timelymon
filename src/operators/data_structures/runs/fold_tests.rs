@@ -1,0 +1,704 @@
+//! The fold module against the frozen loops, insert handlers and grouping
+//! passes it replaced (`legacy_fold`): on every small run list, the state
+//! and the emitted ranges (order and empty ranges included) are equal, and so
+//! is NOT SINCE's report of a skipped extension.
+//!
+//! Each case also evaluates three properties of today's rules, recorded and
+//! printed (run with `--nocapture`), not asserted:
+//! - **duplicate**: a position is emitted that the runs already held, or
+//!   twice (the formal `novel_output`, OOOMon/Temporal.thy:313-314, is the
+//!   whole output);
+//! - **lost**: an extension, or a new run's outputs, end outside every run
+//!   afterwards;
+//! - **ill-formed**: a well-formed list (`record::violation`) is not
+//!   well-formed afterwards.
+//!
+//! Domains: lists of up to three runs whose fields lie in `0..=n` and that
+//! satisfy the per-record well-formedness of their type (witnesses ascend,
+//! outputs on the record's side, past outputs inside the alpha stretch,
+//! future ones after its start); neighbours' witnesses ascend strictly and
+//! their outputs are disjoint (touching allowed). Pending extensions reach
+//! into `0..=n + 1`, on ascending indices. SINCE's extensions stay inside the
+//! run's alpha stretch when they raise it, as every caller ensures.
+
+use std::fmt::Debug;
+use std::ops::Range;
+
+use super::fold::{fold_extend, fold_grouped, group_extensions, insert_run, FoldRules, GroupRules, InsertRules, Pending};
+use super::legacy_fold::{once as old_once, since as old_since, until as old_until};
+use super::record::{violation, Direction, RunRecord, Stretch};
+use super::rules::{Eventually, NotSince, NotUntil, Once, Since, SinceTime, Until};
+use crate::operators::data_structures::overlap_free_partial_sequences::types as ofps;
+use crate::operators::data_structures::overlap_free_sequences::types as ofs;
+
+/// A record type under test: its fields, and how to build it from the formal
+/// fields (first witness, last witness, alpha stretch end, lowest and highest
+/// output) when the type can hold them.
+trait Rec: RunRecord + Debug {
+    const STRETCH: Stretch;
+    fn fields(&self) -> [usize; 5];
+    fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self>;
+    fn set_seq(&mut self, _s: usize) {}
+}
+
+impl Rec for ofs::PastSat0 {
+    const STRETCH: Stretch = Stretch::Unused;
+    fn fields(&self) -> [usize; 5] {
+        [self.tp, self.lowest, self.highest, 0, 0]
+    }
+    fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self> {
+        (s == 0 && lo == f && hi >= l).then(|| ofs::PastSat0 { tp: l, lowest: lo, highest: hi })
+    }
+}
+impl Rec for ofs::PastSatA {
+    const STRETCH: Stretch = Stretch::Unused;
+    fn fields(&self) -> [usize; 5] {
+        [self.lowest_tp, self.highest_tp, self.lowest, self.highest, 0]
+    }
+    fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self> {
+        (s == 0 && hi >= l).then(|| ofs::PastSatA { lowest_tp: f, highest_tp: l, lowest: lo, highest: hi })
+    }
+}
+impl Rec for ofs::FutureSat0 {
+    const STRETCH: Stretch = Stretch::Unused;
+    fn fields(&self) -> [usize; 5] {
+        [self.tp, self.lowest, self.highest, 0, 0]
+    }
+    fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self> {
+        (s == 0 && hi == l && lo <= f).then(|| ofs::FutureSat0 { tp: f, lowest: lo, highest: hi })
+    }
+}
+impl Rec for ofs::FutureSatA {
+    const STRETCH: Stretch = Stretch::Unused;
+    fn fields(&self) -> [usize; 5] {
+        [self.lowest_tp, self.highest_tp, self.lowest, self.highest, 0]
+    }
+    fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self> {
+        (s == 0 && lo <= f && hi <= l).then(|| ofs::FutureSatA { lowest_tp: f, highest_tp: l, lowest: lo, highest: hi })
+    }
+}
+impl Rec for ofps::PastSat0 {
+    const STRETCH: Stretch = Stretch::Kept;
+    fn fields(&self) -> [usize; 5] {
+        [self.tp, self.lowest_out, self.seq, self.highest_out, 0]
+    }
+    fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self> {
+        (lo == f && hi >= l && hi <= s).then(|| ofps::PastSat0 { tp: l, lowest_out: lo, seq: s, highest_out: hi })
+    }
+    fn set_seq(&mut self, s: usize) {
+        self.seq = s;
+    }
+}
+impl Rec for ofps::PastSatA {
+    const STRETCH: Stretch = Stretch::Kept;
+    fn fields(&self) -> [usize; 5] {
+        [self.prev_tp, self.current_tp, self.lowest_out, self.seq, self.highest_out]
+    }
+    fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self> {
+        (lo >= f && hi >= l && hi <= s)
+            .then(|| ofps::PastSatA { prev_tp: f, current_tp: l, lowest_out: lo, seq: s, highest_out: hi })
+    }
+    fn set_seq(&mut self, s: usize) {
+        self.seq = s;
+    }
+}
+impl Rec for ofps::FutureSat0 {
+    const STRETCH: Stretch = Stretch::Kept;
+    fn fields(&self) -> [usize; 5] {
+        [self.tp, self.seq, self.lowest_out, self.highest_out, 0]
+    }
+    fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self> {
+        (hi == l && lo <= f && s <= lo).then(|| ofps::FutureSat0 { tp: f, seq: s, lowest_out: lo, highest_out: hi })
+    }
+    fn set_seq(&mut self, s: usize) {
+        self.seq = s;
+    }
+}
+impl Rec for ofps::FutureSatA {
+    const STRETCH: Stretch = Stretch::Kept;
+    fn fields(&self) -> [usize; 5] {
+        [self.prev_tp, self.current_tp, self.seq, self.lowest_out, self.highest_out]
+    }
+    fn formal(f: usize, l: usize, s: usize, lo: usize, hi: usize) -> Option<Self> {
+        (lo <= f && hi <= l && s <= lo)
+            .then(|| ofps::FutureSatA { prev_tp: f, current_tp: l, seq: s, lowest_out: lo, highest_out: hi })
+    }
+    fn set_seq(&mut self, s: usize) {
+        self.seq = s;
+    }
+}
+
+/// Every record of type `R` with fields in `0..=n`.
+fn records<R: Rec>(n: usize) -> Vec<R> {
+    let mut out = Vec::new();
+    for f in 0..=n {
+        for l in f..=n {
+            for s in 0..=n {
+                for lo in 0..=n {
+                    for hi in lo..=n {
+                        out.extend(R::formal(f, l, s, lo, hi));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every list of up to `len` records of `rs` whose neighbours' witnesses
+/// ascend strictly and whose outputs are disjoint.
+fn lists<R: Rec>(rs: &[R], len: usize) -> Vec<Vec<R>> {
+    let mut all = vec![Vec::new()];
+    let mut frontier: Vec<Vec<R>> = vec![Vec::new()];
+    for _ in 0..len {
+        let mut next = Vec::new();
+        for l in &frontier {
+            for r in rs {
+                if let Some(a) = l.last() {
+                    if a.witnesses().1 >= r.witnesses().0 || a.highest_out() >= r.lowest_out() {
+                        continue;
+                    }
+                }
+                let mut l2 = l.clone();
+                l2.push(r.clone());
+                next.push(l2);
+            }
+        }
+        all.extend(next.iter().cloned());
+        frontier = next;
+    }
+    all
+}
+
+/// The positions the runs' outputs hold, as a bit set.
+fn held<R: RunRecord>(runs: &[R]) -> u128 {
+    runs.iter().fold(0, |m, r| m | span(r.lowest_out(), r.highest_out()))
+}
+
+fn span(lo: usize, hi: usize) -> u128 {
+    if lo > hi {
+        return 0;
+    }
+    let ones = if hi - lo + 1 >= 128 { u128::MAX } else { (1u128 << (hi - lo + 1)) - 1 };
+    ones << lo
+}
+
+/// The recorded properties of one operation over its domain.
+#[derive(Default)]
+struct Tally {
+    cases: u64,
+    duplicate: u64,
+    lost: u64,
+    ill_formed: u64,
+    examples: Vec<String>,
+}
+
+impl Tally {
+    fn note(&mut self, kind: &str, case: impl FnOnce() -> String) {
+        if self.examples.len() < 2 {
+            self.examples.push(format!("{kind}: {}", case()));
+        }
+    }
+
+    /// Evaluates the properties on one case: `promised` are the positions the
+    /// operation is meant to leave held, `well_formed` whether `before` is.
+    fn record<R: Rec>(
+        &mut self,
+        before: &[R],
+        well_formed: bool,
+        after: &[R],
+        out: &[Range<usize>],
+        promised: u128,
+        case: impl Fn() -> String,
+    ) {
+        self.cases += 1;
+        let mut seen = held(before);
+        let mut duplicate = false;
+        for r in out.iter().filter(|r| r.start < r.end) {
+            let s = span(r.start, r.end - 1);
+            duplicate |= seen & s != 0;
+            seen |= s;
+        }
+        if duplicate {
+            self.duplicate += 1;
+            self.note("duplicate", &case);
+        }
+        if promised & !held(after) != 0 {
+            self.lost += 1;
+            self.note("lost", &case);
+        }
+        if well_formed && violation(after, R::STRETCH).is_some() {
+            self.ill_formed += 1;
+            self.note("ill-formed", &case);
+        }
+    }
+
+    fn print(&self, name: &str) {
+        eprintln!(
+            "fold_tests {name}: {} cases, duplicate {}, lost {}, ill-formed {}",
+            self.cases, self.duplicate, self.lost, self.ill_formed
+        );
+        for e in &self.examples {
+            eprintln!("    {e}");
+        }
+    }
+}
+
+fn same<R: Rec>(a: &[R], b: &[R]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.fields() == y.fields())
+}
+
+/// Which sides a family's pending extensions reach.
+#[derive(Clone, Copy)]
+enum Sides {
+    Up,
+    Down,
+    Both,
+}
+
+/// Every value of one pending extension in `0..=top`.
+fn values(sides: Sides, top: usize) -> Vec<(Option<usize>, Option<usize>)> {
+    match sides {
+        Sides::Up => (0..=top).map(|h| (None, Some(h))).collect(),
+        Sides::Down => (0..=top).map(|l| (Some(l), None)).collect(),
+        Sides::Both => (0..=top).flat_map(|l| (l..=top).map(move |h| (Some(l), Some(h)))).collect(),
+    }
+}
+
+/// Every pending list on ascending indices of `0..len`, with at most
+/// `entries` entries, each with every value in `values`; `admit` filters the
+/// extensions of each run.
+fn pending_lists<R: Rec>(
+    runs: &[R],
+    entries: usize,
+    values: &[(Option<usize>, Option<usize>)],
+    admit: &dyn Fn(&R, &Pending) -> bool,
+) -> Vec<Vec<Pending>> {
+    let mut out = Vec::new();
+    for mask in 1u32..(1 << runs.len()) {
+        let idx: Vec<usize> = (0..runs.len()).filter(|i| mask & (1 << i) != 0).collect();
+        if idx.len() > entries {
+            continue;
+        }
+        let mut lists: Vec<Vec<Pending>> = vec![Vec::new()];
+        for &i in &idx {
+            let mut next = Vec::new();
+            for l in &lists {
+                for &(lowest, highest) in values {
+                    let p = Pending { index: i, lowest, highest };
+                    if admit(&runs[i], &p) {
+                        let mut l2 = l.clone();
+                        l2.push(p);
+                        next.push(l2);
+                    }
+                }
+            }
+            lists = next;
+        }
+        out.extend(lists);
+    }
+    out
+}
+
+/// The positions a pending list promises: each bound that lies beyond its
+/// run's outputs.
+fn promised<R: RunRecord>(runs: &[R], pending: &[Pending]) -> u128 {
+    let mut m = 0;
+    for p in pending {
+        let r = &runs[p.index];
+        if let Some(h) = p.highest.filter(|&h| h > r.highest_out()) {
+            m |= 1u128 << h;
+        }
+        if let Some(l) = p.lowest.filter(|&l| l < r.lowest_out()) {
+            m |= 1u128 << l;
+        }
+    }
+    m
+}
+
+/// Whether each extension grows its run on the side the family folds and
+/// keeps the run well-formed, and those bounds ascend with the index, as the
+/// window ends of ascending time points do.
+fn ascending_growth<R: Rec>(runs: &[R], pending: &[Pending]) -> bool {
+    let grows = pending.iter().all(|p| {
+        let r = &runs[p.index];
+        let grows = match R::DIRECTION {
+            Direction::Past => p.highest.unwrap() > r.highest_out(),
+            Direction::Future => p.lowest.unwrap() < r.lowest_out(),
+        };
+        let mut extended = r.clone();
+        if let Some(l) = p.lowest.filter(|&l| l < r.lowest_out()) {
+            extended.set_lowest_out(l);
+        }
+        if let Some(h) = p.highest.filter(|&h| h > r.highest_out()) {
+            extended.set_highest_out(h);
+        }
+        grows && violation(&[extended], R::STRETCH).is_none()
+    });
+    grows
+        && pending.windows(2).all(|w| match R::DIRECTION {
+            Direction::Past => w[0].highest <= w[1].highest,
+            Direction::Future => w[0].lowest <= w[1].lowest,
+        })
+}
+
+fn all_pendings<R: Rec>(_: &R, _: &Pending) -> bool {
+    true
+}
+
+/// A SINCE extension that raises a run stays inside its alpha stretch.
+fn within_stretch<R: Rec>(r: &R, p: &Pending) -> bool {
+    p.highest.map_or(true, |h| h <= r.highest_out() || h <= r.seq().unwrap())
+}
+
+/// The domain of a fold or grouping comparison: field range, list length,
+/// pending entries.
+struct Domain {
+    n: usize,
+    runs: usize,
+    entries: usize,
+}
+
+/// Whether the operation applies the extensions, or only groups them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Applies {
+    Extensions,
+    GroupingOnly,
+}
+
+type FoldResult = (Vec<Range<usize>>, bool, Vec<Pending>);
+
+/// Runs `new` and `old` on every case of the domains and asserts that they
+/// agree. Prints the tallies over all cases and over the cases whose list is
+/// well-formed and whose extensions grow their runs in ascending order,
+/// keeping each run well-formed.
+fn compare_folds<R: Rec>(
+    name: &str,
+    domains: &[Domain],
+    sides: Sides,
+    admit: &dyn Fn(&R, &Pending) -> bool,
+    applies: Applies,
+    new: &dyn Fn(&mut Vec<R>, &[Pending]) -> FoldResult,
+    old: &dyn Fn(&mut Vec<R>, &[Pending]) -> FoldResult,
+) {
+    let (mut all, mut grown) = (Tally::default(), Tally::default());
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for d in domains {
+        let vals = values(sides, d.n + 1);
+        for runs in lists(&records::<R>(d.n), d.runs) {
+            let well_formed = violation(&runs, R::STRETCH).is_none();
+            for pending in pending_lists(&runs, d.entries, &vals, admit) {
+                a.clone_from(&runs);
+                b.clone_from(&runs);
+                let got = new(&mut a, &pending);
+                let want = old(&mut b, &pending);
+                assert!(
+                    got == want && same(&a, &b),
+                    "{name}: {runs:?} with {pending:?}\n  new {got:?} -> {a:?}\n  old {want:?} -> {b:?}"
+                );
+                let case = || format!("{runs:?} with {pending:?} emits {:?} -> {a:?}", got.0);
+                let promise = if applies == Applies::Extensions { promised(&runs, &pending) } else { 0 };
+                all.record(&runs, well_formed, &a, &got.0, promise, case);
+                if well_formed && ascending_growth(&runs, &pending) {
+                    grown.record(&runs, well_formed, &a, &got.0, promise, case);
+                }
+            }
+        }
+    }
+    assert!(all.cases > 1000, "{name}: only {} cases", all.cases);
+    all.print(name);
+    grown.print(&format!("{name}, well-formed and growing in order"));
+}
+
+/// Runs `new` and `old` on every list of up to three runs with fields in
+/// `0..=n` with every run of one new beta, and asserts that they agree.
+/// Prints the tallies over all cases and over the cases whose list is
+/// well-formed and whose beta lies outside every run's witnesses.
+fn compare_inserts<R: Rec>(
+    name: &str,
+    n: usize,
+    new: &dyn Fn(&mut Vec<R>, R) -> Vec<Range<usize>>,
+    old: &dyn Fn(&mut Vec<R>, R) -> Vec<Range<usize>>,
+) {
+    let all_records = records::<R>(n);
+    let fresh: Vec<R> = all_records.iter().filter(|r| r.witnesses().0 == r.witnesses().1).cloned().collect();
+    let (mut all, mut apart) = (Tally::default(), Tally::default());
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    for runs in lists(&all_records, 3) {
+        let well_formed = violation(&runs, R::STRETCH).is_none();
+        for b in &fresh {
+            x.clone_from(&runs);
+            y.clone_from(&runs);
+            let got = new(&mut x, b.clone());
+            let want = old(&mut y, b.clone());
+            assert!(
+                got == want && same(&x, &y),
+                "{name}: {runs:?} with {b:?}\n  new {got:?} -> {x:?}\n  old {want:?} -> {y:?}"
+            );
+            let promise = span(b.lowest_out(), b.highest_out());
+            let case = || format!("{runs:?} with {b:?} emits {got:?} -> {x:?}");
+            all.record(&runs, well_formed, &x, &got, promise, case);
+            let tp = b.witnesses().0;
+            if well_formed && runs.iter().all(|r| tp < r.witnesses().0 || tp > r.witnesses().1) {
+                apart.record(&runs, well_formed, &x, &got, promise, case);
+            }
+        }
+    }
+    assert!(all.cases > 1000, "{name}: only {} cases", all.cases);
+    all.print(name);
+    apart.print(&format!("{name}, well-formed and the beta outside every run"));
+}
+
+/// The comparison of [`compare_folds`] with every record's alpha stretch end
+/// replaced by a seeded random value, which leaves the per-record bound of
+/// SINCE and UNTIL: NOT SINCE and NOT UNTIL keep the field without that
+/// meaning.
+fn compare_folds_free_stretch<R: Rec>(
+    name: &str,
+    d: Domain,
+    sides: Sides,
+    admit: &dyn Fn(&R, &Pending) -> bool,
+    new: &dyn Fn(&mut Vec<R>, &[Pending]) -> FoldResult,
+    old: &dyn Fn(&mut Vec<R>, &[Pending]) -> FoldResult,
+) {
+    let mut lcg: u64 = 0x5eed_f01d;
+    let mut next = move |m: usize| {
+        lcg = lcg.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (lcg >> 33) as usize % m
+    };
+    let vals = values(sides, d.n + 1);
+    let mut cases = 0u64;
+    for mut runs in lists(&records::<R>(d.n), d.runs) {
+        for r in runs.iter_mut() {
+            r.set_seq(next(d.n + 2));
+        }
+        for pending in pending_lists(&runs, d.entries, &vals, admit) {
+            let (mut a, mut b) = (runs.clone(), runs.clone());
+            let got = new(&mut a, &pending);
+            let want = old(&mut b, &pending);
+            assert!(got == want && same(&a, &b), "{name}: {runs:?} with {pending:?}\n  new {got:?} -> {a:?}\n  old {want:?} -> {b:?}");
+            cases += 1;
+        }
+    }
+    assert!(cases > 1000, "{name}: only {cases} cases");
+}
+
+fn ups(pending: &[Pending]) -> Vec<(usize, usize)> {
+    pending.iter().map(|p| (p.index, p.highest.unwrap())).collect()
+}
+fn downs(pending: &[Pending]) -> Vec<(usize, usize)> {
+    pending.iter().map(|p| (p.index, p.lowest.unwrap())).collect()
+}
+fn spans(pending: &[Pending]) -> Vec<(usize, Range<usize>)> {
+    pending.iter().map(|p| (p.index, p.lowest.unwrap()..p.highest.unwrap())).collect()
+}
+fn triples(pending: &[Pending]) -> Vec<(usize, usize, usize)> {
+    pending.iter().map(|p| (p.index, p.lowest.unwrap(), p.highest.unwrap())).collect()
+}
+
+fn fold<R: RunRecord, F: FoldRules<R>>(runs: &mut Vec<R>, pending: &[Pending]) -> FoldResult {
+    let folded = fold_extend::<R, F>(runs, pending);
+    (folded.emitted, folded.skipped, Vec::new())
+}
+
+/// The fold at a site that does not read whether an extension was skipped.
+fn fold_unreported<R: RunRecord, F: FoldRules<R>>(runs: &mut Vec<R>, pending: &[Pending]) -> FoldResult {
+    (fold_extend::<R, F>(runs, pending).emitted, false, Vec::new())
+}
+
+fn group<R: RunRecord, G: GroupRules<R>>(runs: &mut Vec<R>, pending: &[Pending]) -> FoldResult {
+    let (left, out) = group_extensions::<R, G>(runs, pending);
+    (out, false, left)
+}
+
+/// Grouping, then the fold, as the time updates of ONCE and EVENTUALLY do.
+fn group_fold<R: RunRecord, F: FoldRules<R> + GroupRules<R>>(runs: &mut Vec<R>, pending: &[Pending]) -> FoldResult {
+    (fold_grouped::<R, F>(runs, pending), false, Vec::new())
+}
+
+fn plain(v: Vec<Range<usize>>) -> FoldResult {
+    (v, false, Vec::new())
+}
+
+const ONE_SIDED_OFS: &[Domain] = &[Domain { n: 6, runs: 3, entries: 3 }];
+const ONE_SIDED_OFPS: &[Domain] = &[Domain { n: 4, runs: 3, entries: 3 }, Domain { n: 5, runs: 3, entries: 1 }];
+const TWO_SIDED_OFS: &[Domain] = &[Domain { n: 4, runs: 3, entries: 2 }, Domain { n: 3, runs: 3, entries: 3 }];
+const TWO_SIDED_OFPS: &[Domain] = &[Domain { n: 3, runs: 3, entries: 3 }, Domain { n: 4, runs: 3, entries: 1 }];
+
+#[test]
+fn once_time_folds_as_before() {
+    compare_folds::<ofs::PastSat0>("ONCE [0,b] time", ONE_SIDED_OFS, Sides::Up, &all_pendings, Applies::Extensions, &fold::<_, Once>, &|r, p| {
+        plain(old_once::once_time_0_b(r, ups(p)))
+    });
+    compare_folds::<ofs::PastSatA>("ONCE [a,b] time", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, Once>, &|r, p| {
+        plain(old_once::once_time_a_b(r, spans(p)))
+    });
+}
+
+#[test]
+fn eventually_time_folds_as_before() {
+    compare_folds::<ofs::FutureSat0>("EVENTUALLY [0,b] time", ONE_SIDED_OFS, Sides::Down, &all_pendings, Applies::Extensions, &fold::<_, Eventually>, &|r, p| {
+        plain(old_once::eventually_time_0_b(r, downs(p)))
+    });
+    compare_folds::<ofs::FutureSatA>("EVENTUALLY [a,b] time", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, Eventually>, &|r, p| {
+        plain(old_once::eventually_time_a_b(r, spans(p)))
+    });
+}
+
+#[test]
+fn once_and_eventually_groups_merge_as_before() {
+    compare_folds::<ofs::PastSat0>("ONCE [0,b] grouping", ONE_SIDED_OFS, Sides::Up, &all_pendings, Applies::GroupingOnly, &group::<_, Once>, &|r, p| {
+        let (left, out) = old_once::compress_updates_0b(ups(p), r);
+        (out, false, left.into_iter().map(|(i, h)| Pending::up(i, h)).collect())
+    });
+    compare_folds::<ofs::FutureSat0>("EVENTUALLY [0,b] grouping", ONE_SIDED_OFS, Sides::Down, &all_pendings, Applies::GroupingOnly, &group::<_, Eventually>, &|r, p| {
+        let (left, out) = old_once::compress_updates_0b(downs(p), r);
+        (out, false, left.into_iter().map(|(i, l)| Pending::down(i, l)).collect())
+    });
+    compare_folds::<ofs::PastSatA>("ONCE [a,b] grouping", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::GroupingOnly, &group::<_, Once>, &|r, p| {
+        let (left, out) = old_once::compress_updates_ab(spans(p), r);
+        (out, false, left.into_iter().map(|(i, s)| Pending::both(i, s.start, s.end)).collect())
+    });
+    compare_folds::<ofs::FutureSatA>("EVENTUALLY [a,b] grouping", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::GroupingOnly, &group::<_, Eventually>, &|r, p| {
+        let (left, out) = old_once::compress_updates_ab(spans(p), r);
+        (out, false, left.into_iter().map(|(i, s)| Pending::both(i, s.start, s.end)).collect())
+    });
+}
+
+#[test]
+fn once_and_eventually_time_updates_as_before() {
+    compare_folds::<ofs::PastSat0>("ONCE [0,b] time update", ONE_SIDED_OFS, Sides::Up, &all_pendings, Applies::Extensions, &group_fold::<_, Once>, &|r, p| {
+        let (left, mut grouped) = old_once::compress_updates_0b(ups(p), r);
+        let mut out = old_once::once_time_0_b(r, left);
+        out.append(&mut grouped);
+        plain(out)
+    });
+    compare_folds::<ofs::PastSatA>("ONCE [a,b] time update", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &group_fold::<_, Once>, &|r, p| {
+        let (left, mut grouped) = old_once::compress_updates_ab(spans(p), r);
+        let mut out = old_once::once_time_a_b(r, left);
+        out.append(&mut grouped);
+        plain(out)
+    });
+    compare_folds::<ofs::FutureSat0>("EVENTUALLY [0,b] time update", ONE_SIDED_OFS, Sides::Down, &all_pendings, Applies::Extensions, &group_fold::<_, Eventually>, &|r, p| {
+        let (left, mut grouped) = old_once::compress_updates_0b(downs(p), r);
+        let mut out = old_once::eventually_time_0_b(r, left);
+        out.append(&mut grouped);
+        plain(out)
+    });
+    compare_folds::<ofs::FutureSatA>("EVENTUALLY [a,b] time update", TWO_SIDED_OFS, Sides::Both, &all_pendings, Applies::Extensions, &group_fold::<_, Eventually>, &|r, p| {
+        let (left, mut grouped) = old_once::compress_updates_ab(spans(p), r);
+        let mut out = old_once::eventually_time_a_b(r, left);
+        out.append(&mut grouped);
+        plain(out)
+    });
+}
+
+#[test]
+fn since_folds_as_before() {
+    compare_folds::<ofps::PastSat0>("SINCE [0,*] alpha", ONE_SIDED_OFPS, Sides::Up, &within_stretch, Applies::Extensions, &fold_unreported::<_, Since>, &|r, p| {
+        plain(old_since::perform_alpha_merge_updates_0(r, ups(p)))
+    });
+    compare_folds::<ofps::PastSat0>("SINCE [0,b] time", ONE_SIDED_OFPS, Sides::Up, &within_stretch, Applies::Extensions, &fold_unreported::<_, Since>, &|r, p| {
+        plain(old_since::since_time_0_b(r, ups(p)))
+    });
+    compare_folds::<ofps::PastSatA>("SINCE [a,*] alpha", TWO_SIDED_OFPS, Sides::Both, &within_stretch, Applies::Extensions, &fold_unreported::<_, Since>, &|r, p| {
+        plain(old_since::perform_alpha_updates_a(r, triples(p)))
+    });
+    compare_folds::<ofps::PastSatA>("SINCE [a,*] time", TWO_SIDED_OFPS, Sides::Both, &within_stretch, Applies::Extensions, &fold_unreported::<_, SinceTime>, &|r, p| {
+        plain(old_since::perform_time_updates_a(r, spans(p)))
+    });
+    compare_folds::<ofps::PastSatA>("SINCE [a,*] grouping", TWO_SIDED_OFPS, Sides::Both, &within_stretch, Applies::GroupingOnly, &group::<_, SinceTime>, &|r, p| {
+        let (left, out) = old_since::compressed_updates_past_ab(triples(p), r);
+        (out, false, left.into_iter().map(|(i, s)| Pending::both(i, s.start, s.end)).collect())
+    });
+}
+
+#[test]
+fn not_since_folds_as_before() {
+    compare_folds::<ofps::PastSat0>("NOT SINCE [0,*]", ONE_SIDED_OFPS, Sides::Up, &all_pendings, Applies::Extensions, &fold::<_, NotSince>, &|r, p| {
+        let (out, dropped) = old_since::update_loop_neg_0(r, ups(p));
+        (out, dropped, Vec::new())
+    });
+    compare_folds::<ofps::PastSatA>("NOT SINCE [a,*]", TWO_SIDED_OFPS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, NotSince>, &|r, p| {
+        let (out, dropped) = old_since::update_loop_a(r, triples(p));
+        (out, dropped, Vec::new())
+    });
+}
+
+#[test]
+fn until_folds_as_before() {
+    compare_folds::<ofps::FutureSat0>("UNTIL [0,*] alpha", ONE_SIDED_OFPS, Sides::Down, &all_pendings, Applies::Extensions, &fold::<_, Until>, &|r, p| {
+        plain(old_until::perform_alpha_merge_updates_0(r, downs(p)))
+    });
+    compare_folds::<ofps::FutureSat0>("UNTIL [0,b] time", ONE_SIDED_OFPS, Sides::Down, &all_pendings, Applies::Extensions, &fold::<_, Until>, &|r, p| {
+        plain(old_until::until_time_0_b(r, downs(p)))
+    });
+    compare_folds::<ofps::FutureSatA>("UNTIL [a,*]", TWO_SIDED_OFPS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, Until>, &|r, p| {
+        plain(old_until::perform_time_updates_a(r, spans(p)))
+    });
+    compare_folds::<ofps::FutureSatA>("UNTIL [a,*] grouping", TWO_SIDED_OFPS, Sides::Both, &all_pendings, Applies::GroupingOnly, &group::<_, Until>, &|r, p| {
+        let (left, out) = old_until::compressed_updates_future_ab(triples(p), r);
+        (out, false, left.into_iter().map(|(i, s)| Pending::both(i, s.start, s.end)).collect())
+    });
+}
+
+#[test]
+fn not_until_folds_as_before() {
+    compare_folds::<ofps::FutureSat0>("NOT UNTIL [0,*]", ONE_SIDED_OFPS, Sides::Down, &all_pendings, Applies::Extensions, &fold::<_, NotUntil>, &|r, p| {
+        plain(old_until::update_loop_neg_0(r, downs(p)))
+    });
+    compare_folds::<ofps::FutureSatA>("NOT UNTIL [a,*]", TWO_SIDED_OFPS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, NotUntil>, &|r, p| {
+        plain(old_until::update_loop_neg_a(r, triples(p)))
+    });
+}
+
+/// NOT SINCE and NOT UNTIL keep a stretch field that bounds nothing, and
+/// SINCE and UNTIL never read it in a fold: arbitrary values change nothing.
+#[test]
+fn folds_ignore_the_stretch_bound() {
+    compare_folds_free_stretch::<ofps::PastSat0>("NOT SINCE [0,*]", Domain { n: 4, runs: 3, entries: 3 }, Sides::Up, &all_pendings, &fold::<_, NotSince>, &|r, p| {
+        let (out, dropped) = old_since::update_loop_neg_0(r, ups(p));
+        (out, dropped, Vec::new())
+    });
+    compare_folds_free_stretch::<ofps::PastSatA>("NOT SINCE [a,*]", Domain { n: 3, runs: 3, entries: 3 }, Sides::Both, &all_pendings, &fold::<_, NotSince>, &|r, p| {
+        let (out, dropped) = old_since::update_loop_a(r, triples(p));
+        (out, dropped, Vec::new())
+    });
+    compare_folds_free_stretch::<ofps::PastSatA>("SINCE [a,*] time", Domain { n: 3, runs: 3, entries: 3 }, Sides::Both, &within_stretch, &fold_unreported::<_, SinceTime>, &|r, p| {
+        plain(old_since::perform_time_updates_a(r, spans(p)))
+    });
+    compare_folds_free_stretch::<ofps::FutureSat0>("NOT UNTIL [0,*]", Domain { n: 4, runs: 3, entries: 3 }, Sides::Down, &all_pendings, &fold::<_, NotUntil>, &|r, p| {
+        plain(old_until::update_loop_neg_0(r, downs(p)))
+    });
+    compare_folds_free_stretch::<ofps::FutureSatA>("UNTIL [a,*]", Domain { n: 3, runs: 3, entries: 3 }, Sides::Both, &all_pendings, &fold::<_, Until>, &|r, p| {
+        plain(old_until::perform_time_updates_a(r, spans(p)))
+    });
+}
+
+fn insert<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, new: R) -> Vec<Range<usize>> {
+    insert_run::<R, I>(runs, new)
+}
+
+#[test]
+fn once_and_eventually_inserts_as_before() {
+    compare_inserts::<ofs::PastSat0>("ONCE [0,b] insert", 6, &insert::<_, Once>, &|r, b| {
+        old_once::once_insert_0_b(r, b.tp, b.lowest, b.highest)
+    });
+    compare_inserts::<ofs::PastSatA>("ONCE [a,b] insert", 6, &insert::<_, Once>, &|r, b| {
+        old_once::once_insert_a_b(r, b.highest_tp, b.lowest, b.highest)
+    });
+    compare_inserts::<ofs::FutureSat0>("EVENTUALLY [0,b] insert", 6, &insert::<_, Eventually>, &|r, b| {
+        old_once::eventually_insert_0_b(r, b.tp, b.lowest, b.highest)
+    });
+    compare_inserts::<ofs::FutureSatA>("EVENTUALLY [a,b] insert", 6, &insert::<_, Eventually>, &|r, b| {
+        old_once::eventually_insert_a_b(r, b.highest_tp, b.lowest, b.highest)
+    });
+}
+
+#[test]
+fn since_and_until_inserts_as_before() {
+    compare_inserts::<ofps::PastSat0>("SINCE [0,*] insert", 5, &insert::<_, Since>, &|r, b| old_since::insert_into_satisfactions(r, b));
+    compare_inserts::<ofps::PastSatA>("SINCE [a,*] insert", 4, &insert::<_, Since>, &|r, b| old_since::insert_into_satisfactions_a(r, b));
+    compare_inserts::<ofps::FutureSat0>("UNTIL [0,*] insert", 5, &insert::<_, Until>, &|r, b| old_until::insert_into_satisfactions(r, b));
+    compare_inserts::<ofps::FutureSatA>("UNTIL [a,*] insert", 4, &insert::<_, Until>, &|r, b| old_until::insert_into_satisfactions_a(r, b));
+}

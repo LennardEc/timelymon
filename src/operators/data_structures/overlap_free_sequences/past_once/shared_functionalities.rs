@@ -1,7 +1,4 @@
-use crate::operators::data_structures::overlap_free_sequences::types::{PastSat0, PastSatA};
-use crate::operators::data_structures::runs::record::{band_span, Band, BetaRecord, RunRecord};
-use crate::operators::data_structures::shared_functionalities::remove_loop_past_generic;
-use std::cmp::max;
+use crate::operators::data_structures::runs::record::{band_span, Band, BetaRecord};
 use std::ops::Range;
 
 /// A band whose bounds are not both resolved can never be skipped by the agenda.
@@ -56,80 +53,6 @@ pub fn run_band<T: BetaRecord>(
         return None;
     }
     band_span(runs, band, lower, upper)
-}
-
-pub trait OnceMergeSat: RunRecord {
-    fn merge_high_tp(&mut self, tp: usize);
-    fn take_high_tp_from(&mut self, other: &Self);
-}
-
-impl OnceMergeSat for PastSat0 {
-    fn merge_high_tp(&mut self, tp: usize) {
-        self.tp = max(self.tp, tp);
-    }
-    fn take_high_tp_from(&mut self, other: &Self) {
-        self.tp = other.tp;
-    }
-}
-
-impl OnceMergeSat for PastSatA {
-    fn merge_high_tp(&mut self, tp: usize) {
-        self.highest_tp = max(tp, self.highest_tp);
-    }
-    fn take_high_tp_from(&mut self, other: &Self) {
-        self.highest_tp = other.highest_tp;
-    }
-}
-
-#[inline]
-pub fn once_insert_handle_pred_generic<S: OnceMergeSat>(
-    satisfactions: &mut Vec<S>,
-    tp: usize,
-    highest: usize,
-    index: usize,
-) -> Vec<Range<usize>> {
-    let pred = &mut satisfactions[index];
-    pred.merge_high_tp(tp);
-    let range = pred.highest_out() + 1..highest + 1;
-    let merged_highest = max(pred.highest_out(), highest);
-    pred.set_highest_out(merged_highest);
-    vec![range]
-}
-
-#[inline]
-pub fn once_handle_pred_succ_generic<S: OnceMergeSat>(
-    satisfactions: &mut Vec<S>,
-    highest: usize,
-    pred_index: usize,
-    succ_index: usize,
-) -> Vec<Range<usize>> {
-    let succ = satisfactions.get(succ_index).unwrap().clone();
-    let mut new_elem = satisfactions.remove(pred_index);
-
-    let mut res = Vec::new();
-    res.push(new_elem.highest_out() + 1..succ.lowest_out());
-
-    // collapses successors; note succ_index is shifted one left after the remove
-    let (remove_stack, _, _) = remove_loop_past_generic(satisfactions, pred_index, highest);
-    let mut curr_succ = remove_stack[0].clone();
-    for next_succ in remove_stack.iter().skip(1) {
-        res.push(curr_succ.highest_out() + 1..next_succ.lowest_out());
-        curr_succ.set_highest_out(next_succ.highest_out());
-        curr_succ.take_high_tp_from(next_succ);
-    }
-
-    if highest > curr_succ.highest_out() {
-        res.push(curr_succ.highest_out() + 1..highest + 1);
-        new_elem.set_highest_out(highest);
-    } else {
-        new_elem.set_highest_out(curr_succ.highest_out());
-    };
-
-    new_elem.take_high_tp_from(&curr_succ);
-
-    let insert_idx = pred_index.min(satisfactions.len());
-    satisfactions.insert(insert_idx, new_elem);
-    res
 }
 
 #[cfg(test)]

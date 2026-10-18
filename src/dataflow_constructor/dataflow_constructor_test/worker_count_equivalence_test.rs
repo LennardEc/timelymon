@@ -7,11 +7,12 @@
 //! event to grow it; when two such runs then merged, the merged run adopted the
 //! EARLIEST source tp, which put it below every later time event's relevant
 //! window, so it was never selected again and the reach of the LATER alpha was
-//! never emitted. See `overlap_free_sequences::shared_logic::compress_updates_0b`.
+//! never emitted. See the grouping of pending extensions,
+//! `runs::fold::group_extensions`, and its rules in `runs::rules`.
 //!
 //! The trace is deliberately SPARSE in time points. With a time point at every
 //! tp, a run grows one tp at a time and swallows its neighbour through
-//! `remove_loop_past_generic`, which keeps the correct end of the merge; the
+//! `runs::fold::extend_run`, which keeps the correct end of the merge; the
 //! defective merge only runs when a single time event hands two non-adjacent
 //! runs the same reach at once.
 #[cfg(test)]
@@ -218,8 +219,8 @@ mod tests {
         rounds
     }
 
-    /// Which way the operator reaches. The two share
-    /// `shared_logic::compress_updates_0b`, which is where the regression lived,
+    /// Which way the operator reaches. The two share the grouping of pending
+    /// extensions (`runs::fold::group_extensions`), which is where the regression lived,
     /// so EVENTUALLY is the sibling that must be pinned alongside ONCE.
     #[derive(Clone, Copy, PartialEq, Debug)]
     enum Dir {
@@ -384,7 +385,7 @@ mod tests {
         }
     }
 
-    /// EVENTUALLY shares `compress_updates_0b` with ONCE, and it is the half that
+    /// EVENTUALLY shares the grouping with ONCE, and it is the half that
     /// was already correct: the shared merge kept the EARLIEST tp, which is what a
     /// backward-reaching run needs. So this pins the direction that the ONCE fix
     /// must not have broken, against the same reference machinery.
@@ -407,9 +408,9 @@ mod tests {
         }
     }
 
-    /// The `[a,b]` variants, whose merge runs through `compress_updates_ab`
+    /// The `[a,b]` variants, whose grouping merges overlapping extensions
     /// instead. That path is structurally immune to the ONCE regression -- the
-    /// `SatBoundsA` types carry `lowest_tp` AND `highest_tp`, so the merge keeps
+    /// `[a,b]` run types carry `lowest_tp` AND `highest_tp`, so the merge keeps
     /// both ends explicitly, where a `*Sat0` compresses them into one and had to
     /// choose. Pinned anyway, because "immune by construction" is exactly the kind
     /// of claim that stops being true when someone changes the construction.

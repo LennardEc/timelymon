@@ -56,7 +56,7 @@ mod until_parked_flush_test {
     }
 
     // Ranges already emitted mid-stream must not be re-emitted by the flush:
-    // conversion goes through insert_into_satisfactions_a, which only
+    // conversion goes through the run insert, which only
     // surfaces the gap against the existing run.
     #[test]
     fn eos_flush_does_not_double_emit() {

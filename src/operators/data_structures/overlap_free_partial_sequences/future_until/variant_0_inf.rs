@@ -1,5 +1,6 @@
 use std::ops::Range;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::perform_alpha_merge_updates_0;
+use crate::operators::data_structures::runs::fold::{fold_extend, Pending};
+use crate::operators::data_structures::runs::rules::Until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSats0;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
 use crate::operators::data_structures::runs::record::Band;
@@ -43,13 +44,13 @@ fn insert_alpha_sats_update(
     span: Range<usize>,
     new_interval: Intervals,
 ) -> Vec<Range<usize>> {
-    let mut pending_updates = Vec::with_capacity(span.len());
+    let mut pending = Vec::with_capacity(span.len());
     for index in span {
         if let Some(new_lower) = insert_alpha_sats_update_multiple(sats, new_interval, index) {
-            pending_updates.push((index, new_lower));
+            pending.push(Pending::down(index, new_lower));
         }
     }
-    perform_alpha_merge_updates_0(sats, pending_updates)
+    fold_extend::<_, Until>(&mut sats.satisfactions, &pending).emitted
 }
 
 fn insert_alpha_sats_update_multiple(

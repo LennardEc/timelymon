@@ -362,7 +362,7 @@ mod relevant_search_tests {
     fn reachable_seq_inversion_regression() {
         // Directly constructed seq-inversion state (an early run raised past a
         // later run — seq strictly DECREASES). The writer path that produced
-        // this via insert_handle_pred was a bug and is fixed, but the scan
+        // this via the insert into the run below was a bug and is fixed, but the scan
         // must stay correct on arbitrary states as long as cross-run seq
         // monotonicity remains unproven (see module comment).
         let sats = vec![

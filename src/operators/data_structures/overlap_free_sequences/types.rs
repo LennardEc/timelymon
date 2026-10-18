@@ -4,32 +4,6 @@
 
 use crate::operators::data_structures::runs::record::{BetaRecord, Direction, RunKey, RunRecord};
 
-/// The witness of a run that keeps one, and how two such runs merge.
-pub trait SatBounds0: RunRecord {
-    fn tp(&self) -> usize;
-    /// Absorb `other`'s source tp when two runs merge into this one.
-    ///
-    /// A `*Sat0` run remembers ONE source tp, and it is the tp its operator
-    /// recomputes reach from, so the two directions keep opposite ends of the
-    /// merged group: a past ONCE reaches FORWARD and must keep the LATEST tp,
-    /// a future EVENTUALLY reaches BACKWARD and must keep the EARLIEST. A
-    /// plain `set_tp` could not express that, which is why
-    /// `compress_updates_0b`, shared by both, used to collapse ONCE runs onto the
-    /// earliest tp and strand every verdict the later tp still had to reach (see
-    /// the merge sites in past_once/variant_0_b.rs and
-    /// future_eventually/variant_0_b.rs, which already pick the correct end by
-    /// hand). The unconditional setter is gone so that mistake is not reachable:
-    /// merging is the only way to change a run's tp.
-    fn merge_tp(&mut self, other: usize);
-}
-
-/// The witness setters of a run that keeps both its first and its last
-/// witness.
-pub trait SatBoundsA: RunRecord {
-    fn set_lowest_tp(&mut self, val: usize);
-    fn set_highest_tp(&mut self, val: usize);
-}
-
 #[derive(Clone, Debug)]
 pub struct FutureSatA {
     pub(crate) lowest_tp: usize,
@@ -290,41 +264,3 @@ impl_run_record!(PastSat0, Direction::Past, true);
 impl_run_record!(PastSatA, Direction::Past, false);
 impl_run_record!(FutureSat0, Direction::Future, true);
 impl_run_record!(FutureSatA, Direction::Future, true);
-
-impl SatBounds0 for FutureSat0 {
-    fn tp(&self) -> usize {
-        self.tp
-    }
-    // Backward reach: the EARLIEST source tp bounds the merged run.
-    fn merge_tp(&mut self, other: usize) {
-        self.tp = self.tp.min(other);
-    }
-}
-
-impl SatBounds0 for PastSat0 {
-    fn tp(&self) -> usize {
-        self.tp
-    }
-    // Forward reach: the LATEST source tp bounds the merged run.
-    fn merge_tp(&mut self, other: usize) {
-        self.tp = self.tp.max(other);
-    }
-}
-
-impl SatBoundsA for FutureSatA {
-    fn set_lowest_tp(&mut self, val: usize) {
-        self.lowest_tp = val;
-    }
-    fn set_highest_tp(&mut self, val: usize) {
-        self.highest_tp = val;
-    }
-}
-
-impl SatBoundsA for PastSatA {
-    fn set_lowest_tp(&mut self, val: usize) {
-        self.lowest_tp = val;
-    }
-    fn set_highest_tp(&mut self, val: usize) {
-        self.highest_tp = val;
-    }
-}

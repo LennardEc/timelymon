@@ -2,8 +2,9 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequenceAInf};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_a, insert_beta_neg_a, update_loop_neg_a};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::insert_into_satisfactions_a;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_a, insert_beta_neg_a};
+use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+use crate::operators::data_structures::runs::rules::{NotUntil, Until};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::time_update_neg;
 use crate::operators::data_structures::types::CleanUp;
@@ -50,7 +51,7 @@ pub fn compute_beta(
         // indices, so one retain pass extracts the matched entries
         // (FutureSeqA is Copy) and compacts the vec in O(n) — same removed
         // set, same survivor order, same ascending emission order as the old
-        // remove(index - offset) loop. insert_into_satisfactions_a only
+        // remove(index - offset) loop. Inserting a run only
         // touches beta.satisfactions, never beta.parked, so extracting first
         // is behaviorally identical to the old interleaving.
         let mut extracted = Vec::with_capacity(remove.len());
@@ -74,7 +75,7 @@ pub fn compute_beta(
                 highest_out: new_high,
             };
 
-            result.push((tuple.clone(), insert_into_satisfactions_a(beta, sat)));
+            result.push((tuple.clone(), insert_run::<_, Until>(&mut beta.satisfactions, sat)));
         }
 
         let mut updates = Vec::new();
@@ -98,14 +99,14 @@ pub fn compute_beta(
                         obs_seq,
                         compute_sats,
                     ) {
-                        updates.push((index, new_low, new_high));
+                        updates.push(Pending::both(index, new_low, new_high));
                     }
                 }
             }
         }
 
         // process updates
-        let res = update_loop_neg_a(beta, updates);
+        let res = fold_extend::<_, NotUntil>(&mut beta.satisfactions, &updates).emitted;
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
@@ -165,8 +166,8 @@ fn compute_sats(
                     // Empty intersection (the alpha-free run starts above the
                     // window's upper output bound, lower > upper): reject like
                     // the a_b sibling's `(lower <= upper)` guard instead of
-                    // handing an inverted pair to insert_into_satisfactions_a /
-                    // update_loop_neg_a, and keep the parked beta retriable.
+                    // handing an inverted pair to the insert or the fold, and
+                    // keep the parked beta retriable.
                     (lower <= upper).then_some((lower, upper))
                 }
             }

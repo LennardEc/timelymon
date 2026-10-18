@@ -1,14 +1,15 @@
-use std::cmp::min;
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfactionA, OverlapFreeSequencesPast};
-use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{once_handle_pred_succ_generic, once_insert_handle_pred_generic, run_band};
-use crate::operators::data_structures::runs::record::{neighbours, Band};
-use crate::operators::data_structures::overlap_free_sequences::shared_logic::{compress_updates_ab, park_a_b_generic, process_unpark_a_b_generic};
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
+use crate::operators::data_structures::runs::fold::{fold_grouped, insert_run, Pending};
+use crate::operators::data_structures::runs::record::Band;
+use crate::operators::data_structures::runs::rules::Once;
+use crate::operators::data_structures::overlap_free_sequences::shared_logic::{park_a_b_generic, process_unpark_a_b_generic};
 use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, overlaps_or_adjacent, remove_loop_past_generic};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_a_b(
@@ -52,80 +53,7 @@ fn once_insert_a_b(
 
     betas.min_tp = min_tp(betas.min_tp, tp);
     betas.max_tp = max_tp(betas.max_tp, highest);
-
-    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, tp);
-
-    let pred_overlap = opt_pred.map_or(false, |pred_idx| {
-        overlaps_or_adjacent(betas.satisfactions[pred_idx].highest, lowest)
-    });
-
-    let succ_overlap = opt_succ.map_or(false, |succ_idx| {
-        overlaps_or_adjacent(highest, betas.satisfactions[succ_idx].lowest)
-    });
-
-    if !pred_overlap && !succ_overlap {
-        let index = if betas.satisfactions.is_empty() {
-            0
-        } else {
-            opt_succ.unwrap_or_else(|| opt_pred.unwrap() + 1)
-        };
-        betas
-            .satisfactions
-            .insert(index, PastSatA::new((tp, lowest, highest)));
-        vec![lowest..highest + 1]
-    } else if pred_overlap && !succ_overlap {
-        let pred_index = opt_pred.unwrap();
-        let mut ranges =
-            once_insert_handle_pred_generic(&mut betas.satisfactions, tp, highest, pred_index);
-        // Mirror of the future dual (eventually_insert_a_b_handle_pred): a fresh
-        // insert can undercut a predecessor whose stored lowest came from
-        // conservative (unresolved-ts) interval bounds, so extend the low side
-        // too. By ts-monotonicity this is a no-op (lowest >= pred.lowest) in
-        // every state where the pred's bounds were computed from resolved
-        // timestamps, i.e. in all deterministic executions.
-        let pred = &mut betas.satisfactions[pred_index];
-        if lowest < pred.lowest {
-            ranges.push(lowest..pred.lowest);
-            pred.lowest = lowest;
-        }
-        ranges
-    } else if !pred_overlap && succ_overlap {
-        once_insert_a_b_handle_succ(betas, tp, lowest, highest, opt_succ.unwrap())
-    } else {
-        once_handle_pred_succ_generic(&mut betas.satisfactions, highest, opt_pred.unwrap(), opt_succ.unwrap())
-    }
-}
-
-fn once_insert_a_b_handle_succ(
-    betas: &mut BetaSatisfactionA,
-    tp: usize,
-    lowest: usize,
-    highest: usize,
-    index: usize,
-) -> Vec<Range<usize>> {
-    let mut ranges = Vec::new();
-    let mut succ = betas.satisfactions[index].clone();
-
-    if lowest < succ.lowest {
-        ranges.push(lowest..succ.lowest);
-        succ.lowest = lowest;
-    }
-
-    for next_succ in remove_loop_past_generic(&mut betas.satisfactions, index + 1, highest).0 {
-        ranges.push(succ.highest + 1..next_succ.lowest);
-        succ.highest_tp = next_succ.highest_tp;
-        succ.highest = next_succ.highest;
-    }
-
-    if succ.highest < highest {
-        ranges.push(succ.highest + 1..highest + 1);
-        succ.highest = highest;
-    }
-
-    succ.lowest_tp = min(succ.lowest_tp, tp);
-
-    betas.satisfactions[index] = succ;
-    ranges
+    insert_run::<_, Once>(&mut betas.satisfactions, PastSatA::new((tp, lowest, highest)))
 }
 
 fn process_unpark_once_a_b(
@@ -193,86 +121,24 @@ fn process_time_once_a_b(
     obs_seq: &mut ObservationSequence,
     range: Range<usize>,
 ) -> Vec<Range<usize>> {
-    let mut pending_updates_raw = Vec::new();
+    let mut pending = Vec::new();
     for index in range {
         let sat = betas.satisfactions[index].clone();
-        if sat.lowest_tp == sat.highest_tp {
-            if let Some(new_upper) = handle_once_time_a_b(
-                betas.satisfactions[index].highest_tp,
-                obs_seq,
-                time_interval,
-            ) {
-                pending_updates_raw.push((index, new_upper));
-            }
+        let reach = if sat.lowest_tp == sat.highest_tp {
+            handle_once_time_a_b(sat.highest_tp, obs_seq, time_interval)
         } else {
-            if let Some(new_upper) = handle_once_time_a_b_2(sat, obs_seq, time_interval) {
-                pending_updates_raw.push((index, new_upper));
-            }
-        }
-    }
-
-    if pending_updates_raw.is_empty() {
-        return vec![];
-    }
-    betas.set_max_tp(pending_updates_raw.last().unwrap().1.end);
-    let (pending_updates, mut decompression_results) =
-        compress_updates_ab(pending_updates_raw, &mut betas.satisfactions);
-
-    if pending_updates.is_empty() {
-        return decompression_results;
-    }
-
-    let number_of_updates = pending_updates.len() - 1;
-    let mut update_counter = 0;
-
-    // pending updates are consecutive
-    let mut off_set = 0isize;
-    let mut results = Vec::new();
-
-    while number_of_updates >= update_counter {
-        let (beta_index, range) = pending_updates[update_counter].clone();
-        let new_lowest = range.start.clone();
-        let new_highest = range.end.clone();
-        let adjusted_beta_index_raw = beta_index as isize - off_set;
-        let adjusted_beta_index = if adjusted_beta_index_raw < 0 {
-            0usize
-        } else {
-            adjusted_beta_index_raw as usize
+            handle_once_time_a_b_2(sat, obs_seq, time_interval)
         };
-
-        let (remove_stack, new_off_set, new_update_counter) = remove_loop_past_generic(
-            &mut betas.satisfactions,
-            adjusted_beta_index + 1,
-            new_highest,
-        );
-        off_set += new_off_set as isize;
-        update_counter += new_update_counter;
-
-        let new_beta = betas.satisfactions.get_mut(adjusted_beta_index).unwrap();
-
-        if new_lowest < new_beta.lowest {
-            results.push(new_lowest..new_beta.lowest);
-            new_beta.lowest = new_lowest;
-        }
-
-        if remove_stack.is_empty() {
-            update_counter += 1;
-        }
-
-        for next_succ in remove_stack {
-            results.push(new_beta.highest + 1..next_succ.lowest);
-            new_beta.highest_tp = next_succ.highest_tp;
-            new_beta.highest = next_succ.highest;
-        }
-
-        if new_beta.highest < new_highest {
-            results.push(new_beta.highest + 1..new_highest + 1);
-            new_beta.highest = new_highest;
+        if let Some(r) = reach {
+            pending.push(Pending::both(index, r.start, r.end));
         }
     }
 
-    results.append(&mut decompression_results);
-    results
+    let Some(&Pending { highest: Some(last_upper), .. }) = pending.last() else {
+        return vec![];
+    };
+    betas.set_max_tp(last_upper);
+    fold_grouped::<_, Once>(&mut betas.satisfactions, &pending)
 }
 
 fn handle_once_time_a_b(

@@ -1,4 +1,6 @@
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{insert_into_park, insert_into_satisfactions, insert_into_satisfactions_a, perform_alpha_updates_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::insert_into_park;
+use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+use crate::operators::data_structures::runs::rules::Until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::types::{Intervals, Valuation};
@@ -77,8 +79,7 @@ pub fn insert_into_sats_0(
     };
     sats.min_tp = min_tp(sats.min_tp, sat.tp);
     sats.max_tp = max_tp(sats.max_tp, sat.tp);
-    let res = insert_into_satisfactions(sats, sat);
-    res
+    insert_run::<_, Until>(&mut sats.satisfactions, sat)
 }
 
 /// Consolidated body of the a-shape `insert_into_sats` (variant_a_b and variant_a_inf).
@@ -93,7 +94,7 @@ pub fn insert_into_sats_a(
         sats.min_tp = min_tp(sats.min_tp, sat.current_tp);
         sats.max_tp = max_tp(sats.max_tp, sat.current_tp);
         let res = if init {
-            insert_into_satisfactions_a(sats, sat)
+            insert_run::<_, Until>(&mut sats.satisfactions, sat)
         } else {
             insert_into_park(sats, FutureSeqA { tp: sat.current_tp, seq: sat.seq })
         };
@@ -151,27 +152,27 @@ pub fn insert_alpha_sats_update_a_generic(
     let mut res = Vec::new();
     if let Some(span) = select(&sats.parked, band, new_interval) {
         for sat in unpark_sats(sats, span, new_interval, interval, obs_seq) {
-            res.append(&mut insert_into_satisfactions_a(sats, sat));
+            res.append(&mut insert_run::<_, Until>(&mut sats.satisfactions, sat));
         }
     }
 
     let Some(span) = select(&sats.satisfactions, band, new_interval) else {
         return res;
     };
-    let mut pending_updates = Vec::with_capacity(span.len());
+    let mut pending = Vec::with_capacity(span.len());
     for index in span {
         if let Some((new_lower, new_upper)) =
             update_sat(sats, new_interval, interval, obs_seq, index)
         {
-            pending_updates.push((index, new_lower, new_upper));
+            pending.push(Pending::both(index, new_lower, new_upper));
         }
     }
 
-    if pending_updates.is_empty() {
+    if pending.is_empty() {
         return res;
     }
 
-    let mut results = perform_alpha_updates_a(sats, pending_updates);
+    let mut results = fold_extend::<_, Until>(&mut sats.satisfactions, &pending).emitted;
     results.append(&mut res);
     results
 }
@@ -182,7 +183,7 @@ pub fn insert_alpha_sats_update_a_generic(
 /// is final, so a parked beta that is resolvable now will never be revisited
 /// by a later alpha- or time-input unpark. Each convertible entry goes through
 /// the same bounds checks as `generic_unpark_sats` and is inserted via
-/// `insert_into_satisfactions_a`, so ranges already emitted mid-stream are not
+/// the run insert, so ranges already emitted mid-stream are not
 /// emitted again. Unresolvable entries (no adjacent alpha run, window below
 /// the run) produce no verdicts and stay parked; the caller drops the state
 /// right afterwards.
@@ -212,7 +213,7 @@ where
         subs.parked = kept;
         let mut ranges = Vec::new();
         for sat in converted {
-            ranges.append(&mut insert_into_satisfactions_a(subs, sat));
+            ranges.append(&mut insert_run::<_, Until>(&mut subs.satisfactions, sat));
         }
         if !ranges.is_empty() {
             result.push((tuple.clone(), ranges));
@@ -299,7 +300,7 @@ where
         subs.parked = kept;
         let mut ranges = Vec::new();
         for sat in converted {
-            ranges.append(&mut insert_into_satisfactions_a(subs, sat));
+            ranges.append(&mut insert_run::<_, Until>(&mut subs.satisfactions, sat));
         }
         if subs.parked.len() != before {
             subs.min_tp = subs.exact_min_tp();

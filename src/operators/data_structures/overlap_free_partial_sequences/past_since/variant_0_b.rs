@@ -2,7 +2,6 @@ use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{overlap_0, update_time_subscribers};
 use crate::operators::data_structures::observation_sequence::{InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::perform_alpha_merge_updates_0;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSats0;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
 use crate::operators::data_structures::runs::record::Band;
@@ -11,7 +10,8 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::insert_alpha_subscribers_generic;
-use crate::operators::data_structures::shared_functionalities::remove_loop_past_generic;
+use crate::operators::data_structures::runs::fold::{fold_extend, Pending};
+use crate::operators::data_structures::runs::rules::Since;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
@@ -85,15 +85,15 @@ fn insert_alpha_sats_update(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<Range<usize>> {
-    let mut pending_updates = Vec::with_capacity(span.len());
+    let mut pending = Vec::with_capacity(span.len());
     for index in span {
         if let Some(new_upper) =
             insert_alpha_sats_update_multiple(sats, new_interval, interval, obs_seq, index)
         {
-            pending_updates.push((index, new_upper));
+            pending.push(Pending::up(index, new_upper));
         }
     }
-    perform_alpha_merge_updates_0(sats, pending_updates)
+    fold_extend::<_, Since>(&mut sats.satisfactions, &pending).emitted
 }
 
 fn insert_alpha_sats_update_multiple(
@@ -158,63 +158,13 @@ fn update_time_sats(
     let Some(span) = select(&sats.satisfactions, Band::SinceReach, new_interval) else {
         return vec![];
     };
-    let mut pending_updates = Vec::with_capacity(span.len());
+    let mut pending = Vec::with_capacity(span.len());
     for index in span {
         if let Some(new_upper) = time_update(sats, new_interval, interval, obs_seq, index) {
-            pending_updates.push((index, new_upper));
+            pending.push(Pending::up(index, new_upper));
         }
     }
-
-    if pending_updates.is_empty() {
-        return vec![];
-    }
-
-    let number_of_updates = pending_updates.len() - 1;
-    let mut update_counter = 0;
-
-    let mut off_set = 0usize;
-    let mut results = Vec::new();
-
-    while number_of_updates >= update_counter {
-        let (beta_index, new_highest) = pending_updates[update_counter];
-        let adjusted_beta_index = beta_index.saturating_sub(off_set);
-
-        let (remove_stack, new_off_set, new_update_counter) = remove_loop_past_generic(
-            &mut sats.satisfactions,
-            adjusted_beta_index + 1,
-            new_highest,
-        );
-        off_set += new_off_set;
-
-        // Advance past the current entry plus any pending entries that belonged to
-        // the successors just merged away; entries do not exist for every element,
-        // so match them by their (pre-removal) index.
-        let removed_up_to = beta_index + new_update_counter;
-        update_counter += 1;
-        while update_counter <= number_of_updates {
-            let pending_index = pending_updates[update_counter].0;
-            if pending_index > beta_index && pending_index <= removed_up_to {
-                update_counter += 1;
-            } else {
-                break;
-            }
-        }
-
-        let new_beta = &mut sats.satisfactions[adjusted_beta_index];
-
-        for next_succ in remove_stack {
-            results.push(new_beta.highest_out + 1..next_succ.lowest_out);
-            new_beta.tp = next_succ.tp;
-            new_beta.highest_out = next_succ.highest_out;
-            new_beta.seq = new_beta.seq.max(next_succ.seq);
-        }
-
-        if new_beta.highest_out < new_highest && new_highest <= new_beta.seq {
-            results.push(new_beta.highest_out + 1..new_highest + 1);
-            new_beta.highest_out = new_highest;
-        }
-    }
-    results
+    fold_extend::<_, Since>(&mut sats.satisfactions, &pending).emitted
 }
 
 fn time_update(
@@ -231,10 +181,10 @@ fn time_update(
         .flatten()
         .filter(|&new_up| new_up > sat.highest_out)
         // An output range can never extend past the contiguous alpha reach
-        // (`sat.seq`): uncapped, update_time_sats' remove_loop_past_generic
-        // absorbs successor runs across alpha gaps and emits the bridging
-        // range as (spurious) verdicts. Mirrors the cap the alpha-insert
-        // path (insert_alpha_sats_update_multiple) already applies.
+        // (`sat.seq`): uncapped, the fold swallows successor runs across
+        // alpha gaps and emits the bridging range as (spurious) verdicts.
+        // Mirrors the cap the alpha-insert path
+        // (insert_alpha_sats_update_multiple) already applies.
         .map(|new_up| new_up.min(sat.seq))
 }
 

@@ -1,6 +1,8 @@
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{insert_into_park, insert_into_satisfactions, insert_into_satisfactions_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_park;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::{PastSats0, PastSatsA};
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, remove_loop_past_generic};
+use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+use crate::operators::data_structures::runs::rules::Since;
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::types::{Intervals, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
@@ -68,63 +70,6 @@ pub fn init_sat_a(tp: usize, lowest_out: usize, seq: usize, highest_out: usize) 
     }
 }
 
-pub fn perform_alpha_updates_a(
-    sats: &mut PastSatsA,
-    pending_updates: Vec<(usize, usize, usize)>,
-) -> Vec<Range<usize>> {
-    let number_of_updates = pending_updates.len() - 1;
-    let mut update_counter = 0;
-
-    // pending updates are consecutive
-    let mut results = Vec::new();
-    let mut off_set = 0usize;
-
-    while number_of_updates >= update_counter {
-        let (beta_index, new_lowest, new_highest) = pending_updates[update_counter];
-        let adjusted_beta_index = beta_index.saturating_sub(off_set);
-
-        let (remove_stack, new_off_set, new_update_counter) = remove_loop_past_generic(
-            &mut sats.satisfactions,
-            adjusted_beta_index + 1,
-            new_highest,
-        );
-        off_set += new_off_set;
-
-        // Advance past the current entry plus any pending entries that belonged to
-        // the successors just merged away; entries do not exist for every element,
-        // so match them by their (pre-removal) index.
-        let removed_up_to = beta_index + new_update_counter;
-        update_counter += 1;
-        while update_counter <= number_of_updates {
-            let pending_index = pending_updates[update_counter].0;
-            if pending_index > beta_index && pending_index <= removed_up_to {
-                update_counter += 1;
-            } else {
-                break;
-            }
-        }
-
-        let new_beta = &mut sats.satisfactions[adjusted_beta_index];
-        if new_lowest < new_beta.lowest_out {
-            results.push(new_lowest..new_beta.lowest_out);
-            new_beta.lowest_out = new_lowest;
-        }
-
-        for next_succ in remove_stack {
-            results.push(new_beta.highest_out + 1..next_succ.lowest_out);
-            new_beta.current_tp = next_succ.current_tp;
-            new_beta.highest_out = next_succ.highest_out;
-            new_beta.seq = max(new_beta.seq, next_succ.seq);
-        }
-
-        if new_beta.highest_out < new_highest {
-            results.push(new_beta.highest_out + 1..new_highest + 1);
-            new_beta.highest_out = new_highest;
-        }
-    }
-    results
-}
-
 pub fn overlap_a(
     tp: usize,
     seq_low: usize,
@@ -139,67 +84,6 @@ pub fn overlap_a(
     } else {
         (seq_low..seq_low, false)
     }
-}
-
-pub fn perform_time_updates_a(
-    sats: &mut PastSatsA,
-    pending_updates: Vec<(usize, Range<usize>)>,
-) -> Vec<Range<usize>> {
-    let number_of_updates = pending_updates.len() - 1;
-    let mut update_counter = 0;
-
-    // pending updates are consecutive
-    let mut off_set = 0usize;
-    let mut results = Vec::new();
-
-    while number_of_updates >= update_counter {
-        let (beta_index, range) = pending_updates[update_counter].clone();
-        let new_lowest = range.start;
-        let new_highest = range.end;
-        let adjusted_beta_index = beta_index.saturating_sub(off_set);
-
-        let (remove_stack, new_off_set, new_update_counter) = remove_loop_past_generic(
-            &mut sats.satisfactions,
-            adjusted_beta_index + 1,
-            new_highest,
-        );
-        off_set += new_off_set;
-
-        // Advance past the current entry plus any pending entries that belonged to
-        // the successors just merged away; entries do not exist for every element,
-        // so match them by their (pre-removal) index.
-        let removed_up_to = beta_index + new_update_counter;
-        update_counter += 1;
-        while update_counter <= number_of_updates {
-            let pending_index = pending_updates[update_counter].0;
-            if pending_index > beta_index && pending_index <= removed_up_to {
-                update_counter += 1;
-            } else {
-                break;
-            }
-        }
-
-        // might be out of bounds after modifying the vector add check
-        let new_beta = &mut sats.satisfactions[adjusted_beta_index];
-        for next_succ in remove_stack {
-            results.push(new_beta.highest_out + 1..next_succ.lowest_out);
-            new_beta.current_tp = next_succ.current_tp;
-            new_beta.highest_out = next_succ.highest_out;
-            new_beta.seq = max(new_beta.seq, next_succ.seq);
-        }
-
-        if new_lowest < new_beta.lowest_out {
-            results.push(new_lowest..new_beta.lowest_out);
-            new_beta.lowest_out = new_lowest;
-        }
-
-        if new_beta.highest_out < new_highest && new_highest <= new_beta.seq {
-            results.push(new_beta.highest_out + 1..new_highest + 1);
-            new_beta.highest_out = new_highest;
-        }
-    }
-
-    results
 }
 
 /// Consolidated body of the 0-shape `insert_into_sats` (variant_0_b and variant_0_inf).
@@ -222,8 +106,7 @@ pub fn insert_into_sats_0(
 
     sats.min_tp = min_tp(sats.min_tp, sat.tp);
     sats.max_tp = max_tp(sats.max_tp, sat.tp);
-    let res = insert_into_satisfactions(sats, sat);
-    res
+    insert_run::<_, Since>(&mut sats.satisfactions, sat)
 }
 
 /// Consolidated body of the a-shape `insert_into_sats` (variant_a_b and variant_a_inf).
@@ -238,7 +121,7 @@ pub fn insert_into_sats_a(
         sats.min_tp = min_tp(sats.min_tp, sat.current_tp);
         sats.max_tp = max_tp(sats.max_tp, sat.current_tp);
         let res = if init {
-            insert_into_satisfactions_a(sats, sat)
+            insert_run::<_, Since>(&mut sats.satisfactions, sat)
         } else {
             insert_into_park(sats, PastSeqA { tp: sat.current_tp, seq: sat.seq })
         };
@@ -296,27 +179,27 @@ pub fn insert_alpha_sats_update_a_generic(
     let mut res = Vec::new();
     if let Some(span) = select(&sats.parked, band, new_interval) {
         for sat in unpark_sats(sats, span, new_interval, interval, obs_seq) {
-            res.append(&mut insert_into_satisfactions_a(sats, sat));
+            res.append(&mut insert_run::<_, Since>(&mut sats.satisfactions, sat));
         }
     }
 
     let Some(span) = select(&sats.satisfactions, band, new_interval) else {
         return res;
     };
-    let mut pending_updates = Vec::with_capacity(span.len());
+    let mut pending = Vec::with_capacity(span.len());
     for index in span {
         if let Some((new_lower, new_upper)) =
             update_sat(sats, new_interval, interval, obs_seq, index)
         {
-            pending_updates.push((index, new_lower, new_upper));
+            pending.push(Pending::both(index, new_lower, new_upper));
         }
     }
 
-    if pending_updates.is_empty() {
+    if pending.is_empty() {
         return res;
     }
 
-    let mut results = perform_alpha_updates_a(sats, pending_updates);
+    let mut results = fold_extend::<_, Since>(&mut sats.satisfactions, &pending).emitted;
     results.append(&mut res);
     results
 }

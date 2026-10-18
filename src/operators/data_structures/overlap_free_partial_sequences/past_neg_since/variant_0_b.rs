@@ -38,7 +38,6 @@ pub fn compute_beta(
         // frontier are NOT final (results change as timestamps resolve).
         None,
         |tp, intervals| time_updates(tp, intervals, interval, obs_seq),
-        |new_high| new_high,
     )
 }
 

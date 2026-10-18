@@ -33,13 +33,11 @@ pub fn compute_beta(
         &mut betas.satisfactions,
         cut,
         Some(&mut betas.scan_cursor),
-        |_, intervals| Some(intervals),
-        |anti_interval| match anti_interval {
-            AntiIntervals::Literal(a) => a,
-            AntiIntervals::Interval(_, b) => b,
-            AntiIntervals::InfInterval(_) => {
-                unreachable!()
-            }
+        // `past_from_to` ends every stretch at its bound: none is unbounded.
+        |_, intervals| match intervals {
+            AntiIntervals::Literal(a) => Some(a),
+            AntiIntervals::Interval(_, b) => Some(b),
+            AntiIntervals::InfInterval(_) => unreachable!(),
         },
     )
 }

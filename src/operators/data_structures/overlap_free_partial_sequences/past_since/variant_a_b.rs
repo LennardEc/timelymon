@@ -2,13 +2,14 @@ use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervals, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::insert_into_satisfactions_a;
+use crate::operators::data_structures::runs::fold::{fold_extend, group_extensions, insert_run};
+use crate::operators::data_structures::runs::rules::{Since, SinceTime};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceA};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a, perform_time_updates_a};
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{compressed_updates_past_ab, drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSatA;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -186,9 +187,9 @@ fn update_time_sats(
         |s, relevant_interval, _new_interval| select(&s.parked, Band::SinceReach, relevant_interval),
         unpark_sats,
         time_update_sats,
-        compressed_updates_past_ab,
-        perform_time_updates_a,
-        insert_into_satisfactions_a,
+        |s, pending| group_extensions::<_, SinceTime>(&mut s.satisfactions, pending),
+        |s, pending| fold_extend::<_, SinceTime>(&mut s.satisfactions, pending).emitted,
+        |s, sat| insert_run::<_, Since>(&mut s.satisfactions, sat),
     )
 }
 
@@ -206,8 +207,8 @@ fn time_update_sats(
         // Cap by the contiguous alpha reach like compute_bounds in the
         // prev_tp != current_tp branch below (and like this file's
         // insert_alpha_sats_update_sat): an uncapped window bound lets
-        // perform_time_updates_a's remove_loop_past_generic bridge successor
-        // runs across alpha gaps, emitting spurious verdicts (S9 twin).
+        // the time update's fold bridge successor runs across alpha gaps,
+        // emitting spurious verdicts (S9 twin).
         let capped_up = new_up.min(sat.seq);
         let r = (capped_up > sat.highest_out).then_some(capped_up);
 

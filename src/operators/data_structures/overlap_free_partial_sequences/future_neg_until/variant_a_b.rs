@@ -4,7 +4,9 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequenceAB};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_a, insert_beta_neg_a, insert_into_satisfactions_a, update_loop_neg_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_a, insert_beta_neg_a};
+use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+use crate::operators::data_structures::runs::rules::{NotUntil, Until};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::time_update_neg;
 use crate::operators::data_structures::types::CleanUp;
@@ -58,7 +60,7 @@ pub fn compute_beta(
         // unparks nearest-first (matching the merge-loop .rev() convention),
         // so the zip is reversed. Removing descending indices one by one
         // leaves exactly the same survivors in the same order as one
-        // ascending retain pass; insert_into_satisfactions_a never reads
+        // ascending retain pass; inserting a run never reads
         // beta.parked, so extract-then-insert matches the old interleaving.
         let mut extracted = Vec::with_capacity(remove.len());
         let mut hit = 0;
@@ -80,7 +82,7 @@ pub fn compute_beta(
                 lowest_out: new_low,
                 highest_out: new_high,
             };
-            result.push((tuple.clone(), insert_into_satisfactions_a(beta, sat)));
+            result.push((tuple.clone(), insert_run::<_, Until>(&mut beta.satisfactions, sat)));
         }
 
         let mut updates = Vec::new();
@@ -104,11 +106,11 @@ pub fn compute_beta(
                 obs_seq,
                 compute_sats,
             ) {
-                updates.push((index, new_low, new_high));
+                updates.push(Pending::both(index, new_low, new_high));
             }
         }
 
-        let res = update_loop_neg_a(beta, updates);
+        let res = fold_extend::<_, NotUntil>(&mut beta.satisfactions, &updates).emitted;
         if !res.is_empty() {
             result.push((tuple.clone(), res));
         }
