@@ -7,12 +7,14 @@
 //! names: an empty time point. These tests feed the dataflow directly, the
 //! same way: every time point from the trace's first to its last gets its
 //! timestamp, the empty ones included. Under the flag SINCE, UNTIL, their
-//! negations, their aggregations, and a bounded ONCE or EVENTUALLY whose
-//! verdicts the formula meets with facts answer timestamps by the identity:
-//! they do not wait for the time messages and skip the per-timestamp sweep
-//! (test builds still run it and check that it would change nothing, see
-//! `operators::skipped_sweep`). A NOT UNTIL holds a verdict below the trace's
-//! lowest known time point back (`operators::start_rule`). On the same time
+//! negations and aggregations, EVENTUALLY, its aggregation, NEXT, and a
+//! bounded ONCE whose verdicts the formula meets with facts answer timestamps
+//! by the identity: they do not wait for the time messages and skip the
+//! per-timestamp sweep (test builds still run it and check that it would
+//! change nothing, see `operators::skipped_sweep`). EVENTUALLY, NEXT and NOT
+//! UNTIL hold a verdict below the trace's lowest known time point back
+//! (`operators::start_rule`), and a leaf that holds at every time point (TRUE,
+//! `x = c`) holds from that time point on, not from 0. On the same time
 //! stream the run without the flag and the tp = ts run must give the same
 //! verdicts, whatever the feed order (facts before their timestamps, or in a
 //! random order) and the worker count. The traces may start above 0: no time
@@ -102,6 +104,12 @@ mod tests {
     }
 
     fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, tp_eq_ts: bool) -> Verdicts {
+        run_with(policy, rounds, workers, feed, tp_eq_ts, false)
+    }
+
+    /// [`run`], with `B AND ((NOT A) SINCE C)` evaluated as the negated SINCE
+    /// joined with B (`--eager-neg-since`) instead of the lazy join.
+    fn run_with(policy: &str, rounds: &[Round], workers: usize, feed: Feed, tp_eq_ts: bool, eager_neg_since: bool) -> Verdicts {
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
         let policy_owned = policy.to_string();
@@ -128,6 +136,7 @@ mod tests {
                     let ((input, input_cap), stream) = scope.new_unordered_input::<Formula>();
                     let mut options = default_options();
                     options.set_tp_eq_ts(tp_eq_ts);
+                    options.set_lazy_neg_since(!eager_neg_since);
                     let (_attrs, output) =
                         create_dataflow::<TDataTime>(parse_formula(&policy_owned), stream, time_stream, options);
                     let (probe, output) = output.probe();
@@ -210,7 +219,7 @@ mod tests {
     /// without the flag already disagree across feeds. The last ones put a
     /// window next to, or over, a window wide enough to hold across the
     /// traces' empty time points.
-    const FORMULAS: [&str; 79] = [
+    const FORMULAS: [&str; 84] = [
         "ONCE [0,3] A(x0,x1)",
         "ONCE [2,5] A(x0,x1)",
         "ONCE [0,0] A(x0,x1)",
@@ -297,6 +306,14 @@ mod tests {
         // ONCE [1,2], not [0,2]: see the note on the negated ONCE above.
         "(NOT A(x0,x1)) UNTIL [1,3] (ONCE [1,2] B(x0,x1))",
         "C(x0) AND ((NOT A(x0,x1)) UNTIL [0,3] B(x0,x1))",
+        // A leaf that holds at every time point (TRUE, `x = c`) holds only
+        // inside the trace, and so do SINCE, its negation and the lazy negated
+        // SINCE join over it, which read it on the identity.
+        "TRUE",
+        "(NOT A(1,1)) SINCE [2,5] TRUE",
+        "A(1,1) SINCE [1,3] TRUE",
+        "(NOT A(x0,x0)) SINCE [2,5] x0 = 1",
+        "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [1,3] (x0 = 1 AND x1 = 1))",
     ];
 
     /// `verdicts` at the time points of the trace `[lowest, highest]` only.
@@ -380,6 +397,50 @@ mod tests {
         }
         // Not vacuous: most references hold verdicts.
         assert!(nonempty > FORMULAS.len() * 2, "only {nonempty} references had verdicts");
+    }
+
+    /// A leaf that holds at every time point (TRUE, `x = c`) holds under the
+    /// flag from the trace's lowest time point on, not from 0, and SINCE, its
+    /// negation and the negated SINCE joined with B (lazily, and eagerly) over
+    /// it give no verdict that a time point below the trace would witness. The
+    /// exact verdicts on traces starting at 10 (every time point of the trace
+    /// given its timestamp), under every feed at one and two workers.
+    #[test]
+    fn tp_eq_ts_a_leaf_that_holds_everywhere_starts_with_the_trace() {
+        let trace = |facts: &[(usize, &[&str])]| -> Vec<Round> {
+            facts.iter().map(|(tp, f)| (*tp, f.iter().map(|x| x.to_string()).collect())).collect()
+        };
+        let b_a_b = trace(&[(10, &["B(0,0)"]), (11, &[]), (12, &["A(1,1)"]), (13, &[]), (14, &["B(0,0)"])]);
+        let a_b = trace(&[(10, &["A(1,1)"]), (11, &[]), (12, &["B(0,0)"])]);
+        let b_a = trace(&[(10, &["B(0,0)"]), (11, &[]), (12, &["A(5,5)"])]);
+        let at = |valuation: &str, tps: std::ops::RangeInclusive<usize>| -> Verdicts {
+            tps.map(|tp| (valuation.to_string(), tp)).collect()
+        };
+        let lazy_join = "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [1,3] (x0 = 0 AND x1 = 0))";
+        let cases: [(&str, &[Round], bool, Verdicts); 7] = [
+            ("TRUE", &b_a_b, false, at("", 10..=14)),
+            ("x0 = 1", &b_a_b, false, at("1", 10..=14)),
+            ("(NOT A(1,1)) SINCE [2,5] TRUE", &b_a_b, false, at("", 14..=14)),
+            ("A(1,1) SINCE [1,3] TRUE", &a_b, false, Verdicts::new()),
+            ("(NOT A(x0,x0)) SINCE [2,5] x0 = 1", &a_b, false, at("1", 12..=12)),
+            (lazy_join, &b_a, false, Verdicts::new()),
+            (lazy_join, &b_a, true, Verdicts::new()),
+        ];
+        for (policy, rounds, eager, expected) in cases {
+            let without_flag = run_with(policy, rounds, 1, Feed::Together, false, eager);
+            assert_eq!(in_trace(&without_flag, 10, rounds[rounds.len() - 1].0), expected, "`{policy}` without the flag");
+            for workers in [1, 2] {
+                for feed in [Feed::Together, Feed::DataThenTime, Feed::DataLeads, Feed::Shuffled(3), Feed::Shuffled(8)] {
+                    let got = run_with(policy, rounds, workers, feed, true, eager);
+                    assert_eq!(
+                        got, expected,
+                        "`{policy}`, eager {eager}, {workers} worker(s), {feed:?}: missing {:?}, extra {:?}",
+                        expected.difference(&got).collect::<Vec<_>>(),
+                        got.difference(&expected).collect::<Vec<_>>()
+                    );
+                }
+            }
+        }
     }
 
     /// Where a bounded ONCE answers by arithmetic: under a join with a
@@ -627,13 +688,14 @@ mod tests {
 
     /// Bounded ONCE and EVENTUALLY alone, nested and under the connectives on
     /// the fixtures' binary predicates, SINCE, UNTIL, their negations and
-    /// aggregations, and a LETPAST over a bounded ONCE; the last ones with
+    /// aggregations, and a LETPAST over a bounded ONCE; then ones with
     /// windows wide enough to hold across the empty time points, next to or
-    /// over another window. Not NEXT: with the late fact held back it loses its
-    /// verdict at the time point before the late fact, with the flag or
-    /// without (its clean-up drops that time point's timestamp while the late
-    /// fact is still to come).
-    const ISLAND_FORMULAS: [&str; 49] = [
+    /// over another window; last TRUE and `x = c`, alone and under SINCE, its
+    /// negation and the lazy negated SINCE join. Not NEXT: with the late fact
+    /// held back it loses its verdict at the time point before the late fact,
+    /// with the flag or without (its clean-up drops that time point's
+    /// timestamp while the late fact is still to come).
+    const ISLAND_FORMULAS: [&str; 53] = [
         "ONCE [0,3] A(x0,x1)",
         "ONCE [2,5] A(x0,x1)",
         "(ONCE [1,4] A(x0,x1)) AND B(x0,x1)",
@@ -683,6 +745,10 @@ mod tests {
         "C(x0,x1) AND ((NOT A(x0,x1)) SINCE [2,6] B(x0,x1))",
         "EVENTUALLY [0,*) A(x0,x1)",
         "z <- CNT x; y (EVENTUALLY [2,5] A(x,y))",
+        "TRUE",
+        "(NOT A(1,1)) SINCE [2,5] TRUE",
+        "(NOT A(x0,x0)) SINCE [2,5] x0 = 1",
+        "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [1,3] (x0 = 0 AND x1 = 0))",
     ];
 
     /// The tp = ts run on the late-fact fixtures against the run without the

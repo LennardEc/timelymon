@@ -54,6 +54,7 @@ use crate::operators::support::support_operators::SupportOperators;
 use crate::parser::formula_syntax_tree::Constant::{Flt, Int};
 use crate::parser::formula_syntax_tree::DecimalOrInf::{MinusInf, PlusInf};
 use crate::parser::signature_parser::{constant_to_sig_type, SigType};
+use crate::progress::TraceDomain;
 use crate::timeunits::TimeInterval;
 use crate::types::DistributeOperator::{Relational, Temporal};
 use crate::types::DistributeSide::{LHS, RHS};
@@ -83,6 +84,11 @@ struct DataflowConstructor<'scope> {
     /// per-input fact `is_in_let_past` cannot express. Same install / shadow /
     /// restore discipline as `covering_map`.
     letpast_keys: HashSet<(String, usize)>,
+    /// The run is under `--tp-eq-ts`: the trace starts at the lowest time
+    /// point the input names. The flag of the whole run, which a LETPAST body
+    /// does not clear (its operators keep the time stream's observation
+    /// sequence, but its leaves hold only inside the trace, as everywhere).
+    tp_eq_ts: bool,
 }
 
 impl<'scope> DataflowConstructor<'scope> {
@@ -140,6 +146,7 @@ pub fn create_dataflow<'scope, T: Timestamp>(
         type_system,
         covering_map: HashMap::default(),
         letpast_keys: HashSet::default(),
+        tp_eq_ts: options.tp_eq_ts(),
     };
     dataflow_constructor.create_stream(optimized_plan.clone(), options.clone());
 
@@ -185,7 +192,16 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         self.broadcast_time_stream.clone().unwrap()
     }
 
+    /// A leaf that holds with the same payload at every time point of the
+    /// trace (TRUE, `x = c`), from the trace's start up to the highest time
+    /// point either input has heard of. Without `--tp-eq-ts` the trace starts
+    /// at 0. Under the flag it starts at the lowest time point the time input
+    /// named (`progress::trace_domain`): a time point below it is not one of
+    /// the trace, and an operator that answers timestamps by the identity
+    /// would read a verdict there as a real one. When the trace grows
+    /// downwards, the leaf holds at the time points that join it.
     fn range_leaf(&self, name: &'static str, payload: Vec<Constant>) -> MonitorStream<'scope, TDataTime> {
+        let tp_eq_ts = self.tp_eq_ts;
         binary_with_notify(
             self.time_stream.clone(),
             self.data_stream.clone(),
@@ -193,38 +209,58 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
             move |cap, _info| {
                 // The single OPEN tail; None once both inputs have drained.
                 let mut tail = Some(cap);
-                // Lowest time-point not yet released; every one below it has been.
-                let mut next: usize = 0;
+                // Under the flag, the time points the time input named.
+                let mut named = tp_eq_ts.then(TraceDomain::default);
+                // The highest time point heard of on either input.
+                let mut highest: Option<usize> = None;
+                // The time points the leaf holds at so far: from the trace's
+                // start to `highest`, as far as both were known.
+                let mut released = TraceDomain::default();
                 move |(times, times_frontier), (facts, facts_frontier), output| {
-                    // Highest time-point heard of in this activation, on either input.
-                    let mut high: Option<usize> = None;
                     let mut hear = |time: &TDataTime| {
                         if let Some((tp, _)) = time.bounds() {
-                            high = Some(high.map_or(tp, |h| h.max(tp)));
+                            highest = Some(highest.map_or(tp, |h| h.max(tp)));
                         }
                     };
-                    times.for_each_time(|time, _| hear(time.time()));
-                    facts.for_each_time(|time, _| hear(time.time()));
-                    if let (Some(h), Some(t)) = (high, &tail) {
-                        // Never below the tail's floor: such a time-point is past
+                    times.for_each_time(|time, _| {
+                        if let (Some(named), Some((lo, hi))) = (named.as_mut(), time.time().bounds()) {
+                            named.name(lo);
+                            named.name(hi);
+                        }
+                        hear(time.time());
+                    });
+                    facts.for_each_time(|time, _| {
+                        hear(time.time());
+                    });
+                    let start = match &named {
+                        None => Some(0),
+                        Some(named) => named.lowest(),
+                    };
+                    if let (Some(start), Some(h), Some(t)) = (start, highest, &tail) {
+                        // Never below the tail's floor: such a time point is past
                         // both input frontiers and was never heard of, and the
-                        // output has already declared it complete. Islands settled
-                        // above the floor are still open in the output.
-                        let held = t.time().bounds().map_or(h + 1, |(lo, _)| lo);
-                        let lo = next.max(held);
-                        if lo <= h {
-                            let range = if lo == h {
-                                Single(h)
+                        // output has already declared it complete. Settled
+                        // stretches above the floor are still open in the
+                        // output. A time point that joins the trace from below
+                        // is live (its time message was in flight), so it lies
+                        // at or above the floor.
+                        let floor = t.time().bounds().map_or(h + 1, |(lo, _)| lo);
+                        for joined in released.reach_span(start, h) {
+                            let (lo, hi) = ((*joined.start()).max(floor), *joined.end());
+                            if lo > hi {
+                                continue;
+                            }
+                            let range = if lo == hi {
+                                Single(hi)
                             } else {
-                                TransmissionRange::Multiple(lo, h)
+                                TransmissionRange::Multiple(lo, hi)
                             };
-                            // Covering stamp for [lo, h]; legal because the open
+                            // Covering stamp for [lo, hi]; legal because the open
                             // tail covers everything from its floor on.
                             output
-                                .session(&t.delayed(&TDataTime::covering(lo, h)))
+                                .session(&t.delayed(&TDataTime::covering(lo, hi)))
                                 .give((payload.clone(), vec![range]));
                         }
-                        next = next.max(h + 1);
                     }
                     // Clip the open tail to the floor of both input frontiers
                     // (monotone, so the forward delay is legal); drop it when
@@ -1343,7 +1379,10 @@ impl<'a, 'scope> DataflowConstructor<'scope> {
         let out_attrs = merge_variables_string(at, at1);
         // tp = ts: the window is arithmetic. It measures between B's time point
         // (the question) and C's (the witness), and both are time points of the
-        // trace, whose timestamp is its number.
+        // trace, whose timestamp is its number: B holds only where facts are,
+        // and no C holds below the trace's start (TRUE and `x = c` hold from
+        // there on, see `range_leaf`; an operator that puts verdicts before its
+        // operand holds them back below it, see `operators::start_rule`).
         let stream = lazy_neg_since_join(
             b_stream,
             alpha_stream,

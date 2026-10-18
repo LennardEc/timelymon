@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 /// (time point, rendered valuation)
 type Verdicts = BTreeSet<(usize, String)>;
 
-const FORMULAS: [&str; 35] = [
+const FORMULAS: [&str; 40] = [
     "(ONCE [1,4] A(x0,x1)) AND B(x0,x1)",
     "A(x0,x1) AND NOT (ONCE [0,3] B(x0,x1))",
     "B(x0,x1) AND ONCE [1,4] (C(x0,x1) AND ONCE [1,3] A(x0,x1))",
@@ -64,6 +64,13 @@ const FORMULAS: [&str; 35] = [
     "z <- CNT x; y (EVENTUALLY [2,5] A(x,y))",
     "EVENTUALLY [0,*) A(x0,x1)",
     "NEXT [1,1] A(x0,x1)",
+    // TRUE and `x = c` hold only inside the trace, and so do SINCE, its
+    // negation and the lazy negated SINCE join over them.
+    "TRUE",
+    "(NOT A(1,1)) SINCE [2,5] TRUE",
+    "A(1,1) SINCE [1,3] TRUE",
+    "(NOT A(x0,x0)) SINCE [2,5] x0 = 1",
+    "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [1,3] (x0 = 0 AND x1 = 0))",
 ];
 
 fn fixture(name: &str) -> String {
@@ -185,10 +192,14 @@ fn signature() -> &'static str {
 
 /// Every verdict of `policy` on `input`, with or without the flag.
 fn run(policy: &str, input: &str, step: &str, tp_eq_ts: bool) -> Verdicts {
+    run_with(policy, input, step, if tp_eq_ts { &["--tp-eq-ts"] } else { &[] })
+}
+
+/// Every verdict of `policy` on `input` with the flags `extra`.
+fn run_with(policy: &str, input: &str, step: &str, extra: &[&str]) -> Verdicts {
     let mut args = vec![policy, "--sig-file", signature(), "-w", "1", "-m", "1", "-S", step];
-    if tp_eq_ts {
-        args.push("--tp-eq-ts");
-    }
+    args.extend(extra);
+    let tp_eq_ts = extra.contains(&"--tp-eq-ts");
     let mut child = Command::new(env!("CARGO_BIN_EXE_timelymon"))
         .args(&args)
         .stdin(Stdio::piped())
@@ -282,6 +293,35 @@ fn tp_eq_ts_binary_window_next_to_a_window_across_a_gap() {
     let joined: Verdicts = (2..=4).map(|tp| (tp, "(1,1)".to_string())).collect();
     assert_eq!(run(policy, input, "1", true), joined);
     assert_eq!(run(policy, &with_identity_timestamps(input), "1", false), joined);
+}
+
+/// A trace that starts at 10: TRUE and `x = c` hold from 10 on, not from 0,
+/// and no verdict of SINCE, its negation or the negated SINCE joined with B
+/// (lazily, and with `--eager-neg-since`) rests on a time point below 10.
+#[test]
+fn tp_eq_ts_binary_a_leaf_that_holds_everywhere_starts_with_the_trace() {
+    let b_a_b = "B, tp=10, ts=10, x0=0, x1=0\nA, tp=12, ts=12, x0=1, x1=1\nB, tp=14, ts=14, x0=0, x1=0\n";
+    let a_b = "A, tp=10, ts=10, x0=1, x1=1\nB, tp=12, ts=12, x0=0, x1=0\n";
+    let b_a = "B, tp=10, ts=10, x0=0, x1=0\nA, tp=12, ts=12, x0=5, x1=5\n";
+    let at = |valuation: &str, tps: std::ops::RangeInclusive<usize>| -> Verdicts {
+        tps.map(|tp| (tp, valuation.to_string())).collect()
+    };
+    let lazy_join = "B(x0,x1) AND ((NOT A(x0,x1)) SINCE [1,3] (x0 = 0 AND x1 = 0))";
+    let cases: [(&str, &str, &[&str], Verdicts); 7] = [
+        ("TRUE", b_a_b, &[], at("()", 10..=14)),
+        ("x0 = 1", b_a_b, &[], at("(1)", 10..=14)),
+        ("(NOT A(1,1)) SINCE [2,5] TRUE", b_a_b, &[], at("()", 14..=14)),
+        ("A(1,1) SINCE [1,3] TRUE", a_b, &[], Verdicts::new()),
+        ("(NOT A(x0,x0)) SINCE [2,5] x0 = 1", a_b, &[], at("(1)", 12..=12)),
+        (lazy_join, b_a, &[], Verdicts::new()),
+        (lazy_join, b_a, &["--eager-neg-since"], Verdicts::new()),
+    ];
+    for (policy, input, extra, expected) in cases {
+        for step in ["1", "1000"] {
+            let flags: Vec<&str> = extra.iter().copied().chain(["--tp-eq-ts"]).collect();
+            assert_eq!(run_with(policy, input, step, &flags), expected, "`{policy}` {extra:?} -S {step}");
+        }
+    }
 }
 
 /// Facts alone give every time point its timestamp; no claim, the default step.

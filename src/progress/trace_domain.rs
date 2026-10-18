@@ -78,6 +78,19 @@ impl TraceDomain {
         joined
     }
 
+    /// The domain grows to cover `lo..=hi` (`lo <= hi`, neither the open
+    /// element's stamp `usize::MAX`). Returns the time points that join, below
+    /// the domain and above it, each in increasing order; when nothing was
+    /// named before, all of `lo..=hi` joins as the second.
+    pub fn reach_span(&mut self, lo: usize, hi: usize) -> [RangeInclusive<usize>; 2] {
+        debug_assert!(lo <= hi && hi < usize::MAX, "reach_span({lo}, {hi})");
+        if self.bounds.is_none() {
+            self.bounds = Some((lo, hi));
+            return [Self::NONE, lo..=hi];
+        }
+        [self.reach(lo), self.reach(hi)]
+    }
+
     /// How many time points naming `tp` would add, without naming it.
     pub fn would_add(&self, tp: usize) -> usize {
         if tp == usize::MAX {
@@ -122,6 +135,17 @@ mod tests {
         assert!(d.contains(3) && d.contains(10) && !d.contains(2) && !d.contains(11));
         assert!(d.below_start(2) && !d.below_start(3) && !d.below_start(11));
         assert_eq!(TraceDomain::NONE.count(), 0);
+    }
+
+    #[test]
+    fn a_span_joins_below_and_above() {
+        let mut d = TraceDomain::default();
+        assert_eq!(d.reach_span(4, 6), [TraceDomain::NONE, 4..=6]);
+        assert_eq!(d.reach_span(5, 6), [TraceDomain::NONE, TraceDomain::NONE]);
+        assert_eq!(d.reach_span(2, 9), [2..=3, 7..=9]);
+        assert_eq!(d.reach_span(0, 3), [0..=1, TraceDomain::NONE]);
+        assert_eq!(d.reach_span(9, 12), [TraceDomain::NONE, 10..=12]);
+        assert_eq!(d.bounds(), Some((0, 12)));
     }
 
     #[test]
