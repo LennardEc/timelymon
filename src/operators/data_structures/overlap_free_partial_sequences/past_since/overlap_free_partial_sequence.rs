@@ -46,9 +46,9 @@ pub trait OverlapFreePartialSequencesPast {
     /// The sweep of the time message `m`: `insert_time` over `relevant_range`
     /// at each of its `time_anchors`, which for one time point is that one.
     /// One time point is one pass. A range makes several timestamps known at
-    /// once, and a pass that merges a run into the next one takes up that
-    /// one's own extension only in the following pass, as a sweep at its time
-    /// point would have: the passes repeat until one emits nothing.
+    /// once; a run that swallows the next one applies that one's own
+    /// extension in the same pass, and the passes repeat until one emits
+    /// nothing.
     fn insert_time_message(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
