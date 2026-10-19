@@ -344,11 +344,12 @@ impl SettledDelta {
     }
 
     /// The runs of `settled` not released before, in increasing order; from
-    /// now on all of `settled` counts as released.
+    /// now on all of `settled` counts as released. Only the new runs join the
+    /// released set: the rest of `settled` is in it already.
     pub fn take(&mut self, settled: &RunSet) -> RunSet {
         let mut new = RunSet::new();
         settled.subtract_into(&self.released, &mut new);
-        for &run in settled.as_slice() {
+        for &run in new.as_slice() {
             self.released.insert(run);
         }
         new

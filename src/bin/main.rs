@@ -155,13 +155,18 @@ pub struct ProgArgs {
     /// claim settles and an empty one that no line names: verdicts there are
     /// given even where the run without the flag cannot decide them. Time
     /// points below the lowest one named are not part of the trace and get no
-    /// verdict, except from an EVENTUALLY or a NOT UNTIL with an unbounded
-    /// interval inside a LETPAST definition, whose operators know only the
-    /// time points the input named. Outside LETPAST definitions SINCE, UNTIL,
-    /// their negations and aggregations, EVENTUALLY and NEXT answer timestamps
-    /// by arithmetic, without waiting for them; a bounded ONCE over facts does
-    /// too where the formula meets its verdicts with facts (joined with them,
-    /// or negated under them); ONCE otherwise and PREVIOUS know the timestamps
+    /// verdict, except inside a LETPAST definition, whose operators know only
+    /// the time points the input named: they can give verdicts below the trace
+    /// (an EVENTUALLY or a NOT UNTIL with an unbounded interval, for example),
+    /// and through the recursion those can change verdicts inside the trace.
+    /// On B(1,1) at 10 and A(1,1) at 14, LETPAST r(x0) = (EVENTUALLY [2,*)
+    /// A(x0,x0)) OR (PREVIOUS [1,1] r(x0)) IN (B(x0,x0) AND ((NOT C(x0,x0))
+    /// SINCE [2,5] r(x0))) gives (1) at 10, from r below the trace. Outside
+    /// LETPAST definitions SINCE, UNTIL, their negations and aggregations,
+    /// EVENTUALLY and NEXT answer timestamps by arithmetic, without waiting for
+    /// them; a bounded ONCE over facts does too where the formula meets its
+    /// verdicts with facts (joined with them, or negated under them); ONCE
+    /// otherwise and PREVIOUS know the timestamps
     /// of the time points the input named. A fact without a timestamp gets its
     /// tp; a fact whose timestamp differs from its tp breaks the promise and is
     /// dropped, with a warning. An ELAPSED claim itself gives no timestamp. The

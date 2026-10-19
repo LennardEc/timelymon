@@ -336,11 +336,28 @@ fn tp_eq_ts_binary_without_claims() {
 }
 
 /// One run of `policy` on `input` under the flag, through memcap at 256 MB
-/// and 30 s: its exit code, its stdout and the highest total footprint (MB).
+/// and 30 s, one fact per step: its exit code, its stdout and the highest
+/// total footprint (MB).
 fn capped(policy: &str, input: &str, workers: &str, extra: &[&str]) -> (Option<i32>, String, usize) {
-    let peak = std::env::temp_dir().join(format!("tp_eq_ts_binary_peak_{}_{workers}", std::process::id()));
-    let mut args = vec!["256", "256", "30", "--peak", peak.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_timelymon")];
-    args.extend([policy, "--sig-file", signature(), "-w", workers, "-m", "1", "-S", "1", "--tp-eq-ts"]);
+    capped_with(policy, input, workers, "1", "30", extra)
+}
+
+/// [`capped`] with `-S step` and a time limit of `seconds`. The input is
+/// written from a thread of its own, so a run that prints while it reads
+/// cannot stall on a full pipe.
+fn capped_with(
+    policy: &str,
+    input: &str,
+    workers: &str,
+    step: &str,
+    seconds: &str,
+    extra: &[&str],
+) -> (Option<i32>, String, usize) {
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let peak = std::env::temp_dir().join(format!("tp_eq_ts_binary_peak_{}_{run}", std::process::id()));
+    let mut args = vec!["256", "256", seconds, "--peak", peak.to_str().unwrap(), "--", env!("CARGO_BIN_EXE_timelymon")];
+    args.extend([policy, "--sig-file", signature(), "-w", workers, "-m", "1", "-S", step, "--tp-eq-ts"]);
     args.extend(extra);
     let mut child = Command::new(env!("CARGO_BIN_EXE_memcap"))
         .args(&args)
@@ -349,8 +366,14 @@ fn capped(policy: &str, input: &str, workers: &str, extra: &[&str]) -> (Option<i
         .stderr(Stdio::null())
         .spawn()
         .expect("memcap");
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let input = input.to_string();
+    let writer = std::thread::spawn(move || {
+        // A run stopped by memcap closes the pipe early.
+        let _ = stdin.write_all(input.as_bytes());
+    });
     let output = child.wait_with_output().unwrap();
+    writer.join().unwrap();
     let total = std::fs::read_to_string(&peak)
         .ok()
         .and_then(|p| p.split_whitespace().find_map(|f| f.strip_prefix("peak_total_mb=")?.parse().ok()))
@@ -431,6 +454,33 @@ fn tp_eq_ts_binary_claims_ten_billion_time_points_away_in_constant_memory() {
             }
         }
     }
+}
+
+/// A grouped count over a negated SINCE that holds its verdicts back until
+/// the input ends: meanwhile the aggregation holds the time message of each
+/// of the 20,000 time points, and then releases them all at once. Each one is
+/// touched when it is heard and when it is released, and the operand's
+/// message with the held-back verdicts stays held until then, so the run takes
+/// about a second, as before the aggregations released by runs; at 5,000 time
+/// points their first version took close to a minute. The count is 1 at every
+/// time point. One worker only: at two the negated SINCE on its own takes more
+/// than a minute already on 2,000 time points, with the first binary that
+/// released by runs and before it.
+#[test]
+fn tp_eq_ts_binary_aggregation_over_a_held_back_operand_scales() {
+    const N: usize = 20_000;
+    let policy = "c <- CNT x0; x1 ((NOT A(x0,x1)) SINCE [0,100000] B(x0,x1))";
+    let mut input = String::from("B, tp=0, ts=0, x0=1, x1=1\n");
+    for tp in 0..N {
+        input.push_str(&format!("C, tp={tp}, ts={tp}, x0=0, x1=0\n"));
+    }
+    // A debug build runs every operator's checks and takes many times longer.
+    let seconds = if cfg!(debug_assertions) { "600" } else { "10" };
+    let (code, stdout, total) = capped_with(policy, &input, "1", "1000", seconds, &[]);
+    assert_eq!(code, Some(0), "`{policy}`: exit code (124 is the time limit, {seconds} s; 123 the memory limit)");
+    assert!(total < 256, "`{policy}`: {total} MB");
+    let expected = vec![("(1,1)".to_string(), vec![(0, N - 1)])];
+    assert_eq!(merged_ranges(&stdout).into_iter().collect::<Vec<_>>(), expected, "`{policy}`");
 }
 
 /// `-m 0` under the flag prints every verdict with its time point's number as
