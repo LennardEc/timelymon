@@ -210,6 +210,33 @@ impl PartialSequence {
         }
     }
 
+    /// The time points of `lo..=hi` at which `get_suffix` gives each of the
+    /// runs it gives there, in increasing order: `lo`, and the one after
+    /// every run that ends inside.
+    pub(crate) fn suffix_anchors(&self, lo: usize, hi: usize) -> Vec<usize> {
+        let mut anchors = vec![lo];
+        let first = self.satisfactions.partition_point(|run| run.maximum_of() < lo);
+        anchors.extend(
+            self.satisfactions[first..]
+                .iter()
+                .map(|run| run.maximum_of())
+                .take_while(|end| *end < hi)
+                .map(|end| end + 1),
+        );
+        anchors
+    }
+
+    /// The same for `get_prefix`: `lo`, and the start of every run that
+    /// starts inside.
+    pub(crate) fn prefix_anchors(&self, lo: usize, hi: usize) -> Vec<usize> {
+        let mut anchors = vec![lo];
+        let first = self.satisfactions.partition_point(|run| run.minimum_of() <= lo);
+        anchors.extend(
+            self.satisfactions[first..].iter().map(|run| run.minimum_of()).take_while(|start| *start <= hi),
+        );
+        anchors
+    }
+
     // cutoff at tp but do not connect
     pub(crate) fn get_suffix(&self, tp: usize) -> Option<Intervals> {
         let index = find_index_neg(&self.satisfactions, tp)?;

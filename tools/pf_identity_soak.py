@@ -79,7 +79,7 @@ def gen(rng, path):
         for _ in range(rng.randint(0, 2)):
             lines.append(f"C, tp={tp}, ts={ts[tp]}, x0={rng.randint(0,4)}, x1={rng.randint(0,2)}")
         if tp not in straggle:
-            lines.append(f">ELAPSED {tp} @ {ts[tp]}<")
+            lines.append(f">ELAPSED {tp}<")
     open(path, "w").write("\n".join(lines) + "\n")
     return n, len(straggle)
 

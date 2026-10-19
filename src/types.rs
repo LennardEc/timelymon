@@ -1,4 +1,4 @@
-use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimestampLookup};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::cycle::CyclePorts;
 use crate::types::Intervals::{Interval, Literal};
@@ -640,22 +640,29 @@ pub struct OperatorOptions {
     clean_up_threshold: f64,
     clean_up_step: f64,
     samples: Option<usize>,
-    /// The input promises tp = ts: one time point per timestamp unit, and every
-    /// unit is a time point (`--tp-eq-ts`, read by the readers and the dataflow
-    /// constructor). A bounded ONCE or EVENTUALLY then dates every time point
-    /// before it arrives and answers window queries by arithmetic where the
-    /// constructor leaves this set for it, which is only under a `domain_cut`,
-    /// and so does the lazy negated SINCE join's window where B and C hold at
-    /// delivered time points only; every other operator keeps the dated
-    /// observation sequence.
-    tp_eq_ts: bool,
+    /// How this operator looks timestamps up. `Given` without `--tp-eq-ts`.
+    /// Under the flag the timestamp of every time point of the trace is its
+    /// number; the trace runs from the lowest to the highest time point the
+    /// input names (`progress::trace_domain`), and the time stream names them
+    /// all, the empty ones and the ones only a claim settles included
+    /// (`progress::input`). SINCE, UNTIL, their negations and aggregations,
+    /// EVENTUALLY, its aggregation and NEXT then answer by `Identity`: they do
+    /// not wait for the time messages, which only name the trace's time points
+    /// to them, and skip their per-timestamp sweep (`operators::skipped_sweep`);
+    /// those that put a verdict before their operand hold it while it lies
+    /// below the trace (`operators::start_rule`). A bounded ONCE answers by
+    /// `Identity` only where the constructor leaves it so, under a
+    /// `domain_cut`; every other ONCE, PREVIOUS and a LETPAST body answer by
+    /// `IdentityInTrace`: they know the timestamps of the time points the time
+    /// messages named, as a store fed one time point at a time would.
+    lookup: TimestampLookup,
     /// Set per operand by the dataflow constructor under tp = ts: the consumer
     /// of the subformula being built discards every verdict it gives at a time
-    /// point the input does not date (before the first, after the last or in a
-    /// gap), because it meets the verdicts with a side that holds only at
-    /// delivered time points. Only there may a bounded ONCE or EVENTUALLY date
-    /// by the identity, which also dates those time points. Read and cleared on
-    /// entry to every plan node.
+    /// point no fact names (after the trace, an empty one, or one only a claim
+    /// settles), because it meets the verdicts with a side that holds only at
+    /// time points facts name. Only there may a bounded ONCE answer by
+    /// arithmetic, which also answers for time points after the trace. Read
+    /// and cleared on entry to every plan node.
     domain_cut: bool,
     /// `B AND ((NOT A) SINCE C)` with B free of temporal operators: each fact
     /// of B asks the negated SINCE at its own time point instead of joining
@@ -687,7 +694,7 @@ impl OperatorOptions {
             clean_up_threshold: 0.1,
             clean_up_step: 0.025,
             samples: None,
-            tp_eq_ts: false,
+            lookup: TimestampLookup::Given,
             domain_cut: false,
             lazy_neg_since: true,
         }
@@ -714,7 +721,7 @@ impl OperatorOptions {
             clean_up_threshold: self.clean_up_threshold.clone(),
             clean_up_step: self.clean_up_step.clone(),
             samples: self.samples.clone(),
-            tp_eq_ts: self.tp_eq_ts,
+            lookup: self.lookup,
             domain_cut: self.domain_cut,
             lazy_neg_since: self.lazy_neg_since,
         }
@@ -826,11 +833,21 @@ impl OperatorOptions {
         self.check = check;
     }
     pub fn set_samples(&mut self, samples: Option<usize>) { self.samples = samples; }
+    /// Whether this operator answers timestamps by the identity everywhere
+    /// (`TimestampLookup::Identity`): at the top of the dataflow, whether the
+    /// run is under `--tp-eq-ts`.
     pub fn tp_eq_ts(&self) -> bool {
-        self.tp_eq_ts
+        self.lookup == TimestampLookup::Identity
     }
+    /// The run is under `--tp-eq-ts` or not: `Identity` or `Given`.
     pub fn set_tp_eq_ts(&mut self, tp_eq_ts: bool) {
-        self.tp_eq_ts = tp_eq_ts;
+        self.lookup = TimestampLookup::for_run(tp_eq_ts);
+    }
+    pub fn lookup(&self) -> TimestampLookup {
+        self.lookup
+    }
+    pub fn set_lookup(&mut self, lookup: TimestampLookup) {
+        self.lookup = lookup;
     }
     pub fn domain_cut(&self) -> bool {
         self.domain_cut

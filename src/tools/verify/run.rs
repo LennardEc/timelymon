@@ -19,7 +19,11 @@ use crate::tools::claims::ClaimLine;
 use crate::types::{default_options, OperatorOptions, TDataTime, TransmissionType, Valuation};
 use crate::{create_dataflow, parse_formula};
 
-/// The monitor flags verify varies; their verdicts are documented equal.
+/// The monitor flags verify varies. `tp_eq_ts` changes the trace: every time
+/// point from the lowest to the highest one the input names has its number as
+/// timestamp, the empty ones included, so a flag set with it is judged
+/// against VeriMon on that trace (`Completions::identity`) and a reference run
+/// under it; the others give the same verdicts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MonitorFlags {
     pub tp_eq_ts: bool,
@@ -192,7 +196,7 @@ pub fn run_in_process(
                         ClaimLine::Watermark(w) => {
                             feeder.watermark(w);
                         }
-                        ClaimLine::Elapsed { tp, ts } => feeder.elapsed(tp, ts),
+                        ClaimLine::Elapsed(tp) => feeder.elapsed(tp),
                     }
                     if cadence.drain_after_claim {
                         release_drain(worker);
@@ -237,9 +241,7 @@ mod tests {
 
     /// The same verdicts in every placement and claim mode on one worker, and
     /// a clean guard; two workers capture per worker. (Multi-worker verdicts
-    /// under the new cells are what `verify` itself checks: on 292eba6d some
-    /// `with-claim` schedules lose verdicts at 2 and 4 workers, a finding for
-    /// the refactor, not something this sanity test pins.)
+    /// are what `verify` itself checks, not something this sanity test pins.)
     #[test]
     fn placements_and_claims_keep_the_verdicts() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -256,7 +258,7 @@ mod tests {
         };
         let reference = run("in-order/first/none", 1);
         assert!(!verdicts(&reference).is_empty());
-        for key in ["in-order/first/epoch", "as-is/with-facts/watermark", "ooo-tuple/late/both", "reverse/with-claim/islands", "delay/shuffled/elapsed"] {
+        for key in ["in-order/first/epoch", "as-is/with-facts/watermark", "ooo-tuple/late/both", "reverse/late/islands", "delay/shuffled/elapsed"] {
             let r = run(key, 1);
             assert!(r.counters.is_clean(), "{key}: {:?}", r.counters);
             assert_eq!(verdicts(&r), verdicts(&reference), "{key}");

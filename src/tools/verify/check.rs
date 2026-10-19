@@ -222,7 +222,7 @@ impl ExitClass {
     }
 }
 
-/// What a finished run reports: the line format `verify-run v1` (see
+/// What a finished run reports: the line format `verify-run v2` (see
 /// [`RunRecord::write`]). The parent reads it back; a file without its `end`
 /// line belongs to a run that crashed.
 #[derive(Clone, Debug, PartialEq)]
@@ -242,7 +242,7 @@ pub struct RunRecord {
     pub island_claims: usize,
 }
 
-const RECORD_HEADER: &str = "verify-run v1";
+const RECORD_HEADER: &str = "verify-run v2";
 
 /// A record field that may contain anything a valuation can: backslash,
 /// newline and carriage return escaped, so every record line is one line.
@@ -305,13 +305,13 @@ impl RunRecord {
     }
 
     /// ```text
-    /// verify-run v1
+    /// verify-run v2
     /// cell <key>
     /// workers <w>
     /// seed <u64>
     /// flags <label>
     /// elapsed_s <f64>
-    /// guard <the six SourceCounters fields>
+    /// guard <the SourceCounters fields>
     /// emitted <total>
     /// V\t<tp>\t<count>\t<valuation>          one per distinct verdict, sorted
     /// S\t<worker>\t<tp>\t<stamp>\t<valuation>  settled violations, the first 1,000
@@ -405,7 +405,7 @@ impl RunRecord {
                 "guard" => {
                     let fields: Vec<usize> =
                         value.split(' ').map(|f| f.parse().map_err(|_| bad(no))).collect::<Result<_, _>>()?;
-                    let fields: [usize; 6] = fields.try_into().map_err(|_| bad(no))?;
+                    let fields: [usize; SourceCounters::COUNT] = fields.try_into().map_err(|_| bad(no))?;
                     record.guard = SourceCounters::from_fields(fields);
                 }
                 "emitted" => emitted = Some(value.parse().map_err(|_| bad(no))?),
@@ -524,7 +524,7 @@ mod tests {
             seed: 17,
             flags: "tp-eq-ts".into(),
             elapsed_s: 0.125,
-            guard: SourceCounters::from_fields([0, 1, 2, 3, 4, 5]),
+            guard: SourceCounters::from_fields([0, 1, 2, 3, 4]),
             verdicts,
             settled: vec![SettledViolation { worker: 2, tp: 3, valuation: "(1)".into(), stamp: TDataTime::Interval(0, 9) }],
             settled_total: 5,
@@ -537,7 +537,7 @@ mod tests {
         std::fs::write(&path, text.trim_end().strip_suffix("end").unwrap()).unwrap();
         assert_eq!(RunRecord::read(&path), Ok(None));
         assert_eq!(RunRecord::read(&dir.join("absent.record")), Ok(None));
-        std::fs::write(&path, "verify-run v1\ncell in-order/first/none\nworkers 1\nemitted 3\nend\n").unwrap();
+        std::fs::write(&path, "verify-run v2\ncell in-order/first/none\nworkers 1\nemitted 3\nend\n").unwrap();
         assert!(RunRecord::read(&path).unwrap_err().contains("emitted"));
         let _ = std::fs::remove_dir_all(&dir);
     }

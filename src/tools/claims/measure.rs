@@ -190,6 +190,7 @@ where
                 r.claim_lines_in_input += 1;
                 continue;
             }
+            Line::Refused(why) => return Err(format!("trace line {}: {why}", r.lines)),
             Line::Other => continue,
         };
         r.data_lines += 1;

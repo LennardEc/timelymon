@@ -1,9 +1,10 @@
 //! The agreed inputs that live outside the repository: the Wikimedia formulas
 //! and signature (`data/Wikimedia_stream/live`, gitignored, main checkout
-//! only), the Wikimedia 1M-line excerpts (`rc_1M.log`, `rc_a600_1M.log`) and the
-//! permuted Nokia excerpt of the TACAS artifact. Each reference names its root,
-//! its path below the root and its SHA-256, so a run can prove it read the
-//! agreed bytes. Nothing here copies a file.
+//! only), the Wikimedia 1M-line excerpts (`rc_1M.log`, `rc_a600_1M.log`), the
+//! permuted Nokia excerpt of the TACAS artifact and its copy whose ELAPSED
+//! claims carry no timestamp. Each reference names its root, its path below
+//! the root and its SHA-256, so a run can prove it read the agreed bytes.
+//! Nothing here copies a file.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,10 +15,12 @@ pub enum Root {
     WikimediaLive,
     RcExcerpts,
     NokiaSynthetic,
+    /// The thesis runs' harness directory: converted copies of agreed inputs.
+    Harness,
 }
 
 impl Root {
-    pub const ALL: [Root; 3] = [Root::WikimediaLive, Root::RcExcerpts, Root::NokiaSynthetic];
+    pub const ALL: [Root; 4] = [Root::WikimediaLive, Root::RcExcerpts, Root::NokiaSynthetic, Root::Harness];
 
     /// The environment variable that overrides the default directory.
     pub fn env_var(self) -> &'static str {
@@ -25,6 +28,7 @@ impl Root {
             Root::WikimediaLive => "TIMELYMON_WIKIMEDIA_LIVE",
             Root::RcExcerpts => "TIMELYMON_RC_EXCERPTS",
             Root::NokiaSynthetic => "TIMELYMON_NOKIA_SYNTHETIC",
+            Root::Harness => "TIMELYMON_HARNESS",
         }
     }
 
@@ -36,6 +40,7 @@ impl Root {
                 "/Users/krq770/PycharmProjects/thesis_runs/tpi_perf_port_20261013/harness/base_inputs"
             }
             Root::NokiaSynthetic => "/Users/krq770/Desktop/tacas_submission/data/synthetic",
+            Root::Harness => "/Users/krq770/PycharmProjects/thesis_runs/tpi_perf_port_20261013/harness",
         }
     }
 
@@ -43,6 +48,7 @@ impl Root {
     /// TIMELYMON_WIKIMEDIA_LIVE  -> L
     /// TIMELYMON_RC_EXCERPTS     -> B
     /// TIMELYMON_NOKIA_SYNTHETIC -> N
+    /// TIMELYMON_HARNESS         -> H
     pub fn dir(self) -> PathBuf {
         match std::env::var_os(self.env_var()) {
             Some(dir) if !dir.is_empty() => PathBuf::from(dir),
@@ -90,6 +96,10 @@ pub mod agreed {
 
     const fn nokia(rel: &'static str, sha256: &'static str) -> InputRef {
         InputRef { root: Root::NokiaSynthetic, rel, sha256 }
+    }
+
+    const fn harness(rel: &'static str, sha256: &'static str) -> InputRef {
+        InputRef { root: Root::Harness, rel, sha256 }
     }
 
     /// The Wikimedia 1M-line recentchange excerpt (thesis R1-R4).
@@ -147,9 +157,19 @@ pub mod agreed {
         "9162819fcdcf02c38ddf4ba19b5f4f5ea5c3428977b45df0bf5b64351a531f46",
     );
 
-    /// The permuted Nokia excerpt (`<due>\t<line>`).
+    /// The permuted Nokia excerpt (`<due>\t<line>`) as the artifact ships it:
+    /// its 997 claims are spelled `>ELAPSED tp @ ts<`, at which TimelyMon
+    /// stops with an error. The source of [`NOKIA_STREAM_ELAPSED_NO_TS`].
     pub const NOKIA_STREAM: InputRef =
         nokia("stream.prefixed", "a0bc0508d6e32addb0e2b4e2abaa0be94e28eed11ef087b349b70697dc46ab98");
+    /// [`NOKIA_STREAM`] with ` @ <ts>` dropped from each of its 997 ELAPSED
+    /// lines, every other byte unchanged: what the Nokia lanes and matrix
+    /// entries read. Every claimed time point has a fact line with `ts=`
+    /// before its claim, so no time point loses its timestamp.
+    pub const NOKIA_STREAM_ELAPSED_NO_TS: InputRef = harness(
+        "nokia_stream_elapsed_no_ts.prefixed",
+        "00cbef0a9ff61d9fb72c35d87312d0939af25af8ccc761d49094a99d48d62588",
+    );
     pub const NOKIA_SIG: InputRef =
         nokia("nokia.sig", "3072014afb0029e9c5c0a6beeedfa823f450a399f172be7465d48467fe2a9624");
     pub const NOKIA_N1: InputRef =
@@ -174,9 +194,10 @@ pub mod agreed {
         nokia("policies/N8_fresh_copy.mfotl", "2e6002d03137a80b7e703e6e83dfe53861af7414cca81f8de384e633c8c971e1");
 
     /// Every agreed file, once.
-    pub const ALL: [InputRef; 24] = [
+    pub const ALL: [InputRef; 25] = [
         RC_1M, RC_A600_1M, RC_SIG, WM_R1, WM_R2, WM_R3, WM_R4, WM_R5, WM_R6, WM_R7, WM_D11, WM_D14, WM_D17, WM_D18,
-        NOKIA_STREAM, NOKIA_SIG, NOKIA_N1, NOKIA_N2, NOKIA_N3, NOKIA_N4, NOKIA_N5, NOKIA_N6, NOKIA_N7, NOKIA_N8,
+        NOKIA_STREAM, NOKIA_STREAM_ELAPSED_NO_TS, NOKIA_SIG, NOKIA_N1, NOKIA_N2, NOKIA_N3, NOKIA_N4, NOKIA_N5,
+        NOKIA_N6, NOKIA_N7, NOKIA_N8,
     ];
 }
 
@@ -271,6 +292,45 @@ mod tests {
             assert!(is_sha256_hex(r.sha256), "{}", r.rel);
             assert!(!r.root.dir().is_dir() || r.exists(), "{}: root present, file missing", r.path().display());
         }
+    }
+
+    /// The converted Nokia stream is the artifact's, line for line, but for
+    /// the timestamp of each ELAPSED claim, and every claimed time point got
+    /// that same timestamp from a fact line before its claim. Skipped when
+    /// either file is absent.
+    #[test]
+    fn the_converted_nokia_stream_drops_only_claim_timestamps() {
+        use crate::parser::csv_parser::{parser_extended_wrapper, ParserReturn};
+        use crate::tools::prefixed::strip_due_prefix;
+        let (source, copy) = (agreed::NOKIA_STREAM.path(), agreed::NOKIA_STREAM_ELAPSED_NO_TS.path());
+        if !source.is_file() || !copy.is_file() {
+            eprintln!("skipped: {} or {} not present", source.display(), copy.display());
+            return;
+        }
+        let (source, copy) = (std::fs::read_to_string(source).unwrap(), std::fs::read_to_string(copy).unwrap());
+        assert_eq!(source.lines().count(), copy.lines().count());
+        // tp -> the timestamp the first fact line with `ts=` gave it
+        let mut timestamps = std::collections::HashMap::new();
+        let mut claims = 0;
+        for (old, new) in source.lines().zip(copy.lines()) {
+            match parser_extended_wrapper(strip_due_prefix(new)) {
+                ParserReturn::Elapsed(tp) => {
+                    let (head, ts) = old.rsplit_once(" @ ").expect("the source spells the claim with a timestamp");
+                    assert_eq!(format!("{head}<"), new);
+                    let ts: usize = ts.strip_suffix('<').and_then(|d| d.parse().ok()).expect("a claim timestamp");
+                    assert_eq!(timestamps.get(&tp), Some(&ts), "tp {tp}: the claim's timestamp is not the one its fact line gave");
+                    claims += 1;
+                }
+                ParserReturn::Data(tp, ts, _) => {
+                    assert_eq!(old, new);
+                    if let Some(ts) = ts {
+                        timestamps.entry(tp).or_insert(ts);
+                    }
+                }
+                other => panic!("unexpected line `{new}`: {other:?}"),
+            }
+        }
+        assert_eq!(claims, 997);
     }
 
     #[test]

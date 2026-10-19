@@ -16,6 +16,7 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::progress::time_message::TimeMessage;
 use std::ops::Range;
 
 pub trait OverlapFreePartialSequencesPast {
@@ -36,6 +37,37 @@ pub trait OverlapFreePartialSequencesPast {
         relevant_range: Range<usize>,
         tp: usize,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    /// The time points of `lo..=hi` at which `insert_time` reads a different
+    /// alpha run, in increasing order; a variant that does not read the time
+    /// point needs `lo` alone.
+    fn time_anchors(&self, lo: usize, _hi: usize) -> Vec<usize> {
+        vec![lo]
+    }
+    /// The sweep of the time message `m`: `insert_time` over `relevant_range`
+    /// at each of its `time_anchors`, which for one time point is that one.
+    /// One time point is one pass. A range makes several timestamps known at
+    /// once, and a pass that merges a run into the next one takes up that
+    /// one's own extension only in the following pass, as a sweep at its time
+    /// point would have: the passes repeat until one emits nothing.
+    fn insert_time_message(
+        self: &mut Self,
+        obs_seq: &mut ObservationSequence,
+        relevant_range: Range<usize>,
+        m: &TimeMessage,
+    ) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        let mut out = Vec::new();
+        loop {
+            let mut emitted = false;
+            for tp in self.time_anchors(m.lo, m.hi) {
+                let pass = self.insert_time(obs_seq, relevant_range.clone(), tp);
+                emitted |= pass.iter().any(|(_, ranges)| ranges.iter().any(|r| !r.is_empty()));
+                out.extend(pass);
+            }
+            if m.lo == m.hi || !emitted {
+                return out;
+            }
+        }
+    }
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
@@ -390,6 +422,10 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         self.checked(out)
     }
 
+    fn time_anchors(&self, lo: usize, hi: usize) -> Vec<usize> {
+        self.satisfactions.suffix_anchors(lo, hi)
+    }
+
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
@@ -466,6 +502,10 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
     ) -> Vec<(Valuation, Vec<Range<usize>>)> {
         let out = variant_a_inf::update_time_variant(self, obs_seq, relevant_range, tp);
         self.checked(out)
+    }
+
+    fn time_anchors(&self, lo: usize, hi: usize) -> Vec<usize> {
+        self.satisfactions.suffix_anchors(lo, hi)
     }
 
     fn clean_up(

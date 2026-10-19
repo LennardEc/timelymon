@@ -23,7 +23,7 @@ pub struct GenConfig {
     pub publication_grace_s: Option<u64>,
     /// Settle every remaining claimable time point at the end of the trace.
     pub flush: bool,
-    /// Emit `>ELAPSED tp @ ts<` per claimed time point.
+    /// Emit `>ELAPSED tp<` per claimed time point.
     pub emit_elapsed: bool,
     /// Emit `>WATERMARK w<` whenever the contiguous settled prefix grows.
     pub emit_watermark: bool,
@@ -329,7 +329,7 @@ impl Engine {
                 self.out.push(Claim {
                     pos,
                     utter_ms: utter,
-                    text: ClaimLine::Elapsed { tp: self.u.tp(idx), ts: self.u.ts(idx) }.to_string(),
+                    text: ClaimLine::Elapsed(self.u.tp(idx)).to_string(),
                 });
             }
         }
@@ -398,6 +398,7 @@ where
                 return Err(format!("trace line {} (tp {tp}) has no ts: claims need timestamps", pos + 1))
             }
             Line::Claim(_) => e.report.claim_lines_in_input += 1,
+            Line::Refused(why) => return Err(format!("trace line {}: {why}", pos + 1)),
             Line::Other => {}
         }
         e.report.lines += 1;

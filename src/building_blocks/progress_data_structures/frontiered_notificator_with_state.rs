@@ -21,6 +21,12 @@ impl NotificatorWithMemory {
         self.highest_time_point = max_opt(self.highest_time_point, time_point);
     }
 
+    /// Every time point of `lo..=hi`.
+    pub(crate) fn register_time_points(self: &mut Self, lo: usize, hi: usize) {
+        self.register_time_point(lo);
+        self.register_time_point(hi);
+    }
+
     /*pub(crate) fn register_time(self: &mut Self, time_point: TDataTime) {
         if let TimePoint(time_point) = time_point {
             self.lowest_time_point = min_opt(self.lowest_time_point, time_point);

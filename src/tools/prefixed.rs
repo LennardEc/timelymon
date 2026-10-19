@@ -38,7 +38,7 @@ mod tests {
         let line = "1789247517830\tedit, tp=0, ts=1789247517, user=\"a\"";
         assert_eq!(due_of(line), Some(1789247517830));
         assert_eq!(strip_due_prefix(line), "edit, tp=0, ts=1789247517, user=\"a\"");
-        assert_eq!(strip_due_prefix("1500\t>ELAPSED 3 @ 3<"), ">ELAPSED 3 @ 3<");
+        assert_eq!(strip_due_prefix("1500\t>ELAPSED 3<"), ">ELAPSED 3<");
     }
 
     /// The driver's `unprefixed_lines_pass_through` table.

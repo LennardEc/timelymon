@@ -2,6 +2,7 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::types::{range_to_transmission_range, TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervals, ObservationSequence};
+use crate::progress::time_message::TimeMessage;
 use std::ops::Range;
 
 pub fn ranges_to_result(
@@ -86,6 +87,34 @@ pub fn with_undated_neighbours(range: Range<usize>, tp: usize, obs_seq: &Observa
         _ => tp + 1,
     };
     range.start.min(below)..range.end.max(above)
+}
+
+/// The selector of one sweep over the time points of the time message `m`:
+/// `select(t)` is the selector of a sweep at the time point `t` alone, and the
+/// sweep over `m` looks at the hull of its first and its last time point's.
+/// Both ends of a time point's selector move up with it, so the hull holds the
+/// selector of every time point in between; a selector only chooses which
+/// records to look at again, so a wider one is sound. For one time point it is
+/// that time point's selector.
+pub fn message_selector(
+    m: &TimeMessage,
+    mut select: impl FnMut(usize) -> Option<Range<usize>>,
+) -> Option<Range<usize>> {
+    let first = select(m.lo);
+    if m.lo == m.hi {
+        return first;
+    }
+    match (first, select(m.hi)) {
+        (Some(a), Some(b)) => Some(a.start.min(b.start)..a.end.max(b.end)),
+        (one, other) => one.or(other),
+    }
+}
+
+/// The selector of a PREVIOUS or NEXT sweep over the time message `m`: from
+/// the time point before its first one to its last one, each of whose
+/// verdicts a timestamp of `m` can decide.
+pub fn step_selector(m: &TimeMessage) -> Range<usize> {
+    m.lo.saturating_sub(1)..m.hi + 1
 }
 
 pub fn build_range(range: Range<usize>, tp: usize) -> Range<usize> {

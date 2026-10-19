@@ -34,6 +34,8 @@ use crate::core::run::{Run, RunSet};
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
 use crate::progress::settled::{SettledView, TopRule};
+use crate::progress::time_message::TimeMessage;
+use crate::progress::trace_domain::TraceDomain;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Timestamp;
@@ -1294,7 +1296,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut cleaned_up_to = 0usize;
                 let mut cp_max_tp: Option<usize> = None;
                 // Highest time-point DELIVERED on the time input.
-                let mut highest_time_tp: Option<usize> = None;
+                let mut named = TraceDomain::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
                 move |(time_input, time_frontier),
@@ -1305,11 +1307,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // frontier keeps advancing; the timestamps are irrelevant
                     // here, only WHICH time-points exist.
                     time_input.for_each_time(|time, data| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            highest_time_tp =
-                                Some(highest_time_tp.map_or(tp, |m: usize| m.max(tp)));
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            named.name_range(m.lo, m.hi);
                         }
-                        for _ in data.flat_map(|d| d.drain(..)) {}
                     });
                     lhs_input.for_each_time(|_time, data| {
                         for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
@@ -1441,7 +1441,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // itself for ever. The time input is the non-circular
                     // authority that ends it.
                     let ceiling =
-                        time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
+                        time_domain_ceiling(time_frontier.frontier(), || named.highest());
                     downgrade_letpast_relational(
                         &mut caps,
                         &rc.settled_regions(),
@@ -1501,7 +1501,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
                 // Highest time-point DELIVERED on the time input.
-                let mut highest_time_tp: Option<usize> = None;
+                let mut named = TraceDomain::default();
                 let lhs_idx = lhs_key_indices.clone();
 
                 let is_sorted = rhs_key_indices.is_sorted();
@@ -1528,11 +1528,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // frontier keeps advancing; the timestamps are irrelevant
                     // here, only WHICH time-points exist.
                     time_input.for_each_time(|time, data| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            highest_time_tp =
-                                Some(highest_time_tp.map_or(tp, |m: usize| m.max(tp)));
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            named.name_range(m.lo, m.hi);
                         }
-                        for _ in data.flat_map(|d| d.drain(..)) {}
                     });
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
@@ -1753,7 +1751,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // operands on the cycle (where the safe set is empty and
                     // quiescence can never fire at all).
                     let ceiling =
-                        time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
+                        time_domain_ceiling(time_frontier.frontier(), || named.highest());
                     downgrade_letpast_relational(
                         &mut caps,
                         &rc.settled_regions(),
@@ -1819,7 +1817,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: Option<usize> = None;
                 // Highest time-point DELIVERED on the time input.
-                let mut highest_time_tp: Option<usize> = None;
+                let mut named = TraceDomain::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
                 // The deadlock-safe operands and those the plan puts on the cycle.
@@ -1836,11 +1834,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // frontier keeps advancing; the timestamps are irrelevant
                     // here, only WHICH time-points exist.
                     time_input.for_each_time(|time, data| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            highest_time_tp =
-                                Some(highest_time_tp.map_or(tp, |m: usize| m.max(tp)));
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            named.name_range(m.lo, m.hi);
                         }
-                        for _ in data.flat_map(|d| d.drain(..)) {}
                     });
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
@@ -2048,7 +2044,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // operands on the cycle (where the safe set is empty and
                     // quiescence can never fire at all).
                     let ceiling =
-                        time_domain_ceiling(time_frontier.frontier(), || highest_time_tp);
+                        time_domain_ceiling(time_frontier.frontier(), || named.highest());
                     downgrade_letpast_relational(
                         &mut caps,
                         &rc.settled_regions(),

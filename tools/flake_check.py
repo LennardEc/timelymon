@@ -19,7 +19,7 @@ Verdicts are compared as SETS of (valuation, time-point), with `a-b` ranges
 expanded, so a difference in batching or line order is not reported as a flake.
 Only genuinely missing or extra verdicts are.
 
-NOTE: the fixture must be fed over STDIN. `>ELAPSED tp @ ts<` is stream-only and
+NOTE: the fixture must be fed over STDIN. `>ELAPSED tp<` is stream-only and
 is warned about and ignored in batch mode, so reading it as a file argument
 silently tests a dense trace instead of a gapped one.
 

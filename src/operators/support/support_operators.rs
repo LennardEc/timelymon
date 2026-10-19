@@ -14,6 +14,7 @@ use crate::operators::non_temporal_shared_functions::{
 };
 use crate::operators::operator_templates::general_operators_template::{unary_sink, unary_with_notify};
 use crate::operators::relational::relational_operators::settled_set_of;
+use crate::progress::settled::SettledDelta;
 use crate::types::Intervals;
 use timely::progress::operate::FrontierInterest;
 
@@ -210,7 +211,7 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                     // and the highest real time-point (to cap the settled tail).
                     // Both derived from the OUTPUT FRONTIER -- pure time-points,
                     // no obs_seq, no time stream.
-                    let mut announced = RunSet::new();
+                    let mut announced = SettledDelta::new();
                     let mut max_tp: usize = 0;
                     move |(data_input, data_frontier)| {
                         let mut tmp_res = Vec::with_capacity(4);
@@ -242,7 +243,7 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
             2 => {
                 let batch_size = options.get_output_batch();
                 let mut res = Vec::with_capacity(batch_size);
-                let mut announced = RunSet::new();
+                let mut announced = SettledDelta::new();
                 let mut max_tp: usize = 0;
 
                 unary_sink(self.clone(), Pipeline, "Stdout Batch", move |_| {
@@ -285,7 +286,7 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 /// frontier (i.e. at end of stream) is capped at the last real time-point.
 fn progress_lines(
     frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
-    announced: &mut RunSet,
+    announced: &mut SettledDelta,
     max_tp: &mut usize,
     out: &mut Vec<String>,
 ) {
@@ -309,7 +310,7 @@ fn progress_lines(
 /// `usize::MAX` in the input reaches it.
 fn newly_settled_ranges(
     settled: &[Intervals],
-    announced: &mut RunSet,
+    announced: &mut SettledDelta,
     max_tp: &mut usize,
     mut emit: impl FnMut(Run),
 ) {
@@ -341,12 +342,8 @@ fn newly_settled_ranges(
             .filter(|(lo, hi)| lo <= hi)
             .map(|(lo, hi)| Run::new(lo, hi)),
     );
-    let mut new = RunSet::new();
-    cur.subtract_into(announced, &mut new);
-    let announce_max_again = cur.contains(usize::MAX) && announced.contains(usize::MAX);
-    for &run in cur.as_slice() {
-        announced.insert(run);
-    }
+    let announce_max_again = cur.contains(usize::MAX) && announced.released().contains(usize::MAX);
+    let new = announced.take(&cur);
     new.as_slice().iter().copied().for_each(&mut emit);
     if announce_max_again {
         emit(Run::point(usize::MAX));
@@ -545,13 +542,13 @@ mod legacy {
     }
 }
 
-/// The SETTLED announcer on `RunSet` against the frozen one: the same runs
-/// in the same order and the same announced set and high-water mark after
-/// every activation.
+/// The SETTLED announcer on `SettledDelta` against the frozen one: the same
+/// runs in the same order and the same announced set and high-water mark
+/// after every activation.
 #[cfg(test)]
 mod settled_announcer {
     use super::{legacy, newly_settled_ranges};
-    use crate::core::run::RunSet;
+    use crate::progress::settled::SettledDelta;
     use crate::operators::relational::relational_operators::settled_set_of;
     use crate::operators::test_infrastructure::test_seeds;
     use crate::tools::seed::DerivedSeed;
@@ -566,13 +563,13 @@ mod settled_announcer {
     struct Both {
         legacy_announced: Vec<(usize, usize)>,
         legacy_max_tp: usize,
-        announced: RunSet,
+        announced: SettledDelta,
         max_tp: usize,
     }
 
     impl Both {
         fn new() -> Both {
-            Both { legacy_announced: Vec::new(), legacy_max_tp: 0, announced: RunSet::new(), max_tp: 0 }
+            Both { legacy_announced: Vec::new(), legacy_max_tp: 0, announced: SettledDelta::new(), max_tp: 0 }
         }
 
         /// One sink activation: a payload ending at `payload_end` raises
@@ -586,7 +583,7 @@ mod settled_announcer {
             let mut got = Vec::new();
             newly_settled_ranges(settled, &mut self.announced, &mut self.max_tp, |r| got.push((r.lo, r.hi)));
             assert_eq!(got, expected, "announced runs, {context:?}");
-            let announced: Vec<(usize, usize)> = self.announced.as_slice().iter().map(|r| (r.lo, r.hi)).collect();
+            let announced: Vec<(usize, usize)> = self.announced.released().as_slice().iter().map(|r| (r.lo, r.hi)).collect();
             assert_eq!(announced, self.legacy_announced, "announced set, {context:?}");
             assert_eq!(self.max_tp, self.legacy_max_tp, "max_tp, {context:?}");
         }

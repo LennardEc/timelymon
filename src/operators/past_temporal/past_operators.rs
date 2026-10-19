@@ -32,15 +32,16 @@ use crate::operators::operator_templates::past_operators_template::PastOperators
 use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::since_due::{moved_down, SinceDue};
 use crate::operators::past_temporal::past_shared_functionalities::{
-    once_relevant_range_0_a_inf_special, once_relevant_range_0_b,
-    once_relevant_range_0_b_special, once_relevant_range_a_b,
-    once_relevant_range_a_b_special, relevant_range_since_a_b
+    once_message_selector, once_message_selector_in_letpast, since_message_selector,
 };
-use crate::operators::temporal_shared_functions::{ranges_to_result, with_undated_neighbours};
+use crate::operators::skipped_sweep::check_skipped_sweep;
+use crate::operators::temporal_shared_functions::{ranges_to_result, step_selector};
 use crate::core::run::Run;
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
 use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
+use crate::progress::time_message::TimeMessage;
+use crate::progress::trace_domain::TraceDomain;
 
 /// The owed hull of a bounded input island under a past window: everything in
 /// `[a, last_tp_with_ts <= ts(b) + window_end]` is undetermined by it (the
@@ -52,14 +53,10 @@ use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
 /// segment for unknown tps and returns another tp's timestamp.
 pub(crate) fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Option<usize> {
     use crate::operators::data_structures::observation_sequence::InfinityIntervals;
-    for seg in obs_seq.range_query(tp, tp) {
-        if let InfinityIntervals::Literal(a, b) = seg {
-            if a == tp {
-                return Some(b);
-            }
-        }
+    match obs_seq.interval_at(tp) {
+        InfinityIntervals::Literal(a, b) if a == tp => Some(b),
+        _ => None,
     }
-    None
 }
 
 /// The date the aggregations' islands-aware release erodes a settled region
@@ -98,10 +95,13 @@ fn erosion_anchor_ts(obs_seq: &mut ObservationSequence, region_lo: usize) -> Opt
 /// set, which only grows, so claims SHRINK activation over activation and stay
 /// parentable in the capability set.
 ///
-/// "Resolved" means the tp's date was DELIVERED: the input protocol dates a tp
-/// before retiring its island, so a tp neither inside a pending time island
-/// nor at/above the time tail is resolved. Pendency is a TIME-side notion; a
-/// tp with a pending beta but a delivered date is resolved.
+/// "Resolved" means the tp's timestamp was delivered. A fact line carries a
+/// time point's timestamp; an ELAPSED claim or a watermark gives none, so a
+/// time point can be settled without a timestamp. `next_resolved` reads
+/// resolvedness off the time frontier: every tp neither inside a live time
+/// stretch nor at/above the time tail counts as having its timestamp, a
+/// settled one without a timestamp included. Pendency is a TIME-side notion;
+/// a tp with a pending beta but a delivered timestamp is resolved.
 ///
 /// The open tail joins the time input and the ports of `tail_frontiers`: the
 /// deadlock-safe ports and, on the LETPAST cycle, a port read negated (the
@@ -469,16 +469,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // anywhere (time events regress in ts).
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::new(options.lookup());
+        // tp = ts: the per-time-message sweep and the agenda index that steers
+        // it are skipped (see `skipped_sweep`); test builds still run the sweep
+        // and check that it would not have changed a key.
+        let sweeps = !options.tp_eq_ts();
         // [a,b]: an update can move a run's lowest output down, and with it the
         // key's due window.
         let lowers = interval.get_start() > 0;
-        let relevant_range = if interval.get_start() == 0 {
-            once_relevant_range_0_b
-        } else {
-            relevant_range_since_a_b
-        };
-
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         // The summary of each input and the role of each port, from where the
@@ -522,27 +520,24 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
-                            let a = interval.get_start();
-                            let lower = if a > ts { None } else { Some(ts - a) };
-                            let b = interval.get_raw_end();
-                            let upper = if interval.is_infinite() || b > ts {
-                                None
-                            } else {
-                                Some(ts - b)
-                            };
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            obs_seq.name(&m);
+                            if !sweeps && !cfg!(test) {
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
+                                return;
+                            }
 
                             // upon a new update give alpha frontier and probe
-                            if let Some(relevant_range) =
-                                relevant_range(lower, upper, &mut obs_seq, tp)
-                            {
+                            if let Some(relevant_range) = since_message_selector(&m, interval, &mut obs_seq) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
 
-                                if lo == 0 {
+                                if !sweeps {
+                                    // tp = ts (see `sweeps`): the check of test builds.
+                                    check_skipped_sweep("SINCE", &m, alphas.iter_mut(), |alpha| {
+                                        alpha.insert_time_message(&mut obs_seq, relevant_range.clone(), &m)
+                                    });
+                                } else if lo == 0 {
                                     // a>0 unresolved-window fallback / a=0 only-lower arm:
                                     // full rescan reproduced by construction;
                                     // the only skips are the structure's own
@@ -552,10 +547,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             return;
                                         }
                                         let old_u = alpha.agenda_edge();
-                                        for (tup, vals) in alpha.insert_time(
+                                        for (tup, vals) in alpha.insert_time_message(
                                             &mut obs_seq,
                                             relevant_range.clone(),
-                                            tp,
+                                            &m,
                                         ) {
                                             if lowers && !vals.is_empty() {
                                                 due.lower(tuple, &alpha.due_state(Some(&tup)), &mut obs_seq);
@@ -591,10 +586,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         if alpha.band_reject(lo, hi) {
                                             continue;
                                         }
-                                        for (tup, vals) in alpha.insert_time(
+                                        for (tup, vals) in alpha.insert_time_message(
                                             &mut obs_seq,
                                             relevant_range.clone(),
-                                            tp,
+                                            &m,
                                         ) {
                                             if lowers && !vals.is_empty() {
                                                 due.lower(&key, &alpha.due_state(Some(&tup)), &mut obs_seq);
@@ -610,7 +605,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
                             }
                             // A window whose end waited for this date.
-                            due.dated(ts, &mut alphas, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -644,9 +639,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     due.lower(&tuple, &pseq.due_state(None), &mut obs_seq);
                                 }
                                 // Index maintenance (slot = agenda edge): insert_alpha can
-                                // raise subscriber seqs and the ceiling.
+                                // raise subscriber seqs and the ceiling. Only the
+                                // sweep reads it.
                                 let new_u = alphas.get(&tuple).unwrap().agenda_edge();
                                 match old_u {
+                                    _ if !sweeps => {}
                                     None => {
                                         key_index.insert((new_u, tuple.clone()));
                                     }
@@ -699,10 +696,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     due.lower(&key_assignments, &pseq.due_state(Some(&tuple)), &mut obs_seq);
                                 }
                                 // Index maintenance (slot = agenda edge): insert_beta folds
-                                // the ceiling (new seq / parked entries).
+                                // the ceiling (new seq / parked entries). Only the
+                                // sweep reads it.
                                 let new_u =
                                     alphas.get(&key_assignments).unwrap().agenda_edge();
                                 match old_u {
+                                    _ if !sweeps => {}
                                     None => {
                                         key_index.insert((new_u, key_assignments.clone()));
                                     }
@@ -746,7 +745,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // agenda slot at its agenda edge.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    due.clean(&all, &mut alphas, Some(&mut key_index), &mut obs_seq);
+                    due.clean(&all, &mut alphas, sweeps.then_some(&mut key_index), &mut obs_seq);
 
                     // Downgrade after every emission of this activation to the
                     // owed HULLS, so gaps in any input pass THROUGH instead of
@@ -771,8 +770,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     );
 
                     #[cfg(debug_assertions)]
-                    {
-                        // Activation-end check: each key's slot is its agenda edge.
+                    if sweeps {
+                        // Activation-end check: each key's slot is its agenda edge
+                        // (tp = ts keeps no index).
                         debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
                         for (tup, alpha) in alphas.iter() {
                             debug_assert!(
@@ -804,17 +804,16 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::new(options.lookup());
+        // tp = ts: the per-time-message sweep is skipped (see `skipped_sweep`);
+        // test builds still run it and check that it would not have changed a
+        // key.
+        let sweeps = !options.tp_eq_ts();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         // [a,*): an update can move a run's lowest output down, and with it the
         // key's due window.
         let lowers = interval.get_start() > 0;
 
-        let relevant_range = if interval.get_start() == 0 {
-            once_relevant_range_0_b
-        } else {
-            once_relevant_range_a_b
-        };
         // The summary of each input and the role of each port, from where the
         // plan puts the LETPAST feedback; see the note on `once_finite`. Either
         // operand can read the feedback.
@@ -856,38 +855,34 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
-                            let a = interval.get_start();
-                            let lower = if a > ts { None } else { Some(ts - a) };
-                            let b = interval.get_raw_end();
-                            let upper = if interval.is_infinite() || b > ts {
-                                None
-                            } else {
-                                Some(ts - b)
-                            };
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            obs_seq.name(&m);
 
-                            if interval.get_start() != 0 {
-                                if let Some(relevant_range) =
-                                    relevant_range(lower, upper, &mut obs_seq, tp)
-                                {
-                                    alphas.iter_mut().for_each(|(tuple, alpha)| {
-                                        for (tup, vals) in alpha.insert_time(
-                                            &mut obs_seq,
-                                            relevant_range.clone(),
-                                            tp,
-                                        ) {
-                                            if lowers && !vals.is_empty() {
-                                                due.lower(tuple, &alpha.due_state(Some(&tup)), &mut obs_seq);
+                            if interval.get_start() != 0 && (sweeps || cfg!(test)) {
+                                if let Some(relevant_range) = since_message_selector(&m, interval, &mut obs_seq) {
+                                    if !sweeps {
+                                        // tp = ts (see `sweeps`): the check of test builds.
+                                        check_skipped_sweep("SINCE", &m, alphas.iter_mut(), |alpha| {
+                                            alpha.insert_time_message(&mut obs_seq, relevant_range.clone(), &m)
+                                        });
+                                    } else {
+                                        alphas.iter_mut().for_each(|(tuple, alpha)| {
+                                            for (tup, vals) in alpha.insert_time_message(
+                                                &mut obs_seq,
+                                                relevant_range.clone(),
+                                                &m,
+                                            ) {
+                                                if lowers && !vals.is_empty() {
+                                                    due.lower(tuple, &alpha.due_state(Some(&tup)), &mut obs_seq);
+                                                }
+                                                ranges_to_result(tup, vals, &mut results);
                                             }
-                                            ranges_to_result(tup, vals, &mut results);
-                                        }
-                                    });
+                                        });
+                                    }
                                 }
                             }
                             // A window whose end waited for this date.
-                            due.dated(ts, &mut alphas, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -1028,7 +1023,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         lhs_attrs: &Vec<String>,
         rhs_attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
@@ -1036,13 +1031,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     ) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::new(options.lookup());
+        // tp = ts: the per-time-message sweep and the agenda index that steers
+        // it are skipped (see `skipped_sweep`); test builds still run the sweep
+        // and check that it would not have changed a key.
+        let sweeps = !options.tp_eq_ts();
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
         // Wave 3 expiry agenda (General cleaner; mirror of since_finite).
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
-        let agenda_on = !interval.is_infinite();
+        let agenda_on = !interval.is_infinite() && sweeps;
         // [a,b] and [a,*): an update can move a run's lowest output down, and
         // with it the key's due window.
         let lowers = interval.get_start() > 0;
@@ -1080,11 +1079,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             crate::types::TpOffset::By(1)
         };
         let off_set = if interval.get_start() == 0 { 0usize } else { 1usize };
-        let relevant_range = if interval.get_start() == 0 {
-            once_relevant_range_0_b
-        } else {
-            once_relevant_range_a_b
-        };
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -1118,39 +1112,39 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            // One notification for the message: the work it
+                            // wakes is monotone and clamped to the settled floor.
+                            notificator.notify_at(time.delayed(&TimePoint(m.hi + off_set), 0));
                             // The end-of-stream flush releases up to the highest
                             // REGISTERED tp (NotificatorWithMemory falls back to 0
                             // otherwise): without this, reverse/OOO tails were lost
                             // -- reverse delivery emitted zero verdicts.
-                            notifier.register_time_point(tp);
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
-                            let a = interval.get_start();
-                            let lower = if a > ts { None } else { Some(ts - a) };
-                            let b = interval.get_raw_end();
-                            let upper = if interval.is_infinite() || b > ts {
-                                None
-                            } else {
-                                Some(ts - b)
-                            };
+                            notifier.register_time_points(m.lo, m.hi);
+                            obs_seq.name(&m);
+                            if !sweeps && !cfg!(test) {
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
+                                return;
+                            }
 
-                            if let Some(relevant_range) =
-                                relevant_range(lower, upper, &mut obs_seq, tp)
-                            {
+                            if let Some(relevant_range) = since_message_selector(&m, interval, &mut obs_seq) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
-                                if !agenda_on || !reorder_safe || lo == 0 {
+                                if !sweeps {
+                                    // tp = ts (see `sweeps`): the check of test builds.
+                                    check_skipped_sweep("SINCE aggregation", &m, alphas.iter_mut(), |alpha| {
+                                        alpha.insert_time_message(&mut obs_seq, relevant_range.clone(), &m)
+                                    });
+                                } else if !agenda_on || !reorder_safe || lo == 0 {
                                     alphas.iter_mut().for_each(|(tuple, alpha)| {
                                         if agenda_on && alpha.band_reject(lo, hi) {
                                             return;
                                         }
                                         let old_u = alpha.agenda_edge();
-                                    for (tup, vals) in alpha.insert_time(
+                                    for (tup, vals) in alpha.insert_time_message(
                                         &mut obs_seq,
                                         relevant_range.clone(),
-                                        tp,
+                                        &m,
                                     ) {
                                             if !vals.is_empty() {
                                                 if lowers {
@@ -1193,10 +1187,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             continue;
                                         }
                                         let tuple = &key;
-                                    for (tup, vals) in alpha.insert_time(
+                                    for (tup, vals) in alpha.insert_time_message(
                                         &mut obs_seq,
                                         relevant_range.clone(),
-                                        tp,
+                                        &m,
                                     ) {
                                             if !vals.is_empty() {
                                                 if lowers {
@@ -1220,7 +1214,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
                             }
                             // A window whose end waited for this date.
-                            due.dated(ts, &mut alphas, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -1495,7 +1489,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     ) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::new(options.lookup().in_trace());
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesPast>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
         // Wave 3 expiry agenda (General cleaner; mirror of since_agg).
@@ -1515,11 +1509,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let term_index = get_term_index(&rhs_attrs, term.clone()).unwrap();
         let mut aggreg: HashMap<Valuation, GroupAggregationSeqs> = HashMap::default();
 
-        let relevant_range = if interval.get_start() == 0 {
-            once_relevant_range_0_b
-        } else {
-            once_relevant_range_a_b
-        };
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -1572,25 +1561,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     let published = published_floor(&caps);
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
-                            notifier.register_time_point(tp);
+                            notifier.register_time_points(m.lo, m.hi);
 
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
-                            let a = interval.get_start();
-                            let lower = if a > ts { None } else { Some(ts - a) };
-                            let b = interval.get_raw_end();
-                            let upper = if interval.is_infinite() || b > ts {
-                                None
-                            } else {
-                                Some(ts - b)
-                            };
+                            obs_seq.name(&m);
 
-                            if let Some(relevant_range) =
-                                relevant_range(lower, upper, &mut obs_seq, tp)
-                            {
+                            if let Some(relevant_range) = since_message_selector(&m, interval, &mut obs_seq) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
                                 if !agenda_on || !reorder_safe || lo == 0 {
@@ -1599,10 +1577,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             return;
                                         }
                                         let old_u = alpha.agenda_edge();
-                                    for (tup, vals) in alpha.insert_time(
+                                    for (tup, vals) in alpha.insert_time_message(
                                         &mut obs_seq,
                                         relevant_range.clone(),
-                                        tp,
+                                        &m,
                                     ) {
                                             if !vals.is_empty() {
                                                 if lowers {
@@ -1646,10 +1624,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             continue;
                                         }
                                         let tuple = &key;
-                                    for (tup, vals) in alpha.insert_time(
+                                    for (tup, vals) in alpha.insert_time_message(
                                         &mut obs_seq,
                                         relevant_range.clone(),
-                                        tp,
+                                        &m,
                                     ) {
                                             if !vals.is_empty() {
                                                 if lowers {
@@ -1674,7 +1652,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
                             }
                             // A window whose end waited for this date.
-                            due.dated(ts, &mut alphas, &mut obs_seq);
+                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                         }
                     });
 
@@ -1986,7 +1964,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::new(options.lookup().in_trace());
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesPast>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
@@ -2025,7 +2003,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     (None, timely::dataflow::operators::CapabilitySet::from_elem(capability))
                 };
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
-                let mut prev_max_tp: Option<usize> = None;
+                // The time points the time messages named.
+                let mut named = TraceDomain::default();
                 // The time and data frontiers, read once per activation.
                 let mut all = TimedView::new();
                 // The time frontier alone, which the cycle path reads.
@@ -2033,14 +2012,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            prev_max_tp = Some(prev_max_tp.map_or(tp, |m: usize| m.max(tp)));
-                            notifier.register_time_point(tp);
-                            time_notifier.notify_at(time.delayed(&TimePoint(tp), 0));
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            named.name_range(m.lo, m.hi);
+                            notifier.register_time_points(m.lo, m.hi);
+                            time_notifier.notify_at(time.delayed(&TimePoint(m.hi), 0));
+                            obs_seq.name(&m);
 
-                            let relevant_range = (if tp > 0 { tp - 1 } else { 0 })..tp + 1;
+                            let relevant_range = step_selector(&m);
                             betas.iter_mut().for_each(|(tup, sats)| {
                                 let (old_min, old_max, old_n) = sats.min_max_len();
                                 let vals = sats.update(&mut obs_seq, relevant_range.clone());
@@ -2171,7 +2149,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         } else {
                             let mut o: Vec<TDataTime> = Vec::new();
                             let mut cursor = 0usize;
-                            for Run { lo, hi } in all.cut(prev_max_tp.map_or(0, |m| m + 1)).settled_stretches() {
+                            for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
                                 // output settled [lo+1, hi+1]; position 0 is the
                                 // empty PREVIOUS, final as soon as tp 0 exists.
                                 let olo = if lo == 0 { 0 } else { lo + 1 };
@@ -2200,7 +2178,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init_for(options.tp_eq_ts());
+        let mut obs_seq = ObservationSequence::new(options.lookup());
         // tp = ts: a beta's whole window is known when it arrives and is emitted
         // then, so a time event cannot add to any key (no window is incomplete,
         // no beta waits for its timestamp). The per-time-event sweep and the
@@ -2246,12 +2224,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             options.cycle_ports(),
         );
 
-        let once_relevant_range = if interval.get_start() == 0 {
-            once_relevant_range_0_b
-        } else {
-            once_relevant_range_a_b
-        };
-
         let output_stream = self.past_binary_frontier(
             time_stream,
             Pipeline,
@@ -2280,46 +2252,27 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            notifier.register_time_point(tp);
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            notifier.register_time_points(m.lo, m.hi);
 
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
-                            // A date can make window ends known (tp = ts knows
-                            // them all from the start).
-                            due.dated(ts, &mut betas, &mut obs_seq);
+                            obs_seq.name(&m);
+                            // A timestamp can make window ends known (tp = ts
+                            // knows them all from the start).
+                            due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
                             if !sweeps && !cfg!(test) {
                                 return;
                             }
-                            let a = interval.get_start();
-                            let lower = if a > ts { None } else { Some(ts - a) };
-                            let b = interval.get_raw_end();
-                            let upper = if interval.is_infinite() || b > ts {
-                                None
-                            } else {
-                                Some(ts - b)
-                            };
-
-                            // The date also bounds the undated time points next to
-                            // it: their betas can be placed now.
-                            if let Some(relevant_range) = once_relevant_range(lower, upper, &mut obs_seq, tp)
-                                .map(|range| with_undated_neighbours(range, tp, &obs_seq))
-                            {
+                            // A timestamp also bounds the time points without
+                            // one next to it: their betas can be placed now.
+                            if let Some(relevant_range) = once_message_selector(&m, interval, &mut obs_seq) {
                                 let lo = relevant_range.start;
                                 let hi = relevant_range.end;
 
                                 if !sweeps {
                                     // tp = ts (see `sweeps`): the check of test builds.
-                                    for (tup, beta_sats) in betas.iter_mut() {
-                                        let before = (beta_sats.agenda_edge(), beta_sats.min_max_len());
-                                        let vals = beta_sats.update(&mut obs_seq, relevant_range.clone());
-                                        let after = (beta_sats.agenda_edge(), beta_sats.min_max_len());
-                                        assert!(
-                                            vals.is_empty() && before == after,
-                                            "tp = ts: the skipped ONCE sweep would have changed key \
-                                             {tup:?}: emitted {vals:?}, (edge, min/max/len) {before:?} -> {after:?}"
-                                        );
-                                    }
+                                    check_skipped_sweep("ONCE", &m, betas.iter_mut(), |beta_sats| {
+                                        beta_sats.update(&mut obs_seq, relevant_range.clone())
+                                    });
                                     return;
                                 }
 
@@ -2573,7 +2526,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         interval: TimeInterval,
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::new(options.lookup().in_trace());
         // The summary of each input and the role of the data port, from where
         // the plan puts the LETPAST feedback; see the note on `once_finite`.
         let cycle = CycleInputs::new(
@@ -2608,22 +2561,24 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         capability.delayed(&TDataTime::open(1))
                     },
                 );
-                let mut highest_tp = 0;
+                // The time points the time messages named.
+                let mut named = TraceDomain::default();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
-                        if let Some((tp, _)) = time.time().bounds() {
-                            notifier.register_time_point(tp);
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            notifier.register_time_points(m.lo, m.hi);
 
-                            highest_tp = max(highest_tp, tp);
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            // Dating is needed unconditionally now: the owed-hull
-                            // dilation translates island bounds through obs_seq
-                            // even for `[0, b]` windows, which previously skipped
-                            // the insert.
-                            obs_seq.insert(tp, ts);
+                            named.name_range(m.lo, m.hi);
+                            // The timestamps are needed unconditionally now: the
+                            // owed-hull dilation translates island bounds through
+                            // obs_seq even for `[0, b]` windows, which previously
+                            // skipped the insert.
+                            obs_seq.name(&m);
 
+                            // A window without an end reaches up to the last
+                            // time point of the message.
                             betas.iter_mut().for_each(|(tuple, beta)| {
-                                let vals = beta.update(&mut obs_seq, tp..tp);
+                                let vals = beta.update(&mut obs_seq, m.hi..m.hi);
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple.clone(), vals, &mut results);
                                 }
@@ -2654,7 +2609,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 // unify by removing get_last and first
                                 let (insert_tp, _) = get_first_and_last(&sats);
 
-                                beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
+                                beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
                                 let vals = beta.insert_beta(insert_tp, &mut obs_seq);
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple, vals, &mut results);
@@ -2722,13 +2677,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         time_stream: TimeStream<'scope, TDataTime>,
         attrs: &Vec<String>,
         interval: TimeInterval,
-        _options: OperatorOptions,
+        options: OperatorOptions,
         agg_f: AggFunc,
         result_var: String,
         term: String,
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::new(options.lookup().in_trace());
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
@@ -2751,15 +2706,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // Groups that a time walk inserted into without merging (see insert_unmerged).
         let mut unmerged_groups: Vec<Valuation> = Vec::new();
 
-        let relevant_range_fn = if interval.is_infinite() {
-            once_relevant_range_0_a_inf_special
-        } else {
-            if interval.get_start() == 0 {
-                once_relevant_range_0_b_special
-            } else {
-                once_relevant_range_a_b_special
-            }
-        };
         let truncation_fn = if interval.is_infinite() {
             get_first
         } else {
@@ -2788,30 +2734,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 // each batch mints a covering stamp per island.
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                let mut highest_tp = 0;
+                // The time points the time messages named.
+                let mut named = TraceDomain::default();
 
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         if let Some(due) = due.as_mut() {
                             due.register_time(time.time());
                         }
-                        if let Some((tp, _)) = time.time().bounds() {
-                            notifier.register_time_point(tp);
-                            highest_tp = max(highest_tp, tp);
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            notifier.register_time_points(m.lo, m.hi);
+                            named.name_range(m.lo, m.hi);
+                            obs_seq.name(&m);
 
-                            // A bounded window: the date also bounds the undated time
-                            // points next to it, and their betas can be placed now.
-                            if let Some(relevant_range) = relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp)
-                                .map(|range| {
-                                    if interval.is_infinite() {
-                                        range
-                                    } else {
-                                        with_undated_neighbours(range, tp, &obs_seq)
-                                    }
-                                })
-                            {
+                            if let Some(relevant_range) = once_message_selector(&m, interval, &mut obs_seq) {
                                 betas.iter_mut().for_each(|(tuple, beta)| {
                                     let before = once_due::mark(beta.as_ref());
                                     let vals = beta.update(&mut obs_seq, relevant_range.clone());
@@ -2835,9 +2771,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     aggreg.get_mut(&group).unwrap().merge_pending();
                                 }
                             }
-                            // A date can make window ends known.
+                            // A timestamp can make window ends known.
                             if let Some(due) = due.as_mut() {
-                                due.dated(ts, &mut betas, &mut obs_seq);
+                                due.dated(m.ts_hi(), &mut betas, &mut obs_seq);
                             }
                         }
                     });
@@ -2857,7 +2793,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let beta = betas.get_mut(&tuple).unwrap();
-                                beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
+                                beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
                                 let before = once_due::mark(beta.as_ref());
                                 let vals = truncation_fn(sats)
                                     .into_iter()
@@ -3066,7 +3002,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         term: String,
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
-        let mut obs_seq = ObservationSequence::init();
+        let mut obs_seq = ObservationSequence::new(options.lookup().in_trace());
 
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term.clone()).unwrap();
@@ -3087,15 +3023,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // that call DO benefit and keep their agendas (since_agg 6.9x,
         // eventually_agg 1.17x measured).
 
-        let relevant_range_fn = if interval.is_infinite() {
-            once_relevant_range_0_a_inf_special
-        } else {
-            if interval.get_start() == 0 {
-                once_relevant_range_0_b_special
-            } else {
-                once_relevant_range_a_b_special
-            }
-        };
         let truncation_fn = if interval.is_infinite() {
             get_first
         } else {
@@ -3138,7 +3065,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         capability.delayed(&TDataTime::open(1))
                     },
                 );
-                let mut highest_tp = 0;
+                // The time points the time messages named.
+                let mut named = TraceDomain::default();
                 // The time and data frontiers, read once per activation.
                 let mut all = TimedView::new();
 
@@ -3148,18 +3076,15 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     let published = published_floor(&caps);
                     time_input.for_each_time(|time, data| {
                         state_cleaner.register_time(time.time().clone());
-                        if let Some((tp, _)) = time.time().bounds() {
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
                             // End-of-stream flush needs the highest registered tp
                             // (see since_agg): unregistered => releases up to 0 only.
-                            notifier.register_time_point(tp);
+                            notifier.register_time_points(m.lo, m.hi);
 
-                            highest_tp = max(highest_tp, tp);
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
-                            obs_seq.insert(tp, ts);
+                            named.name_range(m.lo, m.hi);
+                            obs_seq.name(&m);
 
-                            if let Some(relevant_range) =
-                                relevant_range_fn(ts, interval.clone(), &mut obs_seq, tp)
-                            {
+                            if let Some(relevant_range) = once_message_selector_in_letpast(&m, interval, &mut obs_seq) {
                                 betas.iter_mut().for_each(|(tuple, beta)| {
                                     let (old_min, old_max, old_n) = beta.min_max_len();
                                     let vals = beta.update(&mut obs_seq, relevant_range.clone());
@@ -3199,7 +3124,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let beta = betas.get_mut(&tuple).unwrap();
-                                beta.set_max_tp(max(highest_tp, get_last_elem(&sats)));
+                                beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
                                 let (old_min, old_max, old_n) = beta.min_max_len();
                                 let vals = truncation_fn(sats)
                                     .into_iter()
@@ -3424,14 +3349,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         // Keys whose agenda slot moved during a visit (see the agenda loop).
         let mut moved_slots: Vec<(usize, Vec<Constant>, Option<usize>)> = Vec::new();
-        let mut obs_seq: ObservationSequence = ObservationSequence::init();
+        // tp = ts: the identity answers every timestamp; this operator has no
+        // per-time-message sweep (it resolves its pending betas at every
+        // activation), and its verdicts end at the highest time point any
+        // input named (`max_tp`), within the trace.
+        let mut obs_seq: ObservationSequence = ObservationSequence::new(options.lookup());
         // [a,b] and [a,*): resolving a pending beta can move a run's lowest
         // output down, and with it the key's due window.
         let lowers = interval.get_start() > 0;
         let mut emitted: Vec<Valuation> = Vec::new();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
-        let mut max_tp: Option<usize> = None;
+        // The time points any input named: the verdicts end at the highest.
+        let mut named = TraceDomain::default();
 
         // The summary of each input and the role of each port, from where the
         // plan puts the LETPAST feedback; see the note on `once_finite`. Off
@@ -3487,17 +3417,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                       output| {
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
-                            max_tp = if let Some(curr_max_tp) = max_tp {
-                                Some(max(curr_max_tp, tp))
-                            } else {
-                                Some(tp)
-                            };
-                            let ts = data.flat_map(|d| d.drain(..)).next().unwrap();
+                        if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
+                            named.name_range(m.lo, m.hi);
                             if !(interval.is_infinite() && interval.get_start() == 0) {
-                                obs_seq.insert(tp, ts);
-                                // A window whose end waited for this date.
-                                due.dated(ts, &mut alphas, &mut obs_seq);
+                                obs_seq.name(&m);
+                                // A window whose end waited for this timestamp.
+                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
                             }
                         }
                     });
@@ -3505,11 +3430,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     lhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            max_tp = if let Some(curr_max_tp) = max_tp {
-                                Some(max(curr_max_tp, tp))
-                            } else {
-                                Some(tp)
-                            };
+                            named.name(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let is_new = !alphas.contains_key(&tuple);
                                 if is_new {
@@ -3539,11 +3460,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     rhs_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some((tp, _)) = time.time().bounds() {
-                            max_tp = if let Some(curr_max_tp) = max_tp {
-                                Some(max(curr_max_tp, tp))
-                            } else {
-                                Some(tp)
-                            };
+                            named.name(tp);
                             // An arrival on a port kept out of the owed set mints
                             // what it can cause for this activation's emissions
                             // (see `CycleInputs::mint`); without the mint, keeping
@@ -3620,7 +3537,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // for every entry by construction rather than by
                     // measurement. The eos is fed by all three inputs.
                     alpha.reread([lhs_frontier.frontier()]);
-                    let cut = alpha.cut(max_tp.unwrap_or(0) + 1);
+                    let cut = alpha.cut(named.highest().unwrap_or(0) + 1);
 
                     // Resolve only the HOT keys via the agenda instead of
                     // scanning every alpha. Keys with no pending subscriber

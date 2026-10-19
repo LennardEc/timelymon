@@ -22,7 +22,9 @@ pub enum Segment {
     Seg(usize, Option<usize>, Vec<Formula>),
 }
 
-pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
+/// The log file at `path` as segments. A line in a spelling the parser refuses
+/// (`>ELAPSED tp @ ts<`) stops the reading: `Err` names the line and why.
+pub fn parse_file_to_segments(path: PathBuf) -> Result<Vec<Segment>, String> {
     let mut result: Vec<Segment> = Vec::with_capacity(1000);
     let mut current_is_set = false;
     let mut current_tp = 0;
@@ -68,7 +70,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                     result.push(Epoch(wm));
                     last_is_wm = true;
                 }
-                ParserReturn::Elapsed(_, _) => {
+                ParserReturn::Elapsed(_) => {
                     // Gap-carrying elapses are a STREAMING-protocol form; the
                     // batch reader's Segment vocabulary is prefix-only. Count
                     // and warn rather than misread them as watermarks.
@@ -79,6 +81,9 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
                             line_idx + 1
                         );
                     }
+                }
+                ParserReturn::Refused(why) => {
+                    return Err(format!("log line {}: `{l}`: {why}", line_idx + 1));
                 }
                 ParserReturn::Error(_) => {
                     // P9/P10: do not silently swallow unparseable content.
@@ -106,7 +111,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Vec<Segment> {
             result.push(Seg(current_tp, current_ts, current_segment));
         }
     }
-    result
+    Ok(result)
 }
 
 /// P8: reconcile the CSV parser's per-record type inference with the declared
@@ -479,12 +484,22 @@ pub fn ntuple(s: &str) -> IResult<&str, Vec<Arg>, nom::error::Error<&str>> {
 pub enum ParserReturn {
     Data(usize, Option<usize>, Formula),
     Watermark(i64),
-    /// `>ELAPSED tp @ ts<`: time-point `tp` (whose timestamp is `ts`) is
-    /// COMPLETE, independent of any prefix. The gap-carrying counterpart of a
-    /// watermark: a watermark settles a prefix, an elapse settles one point.
-    Elapsed(usize, usize),
+    /// `>ELAPSED tp<`: time point `tp` is COMPLETE, independent of any
+    /// prefix. The gap-carrying counterpart of a watermark: a watermark
+    /// settles a prefix, an elapse settles one point. It gives no timestamp:
+    /// a time point's timestamp comes only from its fact lines, and a settled
+    /// time point may have none.
+    Elapsed(usize),
+    /// A line in a spelling the parser recognises but no longer accepts, with
+    /// the reason: `>ELAPSED tp @ ts<` ([`ELAPSED_WITH_TIMESTAMP`]). A run
+    /// stops at the first such line instead of going on without its claim.
+    Refused(&'static str),
     Error(String),
 }
+
+/// Why `>ELAPSED tp @ ts<` is refused.
+pub const ELAPSED_WITH_TIMESTAMP: &str =
+    "ELAPSED no longer carries a timestamp; write `>ELAPSED tp<` and give the timestamp on a fact line";
 
 impl ParserReturn {
     pub fn is_data(&self) -> bool {
@@ -549,8 +564,9 @@ fn parse_watermark_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::
 
 fn parse_elapsed_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
     // Same end-anchored discipline as the watermark parser: optional
-    // step-counter prefix, optional `>`, the keyword, `tp @ ts`, optional `<`,
-    // and nothing else on the line.
+    // step-counter prefix, optional `>`, the keyword, `tp`, optional `<`, and
+    // nothing else on the line. `tp @ ts` is recognised only to be refused
+    // with its reason; a tp beyond usize is no elapse line.
     let (remaining, _) = multispace0(s)?;
     let (remaining, _) = opt(digit1).parse(remaining)?;
     let (remaining, _) = opt(tag("'")).parse(remaining)?;
@@ -561,17 +577,24 @@ fn parse_elapsed_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, tp) = digit1(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = tag("@")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, ts) = digit1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, ts) = opt(|s| {
+        let (remaining, _) = tag("@")(s)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, ts) = digit1(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        Ok((remaining, ts))
+    })
+    .parse(remaining)?;
     let (remaining, _) = opt(tag("<")).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = eof(remaining)?;
-    Ok((
-        remaining,
-        ParserReturn::Elapsed(tp.parse().unwrap(), ts.parse().unwrap()),
-    ))
+    if ts.is_some() {
+        return Ok((remaining, ParserReturn::Refused(ELAPSED_WITH_TIMESTAMP)));
+    }
+    match tp.parse() {
+        Ok(tp) => Ok((remaining, ParserReturn::Elapsed(tp))),
+        Err(_) => Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Digit))),
+    }
 }
 
 fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
@@ -1344,6 +1367,41 @@ mod tests {
 }
 
 #[cfg(test)]
+mod elapsed_tests {
+    use super::{parser_extended_wrapper, ParserReturn, ELAPSED_WITH_TIMESTAMP};
+
+    /// `>ELAPSED tp<` settles one time point and carries nothing else; the
+    /// spelling with a timestamp is refused with its reason, and anything
+    /// else after the tp is no elapse line.
+    #[test]
+    fn an_elapse_names_one_time_point_and_no_timestamp() {
+        for (line, tp) in [(">ELAPSED 4<", 4), ("elapsed 0", 0), ("12'>Elapsed  7 <", 7), (" >ELAPSED 18446744073709551615<", usize::MAX)] {
+            assert_eq!(parser_extended_wrapper(line), ParserReturn::Elapsed(tp), "`{line}`");
+        }
+        for line in [">ELAPSED 4 @ 9<", "elapsed 4@9", "3'>ELAPSED 0 @ 0<"] {
+            assert_eq!(parser_extended_wrapper(line), ParserReturn::Refused(ELAPSED_WITH_TIMESTAMP), "`{line}`");
+        }
+        for line in [">ELAPSED<", ">ELAPSED 4 @<", ">ELAPSED 4 @ x<", ">ELAPSED 4 5<", ">ELAPSED 18446744073709551616<"] {
+            assert!(matches!(parser_extended_wrapper(line), ParserReturn::Error(_)), "`{line}`");
+        }
+    }
+
+    /// Reading a log file stops at the first refused line and names it; the
+    /// same file in the new spelling reads.
+    #[test]
+    fn a_log_file_stops_at_the_old_spelling() {
+        let path = std::env::temp_dir().join(format!("elapsed_old_spelling_{}.csv", std::process::id()));
+        std::fs::write(&path, "A, tp=0, ts=0, x0=1\n>ELAPSED 0 @ 0<\nA, tp=1, ts=1, x0=2\n").unwrap();
+        let got = super::parse_file_to_segments(path.clone());
+        std::fs::write(&path, "A, tp=0, ts=0, x0=1\n>ELAPSED 0<\nA, tp=1, ts=1, x0=2\n").unwrap();
+        let new = super::parse_file_to_segments(path.clone());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(got.err(), Some(format!("log line 2: `>ELAPSED 0 @ 0<`: {ELAPSED_WITH_TIMESTAMP}")));
+        assert_eq!(new.map(|segments| segments.len()), Ok(2));
+    }
+}
+
+#[cfg(test)]
 mod scan_tp_ts_tests {
     use super::{parser_extended_wrapper, scan_tp_ts, ParserReturn};
 
@@ -1360,6 +1418,7 @@ mod scan_tp_ts_tests {
             "12' P, tp=3, ts=4, x0=1",
             "P, tp=5, x0=1",
             ">WATERMARK 4<",
+            ">ELAPSED 4<",
             ">ELAPSED 4 @ 9<",
             "",
             "garbage line",

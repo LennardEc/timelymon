@@ -5,595 +5,595 @@ A, tp=1, ts=1, x0=0, x1=2
 A, tp=1, ts=1, x0=1, x1=1
 B, tp=1, ts=1, x0=3, x1=2
 C, tp=1, ts=1, x0=3, x1=2
->ELAPSED 1 @ 1<
+>ELAPSED 1<
 A, tp=2, ts=2, x0=3, x1=1
 A, tp=2, ts=2, x0=0, x1=3
 B, tp=2, ts=2, x0=2, x1=1
 B, tp=2, ts=2, x0=0, x1=2
 C, tp=2, ts=2, x0=3, x1=3
->ELAPSED 2 @ 2<
+>ELAPSED 2<
 A, tp=3, ts=3, x0=0, x1=3
 A, tp=3, ts=3, x0=3, x1=0
 B, tp=3, ts=3, x0=1, x1=0
 B, tp=3, ts=3, x0=2, x1=0
 C, tp=3, ts=3, x0=2, x1=0
->ELAPSED 3 @ 3<
+>ELAPSED 3<
 A, tp=4, ts=4, x0=0, x1=3
 B, tp=4, ts=4, x0=2, x1=0
 C, tp=4, ts=4, x0=3, x1=2
->ELAPSED 4 @ 4<
+>ELAPSED 4<
 A, tp=5, ts=6, x0=1, x1=3
 A, tp=5, ts=6, x0=2, x1=1
 B, tp=5, ts=6, x0=0, x1=0
 C, tp=5, ts=6, x0=2, x1=3
->ELAPSED 5 @ 6<
+>ELAPSED 5<
 A, tp=6, ts=6, x0=3, x1=1
 B, tp=6, ts=6, x0=1, x1=3
 C, tp=6, ts=6, x0=0, x1=1
->ELAPSED 6 @ 6<
+>ELAPSED 6<
 A, tp=7, ts=7, x0=3, x1=0
 A, tp=7, ts=7, x0=0, x1=2
 B, tp=7, ts=7, x0=0, x1=1
 B, tp=7, ts=7, x0=2, x1=2
 C, tp=7, ts=7, x0=2, x1=1
->ELAPSED 7 @ 7<
+>ELAPSED 7<
 A, tp=8, ts=8, x0=1, x1=3
 A, tp=8, ts=8, x0=0, x1=2
 B, tp=8, ts=8, x0=0, x1=2
 C, tp=8, ts=8, x0=0, x1=0
->ELAPSED 8 @ 8<
+>ELAPSED 8<
 A, tp=9, ts=10, x0=3, x1=0
 A, tp=9, ts=10, x0=2, x1=1
 B, tp=9, ts=10, x0=3, x1=1
 B, tp=9, ts=10, x0=2, x1=2
 C, tp=9, ts=10, x0=1, x1=2
->ELAPSED 9 @ 10<
+>ELAPSED 9<
 A, tp=10, ts=11, x0=3, x1=3
 A, tp=10, ts=11, x0=0, x1=1
 B, tp=10, ts=11, x0=1, x1=1
 C, tp=10, ts=11, x0=1, x1=2
->ELAPSED 10 @ 11<
+>ELAPSED 10<
 A, tp=11, ts=12, x0=0, x1=3
 A, tp=11, ts=12, x0=1, x1=2
 B, tp=11, ts=12, x0=1, x1=3
 C, tp=11, ts=12, x0=2, x1=2
->ELAPSED 11 @ 12<
+>ELAPSED 11<
 A, tp=12, ts=12, x0=1, x1=3
 A, tp=12, ts=12, x0=1, x1=3
 B, tp=12, ts=12, x0=0, x1=1
 B, tp=12, ts=12, x0=0, x1=2
 C, tp=12, ts=12, x0=3, x1=0
->ELAPSED 12 @ 12<
+>ELAPSED 12<
 A, tp=13, ts=13, x0=0, x1=3
 B, tp=13, ts=13, x0=0, x1=3
 C, tp=13, ts=13, x0=2, x1=1
->ELAPSED 13 @ 13<
+>ELAPSED 13<
 A, tp=14, ts=14, x0=0, x1=2
 B, tp=14, ts=14, x0=0, x1=3
 C, tp=14, ts=14, x0=0, x1=1
->ELAPSED 14 @ 14<
+>ELAPSED 14<
 A, tp=15, ts=15, x0=0, x1=2
 A, tp=15, ts=15, x0=0, x1=1
 B, tp=15, ts=15, x0=1, x1=0
 B, tp=15, ts=15, x0=1, x1=1
 C, tp=15, ts=15, x0=1, x1=1
->ELAPSED 15 @ 15<
+>ELAPSED 15<
 A, tp=16, ts=16, x0=0, x1=1
 B, tp=16, ts=16, x0=0, x1=0
 C, tp=16, ts=16, x0=1, x1=3
->ELAPSED 16 @ 16<
+>ELAPSED 16<
 A, tp=17, ts=17, x0=0, x1=0
 B, tp=17, ts=17, x0=0, x1=2
 B, tp=17, ts=17, x0=3, x1=1
 C, tp=17, ts=17, x0=0, x1=2
->ELAPSED 17 @ 17<
+>ELAPSED 17<
 A, tp=18, ts=17, x0=0, x1=2
 B, tp=18, ts=17, x0=1, x1=1
 B, tp=18, ts=17, x0=3, x1=3
 C, tp=18, ts=17, x0=2, x1=0
->ELAPSED 18 @ 17<
+>ELAPSED 18<
 A, tp=19, ts=18, x0=3, x1=1
 A, tp=19, ts=18, x0=3, x1=1
 B, tp=19, ts=18, x0=3, x1=1
 C, tp=19, ts=18, x0=3, x1=3
->ELAPSED 19 @ 18<
+>ELAPSED 19<
 A, tp=20, ts=19, x0=2, x1=0
 B, tp=20, ts=19, x0=2, x1=0
 C, tp=20, ts=19, x0=2, x1=2
->ELAPSED 20 @ 19<
+>ELAPSED 20<
 A, tp=21, ts=20, x0=1, x1=2
 A, tp=21, ts=20, x0=2, x1=3
 B, tp=21, ts=20, x0=0, x1=3
 B, tp=21, ts=20, x0=2, x1=0
 C, tp=21, ts=20, x0=0, x1=2
->ELAPSED 21 @ 20<
+>ELAPSED 21<
 A, tp=22, ts=21, x0=3, x1=0
 B, tp=22, ts=21, x0=0, x1=1
 B, tp=22, ts=21, x0=0, x1=3
 C, tp=22, ts=21, x0=3, x1=3
->ELAPSED 22 @ 21<
+>ELAPSED 22<
 A, tp=23, ts=22, x0=3, x1=3
 B, tp=23, ts=22, x0=2, x1=1
 B, tp=23, ts=22, x0=2, x1=3
 C, tp=23, ts=22, x0=1, x1=3
->ELAPSED 23 @ 22<
+>ELAPSED 23<
 A, tp=24, ts=22, x0=1, x1=3
 A, tp=24, ts=22, x0=0, x1=0
 B, tp=24, ts=22, x0=0, x1=3
 C, tp=24, ts=22, x0=3, x1=2
->ELAPSED 24 @ 22<
+>ELAPSED 24<
 A, tp=25, ts=24, x0=1, x1=2
 A, tp=25, ts=24, x0=3, x1=1
 B, tp=25, ts=24, x0=3, x1=0
 C, tp=25, ts=24, x0=0, x1=3
->ELAPSED 25 @ 24<
+>ELAPSED 25<
 A, tp=26, ts=25, x0=3, x1=2
 B, tp=26, ts=25, x0=3, x1=1
 B, tp=26, ts=25, x0=0, x1=1
 C, tp=26, ts=25, x0=3, x1=1
->ELAPSED 26 @ 25<
+>ELAPSED 26<
 A, tp=27, ts=27, x0=2, x1=0
 B, tp=27, ts=27, x0=1, x1=2
 C, tp=27, ts=27, x0=1, x1=2
->ELAPSED 27 @ 27<
+>ELAPSED 27<
 A, tp=28, ts=29, x0=0, x1=1
 B, tp=28, ts=29, x0=0, x1=1
 C, tp=28, ts=29, x0=0, x1=1
->ELAPSED 28 @ 29<
+>ELAPSED 28<
 A, tp=29, ts=30, x0=2, x1=1
 A, tp=29, ts=30, x0=1, x1=1
 B, tp=29, ts=30, x0=3, x1=3
 C, tp=29, ts=30, x0=0, x1=1
->ELAPSED 29 @ 30<
+>ELAPSED 29<
 A, tp=30, ts=30, x0=0, x1=2
 A, tp=30, ts=30, x0=1, x1=0
 B, tp=30, ts=30, x0=2, x1=0
 C, tp=30, ts=30, x0=2, x1=1
->ELAPSED 30 @ 30<
+>ELAPSED 30<
 A, tp=31, ts=32, x0=3, x1=1
 B, tp=31, ts=32, x0=2, x1=1
 C, tp=31, ts=32, x0=2, x1=3
->ELAPSED 31 @ 32<
+>ELAPSED 31<
 A, tp=32, ts=33, x0=2, x1=2
 B, tp=32, ts=33, x0=3, x1=1
 B, tp=32, ts=33, x0=1, x1=0
 C, tp=32, ts=33, x0=0, x1=3
->ELAPSED 32 @ 33<
+>ELAPSED 32<
 A, tp=33, ts=34, x0=1, x1=3
 A, tp=33, ts=34, x0=3, x1=1
 B, tp=33, ts=34, x0=0, x1=0
 C, tp=33, ts=34, x0=3, x1=0
->ELAPSED 33 @ 34<
+>ELAPSED 33<
 A, tp=34, ts=35, x0=1, x1=3
 B, tp=34, ts=35, x0=2, x1=0
 C, tp=34, ts=35, x0=1, x1=2
->ELAPSED 34 @ 35<
+>ELAPSED 34<
 A, tp=35, ts=36, x0=0, x1=3
 B, tp=35, ts=36, x0=1, x1=3
 B, tp=35, ts=36, x0=1, x1=1
 C, tp=35, ts=36, x0=1, x1=0
->ELAPSED 35 @ 36<
+>ELAPSED 35<
 A, tp=36, ts=36, x0=3, x1=1
 A, tp=36, ts=36, x0=2, x1=3
 B, tp=36, ts=36, x0=0, x1=3
 B, tp=36, ts=36, x0=3, x1=2
 C, tp=36, ts=36, x0=2, x1=3
->ELAPSED 36 @ 36<
+>ELAPSED 36<
 A, tp=37, ts=37, x0=2, x1=2
 B, tp=37, ts=37, x0=0, x1=0
 B, tp=37, ts=37, x0=0, x1=3
 C, tp=37, ts=37, x0=2, x1=1
->ELAPSED 37 @ 37<
+>ELAPSED 37<
 A, tp=38, ts=38, x0=1, x1=1
 B, tp=38, ts=38, x0=2, x1=2
 C, tp=38, ts=38, x0=1, x1=2
->ELAPSED 38 @ 38<
+>ELAPSED 38<
 A, tp=39, ts=40, x0=1, x1=3
 B, tp=39, ts=40, x0=2, x1=2
 B, tp=39, ts=40, x0=2, x1=1
 C, tp=39, ts=40, x0=1, x1=3
->ELAPSED 39 @ 40<
+>ELAPSED 39<
 A, tp=40, ts=41, x0=2, x1=2
 B, tp=40, ts=41, x0=1, x1=2
 C, tp=40, ts=41, x0=0, x1=2
->ELAPSED 40 @ 41<
+>ELAPSED 40<
 A, tp=41, ts=42, x0=2, x1=1
 A, tp=41, ts=42, x0=2, x1=0
 B, tp=41, ts=42, x0=1, x1=0
 C, tp=41, ts=42, x0=2, x1=3
->ELAPSED 41 @ 42<
+>ELAPSED 41<
 A, tp=42, ts=42, x0=3, x1=2
 B, tp=42, ts=42, x0=3, x1=3
 C, tp=42, ts=42, x0=2, x1=3
->ELAPSED 42 @ 42<
+>ELAPSED 42<
 A, tp=43, ts=43, x0=2, x1=2
 B, tp=43, ts=43, x0=0, x1=3
 B, tp=43, ts=43, x0=1, x1=1
 C, tp=43, ts=43, x0=1, x1=3
->ELAPSED 43 @ 43<
+>ELAPSED 43<
 A, tp=44, ts=44, x0=0, x1=1
 B, tp=44, ts=44, x0=1, x1=3
 B, tp=44, ts=44, x0=3, x1=0
 C, tp=44, ts=44, x0=2, x1=2
->ELAPSED 44 @ 44<
+>ELAPSED 44<
 A, tp=45, ts=46, x0=0, x1=1
 B, tp=45, ts=46, x0=0, x1=1
 B, tp=45, ts=46, x0=2, x1=0
 C, tp=45, ts=46, x0=0, x1=1
->ELAPSED 45 @ 46<
+>ELAPSED 45<
 A, tp=46, ts=47, x0=1, x1=1
 B, tp=46, ts=47, x0=3, x1=0
 C, tp=46, ts=47, x0=1, x1=3
->ELAPSED 46 @ 47<
+>ELAPSED 46<
 A, tp=47, ts=48, x0=2, x1=0
 A, tp=47, ts=48, x0=0, x1=0
 B, tp=47, ts=48, x0=1, x1=3
 B, tp=47, ts=48, x0=1, x1=2
 C, tp=47, ts=48, x0=0, x1=1
->ELAPSED 47 @ 48<
+>ELAPSED 47<
 A, tp=48, ts=48, x0=3, x1=1
 B, tp=48, ts=48, x0=1, x1=0
 C, tp=48, ts=48, x0=1, x1=2
->ELAPSED 48 @ 48<
+>ELAPSED 48<
 A, tp=49, ts=49, x0=1, x1=3
 A, tp=49, ts=49, x0=0, x1=0
 B, tp=49, ts=49, x0=1, x1=1
 C, tp=49, ts=49, x0=3, x1=0
->ELAPSED 49 @ 49<
+>ELAPSED 49<
 A, tp=50, ts=51, x0=0, x1=1
 A, tp=50, ts=51, x0=2, x1=2
 B, tp=50, ts=51, x0=0, x1=3
 C, tp=50, ts=51, x0=2, x1=0
->ELAPSED 50 @ 51<
+>ELAPSED 50<
 A, tp=51, ts=52, x0=0, x1=0
 B, tp=51, ts=52, x0=1, x1=3
 C, tp=51, ts=52, x0=0, x1=0
->ELAPSED 51 @ 52<
+>ELAPSED 51<
 A, tp=52, ts=54, x0=0, x1=3
 B, tp=52, ts=54, x0=2, x1=0
 B, tp=52, ts=54, x0=3, x1=2
 C, tp=52, ts=54, x0=2, x1=3
->ELAPSED 52 @ 54<
+>ELAPSED 52<
 A, tp=53, ts=56, x0=2, x1=1
 B, tp=53, ts=56, x0=3, x1=3
 C, tp=53, ts=56, x0=0, x1=1
->ELAPSED 53 @ 56<
+>ELAPSED 53<
 A, tp=54, ts=56, x0=0, x1=1
 B, tp=54, ts=56, x0=3, x1=2
 B, tp=54, ts=56, x0=2, x1=0
 C, tp=54, ts=56, x0=2, x1=2
->ELAPSED 54 @ 56<
+>ELAPSED 54<
 A, tp=55, ts=57, x0=3, x1=1
 A, tp=55, ts=57, x0=3, x1=2
 B, tp=55, ts=57, x0=2, x1=0
 C, tp=55, ts=57, x0=2, x1=1
->ELAPSED 55 @ 57<
+>ELAPSED 55<
 A, tp=56, ts=58, x0=3, x1=1
 A, tp=56, ts=58, x0=2, x1=2
 B, tp=56, ts=58, x0=0, x1=0
 C, tp=56, ts=58, x0=1, x1=3
->ELAPSED 56 @ 58<
+>ELAPSED 56<
 A, tp=57, ts=60, x0=2, x1=1
 B, tp=57, ts=60, x0=0, x1=2
 B, tp=57, ts=60, x0=1, x1=3
 C, tp=57, ts=60, x0=0, x1=0
->ELAPSED 57 @ 60<
+>ELAPSED 57<
 A, tp=58, ts=61, x0=0, x1=1
 B, tp=58, ts=61, x0=0, x1=1
 B, tp=58, ts=61, x0=0, x1=2
 C, tp=58, ts=61, x0=2, x1=3
->ELAPSED 58 @ 61<
+>ELAPSED 58<
 A, tp=59, ts=62, x0=3, x1=3
 B, tp=59, ts=62, x0=1, x1=1
 B, tp=59, ts=62, x0=2, x1=3
 C, tp=59, ts=62, x0=1, x1=3
->ELAPSED 59 @ 62<
+>ELAPSED 59<
 A, tp=60, ts=62, x0=0, x1=1
 A, tp=60, ts=62, x0=2, x1=3
 B, tp=60, ts=62, x0=0, x1=0
 B, tp=60, ts=62, x0=2, x1=3
 C, tp=60, ts=62, x0=2, x1=2
->ELAPSED 60 @ 62<
+>ELAPSED 60<
 A, tp=61, ts=64, x0=1, x1=2
 A, tp=61, ts=64, x0=1, x1=0
 B, tp=61, ts=64, x0=1, x1=3
 B, tp=61, ts=64, x0=3, x1=2
 C, tp=61, ts=64, x0=0, x1=0
->ELAPSED 61 @ 64<
+>ELAPSED 61<
 A, tp=62, ts=65, x0=1, x1=2
 B, tp=62, ts=65, x0=1, x1=3
 B, tp=62, ts=65, x0=2, x1=2
 C, tp=62, ts=65, x0=3, x1=2
->ELAPSED 62 @ 65<
+>ELAPSED 62<
 A, tp=63, ts=67, x0=0, x1=2
 A, tp=63, ts=67, x0=3, x1=1
 B, tp=63, ts=67, x0=2, x1=2
 B, tp=63, ts=67, x0=1, x1=3
 C, tp=63, ts=67, x0=2, x1=3
->ELAPSED 63 @ 67<
+>ELAPSED 63<
 A, tp=64, ts=69, x0=0, x1=0
 A, tp=64, ts=69, x0=0, x1=0
 B, tp=64, ts=69, x0=1, x1=3
 C, tp=64, ts=69, x0=2, x1=1
->ELAPSED 64 @ 69<
+>ELAPSED 64<
 A, tp=65, ts=70, x0=1, x1=0
 B, tp=65, ts=70, x0=2, x1=3
 C, tp=65, ts=70, x0=2, x1=3
->ELAPSED 65 @ 70<
+>ELAPSED 65<
 A, tp=66, ts=70, x0=2, x1=0
 B, tp=66, ts=70, x0=0, x1=3
 C, tp=66, ts=70, x0=0, x1=3
->ELAPSED 66 @ 70<
+>ELAPSED 66<
 A, tp=67, ts=71, x0=1, x1=0
 A, tp=67, ts=71, x0=1, x1=1
 B, tp=67, ts=71, x0=1, x1=2
 C, tp=67, ts=71, x0=2, x1=3
->ELAPSED 67 @ 71<
+>ELAPSED 67<
 A, tp=68, ts=73, x0=1, x1=0
 B, tp=68, ts=73, x0=1, x1=3
 B, tp=68, ts=73, x0=1, x1=3
 C, tp=68, ts=73, x0=2, x1=2
->ELAPSED 68 @ 73<
+>ELAPSED 68<
 A, tp=69, ts=74, x0=2, x1=2
 B, tp=69, ts=74, x0=3, x1=2
 B, tp=69, ts=74, x0=1, x1=3
 C, tp=69, ts=74, x0=3, x1=0
->ELAPSED 69 @ 74<
+>ELAPSED 69<
 A, tp=70, ts=75, x0=3, x1=0
 B, tp=70, ts=75, x0=2, x1=3
 C, tp=70, ts=75, x0=3, x1=1
->ELAPSED 70 @ 75<
+>ELAPSED 70<
 A, tp=71, ts=76, x0=2, x1=1
 B, tp=71, ts=76, x0=2, x1=1
 C, tp=71, ts=76, x0=3, x1=1
->ELAPSED 71 @ 76<
+>ELAPSED 71<
 A, tp=72, ts=76, x0=2, x1=2
 B, tp=72, ts=76, x0=1, x1=1
 B, tp=72, ts=76, x0=1, x1=1
 C, tp=72, ts=76, x0=2, x1=0
->ELAPSED 72 @ 76<
+>ELAPSED 72<
 A, tp=73, ts=78, x0=2, x1=2
 A, tp=73, ts=78, x0=0, x1=0
 B, tp=73, ts=78, x0=2, x1=1
 C, tp=73, ts=78, x0=1, x1=3
->ELAPSED 73 @ 78<
+>ELAPSED 73<
 A, tp=74, ts=79, x0=0, x1=3
 B, tp=74, ts=79, x0=2, x1=2
 C, tp=74, ts=79, x0=3, x1=3
->ELAPSED 74 @ 79<
+>ELAPSED 74<
 A, tp=75, ts=80, x0=3, x1=0
 A, tp=75, ts=80, x0=0, x1=1
 B, tp=75, ts=80, x0=2, x1=0
 B, tp=75, ts=80, x0=1, x1=2
 C, tp=75, ts=80, x0=3, x1=3
->ELAPSED 75 @ 80<
+>ELAPSED 75<
 A, tp=76, ts=81, x0=0, x1=0
 B, tp=76, ts=81, x0=1, x1=3
 C, tp=76, ts=81, x0=0, x1=1
->ELAPSED 76 @ 81<
+>ELAPSED 76<
 A, tp=77, ts=82, x0=2, x1=1
 B, tp=77, ts=82, x0=0, x1=0
 B, tp=77, ts=82, x0=2, x1=2
 C, tp=77, ts=82, x0=1, x1=0
->ELAPSED 77 @ 82<
+>ELAPSED 77<
 A, tp=78, ts=82, x0=0, x1=0
 B, tp=78, ts=82, x0=3, x1=0
 C, tp=78, ts=82, x0=2, x1=2
->ELAPSED 78 @ 82<
+>ELAPSED 78<
 A, tp=79, ts=83, x0=1, x1=0
 B, tp=79, ts=83, x0=3, x1=0
 B, tp=79, ts=83, x0=2, x1=2
 C, tp=79, ts=83, x0=1, x1=1
->ELAPSED 79 @ 83<
+>ELAPSED 79<
 A, tp=80, ts=84, x0=0, x1=3
 A, tp=80, ts=84, x0=0, x1=2
 B, tp=80, ts=84, x0=3, x1=0
 C, tp=80, ts=84, x0=2, x1=2
->ELAPSED 80 @ 84<
+>ELAPSED 80<
 A, tp=81, ts=85, x0=3, x1=2
 A, tp=81, ts=85, x0=2, x1=3
 B, tp=81, ts=85, x0=3, x1=0
 C, tp=81, ts=85, x0=1, x1=1
->ELAPSED 81 @ 85<
+>ELAPSED 81<
 A, tp=82, ts=86, x0=2, x1=2
 A, tp=82, ts=86, x0=1, x1=2
 B, tp=82, ts=86, x0=3, x1=0
 C, tp=82, ts=86, x0=2, x1=0
->ELAPSED 82 @ 86<
+>ELAPSED 82<
 A, tp=83, ts=87, x0=1, x1=2
 A, tp=83, ts=87, x0=2, x1=0
 B, tp=83, ts=87, x0=2, x1=3
 B, tp=83, ts=87, x0=1, x1=0
 C, tp=83, ts=87, x0=3, x1=3
->ELAPSED 83 @ 87<
+>ELAPSED 83<
 A, tp=84, ts=87, x0=2, x1=1
 A, tp=84, ts=87, x0=3, x1=0
 B, tp=84, ts=87, x0=0, x1=0
 B, tp=84, ts=87, x0=0, x1=0
 C, tp=84, ts=87, x0=2, x1=2
->ELAPSED 84 @ 87<
+>ELAPSED 84<
 A, tp=85, ts=88, x0=0, x1=1
 A, tp=85, ts=88, x0=1, x1=0
 B, tp=85, ts=88, x0=1, x1=3
 B, tp=85, ts=88, x0=1, x1=0
 C, tp=85, ts=88, x0=2, x1=2
->ELAPSED 85 @ 88<
+>ELAPSED 85<
 A, tp=86, ts=89, x0=1, x1=1
 B, tp=86, ts=89, x0=2, x1=3
 B, tp=86, ts=89, x0=0, x1=0
 C, tp=86, ts=89, x0=2, x1=2
->ELAPSED 86 @ 89<
+>ELAPSED 86<
 A, tp=87, ts=90, x0=3, x1=1
 B, tp=87, ts=90, x0=2, x1=2
 B, tp=87, ts=90, x0=3, x1=0
 C, tp=87, ts=90, x0=1, x1=0
->ELAPSED 87 @ 90<
+>ELAPSED 87<
 A, tp=88, ts=91, x0=3, x1=2
 B, tp=88, ts=91, x0=3, x1=2
 B, tp=88, ts=91, x0=2, x1=2
 C, tp=88, ts=91, x0=1, x1=2
->ELAPSED 88 @ 91<
+>ELAPSED 88<
 A, tp=89, ts=93, x0=3, x1=3
 B, tp=89, ts=93, x0=3, x1=1
 C, tp=89, ts=93, x0=2, x1=3
->ELAPSED 89 @ 93<
+>ELAPSED 89<
 A, tp=90, ts=93, x0=2, x1=0
 B, tp=90, ts=93, x0=3, x1=1
 C, tp=90, ts=93, x0=2, x1=3
->ELAPSED 90 @ 93<
+>ELAPSED 90<
 A, tp=91, ts=95, x0=0, x1=2
 B, tp=91, ts=95, x0=0, x1=1
 C, tp=91, ts=95, x0=1, x1=0
->ELAPSED 91 @ 95<
+>ELAPSED 91<
 A, tp=92, ts=96, x0=0, x1=2
 A, tp=92, ts=96, x0=0, x1=2
 B, tp=92, ts=96, x0=3, x1=2
 B, tp=92, ts=96, x0=0, x1=3
 C, tp=92, ts=96, x0=3, x1=2
->ELAPSED 92 @ 96<
+>ELAPSED 92<
 A, tp=93, ts=98, x0=1, x1=1
 A, tp=93, ts=98, x0=0, x1=3
 B, tp=93, ts=98, x0=0, x1=3
 C, tp=93, ts=98, x0=1, x1=0
->ELAPSED 93 @ 98<
+>ELAPSED 93<
 A, tp=94, ts=99, x0=3, x1=2
 A, tp=94, ts=99, x0=0, x1=1
 B, tp=94, ts=99, x0=2, x1=0
 B, tp=94, ts=99, x0=3, x1=0
 C, tp=94, ts=99, x0=0, x1=3
->ELAPSED 94 @ 99<
+>ELAPSED 94<
 A, tp=95, ts=100, x0=1, x1=1
 A, tp=95, ts=100, x0=3, x1=2
 B, tp=95, ts=100, x0=3, x1=2
 B, tp=95, ts=100, x0=0, x1=0
 C, tp=95, ts=100, x0=0, x1=3
->ELAPSED 95 @ 100<
+>ELAPSED 95<
 A, tp=96, ts=100, x0=1, x1=1
 A, tp=96, ts=100, x0=2, x1=3
 B, tp=96, ts=100, x0=2, x1=0
 C, tp=96, ts=100, x0=3, x1=3
->ELAPSED 96 @ 100<
+>ELAPSED 96<
 A, tp=97, ts=101, x0=0, x1=0
 A, tp=97, ts=101, x0=3, x1=0
 B, tp=97, ts=101, x0=0, x1=0
 B, tp=97, ts=101, x0=1, x1=3
 C, tp=97, ts=101, x0=3, x1=0
->ELAPSED 97 @ 101<
+>ELAPSED 97<
 A, tp=98, ts=103, x0=3, x1=1
 A, tp=98, ts=103, x0=1, x1=2
 B, tp=98, ts=103, x0=1, x1=3
 B, tp=98, ts=103, x0=2, x1=0
 C, tp=98, ts=103, x0=1, x1=1
->ELAPSED 98 @ 103<
+>ELAPSED 98<
 A, tp=99, ts=105, x0=0, x1=0
 A, tp=99, ts=105, x0=2, x1=1
 B, tp=99, ts=105, x0=0, x1=1
 B, tp=99, ts=105, x0=2, x1=2
 C, tp=99, ts=105, x0=1, x1=0
->ELAPSED 99 @ 105<
+>ELAPSED 99<
 A, tp=100, ts=106, x0=3, x1=2
 A, tp=100, ts=106, x0=0, x1=3
 B, tp=100, ts=106, x0=1, x1=0
 C, tp=100, ts=106, x0=3, x1=2
->ELAPSED 100 @ 106<
+>ELAPSED 100<
 A, tp=101, ts=107, x0=1, x1=2
 A, tp=101, ts=107, x0=3, x1=3
 B, tp=101, ts=107, x0=3, x1=2
 B, tp=101, ts=107, x0=0, x1=3
 C, tp=101, ts=107, x0=3, x1=0
->ELAPSED 101 @ 107<
+>ELAPSED 101<
 A, tp=102, ts=107, x0=2, x1=0
 A, tp=102, ts=107, x0=3, x1=2
 B, tp=102, ts=107, x0=2, x1=3
 C, tp=102, ts=107, x0=1, x1=1
->ELAPSED 102 @ 107<
+>ELAPSED 102<
 A, tp=103, ts=108, x0=3, x1=2
 B, tp=103, ts=108, x0=0, x1=3
 B, tp=103, ts=108, x0=2, x1=3
 C, tp=103, ts=108, x0=0, x1=1
->ELAPSED 103 @ 108<
+>ELAPSED 103<
 A, tp=104, ts=109, x0=0, x1=3
 B, tp=104, ts=109, x0=2, x1=1
 B, tp=104, ts=109, x0=3, x1=2
 C, tp=104, ts=109, x0=1, x1=2
->ELAPSED 104 @ 109<
+>ELAPSED 104<
 A, tp=105, ts=110, x0=1, x1=2
 A, tp=105, ts=110, x0=0, x1=1
 B, tp=105, ts=110, x0=2, x1=2
 B, tp=105, ts=110, x0=2, x1=0
 C, tp=105, ts=110, x0=0, x1=0
->ELAPSED 105 @ 110<
+>ELAPSED 105<
 A, tp=106, ts=112, x0=1, x1=0
 B, tp=106, ts=112, x0=2, x1=1
 B, tp=106, ts=112, x0=0, x1=0
 C, tp=106, ts=112, x0=1, x1=3
->ELAPSED 106 @ 112<
+>ELAPSED 106<
 A, tp=107, ts=114, x0=1, x1=3
 B, tp=107, ts=114, x0=0, x1=2
 C, tp=107, ts=114, x0=0, x1=3
->ELAPSED 107 @ 114<
+>ELAPSED 107<
 A, tp=108, ts=114, x0=2, x1=3
 B, tp=108, ts=114, x0=3, x1=1
 C, tp=108, ts=114, x0=3, x1=1
->ELAPSED 108 @ 114<
+>ELAPSED 108<
 A, tp=109, ts=116, x0=3, x1=2
 A, tp=109, ts=116, x0=2, x1=0
 B, tp=109, ts=116, x0=2, x1=1
 B, tp=109, ts=116, x0=3, x1=3
 C, tp=109, ts=116, x0=0, x1=3
->ELAPSED 109 @ 116<
+>ELAPSED 109<
 A, tp=110, ts=117, x0=2, x1=0
 A, tp=110, ts=117, x0=2, x1=0
 B, tp=110, ts=117, x0=1, x1=0
 B, tp=110, ts=117, x0=1, x1=1
 C, tp=110, ts=117, x0=3, x1=0
->ELAPSED 110 @ 117<
+>ELAPSED 110<
 A, tp=111, ts=118, x0=1, x1=3
 A, tp=111, ts=118, x0=3, x1=1
 B, tp=111, ts=118, x0=1, x1=2
 B, tp=111, ts=118, x0=3, x1=3
 C, tp=111, ts=118, x0=0, x1=3
->ELAPSED 111 @ 118<
+>ELAPSED 111<
 A, tp=112, ts=120, x0=3, x1=3
 A, tp=112, ts=120, x0=0, x1=2
 B, tp=112, ts=120, x0=3, x1=1
 B, tp=112, ts=120, x0=1, x1=1
 C, tp=112, ts=120, x0=0, x1=0
->ELAPSED 112 @ 120<
+>ELAPSED 112<
 A, tp=113, ts=122, x0=0, x1=2
 B, tp=113, ts=122, x0=3, x1=1
 B, tp=113, ts=122, x0=0, x1=2
 C, tp=113, ts=122, x0=3, x1=2
->ELAPSED 113 @ 122<
+>ELAPSED 113<
 A, tp=114, ts=122, x0=3, x1=0
 B, tp=114, ts=122, x0=2, x1=1
 B, tp=114, ts=122, x0=3, x1=2
 C, tp=114, ts=122, x0=3, x1=1
->ELAPSED 114 @ 122<
+>ELAPSED 114<
 A, tp=115, ts=123, x0=2, x1=0
 A, tp=115, ts=123, x0=0, x1=1
 B, tp=115, ts=123, x0=1, x1=2
 B, tp=115, ts=123, x0=0, x1=2
 C, tp=115, ts=123, x0=2, x1=2
->ELAPSED 115 @ 123<
+>ELAPSED 115<
 A, tp=116, ts=124, x0=2, x1=0
 B, tp=116, ts=124, x0=0, x1=1
 B, tp=116, ts=124, x0=0, x1=2
 C, tp=116, ts=124, x0=3, x1=1
->ELAPSED 116 @ 124<
+>ELAPSED 116<
 A, tp=117, ts=125, x0=2, x1=1
 A, tp=117, ts=125, x0=1, x1=3
 B, tp=117, ts=125, x0=3, x1=0
 C, tp=117, ts=125, x0=2, x1=0
->ELAPSED 117 @ 125<
+>ELAPSED 117<
 A, tp=118, ts=126, x0=1, x1=3
 A, tp=118, ts=126, x0=3, x1=1
 B, tp=118, ts=126, x0=3, x1=0
 C, tp=118, ts=126, x0=2, x1=1
->ELAPSED 118 @ 126<
+>ELAPSED 118<
 A, tp=119, ts=127, x0=1, x1=0
 A, tp=119, ts=127, x0=1, x1=0
 B, tp=119, ts=127, x0=1, x1=1
 B, tp=119, ts=127, x0=3, x1=3
 C, tp=119, ts=127, x0=0, x1=3
->ELAPSED 119 @ 127<
+>ELAPSED 119<

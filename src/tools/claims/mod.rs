@@ -23,11 +23,13 @@
 //!   second exceeds its timestamp by more than L (suite D's lateness rule).
 //!   Claims come in tp order; falsified by events published more than L late.
 //!
-//! Claims are emitted as `>ELAPSED <tp> @ <ts><` (consumed by the per-time-point
-//! branches and ooomon) and/or rebuilt into the contiguous settled prefix as
+//! Claims are emitted as `>ELAPSED <tp><` (consumed by the per-time-point
+//! branches) and/or rebuilt into the contiguous settled prefix as
 //! `>WATERMARK <tp><`, where a watermark w settles every tp < w (the capability
-//! downgrade of the development branch). The decorated spelling is
-//! MonitoringFace's; every monitor also reads it. Excluded ranges are never
+//! downgrade of the development branch). A claim gives no timestamp: a claimed
+//! time point without events stays without one. The decorated spelling is
+//! MonitoringFace's; tools that still write or need `>ELAPSED <tp> @ <ts><`
+//! (ooomon among them) do not read these claims. Excluded ranges are never
 //! claimed, so the watermark rebuild stops at the first one by design.
 //!
 //! The generator sees every fact after every claim it made, so it also counts
@@ -45,7 +47,7 @@ pub use audit::{run_audit, AuditReport};
 pub use engine::{run_generate, Claim, GenConfig, GenReport, GenSink, ViolationRec};
 pub use measure::{run_measure, MeasureReport, Thresholds};
 
-use crate::parser::csv_parser::scan_tp_ts;
+use crate::parser::csv_parser::{parser_extended_wrapper, scan_tp_ts, ParserReturn};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Lines};
@@ -239,17 +241,17 @@ impl Universe {
 pub enum ClaimLine {
     /// `watermark w` / `>WATERMARK w<`: every tp < w is settled.
     Watermark(i64),
-    /// `elapsed tp @ ts` / `>ELAPSED tp @ ts<`: exactly this time point is settled.
-    Elapsed { tp: usize, ts: usize },
+    /// `elapsed tp` / `>ELAPSED tp<`: exactly this time point is settled. It
+    /// gives no timestamp.
+    Elapsed(usize),
 }
 
-/// The decorated spelling every monitor reads (MonitoringFace's):
-/// `>WATERMARK w<` and `>ELAPSED tp @ ts<`.
+/// The decorated spelling: `>WATERMARK w<` and `>ELAPSED tp<`.
 impl std::fmt::Display for ClaimLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ClaimLine::Watermark(w) => write!(f, ">WATERMARK {w}<"),
-            ClaimLine::Elapsed { tp, ts } => write!(f, ">ELAPSED {tp} @ {ts}<"),
+            ClaimLine::Elapsed(tp) => write!(f, ">ELAPSED {tp}<"),
         }
     }
 }
@@ -261,17 +263,20 @@ pub enum Line<'a> {
     /// A fact without a timestamp; claims need one.
     Untimed { tp: usize },
     Claim(ClaimLine),
+    /// A claim the monitor refuses, with the reason (`>ELAPSED tp @ ts<`).
+    Refused(&'static str),
     Other,
 }
 
-/// Classifies a line with the monitor's own `tp=`/`ts=` grammar.
+/// Classifies a line with the monitor's own grammar.
 pub fn classify(line: &str) -> Line<'_> {
     match scan_tp_ts(line) {
         Some((tp, Some(ts))) => Line::Data { tp, ts, pred: predicate(line) },
         Some((tp, None)) => Line::Untimed { tp },
         None => match parse_claim_line(line) {
-            Some(c) => Line::Claim(c),
-            None => Line::Other,
+            Ok(Some(c)) => Line::Claim(c),
+            Ok(None) => Line::Other,
+            Err(why) => Line::Refused(why),
         },
     }
 }
@@ -287,37 +292,16 @@ fn predicate(line: &str) -> &str {
     strip_step_prefix(line.split(',').next().unwrap_or("").trim()).trim()
 }
 
-fn keyword<'a>(kw: &str, s: &'a str) -> Option<&'a str> {
-    match s.get(..kw.len()) {
-        Some(head) if head.eq_ignore_ascii_case(kw) => Some(&s[kw.len()..]),
-        _ => None,
+/// The claim on a line, read by the monitor's own line parser: `Ok(None)` for
+/// a line that is no claim, `Err` with the reason for a claim the monitor
+/// refuses.
+pub fn parse_claim_line(line: &str) -> Result<Option<ClaimLine>, &'static str> {
+    match parser_extended_wrapper(line) {
+        ParserReturn::Watermark(w) => Ok(Some(ClaimLine::Watermark(w))),
+        ParserReturn::Elapsed(tp) => Ok(Some(ClaimLine::Elapsed(tp))),
+        ParserReturn::Refused(why) => Err(why),
+        ParserReturn::Data(..) | ParserReturn::Error(_) => Ok(None),
     }
-}
-
-/// Parses the watermark and elapse lines of the trace grammar: an optional
-/// step-counter prefix (`12'`), an optional `>`, the keyword, the number(s),
-/// an optional `<`, and nothing else.
-pub fn parse_claim_line(line: &str) -> Option<ClaimLine> {
-    let s = strip_step_prefix(line.trim());
-    let s = s.strip_prefix('>').unwrap_or(s).trim_start();
-    let s = s.strip_suffix('<').unwrap_or(s).trim_end();
-    if let Some(rest) = keyword("watermark", s) {
-        let rest = rest.trim();
-        let digits = rest.strip_prefix('-').unwrap_or(rest);
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        return rest.parse().ok().map(ClaimLine::Watermark);
-    }
-    if let Some(rest) = keyword("elapsed", s) {
-        let (a, b) = rest.split_once('@')?;
-        let (a, b) = (a.trim(), b.trim());
-        if a.is_empty() || b.is_empty() || !a.bytes().chain(b.bytes()).all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        return Some(ClaimLine::Elapsed { tp: a.parse().ok()?, ts: b.parse().ok()? });
-    }
-    None
 }
 
 /// Error for receipt times that go backwards: the precondition of every rule.
@@ -431,7 +415,11 @@ pub fn parse_claims_record(line: &str) -> Option<Result<(u64, String), String>> 
     let mut parts = line.splitn(3, '\t');
     let (pos, utter, text) = (parts.next(), parts.next(), parts.next());
     Some(match (pos.and_then(|p| p.parse::<u64>().ok()), utter.and_then(|u| u.parse::<u64>().ok()), text) {
-        (Some(p), Some(_), Some(t)) if parse_claim_line(t).is_some() => Ok((p, t.to_string())),
+        (Some(p), Some(_), Some(t)) => match parse_claim_line(t) {
+            Ok(Some(_)) => Ok((p, t.to_string())),
+            Ok(None) => Err(format!("malformed claims line: {line:?}")),
+            Err(why) => Err(format!("claims line {line:?}: {why}")),
+        },
         _ => Err(format!("malformed claims line: {line:?}")),
     })
 }

@@ -316,7 +316,7 @@ fn generate(a: GenerateArgs) -> Result<(), String> {
     if let Some(w) = &mut sink.claims_out {
         writeln!(
             w,
-            "# claim_gen claims v1\ttrace={}\tarrival_grace_ms={:?}\tfrontier_grace_s={:?}\tpublication_grace_s={:?}\tflush={}\tformat={}",
+            "# claim_gen claims v2\ttrace={}\tarrival_grace_ms={:?}\tfrontier_grace_s={:?}\tpublication_grace_s={:?}\tflush={}\tformat={}",
             a.input.trace.display(),
             cfg.arrival_grace_ms,
             cfg.frontier_grace_s,

@@ -3,7 +3,8 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervalsReturn, ObservationSequence, TimeSeq,
 };
-use crate::operators::temporal_shared_functions::build_range;
+use crate::operators::temporal_shared_functions::{build_range, message_selector, with_undated_neighbours};
+use crate::progress::time_message::TimeMessage;
 use crate::timeunits::TimeInterval;
 use std::ops::Range;
 
@@ -57,6 +58,46 @@ pub(crate) fn eventually_relevant_range_a_inf(
         InfinityIntervalsReturn::Interval(a, b) => Some(build_range(a..b + 1, tp)),
         _ => Some(tp..tp),
     }
+}
+
+/// The selector of an UNTIL sweep over the time message `m` (UNTIL and its
+/// aggregation): the time points whose alphas a timestamp of `m` can reach.
+pub(crate) fn until_message_selector(
+    m: &TimeMessage,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+) -> Option<Range<usize>> {
+    let (lower, upper) = m.future_bounds(&interval);
+    message_selector(m, |t| {
+        if interval.is_infinite() {
+            eventually_relevant_range_a_inf(lower, obs_seq, t)
+        } else if interval.get_start() == 0 {
+            eventually_relevant_range_0_b(lower, upper, obs_seq, t)
+        } else {
+            eventually_relevant_range_a_b(lower, upper, obs_seq, t)
+        }
+    })
+}
+
+/// The selector of an EVENTUALLY sweep over the time message `m` (EVENTUALLY
+/// and its aggregation): the time points whose betas a timestamp of `m` can
+/// reach, and under a bounded window those at the time points without a
+/// timestamp next to one.
+pub(crate) fn eventually_message_selector(
+    m: &TimeMessage,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+) -> Option<Range<usize>> {
+    let (lower, upper) = m.future_bounds(&interval);
+    message_selector(m, |t| {
+        if interval.is_infinite() {
+            eventually_relevant_range_a_inf(lower, obs_seq, t)
+        } else {
+            let relevant_range =
+                if interval.get_start() == 0 { eventually_relevant_range_0_b } else { eventually_relevant_range_a_b };
+            relevant_range(lower, upper, obs_seq, t).map(|range| with_undated_neighbours(range, t, obs_seq))
+        }
+    })
 }
 
 pub(crate) fn eventually_relevant_range_0_b_special(
@@ -154,14 +195,15 @@ pub(crate) fn safe_cut_off_succ(
     }
 }
 
-/// The release boundary of a settled region `[lo, hi]`: `safe_cut_off_succ`
-/// probed at `hi + 1` when that time-point is DATED, and at `hi` otherwise.
+/// The release boundary of a settled stretch `[lo, hi]`: `safe_cut_off_succ`
+/// probed at `hi + 1` when that time-point has a timestamp, and at `hi`
+/// otherwise.
 ///
-/// Probing at `hi` waits for the region's own top: a position `p` is released
+/// Probing at `hi` waits for the stretch's own top: a position `p` is released
 /// once `ts(p) + b < ts(hi)`. But `hi + 1` is the first time-point above the
-/// region and timestamps never decrease, so once its timestamp is known (its
-/// first fact or its claim carried it), every time-point outside the region
-/// has a timestamp of at least `ts(hi + 1)`. A position whose window ends
+/// stretch and timestamps never decrease, so once its timestamp is known (a
+/// fact line carried it), every time-point outside the stretch has a
+/// timestamp of at least `ts(hi + 1)`. A position whose window ends
 /// strictly below `ts(hi + 1)` then has its whole window inside `[p, hi]`,
 /// which is settled, so it is final although `hi + 1` itself is still live.
 /// This is the rule of the limit: closing a window needs the next

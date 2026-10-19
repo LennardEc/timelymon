@@ -102,9 +102,9 @@ impl Dates {
 pub(crate) struct Window {
     pub(crate) a: usize,
     pub(crate) b: Option<usize>,
-    /// --tp-eq-ts: every time point is its own timestamp. The dataflow
-    /// constructor sets it only where B and C hold at delivered time points
-    /// alone, whose timestamps the flag fixes; elsewhere the window reads dates.
+    /// --tp-eq-ts: every time point of the trace is its own timestamp, and B
+    /// and C hold at time points of the trace only; without the flag the
+    /// window reads the timestamps the time stream gives.
     pub(crate) tp_eq_ts: bool,
 }
 

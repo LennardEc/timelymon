@@ -1,18 +1,17 @@
-//! Bounded ONCE at a beta whose time point has no timestamp, through the
-//! binary: the dates of the time points next to it bound its timestamp, and
-//! the date that makes its window known places it, in that date's step. A
-//! date updated only the betas whose window reaches it, so such a beta waited
-//! for an update that happened to find its key, which could come after a
-//! watermark had settled its verdicts' time points: ONCE then printed a
-//! verdict below its own output frontier. A consumer that trusts its input
-//! frontier, as every settled-set reader does, lost what that verdict derives
-//! (found by differential testing: EVENTUALLY [0,3] over ONCE [1,2], whose
-//! history went b back from the settled stretch before the verdict came).
+//! Bounded EVENTUALLY at a beta whose time point has no timestamp, through the
+//! binary: the timestamps of the time points next to it bound its timestamp,
+//! and the timestamp that makes its window known places it (extends its run
+//! down to the positions now inside the window), in that timestamp's step.
+//! Before, a new timestamp updated only the betas whose window reaches it, and
+//! such a beta waited for an update that happened to find its key: a later
+//! timestamp whose range reached the key's band, as long as an older run of
+//! the key kept that band low. Once due windows removed the older run, the
+//! verdict came later or never (found by differential testing).
 //!
-//! The input is that case, fed line by line (`-S 1
-//! --progress`); every verdict must come once, before the `SETTLED` line that
-//! covers its time point, and no later than the step of the line whose date
-//! places it. The batch run (`-S 1000`) must give the same set.
+//! The input is such a case, fed line by line (`-S 1 --progress`); every
+//! verdict must come once, before the `SETTLED` line that covers its time
+//! point, and no later than the step of the line whose timestamp places it.
+//! The batch run (`-S 1000`) must give the same set.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -90,38 +89,21 @@ fn check(formula: &str, input: &str, want: &[(usize, &str)], by: &[(usize, &str,
     assert_eq!(run(formula, input, "1000").verdicts, want, "{formula} -S 1000");
 }
 
-/// A(0,2) at 358 and A(2,1) at 357 arrive undated, 359 is dated 610 with
-/// it; 357's date (line 5) bounds 358 to [609, 610], so 360 (611) lies in its
-/// window for ONCE [1,2]. The watermark (line 7) settles 0..=361; the verdict
-/// at 360 came with the fact at 370 (line 8).
-const F8: &str = "A, tp=358, x0=0, x1=2
-A, tp=357, x0=2, x1=1
-A, tp=359, ts=610, x0=1, x1=1
->ELAPSED 360 @ 611<
->ELAPSED 357 @ 609<
->ELAPSED 361 @ 613<
->WATERMARK 362<
-A, tp=370, ts=622, x0=0, x1=1
+/// B(1,3) at 72 arrives without a timestamp after 71 has one (103); 73's
+/// timestamp (line 7) bounds it to [103, 104]: 70 (102) and 71 lie in its
+/// window. 66's timestamp (line 8) reached it only through the run at 60,
+/// which the watermark's due windows remove.
+#[test]
+fn a_timestamp_above_a_beta_without_one_extends_its_run() {
+    let input = "C, tp=65, ts=96, x0=2, x1=1
+B, tp=60, ts=89, x0=1, x1=3
+A, tp=71, ts=103, x0=2, x1=3
+>WATERMARK 65<
+B, tp=72, x0=1, x1=3
+B, tp=70, ts=102, x0=3, x1=2
+A, tp=73, ts=104, x0=2, x1=2
+A, tp=66, ts=96, x0=2, x1=1
 ";
-
-#[test]
-fn a_date_below_an_undated_beta_places_it() {
-    let want = [(359, "(2,1)"), (360, "(0,2)"), (360, "(1,1)"), (360, "(2,1)")];
-    check("ONCE [1,2] A(x0,x1)", F8, &want, &[(360, "(0,2)", 5)]);
-}
-
-/// The aggregation releases 360 once its window is settled (line 7), with the
-/// placed beta counted; it came after its SETTLED line, at the end of input.
-#[test]
-fn the_aggregation_counts_a_placed_undated_beta() {
-    let want = [(359, "(1,1)"), (360, "(1,2)"), (360, "(2,1)")];
-    check("z <- CNT x0; x1 (ONCE [1,2] A(x0,x1))", F8, &want, &[(360, "(1,2)", 7)]);
-}
-
-/// The EVENTUALLY above it reads the verdict at 360 while 357..=359 are still
-/// in its history.
-#[test]
-fn a_consumer_gets_the_verdict_before_its_frontier_passes() {
-    let want: Vec<(usize, &str)> = (357..=360).flat_map(|tp| [(tp, "(0,2)"), (tp, "(1,1)"), (tp, "(2,1)")]).collect();
-    check("EVENTUALLY [0,3] (ONCE [1,2] A(x0,x1))", F8, &want, &[]);
+    let want = [(60, "(1,3)"), (70, "(1,3)"), (70, "(3,2)"), (71, "(1,3)"), (72, "(1,3)")];
+    check("EVENTUALLY [0,2] B(x0,x1)", input, &want, &[(70, "(1,3)", 7), (71, "(1,3)", 7)]);
 }

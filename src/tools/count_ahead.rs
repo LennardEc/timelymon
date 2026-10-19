@@ -103,7 +103,13 @@ fn run_and_evaluate_timely(
 ) -> Option<Vec<usize>> {
     let mut watermarks = Vec::new();
 
-    let segments = parse_file_to_segments(PathBuf::from(data_file.clone()));
+    let segments = match parse_file_to_segments(PathBuf::from(data_file.clone())) {
+        Ok(segments) => segments,
+        Err(e) => {
+            eprintln!("error: cannot read {e}");
+            return None;
+        }
+    };
     let last_is_not_wm = match segments.last() {
         Some(seg) => match seg {
             Epoch(_) => false,

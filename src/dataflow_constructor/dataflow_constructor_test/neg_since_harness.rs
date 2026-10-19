@@ -38,21 +38,18 @@ pub(super) enum Feed {
     /// frontier is the live set, gaps and all.
     Elapsed(u64),
     /// In order, but about one time point in five gets no timestamp: it only
-    /// lies between its dated neighbours. The last one is dated: an undated
-    /// time point after the last dated one exists only for the workers that
-    /// receive something there, or see a frontier beyond it before the inputs
-    /// close, which depends on the schedule (in the plain plan as well).
-    Undated(u64),
-    /// The time points of `Undated(seed)`, each delayed by up to three places
-    /// (the second seed), each input's frontier at its lowest time point not
-    /// yet delivered: a dated time point can arrive after a later one, so the
-    /// nearest date delivered after an undated time point need not be its
-    /// neighbour yet.
-    UndatedShuffled(u64, u64),
-    /// In order, and the time points without facts get no timestamp: gaps.
-    /// Under `--tp-eq-ts` the readers date every fact with its time point, so
-    /// a time point without a timestamp is one the input never delivers.
-    Gaps,
+    /// lies between its neighbours' timestamps. The last one has a timestamp:
+    /// a time point without one after the last timestamp exists only for the
+    /// workers that receive something there, or see a frontier beyond it
+    /// before the inputs close, which depends on the schedule (in the plain
+    /// plan as well).
+    MissingTimestamps(u64),
+    /// The time points of `MissingTimestamps(seed)`, each delayed by up to
+    /// three places (the second seed), each input's frontier at its lowest
+    /// time point not yet delivered: a time point with a timestamp can arrive
+    /// after a later one, so the nearest timestamp delivered after a time
+    /// point without one need not be its neighbour's yet.
+    MissingTimestampsShuffled(u64, u64),
 }
 
 pub(super) struct XorShift(pub(super) u64);
@@ -151,7 +148,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
             order.swap(i, rng.below(i + 1));
         }
     }
-    if let Feed::UndatedShuffled(_, seed) = feed {
+    if let Feed::MissingTimestampsShuffled(_, seed) = feed {
         let mut rng = XorShift(seed | 1);
         let delay: Vec<usize> = order.iter().map(|_| rng.below(4)).collect();
         order.sort_by_key(|&round| (round + delay[round], round));
@@ -189,14 +186,13 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
             let mut data_given = vec![false; rounds.len()];
             let mut time_given = vec![false; rounds.len()];
             let mut steps: Vec<(Option<usize>, Option<usize>)> = Vec::new();
-            let undated = undated_rounds(feed, rounds);
+            let without_timestamp = rounds_without_timestamp(feed, rounds);
             match feed {
                 Feed::Together
                 | Feed::Shuffled(_)
                 | Feed::Elapsed(_)
-                | Feed::Undated(_)
-                | Feed::UndatedShuffled(..)
-                | Feed::Gaps => {
+                | Feed::MissingTimestamps(_)
+                | Feed::MissingTimestampsShuffled(..) => {
                     steps.extend(order.iter().map(|&round| (Some(round), Some(round))));
                 }
                 Feed::DataThenTime => {
@@ -212,7 +208,7 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
             for (data, time) in steps {
                 if let Some(round) = time {
                     let (tp, ts, _) = &rounds[round];
-                    if !undated[round] {
+                    if !without_timestamp[round] {
                         time_input.activate().session(&mint(&time_caps, *tp)).give(*ts);
                     }
                     time_given[round] = true;
@@ -252,24 +248,19 @@ pub(super) fn run(policy: &str, rounds: &[Round], workers: usize, feed: Feed, la
 }
 
 /// Which rounds the feed leaves without a timestamp.
-pub(super) fn undated_rounds(feed: Feed, rounds: &[Round]) -> Vec<bool> {
-    let mut undated = vec![false; rounds.len()];
+pub(super) fn rounds_without_timestamp(feed: Feed, rounds: &[Round]) -> Vec<bool> {
+    let mut without = vec![false; rounds.len()];
     match feed {
-        Feed::Undated(seed) | Feed::UndatedShuffled(seed, _) => {
+        Feed::MissingTimestamps(seed) | Feed::MissingTimestampsShuffled(seed, _) => {
             let mut rng = XorShift(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
-            undated.iter_mut().for_each(|u| *u = rng.below(5) == 0);
-        }
-        Feed::Gaps => {
-            for (u, (_, _, facts)) in undated.iter_mut().zip(rounds) {
-                *u = facts.is_empty();
-            }
+            without.iter_mut().for_each(|u| *u = rng.below(5) == 0);
         }
         _ => {}
     }
-    if let Some(last) = undated.last_mut() {
+    if let Some(last) = without.last_mut() {
         *last = false;
     }
-    undated
+    without
 }
 
 #[test]

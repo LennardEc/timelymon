@@ -503,7 +503,7 @@ mod tests {
                 Vec::new()
             }
         });
-        let input = "17\tA1\n18\t>ELAPSED 0 @ 17<\nA2\n";
+        let input = "17\tA1\n18\t>ELAPSED 0<\nA2\n";
         let mut lockstep = Lockstep::new(
             BufReader::with_capacity(3, FakeStdout(monitor.clone())),
             FakeStdin(monitor.clone()),
@@ -512,7 +512,7 @@ mod tests {
         let (verdicts, stats) = VerdictMultiset::from_m1_text(&mut lockstep).unwrap();
         let report = lockstep.into_report();
         assert_eq!(report, FeedReport { lines: Some(3), error: None });
-        assert_eq!(monitor.borrow().received, vec!["A1", ">ELAPSED 0 @ 17<", "A2"]);
+        assert_eq!(monitor.borrow().received, vec!["A1", ">ELAPSED 0<", "A2"]);
         let got: Vec<String> = verdicts.iter().map(|(k, c)| format!("{} {} {c}", k.tp, k.valuation)).collect();
         assert_eq!(got, vec!["1 ('A1') 1", "1 ('A2') 1", "99 ('tail') 1"]);
         assert_eq!(stats, M1Stats { verdict_lines: 3, settled_lines: 2, other_lines: 3 });

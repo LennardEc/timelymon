@@ -86,13 +86,14 @@ where
                 }
                 continue;
             }
-            Line::Claim(ClaimLine::Elapsed { tp, .. }) => {
+            Line::Claim(ClaimLine::Elapsed(tp)) => {
                 r.elapsed += 1;
                 elapsed.insert(tp);
                 continue;
             }
             Line::Data { tp, pred, .. } => (tp, pred),
             Line::Untimed { tp } => (tp, "?"),
+            Line::Refused(why) => return Err(format!("line {}: {why}", r.lines)),
             Line::Other => continue,
         };
         r.data_lines += 1;
