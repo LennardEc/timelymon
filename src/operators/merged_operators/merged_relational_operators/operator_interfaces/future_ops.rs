@@ -111,10 +111,10 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
     fn cleaning_up(
         self: &mut Self,
         frontier_tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
         state_cleaner: &mut StateCleaner,
     ) -> CleanUp {
-        self.clean_up(frontier_tp, state_cleaner.get_mut_temporal())
+        self.clean_up(frontier_tp, obs_seq, state_cleaner.get_mut_temporal())
     }
 
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) {
@@ -166,10 +166,10 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0Inf {
     fn cleaning_up(
         self: &mut Self,
         frontier_tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
         state_cleaner: &mut StateCleaner,
     ) -> CleanUp {
-        self.clean_up(frontier_tp, state_cleaner.get_mut_temporal())
+        self.clean_up(frontier_tp, obs_seq, state_cleaner.get_mut_temporal())
     }
 
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) {
@@ -230,10 +230,10 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
     fn cleaning_up(
         self: &mut Self,
         frontier_tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
         state_cleaner: &mut StateCleaner,
     ) -> CleanUp {
-        self.clean_up(frontier_tp, state_cleaner.get_mut_temporal())
+        self.clean_up(frontier_tp, obs_seq, state_cleaner.get_mut_temporal())
     }
 
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) {
@@ -284,10 +284,10 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
     fn cleaning_up(
         self: &mut Self,
         frontier_tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
         state_cleaner: &mut StateCleaner,
     ) -> CleanUp {
-        self.clean_up(frontier_tp, state_cleaner.get_mut_temporal())
+        self.clean_up(frontier_tp, obs_seq, state_cleaner.get_mut_temporal())
     }
 
     fn get_min_max_len(self: &mut Self) -> (usize, usize, usize) {
@@ -351,12 +351,12 @@ impl TemporalAntiJoinAlpha for FutureAntiJoinAlpha {
     fn clean_up_to_lhs(
         self: &mut Self,
         inclusive_cut_off: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
         state: &mut StateCleaner,
     ) -> CleanUp {
         let c0 = self
             .temporal_logic
-            .clean_up(inclusive_cut_off, state.get_mut_temporal());
+            .clean_up(inclusive_cut_off, obs_seq, state.get_mut_temporal());
         let c1 = self.anti_join_alpha_logic.clean_up_to(
             inclusive_cut_off,
             &mut RelationalStateCleaner::init(0.0, 0.0),
@@ -425,12 +425,12 @@ impl TemporalAntiJoinBeta for FutureAntiJoinBeta {
     fn clean_up_to_rhs(
         self: &mut Self,
         inclusive_cut_off: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
         state: &mut StateCleaner,
     ) -> CleanUp {
         let c0 = self
             .temporal_logic
-            .clean_up(inclusive_cut_off, state.get_mut_temporal());
+            .clean_up(inclusive_cut_off, obs_seq, state.get_mut_temporal());
         let c1 = self.anti_join_beta_logic.clean_up_to(
             inclusive_cut_off,
             &mut RelationalStateCleaner::init(0.0, 0.0),

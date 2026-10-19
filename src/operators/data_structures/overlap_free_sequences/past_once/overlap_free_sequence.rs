@@ -1,3 +1,4 @@
+use crate::operators::data_structures::runs::parked::ParkedPoints;
 use crate::operators::data_structures::runs::record::{check_keys, check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::due_index::Finish;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
@@ -156,25 +157,25 @@ pub fn init_overlap_free_past_once(interval: TimeInterval) -> Box<dyn OverlapFre
 }
 
 pub fn init_overlap_free_past_prev_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
-    Box::new(PrevSatisfactionsGeneral {
-        satisfactions: vec![],
-        parked: vec![],
-        interval: interval,
-    })
+    Box::new(PrevSatisfactionsGeneral::new(interval))
 }
 
 pub fn init_overlap_free_past_prev(interval: TimeInterval) -> Box<dyn OverlapFreeSequencesPast> {
-    Box::new(PrevSatisfactionsGeneral {
-        satisfactions: vec![],
-        parked: vec![],
-        interval,
-    })
+    Box::new(PrevSatisfactionsGeneral::new(interval))
 }
 
+/// A PREVIOUS key: a run per placed beta, and the betas whose timestamps are
+/// not known well enough yet.
 pub struct PrevSatisfactionsGeneral {
     pub(crate) satisfactions: Vec<PrevSatA>,
-    pub(crate) parked: Vec<usize>,
+    pub(crate) parked: ParkedPoints,
     pub(crate) interval: TimeInterval,
+}
+
+impl PrevSatisfactionsGeneral {
+    pub fn new(interval: TimeInterval) -> PrevSatisfactionsGeneral {
+        PrevSatisfactionsGeneral { satisfactions: Vec::new(), parked: ParkedPoints::new(), interval }
+    }
 }
 
 impl_multi_temporal_delegate!(PrevSatisfactionsGeneral);
@@ -199,14 +200,14 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
-        variant_general::clean_up(self, frontier_tp, state)
+        variant_general::clean_up(self, frontier_tp, obs_seq, state)
     }
 
-    fn clean_below(&mut self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
-        variant_general::clean_up(self, frontier_tp, &mut NoReport)
+    fn clean_below(&mut self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp {
+        variant_general::clean_up(self, frontier_tp, obs_seq, &mut NoReport)
     }
 
     fn set_max_tp(self: &mut Self, _max_tp: usize) {}

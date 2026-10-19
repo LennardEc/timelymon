@@ -1325,8 +1325,8 @@ mod tests {
         for tp in 0..=8 {
             obs.insert(tp, tp);
         }
-        let prev = || PrevSatisfactionsGeneral { satisfactions: vec![], parked: vec![], interval };
-        let next = || NextSatisfactionsGeneral { satisfactions: vec![], parked: vec![], interval };
+        let prev = || PrevSatisfactionsGeneral::new(interval);
+        let next = || NextSatisfactionsGeneral::new(interval);
         // ops 0..=4 insert that time point, 5..=10 clean up below 0..=5
         let mut seqs: Vec<Vec<usize>> = vec![vec![]];
         for len in 1..=6 {
@@ -1359,12 +1359,13 @@ mod tests {
                 } else {
                     let f = op - 5;
                     let (mut c_new, mut c_old) = (Calls::default(), Calls::default());
-                    let (r_new, r_old) = (prev_clean_up(&mut p_new, f, &mut c_new), prev_clean_up(&mut p_old, f, &mut c_old));
+                    let (r_new, r_old) =
+                        (prev_clean_up(&mut p_new, f, &mut obs, &mut c_new), prev_clean_up(&mut p_old, f, &mut obs, &mut c_old));
                     assert_eq!((&r_new, &c_new), (&r_old, &c_old), "{ops:?}");
                     if r_new == CleanUp::CleanUp {
                         (p_new, p_old) = (prev(), prev());
                     }
-                    let (r_new, r_old) = (next_clean_up(&mut n_new, f), next_clean_up(&mut n_old, f));
+                    let (r_new, r_old) = (next_clean_up(&mut n_new, f, &mut obs), next_clean_up(&mut n_old, f, &mut obs));
                     assert_eq!(r_new, r_old, "{ops:?}");
                     if r_new == CleanUp::CleanUp {
                         (n_new, n_old) = (next(), next());

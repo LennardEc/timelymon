@@ -296,7 +296,7 @@ impl DueSeq for dyn OverlapFreeSequencesFuture {
         if let Some(parked) = self.first_parked_undated(obs_seq) {
             cut = cut.min(run_start(parked, b, obs_seq));
         }
-        self.clean_below(cut)
+        self.clean_below(cut, obs_seq)
     }
     fn due_window(&mut self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
         key_window(self, obs_seq)

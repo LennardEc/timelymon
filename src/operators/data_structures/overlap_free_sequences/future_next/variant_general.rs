@@ -1,6 +1,7 @@
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::NextSatisfactionsGeneral;
+use crate::operators::data_structures::runs::parked::Probe;
 use crate::operators::data_structures::runs::record::neighbours;
 use crate::operators::data_structures::overlap_free_sequences::types::{NextSat};
 use crate::operators::data_structures::types::CleanUp;
@@ -16,43 +17,43 @@ pub fn next_general_insert(
     if tp == 0 {
         return vec![];
     }
-    if let Some(init) = compute_satisfaction(tp, time_interval, obs_seq) {
-        if init {
-            insert_into_sats(betas, tp)
-        } else {
-            insert_into_park(betas, tp)
+    match probe(tp, time_interval, obs_seq) {
+        Probe::Placed(()) => insert_into_sats(&mut betas.satisfactions, tp),
+        Probe::Waiting => {
+            betas.parked.park(tp);
+            vec![]
         }
-    } else {
-        vec![]
+        Probe::Dead => vec![],
     }
 }
 
-fn compute_satisfaction(
-    tp: usize,
-    interval: TimeInterval,
-    obs_seq: &mut ObservationSequence,
-) -> Option<bool> {
+/// The beta at `tp` (above 0) against the timestamps known now: NEXT holds
+/// at the time point before when the gap from that time point's timestamp to
+/// this one's lies in the window. Placed when it certainly does, dead when it
+/// certainly does not (both timestamps known, or this one bounded by its
+/// known neighbours on a side that rules the window out), waiting otherwise.
+pub(crate) fn probe(tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Probe<()> {
     let predecessor = tp - 1;
     match obs_seq.associated_interval_tp(tp) {
         InfinityIntervalsReturn::Literal(exact_tp_ts) => {
             match obs_seq.associated_interval_tp(predecessor) {
                 InfinityIntervalsReturn::Literal(exact_succ_ts) => {
                     if mem_until(exact_tp_ts, exact_succ_ts, interval) {
-                        Some(true)
+                        Probe::Placed(())
                     } else {
-                        None
+                        Probe::Dead
                     }
                 }
                 InfinityIntervalsReturn::Interval(low_inexact, up_inexact) => {
                     let low_in = mem_until(exact_tp_ts, low_inexact, interval);
                     let low_up = mem_until(exact_tp_ts, up_inexact, interval);
                     if low_in && low_up {
-                        Some(true)
+                        Probe::Placed(())
                     } else {
-                        Some(false)
+                        Probe::Waiting
                     }
                 }
-                InfinityIntervalsReturn::Empty => Some(false),
+                InfinityIntervalsReturn::Empty => Probe::Waiting,
             }
         }
         InfinityIntervalsReturn::Interval(lower_ts, upper_ts) => {
@@ -65,39 +66,31 @@ fn compute_satisfaction(
                         && lower_ts > exact_succ_ts + interval.get_raw_end();
                     let higher_is_higher = exact_succ_ts + interval.get_start() > upper_ts;
                     if lower_is_higher || higher_is_higher {
-                        None
+                        Probe::Dead
+                    } else if low && up {
+                        Probe::Placed(())
                     } else {
-                        if low && up {
-                            Some(true)
-                        } else {
-                            Some(false)
-                        }
+                        Probe::Waiting
                     }
                 }
-                InfinityIntervalsReturn::Interval(_low_inexact, _up_inexact) => Some(false),
-                InfinityIntervalsReturn::Empty => Some(false),
+                InfinityIntervalsReturn::Interval(_low_inexact, _up_inexact) => Probe::Waiting,
+                InfinityIntervalsReturn::Empty => Probe::Waiting,
             }
         }
-        InfinityIntervalsReturn::Empty => Some(false),
+        InfinityIntervalsReturn::Empty => Probe::Waiting,
     }
 }
 
-fn insert_into_park(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Range<usize>> {
-    let pos = betas.parked.binary_search(&tp).unwrap_or_else(|e| e);
-    betas.parked.insert(pos, tp);
-    vec![]
-}
-
-fn insert_into_sats(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Range<usize>> {
+fn insert_into_sats(satisfactions: &mut Vec<NextSat>, tp: usize) -> Vec<Range<usize>> {
     let lowest = tp - 1;
-    if betas.satisfactions.is_empty() {
-        betas.satisfactions.push(NextSat::new((tp, lowest)));
+    if satisfactions.is_empty() {
+        satisfactions.push(NextSat::new((tp, lowest)));
         return vec![lowest..tp];
     }
 
-    let (opt_pred, opt_succ) = neighbours(&betas.satisfactions, tp);
+    let (opt_pred, opt_succ) = neighbours(satisfactions, tp);
     let pred_overlap = if opt_pred.is_some() {
-        let highest = betas.satisfactions.get(opt_pred.unwrap()).unwrap().tp;
+        let highest = satisfactions.get(opt_pred.unwrap()).unwrap().tp;
         highest == lowest
     } else {
         false
@@ -105,7 +98,7 @@ fn insert_into_sats(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Rang
 
     let has_succ = opt_succ.is_some();
     let succ_overlap = if has_succ {
-        let lowest = betas.satisfactions.get(opt_succ.unwrap()).unwrap().lowest;
+        let lowest = satisfactions.get(opt_succ.unwrap()).unwrap().lowest;
         tp == lowest
     } else {
         false
@@ -118,22 +111,20 @@ fn insert_into_sats(betas: &mut NextSatisfactionsGeneral, tp: usize) -> Vec<Rang
         } else {
             opt_pred.unwrap() + 1
         };
-        betas
-            .satisfactions
-            .insert(index, NextSat::new((tp, lowest)));
+        satisfactions.insert(index, NextSat::new((tp, lowest)));
         vec![lowest..tp]
     } else if pred_overlap && !succ_overlap {
-        let pred = &mut betas.satisfactions[opt_pred.unwrap()];
+        let pred = &mut satisfactions[opt_pred.unwrap()];
         let range = pred.tp..tp;
         pred.tp = tp;
         vec![range]
     } else if !pred_overlap && succ_overlap {
-        let succ = &mut betas.satisfactions[opt_succ.unwrap()];
+        let succ = &mut satisfactions[opt_succ.unwrap()];
         succ.lowest = lowest;
         vec![lowest..tp]
     } else {
-        let succ = betas.satisfactions.remove(opt_succ.unwrap());
-        let pred = &mut betas.satisfactions[opt_pred.unwrap()];
+        let succ = satisfactions.remove(opt_succ.unwrap());
+        let pred = &mut satisfactions[opt_pred.unwrap()];
         pred.tp = succ.tp;
         vec![lowest..tp]
     }
@@ -145,43 +136,23 @@ pub fn next_general_update(
     obs_seq: &mut ObservationSequence,
     relevant_tp: Range<usize>,
 ) -> Vec<Range<usize>> {
+    // the parked points from the range's start up to its end, both included
+    let span = betas.parked.within(relevant_tp.start, relevant_tp.end);
     let mut result = Vec::new();
-    for unparked_tp in unpark_sats(betas, time_interval, obs_seq, relevant_tp) {
-        result.append(&mut insert_into_sats(betas, unparked_tp))
+    for (unparked_tp, ()) in betas.parked.release(span, |tp| probe(tp, time_interval, obs_seq)) {
+        result.append(&mut insert_into_sats(&mut betas.satisfactions, unparked_tp))
     }
     result
 }
 
-fn unpark_sats(
+/// Drops the runs whose first output lies at or below `frontier_tp` and the
+/// parked points that are dead. The key is finished once neither a run nor a
+/// parked point is left; a waiting point keeps it.
+pub fn clean_up(
     betas: &mut NextSatisfactionsGeneral,
-    time_interval: TimeInterval,
+    frontier_tp: usize,
     obs_seq: &mut ObservationSequence,
-    relevant_tp: Range<usize>,
-) -> Vec<usize> {
-    // Only the parked slice inside the relevant range needs probing, not every
-    // timepoint of the range.
-    let lo = betas.parked.partition_point(|p| *p < relevant_tp.start);
-    let hi = betas.parked.partition_point(|p| *p <= relevant_tp.end);
-
-    let mut results: Vec<usize> = Vec::new();
-    let mut keep_back = Vec::new();
-    for tp in betas.parked.drain(lo..hi) {
-        match compute_satisfaction(tp, time_interval, obs_seq) {
-            Some(true) => {
-                if results.last() != Some(&tp) {
-                    results.push(tp);
-                }
-            }
-            Some(false) => keep_back.push(tp),
-            None => {}
-        }
-    }
-    betas.parked.splice(lo..lo, keep_back);
-
-    results
-}
-
-pub fn clean_up(betas: &mut NextSatisfactionsGeneral, frontier_tp: usize) -> CleanUp {
+) -> CleanUp {
     let mut running_index = 0usize;
     let mut opt_up: Option<usize> = None;
 
@@ -202,18 +173,13 @@ pub fn clean_up(betas: &mut NextSatisfactionsGeneral, frontier_tp: usize) -> Cle
         }
     }
 
+    let interval = betas.interval;
+    betas.parked.drop_dead(|tp| probe(tp, interval, obs_seq));
     if let Some(up) = opt_up {
-        if up + 1 == betas.satisfactions.len() {
-            if betas.parked.is_empty() {
-                CleanUp::CleanUp
-            } else {
-                let _ = betas.satisfactions.clear();
-                CleanUp::Keep
-            }
-        } else {
-            let _ = betas.satisfactions.drain(0..=up);
-            CleanUp::Keep
-        }
+        let _ = betas.satisfactions.drain(0..=up);
+    }
+    if betas.satisfactions.is_empty() && betas.parked.is_empty() {
+        CleanUp::CleanUp
     } else {
         CleanUp::Keep
     }

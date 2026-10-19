@@ -1,3 +1,4 @@
+use crate::operators::data_structures::runs::parked::ParkedPoints;
 use crate::operators::data_structures::runs::record::{check_keys, check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
@@ -45,10 +46,11 @@ pub trait OverlapFreeSequencesFuture {
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
+        obs_seq: &mut ObservationSequence,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp;
     /// The clean-up rule of `clean_up` without the statistics.
-    fn clean_below(&mut self, frontier_tp: usize) -> CleanUp;
+    fn clean_below(&mut self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp;
     /// Bounded windows: the position whose timestamp decides when the stored
     /// beta that goes first is dead; the rule drops it once the cut (the
     /// frontier minus the window) passes it. `None` when nothing is stored or
@@ -162,27 +164,27 @@ pub fn init_overlap_free_future_eventually(
 }
 
 pub fn init_overlap_free_future_next_multi(interval: TimeInterval) -> Box<dyn MultiTemporal> {
-    Box::new(NextSatisfactionsGeneral {
-        satisfactions: vec![],
-        parked: vec![],
-        interval,
-    })
+    Box::new(NextSatisfactionsGeneral::new(interval))
 }
 
 pub fn init_overlap_free_future_next(
     interval: TimeInterval,
 ) -> Box<dyn OverlapFreeSequencesFuture> {
-    Box::new(NextSatisfactionsGeneral {
-        satisfactions: vec![],
-        parked: vec![],
-        interval,
-    })
+    Box::new(NextSatisfactionsGeneral::new(interval))
 }
 
+/// A NEXT key: a run per placed beta, and the betas whose timestamps are not
+/// known well enough yet.
 pub struct NextSatisfactionsGeneral {
     pub(crate) satisfactions: Vec<NextSat>,
-    pub(crate) parked: Vec<usize>,
+    pub(crate) parked: ParkedPoints,
     pub(crate) interval: TimeInterval,
+}
+
+impl NextSatisfactionsGeneral {
+    pub fn new(interval: TimeInterval) -> NextSatisfactionsGeneral {
+        NextSatisfactionsGeneral { satisfactions: Vec::new(), parked: ParkedPoints::new(), interval }
+    }
 }
 
 impl_multi_temporal_delegate!(NextSatisfactionsGeneral);
@@ -207,13 +209,14 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
+        obs_seq: &mut ObservationSequence,
         _state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
-        clean_up(self, frontier_tp)
+        clean_up(self, frontier_tp, obs_seq)
     }
 
-    fn clean_below(&mut self, frontier_tp: usize) -> CleanUp {
-        clean_up(self, frontier_tp)
+    fn clean_below(&mut self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp {
+        clean_up(self, frontier_tp, obs_seq)
     }
 
     fn set_max_tp(self: &mut Self, _max_tp: usize) {}
@@ -286,13 +289,14 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
+        _obs_seq: &mut ObservationSequence,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
         let out = clean_up_0_b(self, frontier_tp, state);
         self.checked(out)
     }
 
-    fn clean_below(&mut self, frontier_tp: usize) -> CleanUp {
+    fn clean_below(&mut self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
         let out = clean_up_0_b(self, frontier_tp, &mut NoReport);
         self.checked(out)
     }
@@ -356,12 +360,13 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0Inf {
     fn clean_up(
         self: &mut Self,
         _frontier_tp: usize,
+        _obs_seq: &mut ObservationSequence,
         _state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
         CleanUp::Keep
     }
 
-    fn clean_below(&mut self, _frontier_tp: usize) -> CleanUp {
+    fn clean_below(&mut self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
         CleanUp::Keep
     }
 
@@ -400,13 +405,14 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
+        _obs_seq: &mut ObservationSequence,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
         let out = clean_up_a_b(self, frontier_tp, state);
         self.checked(out)
     }
 
-    fn clean_below(&mut self, frontier_tp: usize) -> CleanUp {
+    fn clean_below(&mut self, frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
         let out = clean_up_a_b(self, frontier_tp, &mut NoReport);
         self.checked(out)
     }
@@ -496,12 +502,13 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
     fn clean_up(
         self: &mut Self,
         _frontier_tp: usize,
+        _obs_seq: &mut ObservationSequence,
         _state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
         CleanUp::Keep
     }
 
-    fn clean_below(&mut self, _frontier_tp: usize) -> CleanUp {
+    fn clean_below(&mut self, _frontier_tp: usize, _obs_seq: &mut ObservationSequence) -> CleanUp {
         CleanUp::Keep
     }
 

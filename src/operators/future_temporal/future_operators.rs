@@ -1494,7 +1494,7 @@ let owed: Vec<TDataTime>;
                         state_cleaner.highest_tp_to_clean_up_future(all.prefix(TopRule::AsZero), 0, &mut obs_seq)
                     {
                         betas.retain(|_, beta| {
-                            CleanUp::Keep == beta.clean_up(tp, &mut state_cleaner)
+                            CleanUp::Keep == beta.clean_up(tp, &mut obs_seq, &mut state_cleaner)
                         });
                         if tp > 0 {
                             obs_seq.clean_up_tp(tp - 1);
