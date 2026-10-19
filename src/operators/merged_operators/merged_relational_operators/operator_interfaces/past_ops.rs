@@ -29,15 +29,7 @@ pub fn init_once_merged_connectives(
     let based_0 = interval.get_start() == 0;
 
     if !based_0 && !is_infinite {
-        Box::new(BetaSatisfactionA {
-            satisfactions: Vec::new(),
-            parked: Vec::new(),
-            min_tp: None,
-            max_tp: None,
-            min_tp_parked: None,
-            max_tp_parked: None,
-            interval,
-        })
+        Box::new(BetaSatisfactionA::new(interval))
     } else {
         if is_infinite {
             if based_0 {

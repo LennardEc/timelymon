@@ -371,3 +371,314 @@ fn previous_and_next_with_a_repeated_beta() {
         assert_eq!(tally.scripts, 2 * 60);
     }
 }
+
+mod bounded {
+    //! ONCE and EVENTUALLY with a window `[a, b]`, `a > 0`, on
+    //! [`super::super::parked`] against their frozen parked records.
+
+    use super::{orderings, positions, Event};
+    use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+    use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
+        BetaSatisfactionA as EvKey, OverlapFreeSequencesFuture,
+    };
+    use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{
+        BetaSatisfactionA as OnceKey, OverlapFreeSequencesPast,
+    };
+    use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
+        band_edge, band_rejects, run_band,
+    };
+    use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
+    use crate::operators::data_structures::runs::legacy_parked::{eventually_a_b, generic, once_a_b};
+    use crate::operators::data_structures::runs::parked::{ParkedPoints, Probe};
+    use crate::operators::data_structures::runs::record::Band;
+    use crate::operators::future_temporal::future_shared_functionalities::eventually_relevant_range_a_b;
+    use crate::operators::past_temporal::past_shared_functionalities::once_relevant_range_a_b;
+    use crate::operators::temporal_shared_functions::with_undated_neighbours;
+    use crate::timeunits::{TimeInterval, TS};
+    use std::collections::BTreeSet;
+    use std::ops::Range;
+
+    // Probes that never answer dead, keyed by tp % 3 and rotated by k, as the
+    // frozen release's function pointers.
+    fn answer(k: usize, tp: usize) -> Option<Range<usize>> {
+        ((tp + k) % 3 == 0).then(|| tp * 10..tp * 10 + 1)
+    }
+    fn frozen_probe_0(tp: usize, _: &mut ObservationSequence, _: TimeInterval) -> Option<Range<usize>> {
+        answer(0, tp)
+    }
+    fn frozen_probe_1(tp: usize, _: &mut ObservationSequence, _: TimeInterval) -> Option<Range<usize>> {
+        answer(1, tp)
+    }
+    fn frozen_probe_2(tp: usize, _: &mut ObservationSequence, _: TimeInterval) -> Option<Range<usize>> {
+        answer(2, tp)
+    }
+
+    /// The band of the parked points against the frozen records with their
+    /// bounds: every script of up to four operations, an operation parking a
+    /// time point in 0..=4 (twice is possible) or releasing one of seven
+    /// bands with one of three probes that never answer dead, selects,
+    /// skips, places and keeps the same time points, and answers the same
+    /// agenda edge.
+    #[test]
+    fn the_band_selects_as_the_frozen_records_did() {
+        #[derive(Clone, Copy, Debug)]
+        enum Op {
+            Park(usize),
+            Release(usize, usize, usize),
+        }
+        let mut ops: Vec<Op> = (0..=4).map(Op::Park).collect();
+        for (lo, hi) in [(0, 4), (1, 2), (2, 2), (3, 4), (0, 0), (4, 5), (5, 7)] {
+            for k in 0..3 {
+                ops.push(Op::Release(lo, hi, k));
+            }
+        }
+        let probes = [frozen_probe_0, frozen_probe_1, frozen_probe_2];
+        let interval = TimeInterval::new(1, TS::new(2));
+        let mut obs = ObservationSequence::init();
+        let mut scripts: Vec<Vec<Op>> = vec![vec![]];
+        let mut cases = 0usize;
+        while let Some(script) = scripts.pop() {
+            let mut live = ParkedPoints::new();
+            let (mut records, mut min, mut max): (Vec<PastSatA>, Option<usize>, Option<usize>) = (vec![], None, None);
+            for op in &script {
+                match *op {
+                    Op::Park(tp) => {
+                        live.park(tp);
+                        generic::park_a_b_generic(&mut records, &mut min, &mut max, tp, PastSatA::new((tp, 0, 0)));
+                    }
+                    Op::Release(lo, hi, k) => {
+                        assert_eq!(live.band_rejects(lo, hi), band_rejects(&records, min, max, lo, hi), "{script:?}");
+                        let selected: BTreeSet<usize> =
+                            live.band(lo, hi).map_or(BTreeSet::new(), |at| live.as_slice()[at].iter().copied().collect());
+                        let frozen_span = run_band(lo, hi, &records, Band::Witnesses, min, max);
+                        let frozen_selected: BTreeSet<usize> = frozen_span
+                            .clone()
+                            .map_or(BTreeSet::new(), |at| records[at].iter().map(|r| r.highest_tp).collect());
+                        assert_eq!(selected, frozen_selected, "{script:?}");
+                        let placed: BTreeSet<usize> = match live.band(lo, hi) {
+                            Some(at) => live
+                                .release(at, |tp| answer(k, tp).map_or(Probe::Waiting, Probe::Placed))
+                                .into_iter()
+                                .map(|(tp, _)| tp)
+                                .collect(),
+                            None => BTreeSet::new(),
+                        };
+                        let frozen_placed: BTreeSet<usize> = match frozen_span {
+                            Some(at) => generic::process_unpark_a_b_generic(
+                                &mut records,
+                                &mut min,
+                                &mut max,
+                                interval,
+                                &mut obs,
+                                at,
+                                probes[k],
+                            )
+                            .into_iter()
+                            .map(|(tp, _)| tp)
+                            .collect(),
+                            None => BTreeSet::new(),
+                        };
+                        assert_eq!(placed, frozen_placed, "{script:?}");
+                    }
+                }
+                let kept: BTreeSet<usize> = records.iter().map(|r| r.highest_tp).collect();
+                assert_eq!(live.as_slice(), kept.iter().copied().collect::<Vec<_>>().as_slice(), "{script:?}");
+                assert_eq!(live.band_edge(), band_edge(&records, min, max), "{script:?}");
+            }
+            cases += 1;
+            if script.len() < 4 {
+                for op in &ops {
+                    let mut grown = script.clone();
+                    grown.push(*op);
+                    scripts.push(grown);
+                }
+            }
+        }
+        assert_eq!(cases, 1 + 26 + 26 * 26 + 26 * 26 * 26 + 26 * 26 * 26 * 26);
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Family {
+        Once,
+        Eventually,
+    }
+
+    enum Live {
+        Once(OnceKey),
+        Eventually(EvKey),
+    }
+
+    enum Frozen {
+        Once(once_a_b::BetaSatisfactionA),
+        Eventually(eventually_a_b::BetaSatisfactionA),
+    }
+
+    impl Live {
+        fn insert(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+            match self {
+                Live::Once(k) => k.insert_beta(tp, obs),
+                Live::Eventually(k) => k.insert_beta(tp, obs),
+            }
+        }
+        fn update(&mut self, obs: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+            match self {
+                Live::Once(k) => k.update(obs, range),
+                Live::Eventually(k) => k.update(obs, range),
+            }
+        }
+        fn parked(&self) -> &[usize] {
+            match self {
+                Live::Once(k) => k.parked.as_slice(),
+                Live::Eventually(k) => k.parked.as_slice(),
+            }
+        }
+    }
+
+    impl Frozen {
+        fn insert(&mut self, tp: usize, interval: TimeInterval, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+            match self {
+                Frozen::Once(k) => once_a_b::insert_variant_a_b(k, tp, interval, obs),
+                Frozen::Eventually(k) => eventually_a_b::insert_variant_a_b(k, tp, interval, obs),
+            }
+        }
+        fn update(&mut self, interval: TimeInterval, obs: &mut ObservationSequence, range: Range<usize>) -> Vec<Range<usize>> {
+            match self {
+                Frozen::Once(k) => once_a_b::update_variant_a_b(k, interval, obs, range),
+                Frozen::Eventually(k) => eventually_a_b::update_variant_a_b(k, interval, obs, range),
+            }
+        }
+        fn parked(&self) -> BTreeSet<usize> {
+            match self {
+                Frozen::Once(k) => k.parked.iter().map(|r| r.highest_tp).collect(),
+                Frozen::Eventually(k) => k.parked.iter().map(|r| r.highest_tp).collect(),
+            }
+        }
+    }
+
+    impl Live {
+        fn probe(&self, tp: usize, obs: &mut ObservationSequence) -> Probe<Range<usize>> {
+            match self {
+                Live::Once(k) => k.probe(tp, obs),
+                Live::Eventually(k) => k.probe(tp, obs),
+            }
+        }
+    }
+
+    /// The update range of the operator for the timestamp `ts` of `tp`.
+    fn update_range(family: Family, tp: usize, ts: usize, interval: TimeInterval, obs: &mut ObservationSequence) -> Option<Range<usize>> {
+        let (a, b) = (interval.get_start(), interval.get_raw_end());
+        let range = match family {
+            Family::Once => once_relevant_range_a_b(ts.checked_sub(a), ts.checked_sub(b), obs, tp),
+            Family::Eventually => eventually_relevant_range_a_b(ts + a, ts + b, obs, tp),
+        };
+        range.map(|r| with_undated_neighbours(r, tp, obs))
+    }
+
+    #[derive(Default)]
+    struct Tally {
+        scripts: usize,
+        /// Scripts in which a dead point left the live list.
+        with_dead: usize,
+        /// Scripts in which some time point probed dead.
+        probed_dead: usize,
+        /// Scripts whose verdicts differ from the frozen ones.
+        differ: usize,
+    }
+
+    /// One script, live and frozen in lock step (one key, no clean-up).
+    /// Asserts that a probe places exactly where the frozen release placed,
+    /// that a dead point never becomes placeable later in the script, and
+    /// that live and frozen emit the same at every step while their parked
+    /// sets agree (they differ only by dead points). Counts the scripts whose
+    /// verdicts differ in the end.
+    fn run_script(family: Family, events: &[Event], ts: &[usize], interval: TimeInterval, tally: &mut Tally) {
+        let mut obs = ObservationSequence::init();
+        let mut live = match family {
+            Family::Once => Live::Once(OnceKey::new(interval)),
+            Family::Eventually => Live::Eventually(EvKey::new(interval)),
+        };
+        let mut frozen = match family {
+            Family::Once => Frozen::Once(once_a_b::BetaSatisfactionA::new(interval)),
+            Family::Eventually => Frozen::Eventually(eventually_a_b::BetaSatisfactionA::new(interval)),
+        };
+        let (mut live_out, mut frozen_out) = (Vec::new(), Vec::new());
+        let mut dead: BTreeSet<usize> = BTreeSet::new();
+        let mut dropped = false;
+        for (i, &event) in events.iter().enumerate() {
+            let agree = live.parked().iter().copied().collect::<BTreeSet<usize>>() == frozen.parked();
+            dropped |= !agree;
+            let (l, f) = match event {
+                Event::Ts(tp) => {
+                    obs.insert(tp, ts[tp]);
+                    match update_range(family, tp, ts[tp], interval, &mut obs) {
+                        Some(range) => (live.update(&mut obs, range.clone()), frozen.update(interval, &mut obs, range)),
+                        None => (vec![], vec![]),
+                    }
+                }
+                Event::Beta(tp) => (live.insert(tp, &mut obs), frozen.insert(tp, interval, &mut obs)),
+            };
+            let (l, f) = (positions(l), positions(f));
+            if agree {
+                assert_eq!(l, f, "{family:?} {interval:?} ts={ts:?} {events:?} at {i}");
+            }
+            live_out.extend(l);
+            frozen_out.extend(f);
+            for tp in 0..ts.len() {
+                match live.probe(tp, &mut obs) {
+                    Probe::Dead => {
+                        dead.insert(tp);
+                    }
+                    Probe::Placed(_) => {
+                        assert!(!dead.contains(&tp), "{family:?} {interval:?} ts={ts:?} {events:?} at {i}: dead {tp} placed")
+                    }
+                    Probe::Waiting => {}
+                }
+            }
+        }
+        live_out.sort_unstable();
+        frozen_out.sort_unstable();
+        tally.scripts += 1;
+        dropped |= live.parked().iter().copied().collect::<BTreeSet<usize>>() != frozen.parked();
+        tally.with_dead += dropped as usize;
+        tally.probed_dead += (!dead.is_empty()) as usize;
+        tally.differ += (live_out != frozen_out) as usize;
+    }
+
+    /// Every script over time points 0..=3 with at most one timestamp that
+    /// never arrives, betas at any time points (EVENTUALLY: above 0), in
+    /// every order, under two timestamp patterns and three windows each.
+    #[test]
+    fn bounded_once_and_eventually_drop_only_dead_points() {
+        let settings: [(&[usize], TimeInterval); 4] = [
+            (&[0, 1, 4, 5], TimeInterval::new(1, TS::new(2))),
+            (&[0, 3, 4, 8], TimeInterval::new(1, TS::new(1))),
+            (&[2, 2, 6, 7], TimeInterval::new(2, TS::new(3))),
+            (&[0, 3, 4, 8], TimeInterval::new(2, TS::new(3))),
+        ];
+        let tps = 4usize;
+        for family in [Family::Once, Family::Eventually] {
+            let mut tally = Tally::default();
+            for missing in (0..=tps).map(|m| (m < tps).then_some(m)) {
+                for betas in 0u32..(1 << tps) {
+                    if betas.count_ones() > 3 || (family == Family::Eventually && betas & 1 != 0) {
+                        continue;
+                    }
+                    let mut events: Vec<Event> = (0..tps).filter(|tp| Some(*tp) != missing).map(Event::Ts).collect();
+                    events.extend((0..tps).filter(|tp| betas & (1 << tp) != 0).map(Event::Beta));
+                    orderings(events, &mut |order| {
+                        for (ts, interval) in settings {
+                            run_script(family, order, ts, interval, &mut tally);
+                        }
+                    });
+                }
+            }
+            eprintln!(
+                "{family:?} [a,b]: {} scripts, {} with a time point probed dead, {} in which a dead point left the \
+                 list, {} whose verdicts differ from the frozen ones",
+                tally.scripts, tally.probed_dead, tally.with_dead, tally.differ
+            );
+            assert!(tally.with_dead > 0);
+            assert_eq!(tally.differ, 0);
+        }
+    }
+}

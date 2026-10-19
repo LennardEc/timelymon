@@ -28,15 +28,7 @@ pub fn init_eventually_merged_connectives(
                 interval,
             })
         } else {
-            Box::new(BetaSatisfactionA {
-                satisfactions: Vec::new(),
-                parked: Vec::new(),
-                min_tp: None,
-                max_tp: None,
-                min_tp_parked: None,
-                max_tp_parked: None,
-                interval,
-            })
+            Box::new(BetaSatisfactionA::new(interval))
         }
     } else {
         if interval.is_infinite() {

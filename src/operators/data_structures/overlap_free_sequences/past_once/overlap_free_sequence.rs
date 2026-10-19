@@ -1,5 +1,5 @@
-use crate::operators::data_structures::runs::parked::ParkedPoints;
-use crate::operators::data_structures::runs::record::{check_keys, check_runs, CheckedRuns, Stretch};
+use crate::operators::data_structures::runs::parked::{ParkedPoints, Probe};
+use crate::operators::data_structures::runs::record::{check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::due_index::Finish;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
@@ -18,7 +18,7 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::varian
     insert_variant_0_inf, update_variant_0_inf,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b::{
-    insert_variant_a_b, update_variant_a_b,
+    insert_variant_a_b, probe, update_variant_a_b,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_inf::{
     insert_variant_a_inf, update_variant_a_inf,
@@ -107,15 +107,7 @@ macro_rules! init_past_once_body {
         let is_infinite = $interval.is_infinite();
         let based_0 = $interval.get_start() == 0;
         if !based_0 && !is_infinite {
-            Box::new(BetaSatisfactionA {
-                satisfactions: Vec::new(),
-                parked: Vec::new(),
-                min_tp: None,
-                max_tp: None,
-                min_tp_parked: None,
-                max_tp_parked: None,
-                interval: $interval,
-            })
+            Box::new(BetaSatisfactionA::new($interval))
         } else {
             if is_infinite {
                 if based_0 {
@@ -249,11 +241,9 @@ pub struct BetaSatisfactionAInf {
 #[derive(Clone, Debug)]
 pub struct BetaSatisfactionA {
     pub(crate) satisfactions: Vec<PastSatA>,
-    pub(crate) parked: Vec<PastSatA>,
+    pub(crate) parked: ParkedPoints,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
-    pub(crate) min_tp_parked: Option<usize>,
-    pub(crate) max_tp_parked: Option<usize>,
     pub(crate) interval: TimeInterval,
 }
 
@@ -389,6 +379,23 @@ impl_multi_temporal_delegate!(BetaSatisfactionA);
 
 impl_multi_temporal_delegate!(BetaSatisfactionAInf);
 
+impl BetaSatisfactionA {
+    pub fn new(interval: TimeInterval) -> BetaSatisfactionA {
+        BetaSatisfactionA { satisfactions: Vec::new(), parked: ParkedPoints::new(), min_tp: None, max_tp: None, interval }
+    }
+
+    /// The beta at `tp` against the timestamps known now (`variant_a_b::probe`).
+    pub(crate) fn probe(&self, tp: usize, obs_seq: &mut ObservationSequence) -> Probe<Range<usize>> {
+        probe(tp, self.interval, obs_seq)
+    }
+
+    /// Drops the parked betas no timestamp still to come can place.
+    fn drop_dead_parked(&mut self, obs_seq: &mut ObservationSequence) {
+        let interval = self.interval;
+        self.parked.drop_dead(|tp| probe(tp, interval, obs_seq));
+    }
+}
+
 impl OverlapFreeSequencesPast for BetaSatisfactionA {
     fn insert_beta(
         self: &mut Self,
@@ -408,19 +415,22 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         self.checked(out)
     }
 
+    /// The dead parked betas go first.
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,
         obs_seq: &mut ObservationSequence,
         state: &mut TemporalStateCleanerSpecial,
     ) -> CleanUp {
+        self.drop_dead_parked(obs_seq);
         let out = clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &[], state);
         self.checked(out)
     }
 
-    /// The due-window rule also keeps every run a parked beta can still be
-    /// placed into (`parked_reaches`).
+    /// The dead parked betas go first; the due-window rule then also keeps
+    /// every run a waiting one can still be placed into (`parked_reaches`).
     fn clean_below(&mut self, frontier_tp: usize, obs_seq: &mut ObservationSequence) -> CleanUp {
+        self.drop_dead_parked(obs_seq);
         let reaches = parked_reaches(&self.parked, self.interval, obs_seq);
         let out = clean_up_a_b(self, frontier_tp, self.interval, obs_seq, &reaches, &mut NoReport);
         self.checked(out)
@@ -428,16 +438,16 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
 
     /// The rule cuts the first run back to its last beta once its first
     /// beta, `lowest_tp`, has left the window, and drops it with the last.
-    /// Parked betas are never cleaned.
+    /// A parked beta goes only once it is dead.
     fn first_due(&self) -> Option<(usize, usize)> {
         match self.satisfactions.first() {
             Some(run) => Some((run.lowest, run.lowest_tp)),
-            None => self.parked.first().map(|p| (p.lowest_tp + 1, p.lowest_tp)),
+            None => self.parked.first().map(|p| (p + 1, p)),
         }
     }
 
     fn first_parked(&self) -> Option<usize> {
-        self.parked.first().map(|p| p.lowest_tp)
+        self.parked.first()
     }
 
     fn window_end(&self) -> Option<usize> {
@@ -465,18 +475,14 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
     }
 
     fn agenda_edge(&self) -> usize {
-        band_edge(&self.satisfactions, self.min_tp, self.max_tp).max(band_edge(
-            &self.parked,
-            self.min_tp_parked,
-            self.max_tp_parked,
-        ))
+        band_edge(&self.satisfactions, self.min_tp, self.max_tp).max(self.parked.band_edge())
     }
 
     // Mirrors update_variant_a_b's all-bands-rejected early return: skip only
     // when BOTH the resolved and the parked band reject the range.
     fn band_reject(&self, lower: usize, upper: usize) -> bool {
         band_rejects(&self.satisfactions, self.min_tp, self.max_tp, lower, upper)
-            && band_rejects(&self.parked, self.min_tp_parked, self.max_tp_parked, lower, upper)
+            && self.parked.band_rejects(lower, upper)
     }
 }
 
@@ -635,15 +641,16 @@ fn clean_up_0_b(
 /// carry its highest plus b, unbounded while it has no upper bound or nothing
 /// is dated past that.
 fn parked_reaches(
-    parked: &[PastSatA],
+    parked: &ParkedPoints,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<(usize, usize)> {
     parked
+        .as_slice()
         .iter()
-        .map(|beta| {
-            let (low_ts, up_ts) = ts_bounds(obs_seq, beta.lowest_tp);
-            let first = start_by_ts(obs_seq, low_ts + interval.get_start()).max(beta.lowest_tp + 1);
+        .map(|&beta| {
+            let (low_ts, up_ts) = ts_bounds(obs_seq, beta);
+            let first = start_by_ts(obs_seq, low_ts + interval.get_start()).max(beta + 1);
             let last = match up_ts.map(|ts| finish_by_ts(obs_seq, ts + interval.get_raw_end())) {
                 Some(Finish::At(tp)) => tp,
                 _ => usize::MAX,
@@ -779,8 +786,8 @@ fn clean_up_a_b(
 }
 
 // A bounded ONCE key's runs are well-formed between operations (those of a
-// window starting above 0 not yet, below), and its parked betas sorted by
-// time point.
+// window starting above 0 not yet, below); its parked points check
+// themselves (`ParkedPoints`).
 
 impl CheckedRuns for BetaSatisfaction0 {
     fn check(&self) {
@@ -793,7 +800,5 @@ impl CheckedRuns for BetaSatisfactionA {
     // output does not fold the run below it, so two runs can end up with
     // touching outputs (the tests and the verify matrix show it; none
     // overlapping there). The merge primitive will fold them.
-    fn check(&self) {
-        check_keys(&self.parked);
-    }
+    fn check(&self) {}
 }

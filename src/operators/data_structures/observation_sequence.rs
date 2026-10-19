@@ -918,6 +918,49 @@ impl ObservationSequence {
             self.seg(self.next_pos(frontier))
         }
     }
+
+    /// Whether no time point can carry a timestamp in `[lo_ts, hi_ts]`, now or
+    /// later. Timestamps ascend with the time points, so the window is out of
+    /// reach for good when two neighbouring time points hold known timestamps,
+    /// the first below the window and the second above it, or when time point
+    /// 0 holds a known timestamp above it and nothing has been pruned. A window
+    /// that meets the bounds of an unknown timestamp, reaches the last known
+    /// timestamp or lies below the kept history can still be met.
+    pub(crate) fn holds_no_time_point(&self, lo_ts: usize, hi_ts: usize) -> bool {
+        if self.identity {
+            // every timestamp from the kept history up is some time point's
+            return false;
+        }
+        fn ts_min(seg: &InfinityIntervals) -> usize {
+            match *seg {
+                Literal(_, ts) | Interval(_, _, ts, _) | InfInterval(_, ts) => ts,
+            }
+        }
+        fn ts_max(seg: &InfinityIntervals) -> usize {
+            match *seg {
+                Literal(_, ts) | Interval(_, _, _, ts) => ts,
+                InfInterval(..) => usize::MAX,
+            }
+        }
+        // the first segment whose timestamps reach the window (the trailing
+        // sentinel always does), and the one before it
+        let ci = self.chunks.partition_point(|c| ts_max(c.last().expect("chunks are not empty")) < lo_ts);
+        let si = self.chunks[ci].partition_point(|s| ts_max(s) < lo_ts);
+        let seg = self.chunks[ci][si];
+        if ts_min(&seg) <= hi_ts {
+            return false;
+        }
+        let before = match (si, ci) {
+            (0, 0) => None,
+            (0, _) => self.chunks[ci - 1].last().copied(),
+            _ => Some(self.chunks[ci][si - 1]),
+        };
+        match (before, seg) {
+            (Some(Literal(..)), Literal(..)) => true,
+            (None, Literal(0, _)) => !self.cleaned_up && self.cleaned_below == 0,
+            _ => false,
+        }
+    }
 }
 
 /// Read-only global-index adapter over the chunks. The ts-directed queries are
@@ -2483,5 +2526,72 @@ mod identity_tests {
                 assert_eq!(real.highest_resolved_tp(), ident.highest_resolved_tp(), "highest_resolved_tp: {ctx}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod window_reach_tests {
+    use super::{ObservationSequence, TimeSeq};
+
+    /// Whether some time point can carry a timestamp in `[lo, hi]`, from the
+    /// known timestamps `known` (time point -> timestamp) of time points
+    /// 0..len: a known one, an unknown one between its known neighbours (0
+    /// below the first), or one after them (from the last known up).
+    fn reachable(known: &[Option<usize>], lo: usize, hi: usize) -> bool {
+        let meets = |a: usize, b: usize| a <= hi && lo <= b;
+        let len = known.len();
+        (0..=len).any(|t| match known.get(t).copied().flatten() {
+            Some(ts) => meets(ts, ts),
+            None => {
+                let below = known[..t.min(len)].iter().rev().find_map(|k| *k).unwrap_or(0);
+                let above = known.get(t + 1..).and_then(|r| r.iter().find_map(|k| *k)).unwrap_or(usize::MAX);
+                meets(below, above)
+            }
+        })
+    }
+
+    /// On every subset of known timestamps of time points 0..=4 under four
+    /// patterns, inserted ascending and descending, the query is exactly the
+    /// complement of `reachable` for every window in 0..=14. After a prune
+    /// below a known time point it answers only for windows that are out of
+    /// reach.
+    #[test]
+    fn holds_no_time_point_is_exactly_out_of_reach() {
+        let patterns: [[usize; 5]; 4] = [[0, 2, 3, 7, 8], [1, 1, 4, 4, 9], [0, 0, 0, 5, 5], [2, 5, 6, 6, 12]];
+        let mut dead = 0usize;
+        for ts in patterns {
+            for subset in 0u32..32 {
+                let known: Vec<Option<usize>> = (0..5).map(|t| (subset & (1 << t) != 0).then_some(ts[t])).collect();
+                for descending in [false, true] {
+                    let mut obs = ObservationSequence::init();
+                    let order: Vec<usize> = if descending { (0..5).rev().collect() } else { (0..5).collect() };
+                    for t in order.into_iter().filter(|t| known[*t].is_some()) {
+                        obs.insert(t, ts[t]);
+                    }
+                    for lo in 0..=14 {
+                        for hi in lo..=14 {
+                            let expected = !reachable(&known, lo, hi);
+                            assert_eq!(obs.holds_no_time_point(lo, hi), expected, "ts={ts:?} known={known:?} [{lo}, {hi}]");
+                            dead += expected as usize;
+                        }
+                    }
+                    for f in (1..5).filter(|f| known[*f].is_some()) {
+                        let mut pruned = ObservationSequence::init();
+                        for t in (0..5).filter(|t| known[*t].is_some()) {
+                            pruned.insert(t, ts[t]);
+                        }
+                        pruned.clean_up_tp(f);
+                        for lo in 0..=14 {
+                            for hi in lo..=14 {
+                                if pruned.holds_no_time_point(lo, hi) {
+                                    assert!(!reachable(&known, lo, hi), "pruned at {f}: ts={ts:?} known={known:?} [{lo}, {hi}]");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(dead > 0);
     }
 }

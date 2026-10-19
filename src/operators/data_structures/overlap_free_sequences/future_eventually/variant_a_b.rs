@@ -5,9 +5,9 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionA};
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
 use crate::operators::data_structures::runs::fold::{fold_grouped, insert_run, Pending};
+use crate::operators::data_structures::runs::parked::Probe;
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::runs::rules::Eventually;
-use crate::operators::data_structures::overlap_free_sequences::shared_logic::{park_a_b_generic, process_unpark_a_b_generic};
 use crate::operators::data_structures::overlap_free_sequences::types::FutureSatA;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
@@ -21,38 +21,37 @@ pub fn insert_variant_a_b(
     if tp == 0 {
         return vec![];
     }
-    let (start, end, init) = process_data_eventually_a_b(tp, time_interval, obs_seq);
-    eventually_insert_a_b(betas, tp, start, end, init)
-}
-
-fn process_data_eventually_a_b(
-    tp: usize,
-    interval: TimeInterval,
-    obs_seq: &mut ObservationSequence,
-) -> (usize, usize, bool) {
-    match handle_eventually_time_a_b(tp, obs_seq, interval) {
-        Some(range) => (range.start, range.end, true),
-        None => (0, 0, false),
+    match probe(tp, time_interval, obs_seq) {
+        Probe::Placed(reach) => eventually_insert_a_b(betas, tp, reach.start, reach.end),
+        Probe::Waiting => {
+            betas.parked.park(tp);
+            vec![]
+        }
+        Probe::Dead => vec![],
     }
 }
 
-fn eventually_insert_a_b(
-    betas: &mut BetaSatisfactionA,
-    tp: usize,
-    lowest: usize,
-    highest: usize,
-    init: bool,
-) -> Vec<Range<usize>> {
-    if !init {
-        return park_a_b_generic(
-            &mut betas.parked,
-            &mut betas.min_tp_parked,
-            &mut betas.max_tp_parked,
-            tp,
-            FutureSatA::new((tp, lowest, highest)),
-        );
+/// The beta at `tp` against the timestamps known now: placed with the
+/// positions whose timestamp lies certainly in its window; dead when its own
+/// timestamp is known and no time point can carry a timestamp in the window
+/// (the window lies below timestamp 0, or two neighbouring known timestamps
+/// bracket it, or time point 0's known timestamp lies above it); waiting
+/// otherwise.
+pub(crate) fn probe(tp: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Probe<Range<usize>> {
+    if let Some(reach) = handle_eventually_time_a_b(tp, obs_seq, interval) {
+        return Probe::Placed(reach);
     }
+    match obs_seq.new_associated_interval_tp(tp) {
+        Some((ts, up)) if ts == up => match ts.checked_sub(interval.get_start()) {
+            None => Probe::Dead,
+            Some(last) if obs_seq.holds_no_time_point(ts.saturating_sub(interval.get_raw_end()), last) => Probe::Dead,
+            Some(_) => Probe::Waiting,
+        },
+        _ => Probe::Waiting,
+    }
+}
 
+fn eventually_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
     betas.min_tp = min_tp(betas.min_tp, lowest);
     betas.max_tp = max_tp(betas.max_tp, tp);
     insert_run::<_, Eventually>(&mut betas.satisfactions, FutureSatA::new((tp, lowest, highest)))
@@ -72,49 +71,19 @@ pub fn update_variant_a_b(
         betas.min_tp,
         betas.max_tp,
     );
-    let parked = run_band(
-        relevant_tp.start,
-        relevant_tp.end,
-        &betas.parked,
-        Band::Witnesses,
-        betas.min_tp_parked,
-        betas.max_tp_parked,
-    );
+    let parked = betas.parked.band(relevant_tp.start, relevant_tp.end);
 
     // the runs first, then the parked betas the band places
     let mut res = match sats {
         Some(span) => process_time_eventually_a_b(betas, time_interval, obs_seq, span),
         None => Vec::new(),
     };
-    if let Some(span) = parked {
-        for (sats_tp, sats_range) in process_unpark_eventually_a_b(betas, time_interval, obs_seq, span) {
-            res.append(&mut eventually_insert_a_b(
-                betas,
-                sats_tp,
-                sats_range.start,
-                sats_range.end,
-                true,
-            ));
+    if let Some(indices) = parked {
+        for (tp, reach) in betas.parked.release(indices, |tp| probe(tp, time_interval, obs_seq)) {
+            res.append(&mut eventually_insert_a_b(betas, tp, reach.start, reach.end));
         }
     }
     res
-}
-
-fn process_unpark_eventually_a_b(
-    betas: &mut BetaSatisfactionA,
-    time_interval: TimeInterval,
-    obs_seq: &mut ObservationSequence,
-    range: Range<usize>,
-) -> Vec<(usize, Range<usize>)> {
-    process_unpark_a_b_generic(
-        &mut betas.parked,
-        &mut betas.min_tp_parked,
-        &mut betas.max_tp_parked,
-        time_interval,
-        obs_seq,
-        range,
-        handle_eventually_time_a_b,
-    )
 }
 
 fn process_time_eventually_a_b(
