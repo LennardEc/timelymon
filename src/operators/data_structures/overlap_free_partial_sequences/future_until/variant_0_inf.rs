@@ -5,21 +5,34 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_sh
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0Inf};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence, insert_into_sats_0};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::insert_alpha_subscribers_generic;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::types::{Intervals, TransmissionRange, Valuation};
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
+use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 
-pub fn insert_beta_variant(
-    beta_alpha: &mut BetaAlphaSequence0Inf,
-    valuation: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    let seq_low = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp).minimum_of();
-    let sat = init_sat_0(tp, seq_low, seq_low, tp);
-    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, sat)
+/// Every beta holds a record: its positions run from the start of the alpha
+/// stretch before it to the beta.
+impl SubscriberKey for BetaAlphaSequence0Inf {
+    type Entry = FutureSats0;
+    type Rules = Until;
+    /// The alpha runs.
+    type Shared<'a> = &'a PartialSequence;
+
+    fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, FutureSats0>) {
+        (&self.satisfactions, &mut self.subscribers)
+    }
+
+    fn place(alpha: &Self::Shared<'_>, tp: usize, _obs_seq: &mut ObservationSequence) -> Placement<FutureSat0, ()> {
+        let seq_low = insert_beta_relevant_sequence(alpha, tp).minimum_of();
+        Placement::Places(init_sat_0(tp, seq_low, seq_low, tp))
+    }
 }
 
 pub fn insert_alpha_variant(
@@ -110,7 +123,9 @@ pub fn clean_up(
 
 #[cfg(test)]
 mod test {
-    use super::{clean_up, insert_alpha_variant, insert_beta_variant};
+    use super::{clean_up, insert_alpha_variant};
+    use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+    use crate::operators::data_structures::runs::range_insert::SubscriberKey;
     use crate::building_blocks::fast_hash::FastMap as HashMap;
     use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::BetaAlphaSequence0Inf;
     use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
@@ -147,6 +162,7 @@ mod test {
     #[test]
     fn clean_up_keeps_a_group_that_already_emitted_above_the_gap() {
         let mut s = seq();
+        let mut obs = ObservationSequence::init();
         let val: Valuation = vec![Int(3), Int(4)];
 
         // Alpha run {34}, so the gap sits at 35.
@@ -156,9 +172,7 @@ mod test {
         // max-folds to 36.
         let mut emitted = Vec::new();
         for beta_tp in [34usize, 35, 36] {
-            emitted.extend(positions(&insert_beta_variant(
-                &mut s, &val, beta_tp,
-            )));
+            emitted.extend(positions(&s.insert_subscriber_beta(&val, beta_tp, &mut obs)));
         }
         assert_eq!(vec![34, 35, 36], emitted);
         let group = &s.subscribers.get(&val).unwrap().satisfactions[0];
@@ -178,7 +192,7 @@ mod test {
 
         // Alpha run [36,37] now lets a beta at 38 reach back down to 36.
         insert_alpha_variant(&mut s, vec![Multiple(36, 38)]);
-        let late = positions(&insert_beta_variant(&mut s, &val, 38));
+        let late = positions(&s.insert_subscriber_beta(&val, 38, &mut obs));
 
         assert_eq!(vec![37, 38], late, "re-emitted an already-emitted position");
         let mut all = emitted;

@@ -1,5 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint};
+use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint, SubscriberKey};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
@@ -265,7 +265,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 
@@ -341,9 +341,9 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
         self: &mut Self,
         tuple: &Valuation,
         tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_0_inf::insert_beta_variant(self, tuple, tp);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 
@@ -420,7 +420,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 
@@ -502,7 +502,7 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 

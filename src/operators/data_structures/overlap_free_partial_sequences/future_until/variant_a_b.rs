@@ -7,9 +7,11 @@ use crate::operators::data_structures::runs::rules::Until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{select, select_parked};
 use crate::operators::data_structures::runs::record::{Band, Members};
-use crate::operators::data_structures::runs::parked::{one_by_one, Probe};
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequenceA};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{flush_parked_a_generic, resolve_parked_a_generic, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{flush_parked_a_generic, resolve_parked_a_generic, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, placement_a};
+use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA};
@@ -19,26 +21,35 @@ use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, TransmissionRange, Valuation};
 use crate::types::Intervals::{Interval};
 
-pub fn insert_beta_variant(
-    beta_alpha: &mut BetaAlphaSequenceA,
-    valuation: &Valuation,
-    tp: usize,
-    obs_seq: &mut ObservationSequence,
-) -> Vec<Range<usize>> {
-    if tp == 0 {
-        return vec![];
-    };
-    // Agenda ceiling fold (PO-U1): unconditional — folding a beta that
-    // insert_beta_compute_sat subsequently drops leaves the ceiling
-    // stale-HIGH, a bounded perf leak and never a correctness issue.
-    beta_alpha.tp_ceiling = beta_alpha.tp_ceiling.max(tp);
-    let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
-    if let Some((sat, init)) =
-        insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp)
-    {
-        insert_into_sats_a(&mut beta_alpha.subscribers, valuation, sat, init)
-    } else {
-        vec![]
+/// A beta holds its record or parks (`placement_a`), or drops: at time point
+/// 0, since a window that starts above 0 holds only time points below the
+/// beta, and where `insert_beta_compute_sat` finds that its window lies below
+/// timestamp 0.
+impl SubscriberKey for BetaAlphaSequenceA {
+    type Entry = FutureSatsA;
+    type Rules = Until;
+    /// The alpha runs, the interval and the agenda ceiling.
+    type Shared<'a> = (&'a PartialSequence, TimeInterval, &'a mut usize);
+
+    fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, FutureSatsA>) {
+        ((&self.satisfactions, self.interval, &mut self.tp_ceiling), &mut self.subscribers)
+    }
+
+    fn place((alpha, interval, _): &Self::Shared<'_>, tp: usize, obs_seq: &mut ObservationSequence) -> Placement<FutureSatA, StretchBound> {
+        if tp == 0 {
+            return Placement::Drops;
+        }
+        let relevant_seq = insert_beta_relevant_sequence(alpha, tp);
+        match insert_beta_compute_sat(relevant_seq, obs_seq, *interval, tp) {
+            Some((sat, init)) => placement_a(sat, init),
+            None => Placement::Drops,
+        }
+    }
+
+    /// The agenda ceiling takes in every beta's time point, also of a beta
+    /// that drops: a ceiling that stays too high costs time, never a verdict.
+    fn fold((_, _, tp_ceiling): &mut Self::Shared<'_>, tp: usize, _p: &Placement<FutureSatA, StretchBound>) {
+        **tp_ceiling = (**tp_ceiling).max(tp);
     }
 }
 

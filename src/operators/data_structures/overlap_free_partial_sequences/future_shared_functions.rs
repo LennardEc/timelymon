@@ -6,85 +6,30 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
 use crate::types::{Intervals, Valuation};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA, FutureSeqA};
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
 use crate::timeunits::TimeInterval;
 use std::cmp::{max, min};
 use std::ops::Range;
-use crate::core::run::Run;
-use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
-use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe, StretchBound};
+use crate::operators::data_structures::runs::range_insert::Placement;
+use crate::operators::data_structures::runs::fold::{fold_extend, Pending};
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::runs::record::Members;
-use crate::operators::data_structures::runs::rules::{NotUntil, Until};
+use crate::operators::data_structures::runs::rules::NotUntil;
 use crate::progress::settled::SettledCut;
 
-/// Shared insert-beta for the negative-Until 0-shape variants (0_b, 0_inf).
-#[inline]
-pub fn insert_beta_neg_0(
-    subscribers: &mut HashMap<Valuation, FutureSats0>,
-    tuple: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    let Some(beta) = subscribers.get_mut(tuple) else {
-        let p = FutureSats0 {
-            satisfactions: vec![FutureSat0 {
-                tp,
-                seq: 0,
-                lowest_out: tp,
-                highest_out: tp,
-            }],
-            min_tp: Some(tp),
-            max_tp: Some(tp),
-        };
-        subscribers.insert(tuple.clone(), p);
-        return vec![tp..tp + 1];
-    };
-
-    beta.min_tp = min_tp(beta.min_tp, tp);
-    beta.max_tp = max_tp(beta.max_tp, tp);
-    insert_run::<_, Until>(
-        &mut beta.satisfactions,
-        FutureSat0 {
-            tp,
-            seq: 0,
-            lowest_out: tp,
-            highest_out: tp,
-        },
-    )
+/// A beta of a NOT UNTIL subscriber whose window starts at 0 holds the
+/// record of its own position; the negations keep no alpha stretch in their
+/// records (`seq` 0).
+pub(crate) fn negated_beta_0(tp: usize) -> Placement<FutureSat0, ()> {
+    Placement::Places(FutureSat0 { tp, seq: 0, lowest_out: tp, highest_out: tp })
 }
 
-/// Shared insert-beta for the negative-Until a-shape variants (a_b, a_inf).
-/// Fresh parked entries anchor their alpha-sequence at their own `tp` (no
-/// alpha coverage observed yet), matching the positive a-variants'
-/// `insert_beta_compute_sat` fallback (`seq = tp` when no adjacent alpha).
-#[inline]
-pub fn insert_beta_neg_a(
-    subscribers: &mut HashMap<Valuation, FutureSatsA>,
-    tuple: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    if let Some(beta) = subscribers.get_mut(tuple) {
-        beta.min_tp = min_tp(beta.min_tp, tp);
-        beta.max_tp = max_tp(beta.max_tp, tp);
-        let res = insert_into_park(beta, FutureSeqA { tp, seq: tp });
-        res
-    } else {
-        let mut p = FutureSatsA {
-            satisfactions: vec![],
-            min_tp: Some(tp),
-            max_tp: Some(tp),
-            parked: Parked::new(),
-        };
-        insert_into_park(&mut p, FutureSeqA { tp, seq: tp });
-        subscribers.insert(tuple.clone(), p);
-        vec![]
-    }
-}
-
-/// Parks `sat` as a copy before every copy of its time point.
-pub fn insert_into_park(sats: &mut FutureSatsA, sat: FutureSeqA) -> Vec<Range<usize>> {
-    sats.parked.park(Run::point(sat.tp), StretchBound::At(sat.seq));
-    vec![]
+/// A beta of a NOT UNTIL subscriber whose window starts above 0 parks, the
+/// start of its alpha stretch at its own time point: no alpha coverage is
+/// observed yet, as for the positive windows' records when no alpha is
+/// adjacent.
+pub(crate) fn negated_beta_a(tp: usize) -> Placement<FutureSatA, StretchBound> {
+    Placement::Parks(StretchBound::At(tp))
 }
 
 pub fn overlap_a(
@@ -465,6 +410,7 @@ where
 #[cfg(test)]
 mod merge_update_tests {
     use super::*;
+    use crate::operators::data_structures::runs::rules::Until;
 
     fn sat(tp: usize, seq: usize, lowest_out: usize, highest_out: usize) -> FutureSat0 {
         FutureSat0 { tp, seq, lowest_out, highest_out }

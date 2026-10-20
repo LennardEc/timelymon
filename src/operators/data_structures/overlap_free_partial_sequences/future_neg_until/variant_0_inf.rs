@@ -1,24 +1,41 @@
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiSatisfactionDs;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequence0Inf};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_0, compute_beta_neg_0, insert_beta_neg_0};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_0, compute_beta_neg_0, negated_beta_0};
 use crate::operators::data_structures::types::CleanUp;
 use crate::types::Valuation;
 use crate::progress::settled::SettledCut;
+use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSats0;
+use crate::operators::data_structures::runs::rules::Until;
 
 pub fn insert_alpha_variant_0_inf(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_tp: usize) {
     betas.satisfactions.insert(alpha_tp);
 }
 
-pub fn insert_beta_variant_0_inf(
-    betas: &mut NegativeBetaAlphaSequence0Inf,
-    tuple: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    // A fresh (out-of-order) beta below the scan cursor is live and must be
-    // rescanned by compute_beta; lower the cursor to keep it in scan range.
-    betas.scan_cursor = betas.scan_cursor.min(tp);
-    insert_beta_neg_0(&mut betas.subscribers, tuple, tp)
+/// Every beta holds the record of its own position (`negated_beta_0`).
+impl SubscriberKey for NegativeBetaAlphaSequence0Inf {
+    type Entry = FutureSats0;
+    type Rules = Until;
+    /// The scan cursor.
+    type Shared<'a> = &'a mut usize;
+
+    fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, FutureSats0>) {
+        (&mut self.scan_cursor, &mut self.subscribers)
+    }
+
+    fn place(_: &Self::Shared<'_>, tp: usize, _obs_seq: &mut ObservationSequence) -> Placement<FutureSat0, ()> {
+        negated_beta_0(tp)
+    }
+
+    /// A beta below the scan cursor, which arrived out of order, is live and
+    /// must be scanned again by `compute_beta`: the cursor lowers to it.
+    fn fold(scan_cursor: &mut Self::Shared<'_>, tp: usize, _p: &Placement<FutureSat0, ()>) {
+        **scan_cursor = (**scan_cursor).min(tp);
+    }
 }
 
 pub fn compute_beta(

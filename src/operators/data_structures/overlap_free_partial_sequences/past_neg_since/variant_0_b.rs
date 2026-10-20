@@ -3,7 +3,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervals,
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequence0A};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{compute_beta_neg_0, insert_beta_neg_0};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{compute_beta_neg_0, negated_beta_0};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::alpha_clean_up;
@@ -11,17 +11,29 @@ use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 use crate::progress::settled::SettledCut;
+use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSats0;
+use crate::operators::data_structures::runs::rules::Since;
 
 pub fn insert_alpha_variant_0_b(betas: &mut NegativeBetaAlphaSequence0A, alpha_tp: usize) {
     betas.satisfactions.insert(alpha_tp);
 }
 
-pub fn insert_beta_variant_0_b(
-    betas: &mut NegativeBetaAlphaSequence0A,
-    tuple: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    insert_beta_neg_0(&mut betas.subscribers, tuple, tp)
+/// Every beta holds the record of its own position (`negated_beta_0`).
+impl SubscriberKey for NegativeBetaAlphaSequence0A {
+    type Entry = PastSats0;
+    type Rules = Since;
+    type Shared<'a> = ();
+
+    fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, PastSats0>) {
+        ((), &mut self.subscribers)
+    }
+
+    fn place(_: &Self::Shared<'_>, tp: usize, _obs_seq: &mut ObservationSequence) -> Placement<PastSat0, ()> {
+        negated_beta_0(tp)
+    }
 }
 
 pub fn compute_beta(

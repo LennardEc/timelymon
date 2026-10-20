@@ -1,5 +1,5 @@
 use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint};
+use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint, RangeInsert};
 use crate::operators::data_structures::runs::record::{check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
@@ -8,12 +8,10 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::shared
     band_edge, band_rejects, AGENDA_EDGE_UNBOUNDED,
 };
 use crate::operators::data_structures::observation_sequence::{inside_tp, InfinityIntervals, ObservationSequence};
-use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::{
-    insert_variant_0_b, update_variant_0_b,
-};
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::update_variant_0_b;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_inf::insert_variant_0_inf;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_a_b::{
-    insert_variant_a_b, probe, update_variant_a_b,
+    probe, update_variant_a_b,
 };
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_a_inf::{
     insert_variant_a_inf, update_variant_a_inf,
@@ -286,7 +284,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_variant_0_b(self, tp, self.interval, obs_seq);
+        let out = self.insert_one(tp, obs_seq);
         self.checked(out)
     }
 
@@ -402,7 +400,7 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_variant_a_b(self, tp, self.interval, obs_seq);
+        let out = self.insert_one(tp, obs_seq);
         self.checked(out)
     }
 

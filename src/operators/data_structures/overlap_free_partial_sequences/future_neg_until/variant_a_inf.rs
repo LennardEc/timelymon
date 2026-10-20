@@ -2,7 +2,7 @@ use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequenceAInf};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_a, insert_beta_neg_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_a, negated_beta_a};
 use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
 use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::runs::rules::{NotUntil, Until};
@@ -12,17 +12,27 @@ use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 use crate::progress::settled::SettledCut;
+use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 
 pub fn insert_alpha_variant_a_inf(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_tp: usize) {
     betas.satisfactions.insert(alpha_tp);
 }
 
-pub fn insert_beta_variant_a_inf(
-    betas: &mut NegativeBetaAlphaSequenceAInf,
-    tuple: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    insert_beta_neg_a(&mut betas.subscribers, tuple, tp)
+/// Every beta parks (`negated_beta_a`).
+impl SubscriberKey for NegativeBetaAlphaSequenceAInf {
+    type Entry = FutureSatsA;
+    type Rules = Until;
+    type Shared<'a> = ();
+
+    fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, FutureSatsA>) {
+        ((), &mut self.subscribers)
+    }
+
+    fn place(_: &Self::Shared<'_>, tp: usize, _obs_seq: &mut ObservationSequence) -> Placement<FutureSatA, StretchBound> {
+        negated_beta_a(tp)
+    }
 }
 
 pub fn compute_beta(

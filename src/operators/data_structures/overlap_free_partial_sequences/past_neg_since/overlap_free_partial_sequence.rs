@@ -1,5 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
-use crate::operators::data_structures::runs::range_insert::{first_time_point, insert_ranges, PerPoint};
+use crate::operators::data_structures::runs::range_insert::{first_time_point, insert_ranges, PerPoint, SubscriberKey};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
@@ -280,9 +280,9 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         self: &mut Self,
         tuple: &Valuation,
         tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_0_inf::insert_beta_variant_0_inf(self, tuple, tp);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 
@@ -349,9 +349,9 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         self: &mut Self,
         tuple: &Valuation,
         tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_0_b::insert_beta_variant_0_b(self, tuple, tp);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 
@@ -425,9 +425,9 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         self: &mut Self,
         tuple: &Valuation,
         tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_a_b::insert_beta_variant_a_b(self, tuple, tp);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 
@@ -494,9 +494,9 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         self: &mut Self,
         tuple: &Valuation,
         tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_a_inf::insert_beta_variant_a_inf(self, tuple, tp);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 

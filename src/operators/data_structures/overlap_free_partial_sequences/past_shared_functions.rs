@@ -6,90 +6,34 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_shar
     PastSats0, PastSatsA,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::time_update_neg;
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA, PastSeqA};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use std::cmp::max;
 use std::ops::Range;
-use crate::core::run::Run;
+use crate::operators::data_structures::runs::range_insert::Placement;
 use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
-use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe, StretchBound};
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::runs::rules::{NotSince, Since};
 use crate::progress::settled::SettledCut;
 
-/// Shared insert-beta for the negative-Since 0-shape variants (0_b, 0_inf).
-#[inline]
-pub fn insert_beta_neg_0(
-    subscribers: &mut HashMap<Valuation, PastSats0>,
-    tuple: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    let Some(beta) = subscribers.get_mut(tuple) else {
-        let p = PastSats0 {
-            satisfactions: vec![PastSat0 {
-                tp,
-                lowest_out: tp,
-                seq: 0,
-                highest_out: tp,
-            }],
-            min_tp: Some(tp),
-            max_tp: Some(tp),
-        };
-        subscribers.insert(tuple.clone(), p);
-        return vec![tp..tp + 1];
-    };
-
-    beta.min_tp = min_tp(beta.min_tp, tp);
-    beta.max_tp = max_tp(beta.max_tp, tp);
-    insert_run::<_, Since>(
-        &mut beta.satisfactions,
-        PastSat0 {
-            tp,
-            lowest_out: tp,
-            seq: 0,
-            highest_out: tp,
-        },
-    )
+/// A beta of a NOT SINCE subscriber whose window starts at 0 holds the
+/// record of its own position; the negations keep no alpha stretch in their
+/// records (`seq` 0).
+pub(crate) fn negated_beta_0(tp: usize) -> Placement<PastSat0, ()> {
+    Placement::Places(PastSat0 { tp, lowest_out: tp, seq: 0, highest_out: tp })
 }
 
-/// Shared insert-beta for the negative-Since a-shape variants (a_b, a_inf).
-/// Fresh parked entries anchor their alpha-sequence at their own `tp` (no
-/// alpha coverage observed yet), matching the positive a-variants'
-/// `insert_beta_compute_sat` fallback (`seq = tp` when no adjacent alpha).
-/// The a-variant `clean_up` reads this via `p.tp.min(p.seq)` to bound the
-/// alpha anti-sequence GC; a `0` here would pin `min_tps` to 0 and disable
-/// that GC whenever any parked entry exists.
-#[inline]
-pub fn insert_beta_neg_a(
-    subscribers: &mut HashMap<Valuation, PastSatsA>,
-    tuple: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    if let Some(beta) = subscribers.get_mut(tuple) {
-        beta.min_tp = min_tp(beta.min_tp, tp);
-        beta.max_tp = max_tp(beta.max_tp, tp);
-        let res = insert_into_park(beta, PastSeqA { tp, seq: tp });
-        res
-    } else {
-        let mut p = PastSatsA {
-            satisfactions: vec![],
-            min_tp: Some(tp),
-            max_tp: Some(tp),
-            parked: Parked::new(),
-        };
-        insert_into_park(&mut p, PastSeqA { tp, seq: tp });
-        subscribers.insert(tuple.clone(), p);
-        vec![]
-    }
-}
-
-/// Parks `sat` as a copy before every copy of its time point.
-pub fn insert_into_park(sats: &mut PastSatsA, sat: PastSeqA) -> Vec<Range<usize>> {
-    sats.parked.park(Run::point(sat.tp), StretchBound::At(sat.seq));
-    vec![]
+/// A beta of a NOT SINCE subscriber whose window starts above 0 parks, the
+/// end of its alpha stretch at its own time point: no alpha coverage is
+/// observed yet, as for the positive windows' records when no alpha is
+/// adjacent. The clean-up rule reads `min(tp, seq)` of the parked betas to
+/// bound the clean-up of the alpha anti-sequence; a `0` there would pin it to
+/// 0 and disable that clean-up whenever a beta is parked.
+pub(crate) fn negated_beta_a(tp: usize) -> Placement<PastSatA, StretchBound> {
+    Placement::Parks(StretchBound::At(tp))
 }
 
 /// Shared negative-Since compute_beta for the 0-lower-bound variants (0_b / 0_inf).
@@ -283,6 +227,7 @@ where
 #[cfg(test)]
 mod insert_merge_seq_tests {
     use super::*;
+    use crate::operators::data_structures::runs::parked::Parked;
 
     // Regression for the 2026-07-15 missing-verdict bug: every insert's
     // merge must fold the merging sat's (and any absorbed successor's) `seq`

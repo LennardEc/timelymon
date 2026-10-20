@@ -4,23 +4,43 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervalsRe
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
-use crate::operators::data_structures::runs::fold::{fold_grouped, insert_run, Pending};
+use crate::operators::data_structures::runs::fold::{fold_grouped, Pending};
+use crate::operators::data_structures::runs::parked::Parked;
+use crate::operators::data_structures::runs::range_insert::{Placement, RecordInsert};
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::runs::rules::Eventually;
 use crate::operators::data_structures::overlap_free_sequences::types::FutureSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, window_start_at_most_beta};
 use crate::timeunits::TimeInterval;
 
-pub fn insert_variant_0_b(
-    betas: &mut BetaSatisfaction0,
-    tp: usize,
-    time_interval: TimeInterval,
-    obs_seq: &mut ObservationSequence,
-) -> Vec<Range<usize>> {
-    let tmp_sats = process_data_eventually_0_b(tp, time_interval, obs_seq);
-    betas.min_tp = min_tp(betas.min_tp, tmp_sats.start);
-    betas.max_tp = max_tp(betas.max_tp, tp);
-    insert_run::<_, Eventually>(&mut betas.satisfactions, FutureSat0::new((tp, tmp_sats.start, tmp_sats.end)))
+/// Every beta holds a record: its positions run up to the beta from the first
+/// time point that its window certainly reaches by the timestamps known now,
+/// and from the beta at the latest (`process_data_eventually_0_b`).
+impl RecordInsert for BetaSatisfaction0 {
+    type Record = FutureSat0;
+    type Rules = Eventually;
+    type Bound = ();
+
+    fn place(&mut self, tp: usize, obs_seq: &mut ObservationSequence) -> Placement<FutureSat0, ()> {
+        let reach = process_data_eventually_0_b(tp, self.interval, obs_seq);
+        Placement::Places(FutureSat0::new((tp, reach.start, reach.end)))
+    }
+
+    /// `min_tp` takes in the record's first position and `max_tp` the beta.
+    fn fold(&mut self, tp: usize, p: &Placement<FutureSat0, ()>) {
+        if let Placement::Places(sat) = p {
+            self.min_tp = min_tp(self.min_tp, sat.lowest);
+            self.max_tp = max_tp(self.max_tp, tp);
+        }
+    }
+
+    fn runs_mut(&mut self) -> &mut Vec<FutureSat0> {
+        &mut self.satisfactions
+    }
+
+    fn parked_mut(&mut self) -> Option<&mut Parked> {
+        None
+    }
 }
 
 /// The positions of the record of the beta at `tp`, from the range's start

@@ -12,6 +12,7 @@ mod neg_gap_watermark_test {
     };
     use crate::operators::data_structures::overlap_free_partial_sequences::past_since;
     use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::BetaAlphaSequence0;
+    use crate::operators::data_structures::runs::range_insert::SubscriberKey;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::{TimeInterval, TS};
     use crate::types::TransmissionRange;
@@ -88,9 +89,7 @@ mod neg_gap_watermark_test {
         // beta at tp 100: no adjacent alpha, so it anchors to itself
         // (seq = tp = 100) and survives every drain predicate at frontier 100.
         obs.insert(100, 50);
-        let _ = past_since::variant_0_b::insert_beta_variant(
-            &mut ds, &beta_val, 100, &mut obs,
-        );
+        let _ = ds.insert_subscriber_beta(&beta_val, 100, &mut obs);
         assert!(ds.subscribers.contains_key(&beta_val));
 
         // frontier 100: min_tps = 100 -> clean_up(99) clears every alpha run;

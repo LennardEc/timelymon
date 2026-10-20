@@ -8,25 +8,34 @@ use crate::operators::data_structures::overlap_free_partial_sequences::shared_lo
 use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::runs::record::{Band, Members};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceAInf};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, overlap_a, placement_a};
+use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSatA, PastSeqA};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSatA;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, TransmissionRange, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
-pub fn insert_beta_variant(
-    beta_alpha: &mut BetaAlphaSequenceAInf,
-    valuation: &Valuation,
-    tp: usize,
-    obs_seq: &mut ObservationSequence,
-) -> Vec<Range<usize>> {
-    let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
-    let (sat, init) = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-    insert_into_sats_a(&mut beta_alpha.subscribers, valuation, sat, init)
+/// A beta holds its record or parks (`placement_a`).
+impl SubscriberKey for BetaAlphaSequenceAInf {
+    type Entry = PastSatsA;
+    type Rules = Since;
+    /// The alpha runs and the interval.
+    type Shared<'a> = (&'a PartialSequence, TimeInterval);
+
+    fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, PastSatsA>) {
+        ((&self.satisfactions, self.interval), &mut self.subscribers)
+    }
+
+    fn place((alpha, interval): &Self::Shared<'_>, tp: usize, obs_seq: &mut ObservationSequence) -> Placement<PastSatA, StretchBound> {
+        let relevant_seq = insert_beta_relevant_sequence(alpha, tp);
+        let (sat, init) = insert_beta_compute_sat(relevant_seq, obs_seq, *interval, tp);
+        placement_a(sat, init)
+    }
 }
 
 fn insert_beta_compute_sat(
@@ -289,28 +298,28 @@ pub(crate) fn unpark_sats(
     placed.into_iter().map(|(_, sat)| sat).collect()
 }
 
-/// Whether a parked beta can still produce a verdict. Its run reaches as far as
-/// the alphas after it are contiguous; once that reach lies below the cut, the
-/// alpha after it has arrived and is absent, so the run is final. A parked
-/// beta has emitted nothing, so it owes verdicts exactly when the window opens
-/// inside the final run: ts(reach) >= ts(tp) + a. Timestamps at or below the
-/// cut are known; a lookup that finds none keeps the beta.
+/// Whether the parked beta at `tp` can still produce a verdict. Its run
+/// reaches as far as the alphas after it are contiguous; once that reach lies
+/// below the cut, the alpha after it has arrived and is absent, so the run is
+/// final. A parked beta has emitted nothing, so it owes verdicts exactly when
+/// the window opens inside the final run: ts(reach) >= ts(tp) + a. Timestamps
+/// at or below the cut are known; a lookup that finds none keeps the beta.
 fn parked_owes(
     alphas: &PartialSequence,
     obs_seq: &mut ObservationSequence,
     a: usize,
-    parked: &PastSeqA,
+    tp: usize,
     frontier_tp: usize,
 ) -> bool {
-    let reach = match insert_beta_relevant_sequence(alphas, parked.tp) {
+    let reach = match insert_beta_relevant_sequence(alphas, tp) {
         Interval(_, end) => end,
-        Literal(_) => parked.tp,
+        Literal(_) => tp,
     };
     if reach >= frontier_tp {
         return true;
     }
     match (
-        obs_seq.new_associated_interval_tp(parked.tp),
+        obs_seq.new_associated_interval_tp(tp),
         obs_seq.new_associated_interval_tp(reach),
     ) {
         (Some((beta_ts, _)), Some((_, reach_ts))) => reach_ts >= beta_ts.saturating_add(a),
@@ -341,9 +350,8 @@ pub fn clean_up(
                 |fs| fs.prev_tp,
             );
             let parked_before = subs.parked.len();
-            subs.parked.drop_dead(one_by_one(|tp, bound: &mut StretchBound| {
-                let parked = PastSeqA { tp, seq: bound.at(tp) };
-                if parked_owes(alphas, obs_seq, a, &parked, frontier_tp) {
+            subs.parked.drop_dead(one_by_one(|tp, _: &mut StretchBound| {
+                if parked_owes(alphas, obs_seq, a, tp, frontier_tp) {
                     Probe::<()>::Waiting
                 } else {
                     Probe::Dead

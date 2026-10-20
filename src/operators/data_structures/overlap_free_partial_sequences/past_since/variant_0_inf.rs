@@ -6,7 +6,12 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_shar
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequence0Inf};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_0, insert_beta_relevant_sequence, insert_into_sats_0};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_0, insert_beta_relevant_sequence};
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSat0;
+use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::insert_alpha_subscribers_generic;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
@@ -14,16 +19,25 @@ use crate::operators::data_structures::types::CleanUp::{Keep};
 use crate::types::{Intervals, TransmissionRange, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
-pub fn insert_beta_variant(
-    beta_alpha: &mut BetaAlphaSequence0Inf,
-    valuation: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    let (low, up) = match insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp) {
-        Interval(seq_low, seq_up) => (seq_low, seq_up),
-        Literal(a) => (a, a),
-    };
-    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, init_sat_0(tp, low, up, up))
+/// Every beta holds a record: its positions run from the beta to the end of
+/// the alpha stretch after it.
+impl SubscriberKey for BetaAlphaSequence0Inf {
+    type Entry = PastSats0;
+    type Rules = Since;
+    /// The alpha runs.
+    type Shared<'a> = &'a PartialSequence;
+
+    fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, PastSats0>) {
+        (&self.satisfactions, &mut self.subscribers)
+    }
+
+    fn place(alpha: &Self::Shared<'_>, tp: usize, _obs_seq: &mut ObservationSequence) -> Placement<PastSat0, ()> {
+        let (low, up) = match insert_beta_relevant_sequence(alpha, tp) {
+            Interval(seq_low, seq_up) => (seq_low, seq_up),
+            Literal(a) => (a, a),
+        };
+        Placement::Places(init_sat_0(tp, low, up, up))
+    }
 }
 
 pub fn insert_alpha_variant(

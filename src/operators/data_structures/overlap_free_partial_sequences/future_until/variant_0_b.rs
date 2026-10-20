@@ -6,7 +6,10 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_sh
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequence0};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence, insert_into_sats_0};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{init_sat_0, insert_beta_relevant_sequence};
+use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
+use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::insert_alpha_subscribers_generic;
@@ -19,18 +22,29 @@ use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, TransmissionRange, Valuation};
 use crate::types::Intervals::{Interval};
 
-pub fn insert_beta_variant(
-    beta_alpha: &mut BetaAlphaSequence0,
-    valuation: &Valuation,
-    tp: usize,
-    obs_seq: &mut ObservationSequence,
-) -> Vec<Range<usize>> {
-    // Agenda ceiling fold (PO-U1): the insert_beta tp is the single
-    // anchor-introduction site for this variant.
-    beta_alpha.tp_ceiling = beta_alpha.tp_ceiling.max(tp);
-    let relevant_seq = insert_beta_relevant_sequence(&beta_alpha.satisfactions, tp);
-    let sat = insert_beta_compute_sat(relevant_seq, obs_seq, beta_alpha.interval, tp);
-    insert_into_sats_0(&mut beta_alpha.subscribers, valuation, sat)
+/// Every beta holds a record: its positions run from the first time point
+/// that both its window and the alpha stretch before it reach up to the
+/// beta.
+impl SubscriberKey for BetaAlphaSequence0 {
+    type Entry = FutureSats0;
+    type Rules = Until;
+    /// The alpha runs, the interval and the agenda ceiling.
+    type Shared<'a> = (&'a PartialSequence, TimeInterval, &'a mut usize);
+
+    fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, FutureSats0>) {
+        ((&self.satisfactions, self.interval, &mut self.tp_ceiling), &mut self.subscribers)
+    }
+
+    fn place((alpha, interval, _): &Self::Shared<'_>, tp: usize, obs_seq: &mut ObservationSequence) -> Placement<FutureSat0, ()> {
+        let relevant_seq = insert_beta_relevant_sequence(alpha, tp);
+        Placement::Places(insert_beta_compute_sat(relevant_seq, obs_seq, *interval, tp))
+    }
+
+    /// The agenda ceiling takes in every beta's time point, the anchor of its
+    /// record.
+    fn fold((_, _, tp_ceiling): &mut Self::Shared<'_>, tp: usize, _p: &Placement<FutureSat0, ()>) {
+        **tp_ceiling = (**tp_ceiling).max(tp);
+    }
 }
 
 /// The record of the beta at `tp`: its positions end at the beta and start

@@ -17,7 +17,9 @@ pub struct PastSat0 {
 
 /// A parked beta of a past [a,b] or [a,*) subscriber: its time point and the
 /// end of the alpha stretch after it, one member of the subscriber's parked
-/// list (`Parked<StretchBound>`).
+/// list (`Parked<StretchBound>`) as the tests write the list out member by
+/// member.
+#[cfg(test)]
 #[derive(Clone, Debug, Copy)]
 pub struct PastSeqA {
     pub(crate) tp: usize,

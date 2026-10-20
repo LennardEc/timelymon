@@ -1,9 +1,8 @@
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSeqA;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequenceAInf};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{compute_beta_neg_a, insert_beta_neg_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{compute_beta_neg_a, negated_beta_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
@@ -12,17 +11,29 @@ use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
 use crate::progress::settled::SettledCut;
+use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
+use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSatA;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
+use crate::operators::data_structures::runs::rules::Since;
 
 pub fn insert_alpha_variant_a_inf(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_tp: usize) {
     betas.satisfactions.insert(alpha_tp);
 }
 
-pub fn insert_beta_variant_a_inf(
-    betas: &mut NegativeBetaAlphaSequenceAInf,
-    tuple: &Valuation,
-    tp: usize,
-) -> Vec<Range<usize>> {
-    insert_beta_neg_a(&mut betas.subscribers, tuple, tp)
+/// Every beta parks (`negated_beta_a`).
+impl SubscriberKey for NegativeBetaAlphaSequenceAInf {
+    type Entry = PastSatsA;
+    type Rules = Since;
+    type Shared<'a> = ();
+
+    fn split(&mut self) -> (Self::Shared<'_>, &mut HashMap<Valuation, PastSatsA>) {
+        ((), &mut self.subscribers)
+    }
+
+    fn place(_: &Self::Shared<'_>, tp: usize, _obs_seq: &mut ObservationSequence) -> Placement<PastSatA, StretchBound> {
+        negated_beta_a(tp)
+    }
 }
 
 pub fn compute_beta(
@@ -73,25 +84,25 @@ fn compute_sats(
     }
 }
 
-/// Whether a parked beta can still produce a verdict. Its run is the NOT-alpha
-/// run right after it; once an alpha at or below the cut ends that run, the
-/// run is final. A parked beta has emitted nothing, so it owes verdicts
-/// exactly when the window opens inside the final run:
+/// Whether the parked beta at `tp` can still produce a verdict. Its run is the
+/// NOT-alpha run right after it; once an alpha at or below the cut ends that
+/// run, the run is final. A parked beta has emitted nothing, so it owes
+/// verdicts exactly when the window opens inside the final run:
 /// ts(reach) >= ts(tp) + a. Timestamps at or below the cut are known; a lookup
 /// that finds none keeps the beta. Mirror of the positive SINCE [a,*) rule.
 fn parked_owes(
     alpha: &mut AntiPartialSequence,
     obs_seq: &mut ObservationSequence,
     a: usize,
-    parked: &PastSeqA,
+    tp: usize,
     frontier_tp: usize,
 ) -> bool {
-    if parked.tp >= frontier_tp {
+    if tp >= frontier_tp {
         return true;
     }
     // The run from tp + 1, clipped to the cut; None: alpha at tp + 1.
-    let reach = match alpha.past_from_to(parked.tp + 1, frontier_tp + 1) {
-        None => parked.tp,
+    let reach = match alpha.past_from_to(tp + 1, frontier_tp + 1) {
+        None => tp,
         Some(AntiIntervals::Literal(end)) | Some(AntiIntervals::Interval(_, end)) => end,
         Some(AntiIntervals::InfInterval(_)) => return true,
     };
@@ -99,7 +110,7 @@ fn parked_owes(
         return true;
     }
     match (
-        obs_seq.new_associated_interval_tp(parked.tp),
+        obs_seq.new_associated_interval_tp(tp),
         obs_seq.new_associated_interval_tp(reach),
     ) {
         (Some((beta_ts, _)), Some((_, reach_ts))) => reach_ts >= beta_ts.saturating_add(a),
@@ -124,9 +135,8 @@ pub fn clean_up_a_inf(
                 |fs| fs.prev_tp,
             );
             let parked_before = subs.parked.len();
-            subs.parked.drop_dead(one_by_one(|tp, bound: &mut StretchBound| {
-                let parked = PastSeqA { tp, seq: bound.at(tp) };
-                if parked_owes(alpha, obs_seq, a, &parked, frontier_tp) {
+            subs.parked.drop_dead(one_by_one(|tp, _: &mut StretchBound| {
+                if parked_owes(alpha, obs_seq, a, tp, frontier_tp) {
                     Probe::<()>::Waiting
                 } else {
                     Probe::Dead

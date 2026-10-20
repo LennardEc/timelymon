@@ -1,5 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint};
+use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint, SubscriberKey};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
     until_band_edge, until_band_rejects,
@@ -349,7 +349,7 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_0_b::insert_beta_variant(self, tuple, tp, obs_seq);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 
@@ -460,9 +460,9 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
         self: &mut Self,
         tuple: &Valuation,
         tp: usize,
-        _obs_seq: &mut ObservationSequence,
+        obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_0_inf::insert_beta_variant(self, tuple, tp);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 
@@ -506,7 +506,7 @@ pub struct BetaAlphaSequenceA {
     pub(crate) interval: TimeInterval,
     // Agenda ceiling (PO-U1): >= every subscriber anchor (current_tp /
     // parked tp). Monotone-raise, stale-high safe. Any NEW writer minting an
-    // anchor MUST max-fold this ceiling (see also insert_into_sats_0/a).
+    // anchor MUST max-fold this ceiling (see the fold of its SubscriberKey).
     pub(crate) tp_ceiling: usize,
     /// See `BetaAlphaSequenceAInf::resolved`.
     pub(crate) resolved: Vec<(Valuation, Vec<Range<usize>>)>,
@@ -599,7 +599,7 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_a_b::insert_beta_variant(self, tuple, tp, obs_seq);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 
@@ -744,7 +744,7 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = variant_a_inf::insert_beta_variant(self, tuple, tp, obs_seq);
+        let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
     }
 

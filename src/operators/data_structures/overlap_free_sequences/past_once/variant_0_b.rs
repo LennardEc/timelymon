@@ -4,23 +4,43 @@ use crate::operators::data_structures::observation_sequence::InfinityIntervalsRe
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfaction0, OverlapFreeSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
-use crate::operators::data_structures::runs::fold::{fold_grouped, insert_run, Pending};
+use crate::operators::data_structures::runs::fold::{fold_grouped, Pending};
+use crate::operators::data_structures::runs::parked::Parked;
+use crate::operators::data_structures::runs::range_insert::{Placement, RecordInsert};
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::runs::rules::Once;
 use crate::operators::data_structures::overlap_free_sequences::types::PastSat0;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
-pub fn insert_variant_0_b(
-    betas: &mut BetaSatisfaction0,
-    tp: usize,
-    time_interval: TimeInterval,
-    obs_seq: &mut ObservationSequence,
-) -> Vec<Range<usize>> {
-    let tmp_sats = process_data_once_0_b(tp, time_interval, obs_seq);
-    betas.min_tp = min_tp(betas.min_tp, tmp_sats.start);
-    betas.max_tp = max_tp(betas.max_tp, tmp_sats.end);
-    insert_run::<_, Once>(&mut betas.satisfactions, PastSat0::new((tp, tmp_sats.start, tmp_sats.end)))
+/// Every beta holds a record: its positions run from the beta to the last
+/// time point that its window certainly reaches, or are the beta alone while
+/// the timestamps known now place no such time point.
+impl RecordInsert for BetaSatisfaction0 {
+    type Record = PastSat0;
+    type Rules = Once;
+    type Bound = ();
+
+    fn place(&mut self, tp: usize, obs_seq: &mut ObservationSequence) -> Placement<PastSat0, ()> {
+        let reach = process_data_once_0_b(tp, self.interval, obs_seq);
+        Placement::Places(PastSat0::new((tp, reach.start, reach.end)))
+    }
+
+    /// `min_tp` and `max_tp` take in the record's first and last position.
+    fn fold(&mut self, _tp: usize, p: &Placement<PastSat0, ()>) {
+        if let Placement::Places(sat) = p {
+            self.min_tp = min_tp(self.min_tp, sat.lowest);
+            self.max_tp = max_tp(self.max_tp, sat.highest);
+        }
+    }
+
+    fn runs_mut(&mut self) -> &mut Vec<PastSat0> {
+        &mut self.satisfactions
+    }
+
+    fn parked_mut(&mut self) -> Option<&mut Parked> {
+        None
+    }
 }
 
 fn process_data_once_0_b(
@@ -94,11 +114,12 @@ fn handle_once_time_0_b(
 
 #[cfg(test)]
 mod test {
-    use super::{insert_variant_0_b, update_variant_0_b};
+    use super::update_variant_0_b;
     use crate::operators::data_structures::observation_sequence::{
         ObservationSequence, TimeSeq,
     };
     use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::BetaSatisfaction0;
+    use crate::operators::data_structures::runs::range_insert::RangeInsert;
     use crate::operators::past_temporal::past_shared_functionalities::once_relevant_range_0_b;
     use crate::timeunits::{TimeInterval, TS};
     use std::collections::BTreeSet;
@@ -155,8 +176,8 @@ mod test {
         let mut out = Vec::new();
 
         // Phase 1: both alphas arrive with an empty observation sequence.
-        out.extend(insert_variant_0_b(&mut betas, 33, interval, &mut obs));
-        out.extend(insert_variant_0_b(&mut betas, 36, interval, &mut obs));
+        out.extend(betas.insert_one(33, &mut obs));
+        out.extend(betas.insert_one(36, &mut obs));
 
         // Phase 2: the time events catch up.
         for tp in [33usize, 36, 38] {
@@ -191,7 +212,7 @@ mod test {
         for tp in [33usize, 36, 38] {
             out.extend(time_event(&mut betas, &mut obs, interval, tp, tp));
             if tp == 33 || tp == 36 {
-                out.extend(insert_variant_0_b(&mut betas, tp, interval, &mut obs));
+                out.extend(betas.insert_one(tp, &mut obs));
             }
         }
 
@@ -209,7 +230,7 @@ mod test {
         let mut out = Vec::new();
 
         for tp in [10usize, 12, 14] {
-            out.extend(insert_variant_0_b(&mut betas, tp, interval, &mut obs));
+            out.extend(betas.insert_one(tp, &mut obs));
         }
         for (tp, ts) in [(10usize, 10usize), (12, 12), (14, 14), (17, 17)] {
             out.extend(time_event(&mut betas, &mut obs, interval, tp, ts));

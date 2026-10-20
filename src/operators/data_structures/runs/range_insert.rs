@@ -13,10 +13,23 @@
 //! the same state, and emits every position as often, as inserting their time
 //! points one by one, ascending, ranges in order. An alike run may always end
 //! earlier than it could: that costs time, never a verdict.
+//!
+//! A structure with a run list ([`RecordInsert`]) takes a beta in three
+//! steps: it places the beta (its record goes into the run list, it parks,
+//! or it drops, [`Placement`]), folds what the beta changes besides its
+//! lists, and then puts the record into the run list ([`insert_run`]) or
+//! parks the beta. SINCE, UNTIL and their negations do so per subscriber,
+//! through a view of the fields of the key that its subscribers share and of
+//! the subscriber's own entry ([`Subscriber`], [`SubscriberKey`]).
 
+use crate::building_blocks::fast_hash::FastMap;
 use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
-use crate::types::TransmissionRange;
+use crate::operators::data_structures::runs::fold::{insert_run, InsertRules};
+use crate::operators::data_structures::runs::parked::{Parked, ParkedBound, Probe};
+use crate::operators::data_structures::runs::record::RunRecord;
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::types::{TransmissionRange, Valuation};
 use std::ops::Range;
 
 /// What every beta of an alike run does when the per-point insert takes it.
@@ -146,6 +159,186 @@ pub(crate) struct PerPoint<F>(pub(crate) F);
 impl<F: FnMut(usize, &mut ObservationSequence) -> Vec<Range<usize>>> RangeInsert for PerPoint<F> {
     fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
         (self.0)(tp, obs)
+    }
+}
+
+/// What the per-point insert of a structure with a run list does with a
+/// beta.
+#[derive(Clone, Debug)]
+pub(crate) enum Placement<R, B> {
+    /// Its record goes into the run list.
+    Places(R),
+    /// It waits in the parked list, with this bound.
+    Parks(B),
+    /// It can hold at no position.
+    Drops,
+}
+
+impl<R> Placement<R, ()> {
+    /// The placement of a beta that probes as `probe`: placed, its record,
+    /// which `record` builds from what placing it needs, goes into the run
+    /// list; waiting, it parks; dead, it drops.
+    pub(crate) fn probed<P>(probe: Probe<P>, record: impl FnOnce(P) -> R) -> Self {
+        match probe {
+            Probe::Placed(p) => Placement::Places(record(p)),
+            Probe::Waiting => Placement::Parks(()),
+            Probe::Dead => Placement::Drops,
+        }
+    }
+}
+
+/// A structure with a run list, whose per-point insert places the beta,
+/// folds what the beta changes besides its lists, and then puts the beta's
+/// record into the run list, parks the beta, or does nothing more.
+pub(crate) trait RecordInsert {
+    /// The records of the run list.
+    type Record: RunRecord;
+    /// The rules by which a record goes into the run list.
+    type Rules: InsertRules<Self::Record>;
+    /// What a parked beta keeps besides its time point.
+    type Bound: ParkedBound;
+
+    /// What the per-point insert does with the beta at `tp`, on what is known
+    /// now.
+    fn place(&mut self, tp: usize, obs: &mut ObservationSequence) -> Placement<Self::Record, Self::Bound>;
+
+    /// What the beta at `tp`, placed as `p`, changes besides the run list and
+    /// the parked list.
+    fn fold(&mut self, tp: usize, p: &Placement<Self::Record, Self::Bound>);
+
+    fn runs_mut(&mut self) -> &mut Vec<Self::Record>;
+
+    /// The parked list; `None` for a structure that parks no beta.
+    fn parked_mut(&mut self) -> Option<&mut Parked<Self::Bound>>;
+
+    /// The beta at `tp`, placed as `p`, goes in: the fold, then its record
+    /// goes into the run list, it parks, or nothing more happens. Returns the
+    /// positions emitted.
+    fn insert_placed(&mut self, tp: usize, p: Placement<Self::Record, Self::Bound>) -> Vec<Range<usize>> {
+        self.fold(tp, &p);
+        match p {
+            Placement::Places(record) => insert_run::<Self::Record, Self::Rules>(self.runs_mut(), record),
+            Placement::Parks(bound) => {
+                self.parked_mut().expect("a structure that parks betas").park(Run::point(tp), bound);
+                Vec::new()
+            }
+            Placement::Drops => Vec::new(),
+        }
+    }
+}
+
+/// The per-point insert of a structure with a run list: the beta is placed,
+/// then goes in as placed.
+impl<K: RecordInsert> RangeInsert for K {
+    fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        let p = self.place(tp, obs);
+        self.insert_placed(tp, p)
+    }
+}
+
+/// A subscriber's own entry in a SINCE, UNTIL, NOT SINCE or NOT UNTIL key:
+/// its run list, its parked list where it keeps one, and the lowest and the
+/// highest time point of its betas.
+pub(crate) trait SubscriberEntry {
+    type Record: RunRecord;
+    type Bound: ParkedBound;
+
+    /// An entry with no beta yet, whose run list has room for `records`
+    /// records.
+    fn with_room(records: usize) -> Self;
+
+    fn runs_mut(&mut self) -> &mut Vec<Self::Record>;
+
+    /// The parked list; `None` for an entry that parks no beta.
+    fn parked_mut(&mut self) -> Option<&mut Parked<Self::Bound>>;
+
+    /// The lowest and the highest time point of the subscriber's betas.
+    fn tps_mut(&mut self) -> (&mut Option<usize>, &mut Option<usize>);
+}
+
+/// What the per-point insert does with a beta of a subscriber whose entry is
+/// `E`.
+type EntryPlacement<E> = Placement<<E as SubscriberEntry>::Record, <E as SubscriberEntry>::Bound>;
+
+/// A SINCE, UNTIL, NOT SINCE or NOT UNTIL key: fields that all its
+/// subscribers share (the alpha runs, the interval, a ceiling), and one entry
+/// per subscriber. A subscriber's betas go in through a [`Subscriber`] view
+/// of both.
+pub(crate) trait SubscriberKey: Sized {
+    type Entry: SubscriberEntry;
+    /// The rules by which a record goes into a subscriber's run list.
+    type Rules: InsertRules<<Self::Entry as SubscriberEntry>::Record>;
+    /// The shared fields, as a subscriber's betas read and fold them.
+    type Shared<'a>
+    where
+        Self: 'a;
+
+    /// The shared fields and the subscribers' entries, borrowed apart.
+    fn split(&mut self) -> (Self::Shared<'_>, &mut FastMap<Valuation, Self::Entry>);
+
+    /// What the per-point insert does with the beta at `tp` of a subscriber.
+    fn place(shared: &Self::Shared<'_>, tp: usize, obs: &mut ObservationSequence) -> EntryPlacement<Self::Entry>;
+
+    /// What the beta at `tp`, placed as `p`, changes in the shared fields; by
+    /// default nothing.
+    fn fold(_shared: &mut Self::Shared<'_>, _tp: usize, _p: &EntryPlacement<Self::Entry>) {}
+
+    /// The beta at `tp` of the subscriber `tuple`, as the per-point insert
+    /// takes it, through the subscriber's view. The first beta of a subscriber
+    /// goes into a new entry, which the subscriber keeps unless the beta
+    /// drops; its run list has room for the one record that the beta brings,
+    /// if it brings one.
+    fn insert_subscriber_beta(&mut self, tuple: &Valuation, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        {
+            let (key, subscribers) = self.split();
+            if let Some(entry) = subscribers.get_mut(tuple) {
+                return Subscriber::<Self> { key, entry }.insert_one(tp, obs);
+            }
+        }
+        let p = Self::place(&self.split().0, tp, obs);
+        let keeps = !matches!(p, Placement::Drops);
+        let mut entry = Self::Entry::with_room(usize::from(matches!(p, Placement::Places(_))));
+        let out = Subscriber::<Self> { key: self.split().0, entry: &mut entry }.insert_placed(tp, p);
+        if keeps {
+            self.split().1.insert(tuple.clone(), entry);
+        }
+        out
+    }
+}
+
+/// One subscriber of a key, as its betas go in: the fields of the key that
+/// all its subscribers share, and the subscriber's own entry.
+pub(crate) struct Subscriber<'a, K: SubscriberKey + 'a> {
+    key: K::Shared<'a>,
+    entry: &'a mut K::Entry,
+}
+
+impl<'a, K: SubscriberKey + 'a> RecordInsert for Subscriber<'a, K> {
+    type Record = <K::Entry as SubscriberEntry>::Record;
+    type Rules = K::Rules;
+    type Bound = <K::Entry as SubscriberEntry>::Bound;
+
+    fn place(&mut self, tp: usize, obs: &mut ObservationSequence) -> EntryPlacement<K::Entry> {
+        K::place(&self.key, tp, obs)
+    }
+
+    /// The shared fields fold the beta as the key says; the subscriber's
+    /// lowest and highest time point take in every beta that does not drop.
+    fn fold(&mut self, tp: usize, p: &EntryPlacement<K::Entry>) {
+        K::fold(&mut self.key, tp, p);
+        if !matches!(p, Placement::Drops) {
+            let (lowest, highest) = self.entry.tps_mut();
+            *lowest = min_tp(*lowest, tp);
+            *highest = max_tp(*highest, tp);
+        }
+    }
+
+    fn runs_mut(&mut self) -> &mut Vec<Self::Record> {
+        self.entry.runs_mut()
+    }
+
+    fn parked_mut(&mut self) -> Option<&mut Parked<Self::Bound>> {
+        self.entry.parked_mut()
     }
 }
 

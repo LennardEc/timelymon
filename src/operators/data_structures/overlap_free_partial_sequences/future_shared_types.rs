@@ -1,4 +1,5 @@
 use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
+use crate::operators::data_structures::runs::range_insert::SubscriberEntry;
 use crate::operators::data_structures::runs::record::{check_runs, Stretch};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
 
@@ -15,6 +16,48 @@ pub struct FutureSatsA {
     pub(crate) parked: Parked<StretchBound>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
+}
+
+impl SubscriberEntry for FutureSats0 {
+    type Record = FutureSat0;
+    type Bound = ();
+
+    fn with_room(records: usize) -> Self {
+        FutureSats0 { satisfactions: Vec::with_capacity(records), min_tp: None, max_tp: None }
+    }
+
+    fn runs_mut(&mut self) -> &mut Vec<FutureSat0> {
+        &mut self.satisfactions
+    }
+
+    fn parked_mut(&mut self) -> Option<&mut Parked> {
+        None
+    }
+
+    fn tps_mut(&mut self) -> (&mut Option<usize>, &mut Option<usize>) {
+        (&mut self.min_tp, &mut self.max_tp)
+    }
+}
+
+impl SubscriberEntry for FutureSatsA {
+    type Record = FutureSatA;
+    type Bound = StretchBound;
+
+    fn with_room(records: usize) -> Self {
+        FutureSatsA { satisfactions: Vec::with_capacity(records), parked: Parked::new(), min_tp: None, max_tp: None }
+    }
+
+    fn runs_mut(&mut self) -> &mut Vec<FutureSatA> {
+        &mut self.satisfactions
+    }
+
+    fn parked_mut(&mut self) -> Option<&mut Parked<StretchBound>> {
+        Some(&mut self.parked)
+    }
+
+    fn tps_mut(&mut self) -> (&mut Option<usize>, &mut Option<usize>) {
+        (&mut self.min_tp, &mut self.max_tp)
+    }
 }
 
 impl FutureSats0 {

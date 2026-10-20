@@ -1,8 +1,6 @@
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::insert_into_park;
 use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
 use crate::operators::data_structures::runs::rules::Until;
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 use crate::types::{Intervals, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
@@ -13,7 +11,8 @@ use crate::types::Intervals::{Interval, Literal};
 use std::cmp::{max, min};
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{select, select_parked};
-use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe, StretchBound};
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
+use crate::operators::data_structures::runs::range_insert::Placement;
 use crate::operators::data_structures::runs::record::{Band, Members};
 
 pub fn insert_beta_relevant_sequence(beta_alpha: &PartialSequence, tp: usize) -> Intervals {
@@ -61,67 +60,15 @@ pub fn init_sat_a(tp: usize, seq: usize, lowest_out: usize, highest_out: usize) 
     }
 }
 
-/// Consolidated body of the 0-shape `insert_into_sats` (variant_0_b and variant_0_inf).
-#[inline]
-pub fn insert_into_sats_0(
-    subscribers: &mut HashMap<Valuation, FutureSats0>,
-    valuation: &Valuation,
-    sat: FutureSat0,
-) -> Vec<Range<usize>> {
-    let Some(sats) = subscribers.get_mut(valuation) else {
-        let res = sat.lowest_out..sat.highest_out + 1;
-        let new_sats = FutureSats0 {
-            min_tp: Some(sat.tp),
-            max_tp: Some(sat.tp),
-            satisfactions: vec![sat],
-        };
-        subscribers.insert(valuation.clone(), new_sats);
-        return vec![res];
-    };
-    sats.min_tp = min_tp(sats.min_tp, sat.tp);
-    sats.max_tp = max_tp(sats.max_tp, sat.tp);
-    insert_run::<_, Until>(&mut sats.satisfactions, sat)
-}
-
-/// Consolidated body of the a-shape `insert_into_sats` (variant_a_b and variant_a_inf).
-#[inline]
-pub fn insert_into_sats_a(
-    subscribers: &mut HashMap<Valuation, FutureSatsA>,
-    valuation: &Valuation,
-    sat: FutureSatA,
-    init: bool,
-) -> Vec<Range<usize>> {
-    if let Some(sats) = subscribers.get_mut(valuation) {
-        sats.min_tp = min_tp(sats.min_tp, sat.current_tp);
-        sats.max_tp = max_tp(sats.max_tp, sat.current_tp);
-        let res = if init {
-            insert_run::<_, Until>(&mut sats.satisfactions, sat)
-        } else {
-            insert_into_park(sats, FutureSeqA { tp: sat.current_tp, seq: sat.seq })
-        };
-        res
+/// What the per-point insert does with the beta whose record `sat` the
+/// a-shape variants computed: a record whose positions meet the alpha stretch
+/// before the beta (`init`) goes into the run list; otherwise the beta parks
+/// with the start of that alpha stretch.
+pub(crate) fn placement_a(sat: FutureSatA, init: bool) -> Placement<FutureSatA, StretchBound> {
+    if init {
+        Placement::Places(sat)
     } else {
-        if init {
-            let res = sat.lowest_out..sat.highest_out + 1;
-            let new_sats = FutureSatsA {
-                parked: Parked::new(),
-                min_tp: Some(sat.current_tp),
-                max_tp: Some(sat.current_tp),
-                satisfactions: vec![sat],
-            };
-            subscribers.insert(valuation.clone(), new_sats);
-            vec![res]
-        } else {
-            let mut new_sats = FutureSatsA {
-                satisfactions: vec![],
-                min_tp: Some(sat.current_tp),
-                max_tp: Some(sat.current_tp),
-                parked: Parked::new(),
-            };
-            insert_into_park(&mut new_sats, FutureSeqA { tp: sat.current_tp, seq: sat.seq });
-            subscribers.insert(valuation.clone(), new_sats);
-            vec![]
-        }
+        Placement::Parks(StretchBound::At(sat.seq))
     }
 }
 

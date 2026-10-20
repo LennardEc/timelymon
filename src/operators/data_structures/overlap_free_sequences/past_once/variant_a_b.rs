@@ -1,31 +1,44 @@
 use std::ops::Range;
-use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfactionA, OverlapFreeSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
-use crate::operators::data_structures::runs::fold::{fold_grouped, insert_run, Pending};
-use crate::operators::data_structures::runs::parked::{one_by_one, Probe};
+use crate::operators::data_structures::runs::fold::{fold_grouped, Pending};
+use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
+use crate::operators::data_structures::runs::range_insert::{Placement, RecordInsert};
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::runs::rules::Once;
 use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 
-pub fn insert_variant_a_b(
-    betas: &mut BetaSatisfactionA,
-    tp: usize,
-    time_interval: TimeInterval,
-    obs_seq: &mut ObservationSequence,
-) -> Vec<Range<usize>> {
-    match probe(tp, time_interval, obs_seq) {
-        Probe::Placed(reach) => once_insert_a_b(betas, tp, reach.start, reach.end),
-        Probe::Waiting => {
-            betas.parked.park(Run::point(tp), ());
-            vec![]
+/// A beta goes in as it probes (`probe`): placed, it holds the record of the
+/// positions whose timestamp lies certainly in its window; waiting, it parks;
+/// dead, it drops.
+impl RecordInsert for BetaSatisfactionA {
+    type Record = PastSatA;
+    type Rules = Once;
+    type Bound = ();
+
+    fn place(&mut self, tp: usize, obs_seq: &mut ObservationSequence) -> Placement<PastSatA, ()> {
+        Placement::probed(self.probe(tp, obs_seq), |reach| PastSatA::new((tp, reach.start, reach.end)))
+    }
+
+    /// `min_tp` takes in the beta and `max_tp` the record's last position.
+    fn fold(&mut self, tp: usize, p: &Placement<PastSatA, ()>) {
+        if let Placement::Places(sat) = p {
+            self.min_tp = min_tp(self.min_tp, tp);
+            self.max_tp = max_tp(self.max_tp, sat.highest);
         }
-        Probe::Dead => vec![],
+    }
+
+    fn runs_mut(&mut self) -> &mut Vec<PastSatA> {
+        &mut self.satisfactions
+    }
+
+    fn parked_mut(&mut self) -> Option<&mut Parked> {
+        Some(&mut self.parked)
     }
 }
 
@@ -45,12 +58,6 @@ pub(crate) fn probe(tp: usize, interval: TimeInterval, obs_seq: &mut Observation
         }
         _ => Probe::Waiting,
     }
-}
-
-fn once_insert_a_b(betas: &mut BetaSatisfactionA, tp: usize, lowest: usize, highest: usize) -> Vec<Range<usize>> {
-    betas.min_tp = min_tp(betas.min_tp, tp);
-    betas.max_tp = max_tp(betas.max_tp, highest);
-    insert_run::<_, Once>(&mut betas.satisfactions, PastSatA::new((tp, lowest, highest)))
 }
 
 pub fn update_variant_a_b(
@@ -81,7 +88,8 @@ pub fn update_variant_a_b(
     if let Some(members) = parked {
         let placed = betas.parked.release(members, one_by_one(|tp, _| probe(tp, time_interval, obs_seq)));
         for (beta, reach) in placed {
-            res.append(&mut once_insert_a_b(betas, beta.betas.lo, reach.start, reach.end));
+            let tp = beta.betas.lo;
+            res.append(&mut betas.insert_placed(tp, Placement::Places(PastSatA::new((tp, reach.start, reach.end)))));
         }
     }
     res
