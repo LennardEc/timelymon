@@ -100,7 +100,7 @@ impl ParkedPoints {
         if self.band_rejects(lo, hi) {
             return None;
         }
-        band_span(&self.points, Band::Witnesses, lo, hi)
+        band_span(&self.points, Band::Witnesses, lo, hi).map(|m| m.runs())
     }
 
     /// The points in `[lo, hi]`, as an index range.

@@ -29,7 +29,7 @@ pub(crate) use impl_checked_subscribers;
 #[inline]
 pub fn select<R: BetaRecord>(runs: &[R], band: Band, iv: Intervals) -> Option<Range<usize>> {
     let (lo, hi) = iv.flatten();
-    band_span(runs, band, lo, hi)
+    band_span(runs, band, lo, hi).map(|m| m.runs())
 }
 
 pub fn _minimum(_min: &mut Option<usize>, val: usize) {

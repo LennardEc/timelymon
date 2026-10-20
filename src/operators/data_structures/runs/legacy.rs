@@ -1,6 +1,7 @@
 //! The hand-written searches the record module replaced, frozen as they were
-//! at bfb14aeb. Oracles only: the tests below compare [`super::record`]
-//! against them on every small list in canonical form.
+//! at bfb14aeb, and the record module's band over record lists, frozen as it
+//! was before it read lists of groups. Oracles only: the tests below compare
+//! [`super::record`] against them on every small list in canonical form.
 //!
 //! The EVENTUALLY copies of the ONCE searches (`future_eventually/
 //! shared_functionalities.rs`) were byte-identical to the ONCE ones and are
@@ -1019,6 +1020,84 @@ pub(super) mod alpha {
     }
 }
 
+/// The band over record lists (`runs/record.rs`) as it was at 0a4d1528,
+/// before it read lists of groups.
+pub(super) mod band {
+    use crate::operators::data_structures::runs::record::{Band, BetaRecord};
+    use std::ops::Range;
+
+    /// The runs `band` selects for `[lo, hi]`, as an index range (end excluded).
+    pub fn band_span<R: BetaRecord>(runs: &[R], band: Band, lo: usize, hi: usize) -> Option<Range<usize>> {
+        let len = runs.len();
+        match band {
+            Band::Key => {
+                let from = runs.partition_point(|r| r.search_key() < lo);
+                let to = runs.partition_point(|r| r.search_key() <= hi);
+                if from < to {
+                    Some(from..to)
+                } else if from == to && from < len {
+                    Some(from..from + 1)
+                } else {
+                    None
+                }
+            }
+            Band::Witnesses => {
+                let from = runs.partition_point(|r| r.witnesses().1 < lo);
+                let to = runs.partition_point(|r| r.witnesses().0 <= hi);
+                if from < to {
+                    Some(from..to)
+                } else if from < len && to > 0 {
+                    None
+                } else if to > 0 {
+                    Some(to - 1..to)
+                } else if from < len {
+                    Some(from..from + 1)
+                } else {
+                    None
+                }
+            }
+            Band::SinceReach | Band::SinceReachByFirst => {
+                let below = if band == Band::SinceReach {
+                    runs.partition_point(|r| r.search_key() <= hi)
+                } else {
+                    runs.partition_point(|r| r.witnesses().0 <= hi)
+                };
+                let reaches = |r: &R| seq_of(r) + 1 >= lo;
+                let first = runs[..below].iter().position(reaches)?;
+                let last = runs[..below].iter().rposition(reaches)?;
+                Some(first..last + 1)
+            }
+            Band::UntilReach => {
+                let from = runs.partition_point(|r| r.search_key() < lo);
+                let mut span: Option<Range<usize>> = None;
+                for (i, r) in runs.iter().enumerate().skip(from) {
+                    if hi + 1 < seq_of(r) {
+                        break;
+                    }
+                    if r.search_key() < lo {
+                        continue;
+                    }
+                    span = Some(span.map_or(i..i + 1, |s| s.start..i + 1));
+                }
+                span
+            }
+            Band::SinceOpen => {
+                let reaches = |x: usize| x >= lo || x + 1 == lo;
+                let first = runs.iter().position(|r| reaches(r.search_key()) || reaches(seq_of(r)))?;
+                Some(first..len)
+            }
+            Band::UntilOpen => {
+                let first = runs.partition_point(|r| r.search_key() + 1 < lo);
+                (first < len).then_some(first..len)
+            }
+        }
+    }
+
+    fn seq_of<R: BetaRecord>(r: &R) -> usize {
+        r.seq().expect("a SINCE or UNTIL band over records without an alpha stretch")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1029,8 +1108,9 @@ mod tests {
     use crate::operators::data_structures::overlap_free_partial_sequences::types as ps;
     use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
     use crate::operators::data_structures::overlap_free_sequences::types as os;
+    use crate::core::run::Run;
     use crate::operators::data_structures::runs::record::{
-        band_span, insertion_point, neighbours, Band, BetaRecord,
+        band_span, insertion_point, neighbours, Band, BandGroup, BetaRecord, Entry, Group, Reading,
     };
     use crate::types::Intervals;
 
@@ -1208,7 +1288,7 @@ mod tests {
                 for hi in lo..=MAX {
                     let ivs = if lo == hi { vec![Intervals::Literal(lo)] } else { vec![Intervals::Interval(lo, hi)] };
                     for iv in ivs {
-                        let new = band_span(runs, band, lo, hi).map(|s| if open { (s.start, s.end) } else { (s.start, s.end - 1) });
+                        let new = band_span(runs, band, lo, hi).map(|m| m.runs()).map(|s| if open { (s.start, s.end) } else { (s.start, s.end - 1) });
                         assert_eq!(new, old(runs, iv), "{band:?} [{lo}, {hi}]");
                     }
                 }
@@ -1242,6 +1322,94 @@ mod tests {
             check(runs, Band::UntilReach, until::relevant_seqs_a, false);
             check(runs, Band::UntilOpen, until::relevant_seqs_inf, true);
         }
+    }
+
+    /// A run of parked members as a band reads it: each member is its own
+    /// key and both its witnesses, and its alpha stretch ends at its own time
+    /// point or at one time point for the whole run.
+    #[derive(Clone, Copy, Debug)]
+    struct MemberRun {
+        betas: Run,
+        seq: Reading,
+    }
+
+    impl BandGroup for MemberRun {
+        fn group(&self) -> Group {
+            Group { items: self.betas, key: Reading::Own, witnesses: (Reading::Own, Reading::Own), seq: Some(self.seq) }
+        }
+    }
+
+    /// Every list of one to three runs of members on 0..=4 whose time points
+    /// never fall along the list (a run may start at the last member of the
+    /// run before it: two copies of one time point), each run's alpha
+    /// stretches ending at its members' own time points or at one time point
+    /// in 0..=6 outside the run.
+    fn member_lists() -> Vec<Vec<MemberRun>> {
+        let mut out = Vec::new();
+        let mut frontier: Vec<Vec<MemberRun>> = vec![Vec::new()];
+        for _ in 0..3 {
+            let mut next = Vec::new();
+            for list in &frontier {
+                let from = list.last().map_or(0, |g| g.betas.hi);
+                for lo in from..=4 {
+                    for hi in lo..=4 {
+                        let betas = Run::new(lo, hi);
+                        let at = (0..=6).filter(|s| !betas.contains(*s)).map(Reading::At);
+                        for seq in std::iter::once(Reading::Own).chain(at) {
+                            let mut l = list.clone();
+                            l.push(MemberRun { betas, seq });
+                            next.push(l);
+                        }
+                    }
+                }
+            }
+            out.extend(next.iter().cloned());
+            frontier = next;
+        }
+        out
+    }
+
+    /// Over runs of members the band selects the members it selects over the
+    /// same list written out, one record per member in list order; over that
+    /// record list it selects what its frozen form selects. Every arm, every
+    /// `lo` and `hi` in 0..=6, every list of runs of members above.
+    #[test]
+    fn band_over_groups_equals_band_over_the_expansion() {
+        let arms = [
+            Band::Key,
+            Band::Witnesses,
+            Band::SinceReach,
+            Band::SinceReachByFirst,
+            Band::UntilReach,
+            Band::SinceOpen,
+            Band::UntilOpen,
+        ];
+        let lists = member_lists();
+        let mut cases = 0usize;
+        for groups in &lists {
+            let expansion: Vec<ps::PastSeqA> = groups
+                .iter()
+                .flat_map(|g| (g.betas.lo..=g.betas.hi).map(move |tp| ps::PastSeqA { tp, seq: g.seq.at(tp) }))
+                .collect();
+            // the index of a member in the expansion
+            let index = |e: Entry| {
+                let before: usize = groups[..e.run].iter().map(|g| g.betas.hi - g.betas.lo + 1).sum();
+                before + e.tp - groups[e.run].betas.lo
+            };
+            for band in arms {
+                for lo in 0..=6 {
+                    for hi in 0..=6 {
+                        let frozen = band::band_span(&expansion, band, lo, hi);
+                        let records = band_span(&expansion, band, lo, hi).map(|m| m.runs());
+                        assert_eq!(records, frozen, "{band:?} [{lo}, {hi}] over {expansion:?}");
+                        let grouped = band_span(groups, band, lo, hi).map(|m| index(m.first)..index(m.last) + 1);
+                        assert_eq!(grouped, frozen, "{band:?} [{lo}, {hi}] over {groups:?}");
+                        cases += 1;
+                    }
+                }
+            }
+        }
+        eprintln!("band cases: {cases} over {} lists", lists.len());
     }
 
     /// The alpha-run searches equal the frozen ones: every list of

@@ -9,8 +9,10 @@
 //! - [`RunKey`], the order a run list is searched by, and [`search`] and
 //!   [`neighbours`], the one binary search over it;
 //! - [`BetaRecord`], a record of betas (the formal `Seq` of a parked beta, or
-//!   the witness side of a `Sat`, OOOMon/Temporal.thy:5-6), and
-//!   [`band_span`], the runs a band of time points reaches;
+//!   the witness side of a `Sat`, OOOMon/Temporal.thy:5-6);
+//! - [`BandGroup`], a group of items in a list a band reads (a record is a
+//!   group of one item), and [`band_span`], the items a band of time points
+//!   reaches;
 //! - [`RunRecord`], a record of betas with the positions it emitted (the
 //!   formal `Sat`), and [`check_runs`], the structural part of the formal
 //!   well-formedness `wf_Sats` (Temporal.thy:178-182) and `wf_Sat_pre`
@@ -21,6 +23,8 @@
 //! sorted by that key ([`check_runs`] asserts it for the record lists).
 
 use std::ops::Range;
+
+use crate::core::run::Run;
 
 /// A run of a sorted run list: the order a search finds it by.
 pub trait RunKey {
@@ -95,20 +99,108 @@ pub trait RunRecord: BetaRecord + Clone {
     fn set_highest_out(&mut self, v: usize);
 }
 
-/// How a band `[lo, hi]` of time points selects runs: each family's rule as
-/// its operators apply it.
+/// What the items of a group read for one of their fields (see [`Group`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// Each item reads its own time point.
+    Own,
+    /// Every item reads this time point.
+    At(usize),
+}
+
+impl Reading {
+    /// What the item `tp` reads.
+    pub fn at(self, tp: usize) -> usize {
+        match self {
+            Reading::Own => tp,
+            Reading::At(v) => v,
+        }
+    }
+
+    /// The first of the items `items` that reads at least `x`. What they read
+    /// does not decrease along them, so those that do form a suffix.
+    fn first_at_least(self, items: Run, x: usize) -> Option<usize> {
+        match self {
+            Reading::Own => Some(items.lo.max(x)).filter(|tp| *tp <= items.hi),
+            Reading::At(v) => (v >= x).then_some(items.lo),
+        }
+    }
+}
+
+/// What a band reads of a group of items: the time points that name the
+/// items, ascending, and what each item reads as its key, as its first and
+/// its last witness, and as the end of its alpha stretch where the list keeps
+/// one.
+#[derive(Clone, Copy, Debug)]
+pub struct Group {
+    pub items: Run,
+    pub key: Reading,
+    pub witnesses: (Reading, Reading),
+    pub seq: Option<Reading>,
+}
+
+/// An element of a list that a band reads (see [`band_span`]): a group of
+/// items. Along the list, item by item, the keys and the witnesses never
+/// decrease; the ends of the alpha stretches may.
+pub trait BandGroup {
+    fn group(&self) -> Group;
+}
+
+/// A record is a group of one item, named by the record's key, that reads
+/// the record's own fields.
+impl<R: BetaRecord> BandGroup for R {
+    #[inline]
+    fn group(&self) -> Group {
+        let key = self.search_key();
+        let (first, last) = self.witnesses();
+        Group {
+            items: Run::point(key),
+            key: Reading::At(key),
+            witnesses: (Reading::At(first), Reading::At(last)),
+            seq: self.seq().map(Reading::At),
+        }
+    }
+}
+
+/// An item of a list of groups: the item `tp` of the group at index `run`.
+/// The order is the order in which the list holds its items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Entry {
+    pub run: usize,
+    pub tp: usize,
+}
+
+/// The items a band selects: every item from `first` to `last`, both
+/// included, in list order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Members {
+    pub first: Entry,
+    pub last: Entry,
+}
+
+impl Members {
+    /// The groups that hold the selected items, as an index range (end
+    /// excluded): on a record list, the selected records.
+    pub fn runs(&self) -> Range<usize> {
+        self.first.run..self.last.run + 1
+    }
+}
+
+/// How a band `[lo, hi]` of time points selects items: each family's rule as
+/// its operators apply it. A rule reads the items of a list in list order
+/// (see [`band_span`]); on a record list the items are its runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Band {
-    /// ONCE and EVENTUALLY runs that keep one witness: the runs whose key
-    /// lies in `[lo, hi]`. A band that falls between two keys selects the run
-    /// right above it.
+    /// ONCE and EVENTUALLY runs that keep one witness: the items whose key
+    /// lies in `[lo, hi]`. A band that falls between two keys selects the
+    /// item right above it.
     Key,
-    /// ONCE and EVENTUALLY runs that keep both witnesses: the runs whose
+    /// ONCE and EVENTUALLY runs that keep both witnesses: the items whose
     /// witnesses meet `[lo, hi]`. A band that meets none selects nothing when
-    /// it falls between two runs, the last run when it lies above every run
-    /// and the first run when it lies below every run.
+    /// it falls between two items, the last item when it lies above every
+    /// item and the first item when it lies below every item.
     Witnesses,
-    /// Bounded SINCE with a window starting at 0: among the runs whose key
+    /// Bounded SINCE with a window starting at 0: among the items whose key
     /// (their last witness) is at most `hi`, the first to the last whose
     /// alpha stretch reaches `lo - 1`. Such a run's outputs start at its
     /// first beta, and only its last beta moves their end. The keys ascend
@@ -118,92 +210,186 @@ pub enum Band {
     /// stretch ends need not ascend, so the reach test scans.
     SinceReach,
     /// Bounded SINCE with a window starting above 0: the same, among the
-    /// runs whose first witness is at most `hi`. A run's first beta decides
+    /// items whose first witness is at most `hi`. A run's first beta decides
     /// where its outputs start, so a run takes part as soon as that beta
     /// reaches the band, also when its later betas do not. The first
     /// witnesses ascend (see [`check_runs`]), so the cut is a partition point.
     SinceReachByFirst,
-    /// Bounded UNTIL: from the first run whose key is at least `lo`, up to
+    /// Bounded UNTIL: from the first item whose key is at least `lo`, up to
     /// the first whose alpha stretch starts above `hi + 1`.
     UntilReach,
-    /// SINCE with an unbounded window: from the first run whose key or alpha
-    /// stretch reaches `lo - 1` to the last run (a scan, as the test reads the
-    /// stretch).
+    /// SINCE with an unbounded window: from the first item whose key or
+    /// alpha stretch reaches `lo - 1` to the last item (a scan, as the test
+    /// reads the stretch).
     SinceOpen,
-    /// UNTIL with an unbounded window: from the first run whose key reaches
-    /// `lo - 1` to the last run.
+    /// UNTIL with an unbounded window: from the first item whose key reaches
+    /// `lo - 1` to the last item.
     UntilOpen,
 }
 
-/// The runs `band` selects for `[lo, hi]`, as an index range (end excluded).
-pub fn band_span<R: BetaRecord>(runs: &[R], band: Band, lo: usize, hi: usize) -> Option<Range<usize>> {
-    let len = runs.len();
+/// The items `band` selects for `[lo, hi]` in a list of groups, as the first
+/// and the last of them. Every rule reads the list as if each group were
+/// written out item by item. Inside a group it finds its first and its last
+/// item in closed form from what the items read (see [`Reading`]), so a group
+/// costs what one record costs. On a record list, [`Members::runs`] is the
+/// selected records.
+pub fn band_span<G: BandGroup>(groups: &[G], band: Band, lo: usize, hi: usize) -> Option<Members> {
+    let list = ItemList(groups);
+    let (start, end) = (list.start(), list.end());
+    let members = |first: Entry, last: Entry| Some(Members { first, last });
     match band {
         Band::Key => {
-            let from = runs.partition_point(|r| r.search_key() < lo);
-            let to = runs.partition_point(|r| r.search_key() <= hi);
+            let from = list.first_at_least(|g| g.key, lo);
+            let to = list.first_above(|g| g.key, hi);
             if from < to {
-                Some(from..to)
-            } else if from == to && from < len {
-                Some(from..from + 1)
+                members(from, list.before(to))
+            } else if from == to && from < end {
+                members(from, from)
             } else {
                 None
             }
         }
         Band::Witnesses => {
-            let from = runs.partition_point(|r| r.witnesses().1 < lo);
-            let to = runs.partition_point(|r| r.witnesses().0 <= hi);
+            let from = list.first_at_least(|g| g.witnesses.1, lo);
+            let to = list.first_above(|g| g.witnesses.0, hi);
             if from < to {
-                Some(from..to)
-            } else if from < len && to > 0 {
+                members(from, list.before(to))
+            } else if from < end && to > start {
                 None
-            } else if to > 0 {
-                Some(to - 1..to)
-            } else if from < len {
-                Some(from..from + 1)
+            } else if to > start {
+                let last = list.before(to);
+                members(last, last)
+            } else if from < end {
+                members(from, from)
             } else {
                 None
             }
         }
         Band::SinceReach | Band::SinceReachByFirst => {
             let below = if band == Band::SinceReach {
-                runs.partition_point(|r| r.search_key() <= hi)
+                list.first_above(|g| g.key, hi)
             } else {
-                runs.partition_point(|r| r.witnesses().0 <= hi)
+                list.first_above(|g| g.witnesses.0, hi)
             };
-            let reaches = |r: &R| seq_of(r) + 1 >= lo;
-            let first = runs[..below].iter().position(reaches)?;
-            let last = runs[..below].iter().rposition(reaches)?;
-            Some(first..last + 1)
+            // an alpha stretch reaches `lo - 1` when it ends there or later
+            let reach = lo.saturating_sub(1);
+            let first = list
+                .groups_before(below)
+                .find_map(|(run, g, items)| seq_of(&g).first_at_least(items, reach).map(|tp| Entry { run, tp }))?;
+            let last = list
+                .groups_before(below)
+                .rev()
+                .find_map(|(run, g, items)| (seq_of(&g).at(items.hi) >= reach).then_some(Entry { run, tp: items.hi }))?;
+            members(first, last)
         }
         Band::UntilReach => {
-            let from = runs.partition_point(|r| r.search_key() < lo);
-            let mut span: Option<Range<usize>> = None;
-            for (i, r) in runs.iter().enumerate().skip(from) {
-                if hi + 1 < seq_of(r) {
+            let mut span: Option<Members> = None;
+            for (run, g, items) in list.groups_from(list.first_at_least(|g| g.key, lo)) {
+                // the first item whose alpha stretch starts above `hi + 1`
+                // ends the band
+                let stop = (hi + 1).checked_add(1).and_then(|x| seq_of(&g).first_at_least(items, x));
+                let last = stop.map_or(Some(items.hi), |tp| tp.checked_sub(1).filter(|t| *t >= items.lo));
+                // before it, an item whose key lies below `lo` is passed over
+                let first = last.and_then(|last| g.key.first_at_least(Run::new(items.lo, last), lo));
+                if let (Some(tp), Some(last)) = (first, last) {
+                    let first = span.map_or(Entry { run, tp }, |s| s.first);
+                    span = Some(Members { first, last: Entry { run, tp: last } });
+                }
+                if stop.is_some() {
                     break;
                 }
-                if r.search_key() < lo {
-                    continue;
-                }
-                span = Some(span.map_or(i..i + 1, |s| s.start..i + 1));
             }
             span
         }
         Band::SinceOpen => {
-            let reaches = |x: usize| x >= lo || x + 1 == lo;
-            let first = runs.iter().position(|r| reaches(r.search_key()) || reaches(seq_of(r)))?;
-            Some(first..len)
+            // a time point reaches `lo - 1` when it is `lo - 1` or later
+            let reach = lo.saturating_sub(1);
+            let first = list.groups_from(start).find_map(|(run, g, items)| {
+                // the alpha stretch is read only where the key does not reach
+                let tp = match g.key.first_at_least(items, reach) {
+                    Some(tp) if tp == items.lo => tp,
+                    by_key => by_key.into_iter().chain(seq_of(&g).first_at_least(items, reach)).min()?,
+                };
+                Some(Entry { run, tp })
+            })?;
+            members(first, list.before(end))
         }
         Band::UntilOpen => {
-            let first = runs.partition_point(|r| r.search_key() + 1 < lo);
-            (first < len).then_some(first..len)
+            // the items whose key lies below `lo - 1` come first
+            let first = list.first_at_least(|g| g.key, lo.saturating_sub(1));
+            (first < end).then(|| Members { first, last: list.before(end) })
         }
     }
 }
 
-fn seq_of<R: BetaRecord>(r: &R) -> usize {
-    r.seq().expect("a SINCE or UNTIL band over records without an alpha stretch")
+fn seq_of(g: &Group) -> Reading {
+    g.seq.expect("a SINCE or UNTIL band over items without an alpha stretch")
+}
+
+/// A list of groups read item by item. A position is an item, or the end of
+/// the list, `Entry { run: len, tp: 0 }`, which lies after every item.
+struct ItemList<'a, G>(&'a [G]);
+
+impl<G: BandGroup> ItemList<'_, G> {
+    fn end(&self) -> Entry {
+        Entry { run: self.0.len(), tp: 0 }
+    }
+
+    /// The first item, or the end of an empty list.
+    fn start(&self) -> Entry {
+        self.0.first().map_or(self.end(), |g| Entry { run: 0, tp: g.group().items.lo })
+    }
+
+    /// The first item that reads at least `x` in `field`, or the end. What
+    /// the items read in `field` never decreases along the list, so one
+    /// binary search over the groups finds the group that holds it.
+    fn first_at_least(&self, field: impl Fn(&Group) -> Reading, x: usize) -> Entry {
+        let run = self.0.partition_point(|g| {
+            let g = g.group();
+            field(&g).at(g.items.hi) < x
+        });
+        match self.0.get(run) {
+            Some(g) => {
+                let g = g.group();
+                let tp = field(&g).first_at_least(g.items, x).expect("the group's last item reads at least x");
+                Entry { run, tp }
+            }
+            None => self.end(),
+        }
+    }
+
+    /// The first item that reads more than `x` in `field`, or the end.
+    fn first_above(&self, field: impl Fn(&Group) -> Reading, x: usize) -> Entry {
+        x.checked_add(1).map_or(self.end(), |y| self.first_at_least(field, y))
+    }
+
+    /// The item right before `at`, which lies after the first item.
+    fn before(&self, at: Entry) -> Entry {
+        match self.0.get(at.run) {
+            Some(g) if at.tp > g.group().items.lo => Entry { run: at.run, tp: at.tp - 1 },
+            _ => Entry { run: at.run - 1, tp: self.0[at.run - 1].group().items.hi },
+        }
+    }
+
+    /// The items before `at`, a group at a time: the group's index, what it
+    /// reads, and the names of its items that lie before `at`.
+    fn groups_before(&self, at: Entry) -> impl DoubleEndedIterator<Item = (usize, Group, Run)> + '_ {
+        let whole = (0..at.run).map(|run| {
+            let g = self.0[run].group();
+            (run, g, g.items)
+        });
+        let cut = self.0.get(at.run).map(|g| g.group()).filter(|g| at.tp > g.items.lo);
+        whole.chain(cut.map(move |g| (at.run, g, Run::new(g.items.lo, at.tp - 1))))
+    }
+
+    /// The items from `at` on, a group at a time.
+    fn groups_from(&self, at: Entry) -> impl Iterator<Item = (usize, Group, Run)> + '_ {
+        (at.run..self.0.len()).map(move |run| {
+            let g = self.0[run].group();
+            let lo = if run == at.run { at.tp } else { g.items.lo };
+            (run, g, Run::new(lo, g.items.hi))
+        })
+    }
 }
 
 /// Whether a record list's `seq` fields are the ends of its alpha stretches.

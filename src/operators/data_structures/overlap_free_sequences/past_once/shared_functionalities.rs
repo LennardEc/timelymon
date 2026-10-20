@@ -52,7 +52,7 @@ pub fn run_band<T: BetaRecord>(
     if band_rejects(runs, min_opt, max_opt, lower, upper) {
         return None;
     }
-    band_span(runs, band, lower, upper)
+    band_span(runs, band, lower, upper).map(|m| m.runs())
 }
 
 #[cfg(test)]

@@ -221,13 +221,13 @@ mod relevant_search_tests {
     /// pair the oracles answer.
     fn since<R: BetaRecord>(runs: &[R], iv: Intervals) -> Option<(usize, usize)> {
         let (lower, upper) = iv.flatten();
-        band_span(runs, Band::SinceReach, lower, upper).map(|s| (s.start, s.end - 1))
+        band_span(runs, Band::SinceReach, lower, upper).map(|m| (m.first.run, m.last.run))
     }
 
     /// The same for a window starting above 0: runs and parked betas.
     fn since_a<R: BetaRecord>(runs: &[R], iv: Intervals) -> Option<(usize, usize)> {
         let (lower, upper) = iv.flatten();
-        band_span(runs, Band::SinceReachByFirst, lower, upper).map(|s| (s.start, s.end - 1))
+        band_span(runs, Band::SinceReachByFirst, lower, upper).map(|m| (m.first.run, m.last.run))
     }
 
     // Pre-conversion linear scans, kept as oracles; the one for a window

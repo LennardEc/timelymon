@@ -92,13 +92,13 @@ mod relevant_search_tests {
     /// The bounded UNTIL band as the (first, last) pair the oracles answer.
     fn until<R: BetaRecord>(runs: &[R], iv: Intervals) -> Option<(usize, usize)> {
         let (lower, upper) = iv.flatten();
-        band_span(runs, Band::UntilReach, lower, upper).map(|s| (s.start, s.end - 1))
+        band_span(runs, Band::UntilReach, lower, upper).map(|m| (m.first.run, m.last.run))
     }
 
     /// The unbounded UNTIL band as the (first, end) pair the oracles answer.
     fn until_open<R: BetaRecord>(runs: &[R], iv: Intervals) -> Option<(usize, usize)> {
         let (lower, upper) = iv.flatten();
-        band_span(runs, Band::UntilOpen, lower, upper).map(|s| (s.start, s.end))
+        band_span(runs, Band::UntilOpen, lower, upper).map(|m| (m.first.run, m.last.run + 1))
     }
 
     // Pre-conversion linear scans, kept verbatim as oracles.
