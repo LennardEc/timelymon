@@ -13,7 +13,10 @@
 //!
 //! Three operations are built from it:
 //! - [`insert_run`]: the run of a new beta goes in; it meets the run below
-//!   it, the run above it, both, or neither;
+//!   it, the run above it, both, or neither ([`meets`]). A run of betas
+//!   whose records each extend one run alone goes in by its first and its
+//!   last record ([`extend_alone`]; [`extends_alone`] tells whether the
+//!   next record does);
 //! - [`fold_extend`]: the runs an update selected extend in turn
 //!   ([`extend_run`]), and a [`Cursor`] says which pending extensions a merge
 //!   uses up;
@@ -28,7 +31,7 @@
 use std::marker::PhantomData;
 use std::ops::Range;
 
-use super::record::{neighbours, Direction, RunRecord};
+use super::record::{neighbours, neighbours_with, Direction, RunRecord};
 
 /// Whether positions up to `high` reach a run whose outputs start at `low`:
 /// they overlap it or end right below it.
@@ -561,36 +564,136 @@ pub trait InsertRules<R: RunRecord> {
     fn lowered(_run: &mut R, _new: &R) {}
 }
 
+/// How the run of a new beta meets the runs of a list: the runs right below
+/// and right at or above the place its search finds (`found`, see
+/// [`neighbours`]), and which of the two it meets: the run below when that
+/// run's outputs reach the new run's first output (`pred`), the run above
+/// when the new run's outputs reach that run's first output (`succ`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Meets {
+    pub found: (Option<usize>, Option<usize>),
+    pub pred: Option<usize>,
+    pub succ: Option<usize>,
+}
+
+/// The side from which a run takes in a new run that meets it alone: the
+/// run lies right below the new run (`Pred`) or right at or above it
+/// (`Succ`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Branch {
+    Pred,
+    Succ,
+}
+
+impl Branch {
+    /// Of a pair of runs below and at or above the new run (the runs found,
+    /// or the runs met), the one on this side and the one on the other.
+    fn sides<T>(self, (below, above): (T, T)) -> (T, T) {
+        match self {
+            Branch::Pred => (below, above),
+            Branch::Succ => (above, below),
+        }
+    }
+}
+
+impl Meets {
+    /// The run the new run meets when it meets only one of the two, and the
+    /// side that run lies on.
+    pub fn alone(&self) -> Option<(usize, Branch)> {
+        [Branch::Pred, Branch::Succ].into_iter().find_map(|branch| match branch.sides((self.pred, self.succ)) {
+            (Some(at), None) => Some((at, branch)),
+            _ => None,
+        })
+    }
+}
+
+/// How the run `new` meets the runs of `runs` (see [`Meets`]).
+pub fn meets<R: RunRecord>(runs: &[R], new: &R) -> Meets {
+    meets_found(runs, neighbours(runs, new.search_key()), None, new)
+}
+
+/// How the run `new` meets the runs of `runs` once the run at index `at` has
+/// become `held`, without writing it: the same search and the same reach
+/// tests, which read that run as `held`.
+pub fn meets_with<R: RunRecord>(runs: &[R], at: usize, held: &R, new: &R) -> Meets {
+    meets_found(runs, neighbours_with(runs, at, held, new.search_key()), Some((at, held)), new)
+}
+
+/// The runs of `found` that `new` meets, the run at the index of `held`, if
+/// given, read as `held`.
+fn meets_found<R: RunRecord>(runs: &[R], found: (Option<usize>, Option<usize>), held: Option<(usize, &R)>, new: &R) -> Meets {
+    let run = |i: usize| match held {
+        Some((at, h)) if at == i => h,
+        _ => &runs[i],
+    };
+    let pred = found.0.filter(|&p| reaches(run(p).highest_out(), new.lowest_out()));
+    let succ = found.1.filter(|&s| reaches(new.highest_out(), run(s).lowest_out()));
+    Meets { found, pred, succ }
+}
+
+/// The run right below the new run, which meets it and not the run above,
+/// takes it in under `I`: the whole branch in the past, and in the future
+/// what follows the swallowing of the runs further down that the new run's
+/// first output reaches.
+fn pred_takes_in<R: RunRecord, I: InsertRules<R>>(run: &mut R, new: &R, out: &mut Vec<Range<usize>>) {
+    match R::DIRECTION {
+        Direction::Past => {
+            I::admit_pred(run, new);
+            if I::PRED_LOWERS == Lowering::BeforeRaise {
+                lower(run, new.lowest_out(), out);
+            }
+            raise_by(I::PRED_RAISE, run, new.highest_out(), out);
+            if I::PRED_LOWERS == Lowering::AfterRaise {
+                lower(run, new.lowest_out(), out);
+            }
+        }
+        Direction::Future => {
+            raise_by(I::PRED_RAISE, run, new.highest_out(), out);
+            if lower(run, new.lowest_out(), out) {
+                I::lowered(run, new);
+            }
+            I::admit_pred(run, new);
+        }
+    }
+}
+
+/// The run right at or above the new run, which meets it and not the run
+/// below, takes it in under `I`: in the past what follows the lowering to the
+/// new run's first output and the swallowing of the runs further up that its
+/// last output reaches, in the future the whole branch.
+fn succ_takes_in<R: RunRecord, I: InsertRules<R>>(run: &mut R, new: &R, out: &mut Vec<Range<usize>>) {
+    match R::DIRECTION {
+        Direction::Past => {
+            I::admit_succ(run, new, out);
+            raise(run, new.highest_out(), out);
+        }
+        Direction::Future => {
+            if lower(run, new.lowest_out(), out) {
+                I::lowered(run, new);
+            }
+            I::admit_succ(run, new, out);
+        }
+    }
+}
+
 /// Inserts the run of a new beta under `I` (see [`InsertRules`]); returns
 /// the positions emitted. A run that meets no neighbour goes in by its
 /// search key and emits all its outputs.
 pub fn insert_run<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, new: R) -> Vec<Range<usize>> {
-    let (pred, succ) = neighbours(runs, new.search_key());
-    let meets_pred = pred.filter(|&p| reaches(runs[p].highest_out(), new.lowest_out()));
-    let meets_succ = succ.filter(|&s| reaches(new.highest_out(), runs[s].lowest_out()));
+    let m = meets(runs, &new);
     let mut out = Vec::new();
-    match (meets_pred, meets_succ, R::DIRECTION) {
+    match (m.pred, m.succ, R::DIRECTION) {
         (None, None, _) => {
+            let (pred, succ) = m.found;
             let at = if runs.is_empty() { 0 } else { succ.unwrap_or_else(|| pred.unwrap() + 1) };
             out.push(new.lowest_out()..new.highest_out() + 1);
             runs.insert(at, new);
         }
-        (Some(p), None, Direction::Past) => {
-            let run = &mut runs[p];
-            I::admit_pred(run, &new);
-            if I::PRED_LOWERS == Lowering::BeforeRaise {
-                lower(run, new.lowest_out(), &mut out);
-            }
-            raise_by(I::PRED_RAISE, run, new.highest_out(), &mut out);
-            if I::PRED_LOWERS == Lowering::AfterRaise {
-                lower(run, new.lowest_out(), &mut out);
-            }
-        }
+        (Some(p), None, Direction::Past) => pred_takes_in::<R, I>(&mut runs[p], &new, &mut out),
         (None, Some(s), Direction::Past) => {
             lower(&mut runs[s], new.lowest_out(), &mut out);
             absorb_above::<R, I::Absorb>(runs, s, new.highest_out(), &mut out);
-            I::admit_succ(&mut runs[s], &new, &mut out);
-            raise(&mut runs[s], new.highest_out(), &mut out);
+            succ_takes_in::<R, I>(&mut runs[s], &new, &mut out);
         }
         (Some(p), Some(_), Direction::Past) => {
             let own = runs[p].clone();
@@ -600,20 +703,9 @@ pub fn insert_run<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, new: R) ->
         }
         (Some(p), None, Direction::Future) => {
             let at = absorb_below::<R, I::Absorb>(runs, p, new.lowest_out(), &mut out);
-            let run = &mut runs[at];
-            raise_by(I::PRED_RAISE, run, new.highest_out(), &mut out);
-            if lower(run, new.lowest_out(), &mut out) {
-                I::lowered(run, &new);
-            }
-            I::admit_pred(run, &new);
+            pred_takes_in::<R, I>(&mut runs[at], &new, &mut out);
         }
-        (None, Some(s), Direction::Future) => {
-            let run = &mut runs[s];
-            if lower(run, new.lowest_out(), &mut out) {
-                I::lowered(run, &new);
-            }
-            I::admit_succ(run, &new, &mut out);
-        }
+        (None, Some(s), Direction::Future) => succ_takes_in::<R, I>(&mut runs[s], &new, &mut out),
         (Some(_), Some(s), Direction::Future) => {
             let at = absorb_below::<R, I::Absorb>(runs, s, new.lowest_out(), &mut out);
             let run = &mut runs[at];
@@ -622,5 +714,86 @@ pub fn insert_run<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, new: R) ->
             }
         }
     }
+    out
+}
+
+/// Whether the run at index `at`, read as `held`, takes in `new` without
+/// lowering and without swallowing: `new`'s outputs start at or above the
+/// run's, and they reach no further run on the side the family folds.
+fn neither_lowers_nor_swallows<R: RunRecord>(runs: &[R], at: usize, held: &R, new: &R) -> bool {
+    new.lowest_out() >= held.lowest_out()
+        && match R::DIRECTION {
+            Direction::Past => reach_above(runs, at, new.highest_out()) == at + 1,
+            Direction::Future => reach_below(runs, at, new.lowest_out()) == at,
+        }
+}
+
+/// Whether [`insert_run`] would extend the run at index `at` alone on
+/// `branch` to take in `new`, on the list with that run read as `held`:
+/// `new` meets that run alone, on that side, and the run neither lowers its
+/// outputs nor swallows another run. A run of betas extends run `at` alone
+/// while each next record does so with `held` the run as the records before
+/// it left it (see [`extended`]).
+pub fn extends_alone<R: RunRecord>(runs: &[R], at: usize, branch: Branch, held: &R, new: &R) -> bool {
+    meets_with(runs, at, held, new).alone() == Some((at, branch)) && neither_lowers_nor_swallows(runs, at, held, new)
+}
+
+/// The run `run` once it has taken in, on `branch` under `I`, a run of betas
+/// whose records each extend it alone (see [`extends_alone`]) and rise: each
+/// field at least the record before's, the witnesses above its. `first` and
+/// `last` are the records of the first and the last beta (a run of one beta
+/// passes its record as both); the positions emitted go to `out`.
+///
+/// Restricted to one branch that neither lowers nor swallows, each family's
+/// rules join a field or keep the last record's value, and the raises of the
+/// outputs telescope: the first and the last record leave the run as all of
+/// them in turn do, and emit the same positions as a multiset, in an answer
+/// that is empty exactly when theirs is.
+pub fn extended<R: RunRecord, I: InsertRules<R>>(run: &R, branch: Branch, first: &R, last: &R, out: &mut Vec<Range<usize>>) -> R {
+    let takes_in: fn(&mut R, &R, &mut Vec<Range<usize>>) = match branch {
+        Branch::Pred => pred_takes_in::<R, I>,
+        Branch::Succ => succ_takes_in::<R, I>,
+    };
+    let mut run = run.clone();
+    takes_in(&mut run, first, out);
+    if last.witnesses() != first.witnesses() {
+        takes_in(&mut run, last, out);
+    }
+    run
+}
+
+/// Run `at` takes in, on `branch` under `I`, a run of betas whose records
+/// each extend it alone and rise, by the records of its first and its last
+/// beta (see [`extended`]); returns the positions emitted. A run of betas
+/// whose side of the run changes on the way, as when a run above them comes
+/// to lie below the next beta, is two such runs.
+///
+/// Checked builds assert that `first` extends the run alone on `branch`, and
+/// that `last` lies on the same side of the run as `first` left it, meets no
+/// other run and neither lowers the run nor makes it swallow another: the
+/// side the search finds for it there is the side it finds after every
+/// record in between, and whether it meets the run on the other side depends
+/// on no record before it. Whether it meets the run itself does, and is not
+/// asserted.
+pub fn extend_alone<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, at: usize, branch: Branch, first: R, last: R) -> Vec<Range<usize>> {
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    {
+        let beta = |r: &R| format!("beta {:?} with outputs {}..={}", r.witnesses(), r.lowest_out(), r.highest_out());
+        assert!(extends_alone(runs, at, branch, &runs[at], &first), "{} does not extend run {at} alone on {branch:?}", beta(&first));
+        if last.witnesses() != first.witnesses() {
+            let after_first = extended::<R, I>(&runs[at], branch, &first, &first, &mut Vec::new());
+            let m = meets_with(runs, at, &after_first, &last);
+            let (side, _) = branch.sides(m.found);
+            let (_, other_met) = branch.sides((m.pred, m.succ));
+            assert!(
+                side == Some(at) && other_met.is_none() && neither_lowers_nor_swallows(runs, at, &after_first, &last),
+                "{} after {} does not extend run {at} alone on {branch:?}",
+                beta(&last),
+                beta(&first)
+            );
+        }
+    }
+    let mut out = Vec::new();
+    runs[at] = extended::<R, I>(&runs[at], branch, &first, &last, &mut out);
     out
 }

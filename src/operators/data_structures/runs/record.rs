@@ -7,7 +7,8 @@
 //! UNTIL their alpha runs. What they share lives here:
 //!
 //! - [`RunKey`], the order a run list is searched by, and [`search`] and
-//!   [`neighbours`], the one binary search over it;
+//!   [`neighbours`], the one binary search over it ([`neighbours_with`] reads
+//!   one run as it is about to become);
 //! - [`BetaRecord`], a record of betas (the formal `Seq` of a parked beta, or
 //!   the witness side of a `Sat`, OOOMon/Temporal.thy:5-6);
 //! - [`BandGroup`], a group of items in a list a band reads (a record is a
@@ -43,22 +44,46 @@ pub trait RunKey {
 /// The first run whose key is at least `tp` (`runs.len()` when there is
 /// none): where a run keyed `tp` goes in.
 pub fn insertion_point<R: RunKey>(runs: &[R], tp: usize) -> usize {
-    runs.partition_point(|r| r.search_key() < tp)
+    insertion_point_holding(runs, tp, |_| None)
 }
 
 /// The run a search for `tp` lands on: the insertion point, except that a
 /// one-run list asks its run.
 pub fn search<R: RunKey>(runs: &[R], tp: usize) -> usize {
-    if let [only] = runs {
-        return if only.single_is_succ(tp) { 0 } else { 1 };
-    }
-    insertion_point(runs, tp)
+    search_holding(runs, tp, |_| None)
 }
 
 /// The runs right below and right at or above `tp`, as indices.
 pub fn neighbours<R: RunKey>(runs: &[R], tp: usize) -> (Option<usize>, Option<usize>) {
-    let at = search(runs, tp);
-    (at.checked_sub(1), (at < runs.len()).then_some(at))
+    around(search(runs, tp), runs.len())
+}
+
+/// What [`neighbours`] finds once the run at index `at` has become `held`,
+/// without writing it. The search reads that run as `held`; it knows the run
+/// by its address, so it probes the runs that the search probes on the list
+/// with `held` written in, whatever their order.
+pub fn neighbours_with<R: RunKey>(runs: &[R], at: usize, held: &R, tp: usize) -> (Option<usize>, Option<usize>) {
+    let replaced = &runs[at];
+    around(search_holding(runs, tp, |r| std::ptr::eq(r, replaced).then_some(held)), runs.len())
+}
+
+/// [`insertion_point`], a run read as the run `held_for` gives for it, if any.
+fn insertion_point_holding<'h, R: RunKey + 'h>(runs: &[R], tp: usize, held_for: impl Fn(&R) -> Option<&'h R>) -> usize {
+    runs.partition_point(|r| held_for(r).unwrap_or(r).search_key() < tp)
+}
+
+/// [`search`], a run read as the run `held_for` gives for it, if any.
+fn search_holding<'h, R: RunKey + 'h>(runs: &[R], tp: usize, held_for: impl Fn(&R) -> Option<&'h R>) -> usize {
+    if let [only] = runs {
+        return if held_for(only).unwrap_or(only).single_is_succ(tp) { 0 } else { 1 };
+    }
+    insertion_point_holding(runs, tp, held_for)
+}
+
+/// The runs right below and right at or above the place `at` of a list of
+/// `len` runs.
+fn around(at: usize, len: usize) -> (Option<usize>, Option<usize>) {
+    (at.checked_sub(1), (at < len).then_some(at))
 }
 
 /// A record of betas.

@@ -23,12 +23,20 @@
 //! their outputs are disjoint (touching allowed). Pending extensions reach
 //! into `0..=n + 1`, on ascending indices. SINCE's extensions stay inside the
 //! run's alpha stretch when they raise it, as every caller ensures.
+//!
+//! A run of betas whose records each extend one run alone goes in by its
+//! first and its last record (`fold::extend_alone`); on the insert domains it
+//! is compared with the per-point inserts it stands for.
 
 use std::fmt::Debug;
 use std::ops::Range;
 
-use super::fold::{fold_extend, fold_grouped, group_extensions, insert_run, Alone, Cursor, FoldRules, GroupRules, InsertRules, Order, Pending};
+use super::fold::{
+    extend_alone, extended, extends_alone, fold_extend, fold_grouped, group_extensions, insert_run, meets, meets_with, Alone, Branch, Cursor,
+    FoldRules, GroupRules, InsertRules, Order, Pending,
+};
 use super::legacy_fold::{once as old_once, since as old_since, until as old_until};
+use super::range_insert::emitted_multiset;
 use super::record::{neighbours, violation, Direction, RunKey, RunRecord, Stretch};
 use super::rules::{Eventually, NotSince, NotUntil, Once, Since, SinceTime, TakeLastFarthestStretch, Until};
 use crate::operators::data_structures::overlap_free_partial_sequences::types as ofps;
@@ -972,10 +980,261 @@ fn an_eventually_run_lowered_by_a_new_beta_swallows_the_runs_it_reaches() {
     assert_eq!(old_once::eventually_insert_0_b(&mut frozen, new.tp, new.lowest, new.highest), vec![3..4, 0..2]);
 }
 
+/// `meets_with` answers what `meets` answers on the list with the held run
+/// written in: on every list of up to three runs with fields in `0..=n`,
+/// every index, every record of the domain as the held run (also one that
+/// breaks the list's order) and every run of one new beta.
+fn compare_meets_with<R: Rec>(name: &str, n: usize) {
+    let all = records::<R>(n);
+    let fresh: Vec<R> = all.iter().filter(|r| r.witnesses().0 == r.witnesses().1).cloned().collect();
+    let mut cases = 0u64;
+    let mut written = Vec::new();
+    for runs in lists(&all, 3) {
+        for at in 0..runs.len() {
+            for held in &all {
+                written.clone_from(&runs);
+                written[at] = held.clone();
+                for new in &fresh {
+                    let got = meets_with(&runs, at, held, new);
+                    assert_eq!(got, meets(&written, new), "{name}: {runs:?}, run {at} held as {held:?}, new {new:?}");
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert!(cases > 100_000, "{name}: only {cases} cases");
+    eprintln!("fold_tests {name}: meets_with on {cases} cases");
+}
+
+#[test]
+fn meets_with_reads_the_held_run_as_written() {
+    compare_meets_with::<ofs::PastSat0>("ONCE [0,b]", 4);
+    compare_meets_with::<ofs::PastSatA>("ONCE [a,b]", 3);
+    compare_meets_with::<ofs::FutureSat0>("EVENTUALLY [0,b]", 4);
+    compare_meets_with::<ofs::FutureSatA>("EVENTUALLY [a,b]", 3);
+    compare_meets_with::<ofps::PastSat0>("SINCE [0,*]", 3);
+    compare_meets_with::<ofps::PastSatA>("SINCE [a,*]", 3);
+    compare_meets_with::<ofps::FutureSat0>("UNTIL [0,*]", 3);
+    compare_meets_with::<ofps::FutureSatA>("UNTIL [a,*]", 3);
+}
+
 #[test]
 fn since_and_until_inserts_as_before() {
     compare_inserts::<ofps::PastSat0>("SINCE [0,*] insert", 5, &insert::<_, Since>, &|r, b| old_since::insert_into_satisfactions(r, b));
     compare_inserts::<ofps::PastSatA>("SINCE [a,*] insert", 4, &insert::<_, Since>, &|r, b| old_since::insert_into_satisfactions_a(r, b));
     compare_inserts::<ofps::FutureSat0>("UNTIL [0,*] insert", 5, &insert::<_, Until>, &|r, b| old_until::insert_into_satisfactions(r, b));
     compare_inserts::<ofps::FutureSatA>("UNTIL [a,*] insert", 4, &insert::<_, Until>, &|r, b| old_until::insert_into_satisfactions_a(r, b));
+}
+
+/// Inserts `betas` one by one and returns, per beta, the run it met alone
+/// and the side that run lay on, if it met only one; asserts that no beta
+/// added or swallowed a run.
+fn alone_inserts<R: RunRecord + Debug, I: InsertRules<R>>(runs: &mut Vec<R>, betas: &[R]) -> Vec<Option<(usize, Branch)>> {
+    betas
+        .iter()
+        .map(|b| {
+            let alone = meets(runs, b).alone();
+            let len = runs.len();
+            insert_run::<R, I>(runs, b.clone());
+            assert_eq!(runs.len(), len, "{b:?} added or swallowed a run");
+            alone
+        })
+        .collect()
+}
+
+/// ONCE [a, b]: betas 3 and 4 lie at or below the last beta of the run
+/// [2, 4], beta 5 above it.
+fn once_betas_passing_a_run_end() -> (Vec<ofs::PastSatA>, [ofs::PastSatA; 3]) {
+    let runs = vec![
+        ofs::PastSatA { lowest_tp: 2, highest_tp: 4, lowest: 5, highest: 7 },
+        ofs::PastSatA { lowest_tp: 9, highest_tp: 9, lowest: 12, highest: 13 },
+    ];
+    let betas = [
+        ofs::PastSatA { lowest_tp: 3, highest_tp: 3, lowest: 5, highest: 7 },
+        ofs::PastSatA { lowest_tp: 4, highest_tp: 4, lowest: 6, highest: 8 },
+        ofs::PastSatA { lowest_tp: 5, highest_tp: 5, lowest: 6, highest: 9 },
+    ];
+    (runs, betas)
+}
+
+/// A run of betas whose every beta extends one run alone, with no lowering
+/// and no swallowing, can pass from the run above it to the run below it:
+/// past, once a beta lies above the run's last beta; future, as soon as a
+/// beta took the run's first witness. The run of betas that extends the run
+/// from one side ends there.
+#[test]
+fn a_run_of_alone_extensions_can_change_branch() {
+    let (runs, betas) = once_betas_passing_a_run_end();
+    assert_eq!(
+        alone_inserts::<_, Once>(&mut runs.clone(), &betas),
+        vec![Some((0, Branch::Succ)), Some((0, Branch::Succ)), Some((0, Branch::Pred))]
+    );
+    let held = extended::<_, Once>(&runs[0], Branch::Succ, &betas[0], &betas[1], &mut Vec::new());
+    assert!(!extends_alone(&runs, 0, Branch::Succ, &held, &betas[2]));
+    assert!(extends_alone(&runs, 0, Branch::Pred, &held, &betas[2]));
+    // EVENTUALLY [0, b]: beta 3 lies below the run's first witness 5 and
+    // becomes it, so beta 4 lies above it
+    let runs = vec![ofs::FutureSat0 { tp: 5, lowest: 3, highest: 6 }, ofs::FutureSat0 { tp: 10, lowest: 10, highest: 10 }];
+    let betas = [ofs::FutureSat0 { tp: 3, lowest: 3, highest: 3 }, ofs::FutureSat0 { tp: 4, lowest: 3, highest: 4 }];
+    assert_eq!(
+        alone_inserts::<_, Eventually>(&mut runs.clone(), &betas),
+        vec![Some((0, Branch::Succ)), Some((0, Branch::Pred))]
+    );
+    let held = extended::<_, Eventually>(&runs[0], Branch::Succ, &betas[0], &betas[0], &mut Vec::new());
+    assert!(!extends_alone(&runs, 0, Branch::Succ, &held, &betas[1]));
+    assert!(extends_alone(&runs, 0, Branch::Pred, &held, &betas[1]));
+}
+
+/// Checked builds refuse a run of betas that passes from the run above it to
+/// the run below it as one run that extends the run alone.
+#[test]
+#[should_panic(expected = "does not extend run 0 alone on Succ")]
+fn a_run_of_betas_that_changes_branch_does_not_go_in_as_one() {
+    let (mut runs, [first, _, last]) = once_betas_passing_a_run_end();
+    extend_alone::<_, Once>(&mut runs, 0, Branch::Succ, first, last);
+}
+
+/// Checked builds refuse a run of betas whose last beta also meets the run
+/// on the other side. EVENTUALLY [0, b]: beta 5 extends the run [1, 4] below
+/// it alone; beta 6 then reaches both that run and the run at 7, so per
+/// point it joins the two.
+#[test]
+#[should_panic(expected = "beta (6, 6) with outputs 3..=6 after beta (5, 5) with outputs 2..=5 does not extend run 0 alone on Pred")]
+fn a_run_of_betas_whose_last_meets_the_run_above_does_not_go_in_as_one() {
+    let mut runs = vec![ofs::FutureSat0 { tp: 1, lowest: 0, highest: 4 }, ofs::FutureSat0 { tp: 7, lowest: 7, highest: 7 }];
+    let first = ofs::FutureSat0 { tp: 5, lowest: 2, highest: 5 };
+    let last = ofs::FutureSat0 { tp: 6, lowest: 3, highest: 6 };
+    let mut point = runs.clone();
+    assert_eq!(meets(&point, &first).alone(), Some((0, Branch::Pred)));
+    insert_run::<_, Eventually>(&mut point, first.clone());
+    assert_eq!(meets(&point, &last).alone(), None);
+    insert_run::<_, Eventually>(&mut point, last.clone());
+    assert_eq!(point.iter().map(|r| r.fields()).collect::<Vec<_>>(), vec![[1, 0, 7, 0, 0]]);
+    extend_alone::<_, Eventually>(&mut runs, 0, Branch::Pred, first, last);
+}
+
+/// Whether `next` rises over `prev`: its witnesses lie above, and no field
+/// is lower.
+fn rises<R: Rec>(prev: &R, next: &R) -> bool {
+    next.witnesses().0 > prev.witnesses().0 && prev.fields().iter().zip(next.fields()).all(|(p, n)| *p <= n)
+}
+
+/// Whether the per-point insert of `new` into `before`, which left `after`,
+/// extended run `at` alone on `branch`: `new` met that run alone on that
+/// side, the run kept its first output and no run was added or swallowed.
+fn extended_alone_per_point<R: RunRecord>(before: &[R], after: &[R], at: usize, branch: Branch, new: &R) -> bool {
+    meets(before, new).alone() == Some((at, branch))
+        && after.len() == before.len()
+        && after[at].lowest_out() == before[at].lowest_out()
+}
+
+/// The runs of betas that extend one run alone, over one family's insert
+/// domain, against their per-point inserts.
+struct AloneRuns<'a, R> {
+    name: &'a str,
+    /// Every single-beta record of the domain.
+    fresh: &'a [R],
+    /// How many runs of betas of one to four records were compared.
+    by_len: [u64; 4],
+    /// How many records extend the run alone per point, but from the other
+    /// side than the run of betas before them.
+    side_changes: u64,
+}
+
+impl<R: Rec> AloneRuns<'_, R> {
+    /// The run of betas `seq` extends run `at` of `runs` alone on `branch`,
+    /// record by record: `point` is the list after its per-point inserts,
+    /// which emitted `emitted`. Asserts that [`extend_alone`] leaves the same
+    /// list, emits the same positions as a multiset and answers empty
+    /// exactly when they do; then, for every single-beta record that rises
+    /// over the last one, that [`extends_alone`] on either side, with the run
+    /// as [`extended`] leaves it, answers whether the per-point insert
+    /// extends the run alone on that side, and goes on with those that do on
+    /// `branch`, up to four records.
+    fn walk<I: InsertRules<R>>(&mut self, runs: &[R], at: usize, branch: Branch, seq: &mut Vec<R>, point: &[R], emitted: &[Range<usize>]) {
+        let (name, fresh) = (self.name, self.fresh);
+        let last = seq[seq.len() - 1].clone();
+        let mut ranged = runs.to_vec();
+        let got = extend_alone::<R, I>(&mut ranged, at, branch, seq[0].clone(), last.clone());
+        assert!(
+            same(&ranged, point) && emitted_multiset(&got) == emitted_multiset(emitted) && got.is_empty() == emitted.is_empty(),
+            "{name}: {runs:?}, run {at} on {branch:?}, {seq:?}\n  per point {emitted:?} -> {point:?}\n  alone {got:?} -> {ranged:?}"
+        );
+        self.by_len[seq.len() - 1] += 1;
+        if seq.len() == 4 {
+            return;
+        }
+        let held = &ranged[at];
+        let mut after = Vec::new();
+        for new in fresh.iter().filter(|r| rises(&last, r)) {
+            after.clear();
+            after.extend_from_slice(point);
+            let out = insert_run::<R, I>(&mut after, new.clone());
+            for side in [Branch::Pred, Branch::Succ] {
+                let per_point = extended_alone_per_point(point, &after, at, side, new);
+                assert_eq!(
+                    extends_alone(runs, at, side, held, new),
+                    per_point,
+                    "{name}: {runs:?}, run {at} held as {held:?} after {seq:?}, {new:?} on {side:?}"
+                );
+                if per_point && side != branch {
+                    self.side_changes += 1;
+                }
+            }
+            if extended_alone_per_point(point, &after, at, branch, new) {
+                let mut more = emitted.to_vec();
+                more.extend(out);
+                seq.push(new.clone());
+                self.walk::<I>(runs, at, branch, seq, &after, &more);
+                seq.pop();
+            }
+        }
+    }
+}
+
+/// [`extend_alone`] against the per-point inserts of [`insert_run`], under
+/// one family's rules: on every list of up to three runs with fields in
+/// `0..=n` (the insert domains), every run of one to four single-beta records
+/// with rising fields whose records each extend one run alone on one side
+/// per point. The first record's run and side come from [`meets`], and
+/// [`extends_alone`] answers for the first record what the per-point insert
+/// does, on every run and either side.
+fn compare_alone_runs<R: Rec, I: InsertRules<R>>(name: &str, n: usize) {
+    let all = records::<R>(n);
+    let fresh: Vec<R> = all.iter().filter(|r| r.witnesses().0 == r.witnesses().1).cloned().collect();
+    let mut c = AloneRuns { name, fresh: &fresh, by_len: [0; 4], side_changes: 0 };
+    let mut after = Vec::new();
+    for runs in lists(&all, 3) {
+        for first in &fresh {
+            after.clone_from(&runs);
+            let out = insert_run::<R, I>(&mut after, first.clone());
+            for at in 0..runs.len() {
+                for side in [Branch::Pred, Branch::Succ] {
+                    let per_point = extended_alone_per_point(&runs, &after, at, side, first);
+                    assert_eq!(
+                        extends_alone(&runs, at, side, &runs[at], first),
+                        per_point,
+                        "{name}: {runs:?}, run {at}, {first:?} on {side:?}"
+                    );
+                    if per_point {
+                        c.walk::<I>(&runs, at, side, &mut vec![first.clone()], &after, &out);
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("fold_tests {name}: runs of betas extending alone by length {:?}, side changes {}", c.by_len, c.side_changes);
+    assert!(c.by_len.iter().all(|&k| k > 0), "{name}: {:?}", c.by_len);
+}
+
+#[test]
+fn stretches_of_inserts_equal_their_per_point_inserts() {
+    compare_alone_runs::<ofs::PastSat0, Once>("ONCE [0,b] alone", 6);
+    compare_alone_runs::<ofs::PastSatA, Once>("ONCE [a,b] alone", 6);
+    compare_alone_runs::<ofs::FutureSat0, Eventually>("EVENTUALLY [0,b] alone", 6);
+    compare_alone_runs::<ofs::FutureSatA, Eventually>("EVENTUALLY [a,b] alone", 6);
+    compare_alone_runs::<ofps::PastSat0, Since>("SINCE [0,*] alone", 5);
+    compare_alone_runs::<ofps::PastSatA, Since>("SINCE [a,*] alone", 4);
+    compare_alone_runs::<ofps::FutureSat0, Until>("UNTIL [0,*] alone", 5);
+    compare_alone_runs::<ofps::FutureSatA, Until>("UNTIL [a,*] alone", 4);
 }

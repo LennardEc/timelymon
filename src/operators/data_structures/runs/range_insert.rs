@@ -149,6 +149,17 @@ impl<F: FnMut(usize, &mut ObservationSequence) -> Vec<Range<usize>>> RangeInsert
     }
 }
 
+/// The positions of `out`, each with how often it was emitted: a range
+/// insert must emit them as the per-point insert does, as a multiset.
+#[cfg(test)]
+pub(crate) fn emitted_multiset(out: &[Range<usize>]) -> std::collections::BTreeMap<usize, usize> {
+    let mut m = std::collections::BTreeMap::new();
+    for t in out.iter().flat_map(|r| r.clone()) {
+        *m.entry(t).or_insert(0) += 1;
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     //! The driver against model structures whose alike runs are found by
@@ -368,16 +379,6 @@ mod tests {
         }
     }
 
-    fn multiset(out: &[Range<usize>]) -> BTreeMap<usize, usize> {
-        let mut m = BTreeMap::new();
-        for r in out {
-            for t in r.clone() {
-                *m.entry(t).or_insert(0) += 1;
-            }
-        }
-        m
-    }
-
     /// A random fate table on 0..n: runs of placed betas whose windows move
     /// with them, parked and dropped runs, and some scattered windows.
     fn fates(rng: &mut Lcg, n: usize) -> BTreeMap<usize, Fate> {
@@ -467,9 +468,9 @@ mod tests {
                 }
                 let ctx = format!("seed {seed}, {runs:?}, script {script:?}");
                 assert_eq!(model.state(), reference.state(), "state: {ctx}");
-                assert_eq!(multiset(&got), multiset(&want), "emitted: {ctx}");
+                assert_eq!(emitted_multiset(&got), emitted_multiset(&want), "emitted: {ctx}");
                 assert_eq!(extend.0.state(), reference.state(), "state with extensions: {ctx}");
-                assert_eq!(multiset(&got_extend), multiset(&want), "emitted with extensions: {ctx}");
+                assert_eq!(emitted_multiset(&got_extend), emitted_multiset(&want), "emitted with extensions: {ctx}");
                 if let Runs::None = runs {
                     // the per-point path emits the same vector, in order
                     assert_eq!(got, want, "per-point vector: {ctx}");
