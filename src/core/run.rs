@@ -20,6 +20,8 @@
 //! after every `&mut` method in debug builds, in the library's unit tests and
 //! under the `checks` feature.
 
+use crate::types::TransmissionRange;
+
 /// A stretch `[lo, hi]` of consecutive time points, both ends included,
 /// `lo <= hi`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -147,6 +149,18 @@ impl RunSet {
         self.check();
     }
 
+    /// Removes every time point below `b`: the runs that end below `b` go,
+    /// and a run that starts below `b` and reaches it is cut at `b`.
+    pub fn remove_below(&mut self, b: usize) {
+        let i = self.first_reaching(b);
+        self.runs.drain(..i);
+        if let Some(first) = self.runs.first_mut() {
+            first.lo = first.lo.max(b);
+        }
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        self.check();
+    }
+
     /// `out` becomes `self` minus `other`, walking both run lists once.
     pub fn subtract_into(&self, other: &RunSet, out: &mut RunSet) {
         out.runs.clear();
@@ -212,6 +226,24 @@ impl RunSet {
             while cover.next_if(|c| c.hi < r.lo).is_some() {}
             cover.peek().is_some_and(|c| c.lo <= r.lo && r.hi <= c.hi)
         })
+    }
+}
+
+/// The time points of a transmitted range as a run. A `Multiple` must not be
+/// empty.
+impl From<&TransmissionRange> for Run {
+    fn from(range: &TransmissionRange) -> Run {
+        Run::new(range.start(), range.end())
+    }
+}
+
+/// A run as a transmitted range, written by `TransmissionRange::set_range`:
+/// one time point is a `Single`, so `-m 1` prints `x` and never `x-x`.
+impl From<Run> for TransmissionRange {
+    fn from(run: Run) -> TransmissionRange {
+        let mut range = TransmissionRange::Single(run.lo);
+        range.set_range(run.lo, run.hi);
+        range
     }
 }
 
@@ -406,6 +438,58 @@ mod tests {
                     assert_queries(&two, &expected, 10);
                 }
             }
+        }
+    }
+
+    /// `remove_below(x)` for every bound x in 0..=9 over the 163 sets with at
+    /// most two runs on 0..=7: representation and every query equal to the
+    /// model cut at x. At the top of the domain the bound `usize::MAX` keeps
+    /// the time point `usize::MAX`.
+    #[test]
+    fn point_queries_and_removals_match_the_point_model() {
+        for model in sets_of_at_most_two_runs(7) {
+            let set = set_of(&model);
+            for x in 0..=9 {
+                let mut cut = set.clone();
+                cut.remove_below(x);
+                let kept: BTreeSet<usize> = model.range(x..).copied().collect();
+                assert_queries(&cut, &kept, 10);
+            }
+        }
+        let mut top = RunSet::new();
+        top.extend_sorted([Run::new(0, 4), Run::new(MAX - 2, MAX)]);
+        let mut cut = top.clone();
+        cut.remove_below(5);
+        assert_eq!(cut.as_slice(), [Run::new(MAX - 2, MAX)]);
+        top.remove_below(MAX - 1);
+        assert_eq!(top.as_slice(), [Run::new(MAX - 1, MAX)]);
+        top.remove_below(MAX);
+        assert_eq!(top.as_slice(), [Run::point(MAX)]);
+        top.remove_below(MAX);
+        assert_eq!(top.as_slice(), [Run::point(MAX)]);
+        let mut below_top = RunSet::new();
+        below_top.insert(Run::new(MAX - 2, MAX - 1));
+        below_top.remove_below(MAX);
+        assert!(below_top.is_empty());
+    }
+
+    /// A run of one time point is a `Single`, a longer one a `Multiple`; a
+    /// transmitted range comes back as itself once it is written that way.
+    #[test]
+    fn runs_convert_to_and_from_transmitted_ranges() {
+        use crate::types::TransmissionRange::{self, Multiple, Single};
+        assert_eq!(Run::from(&Single(4)), Run::point(4));
+        assert_eq!(Run::from(&Multiple(2, 9)), Run::new(2, 9));
+        assert_eq!(Run::from(&Multiple(4, 4)), Run::point(4));
+        assert_eq!(TransmissionRange::from(Run::point(7)), Single(7));
+        assert_eq!(TransmissionRange::from(Run::new(7, 8)), Multiple(7, 8));
+        assert_eq!(TransmissionRange::from(Run::new(0, MAX)), Multiple(0, MAX));
+        assert_eq!(TransmissionRange::from(Run::point(MAX)), Single(MAX));
+        assert_eq!(TransmissionRange::from(Run::point(7)).stringify(), "7");
+        for run in all_runs(5) {
+            let range = TransmissionRange::from(run);
+            assert_eq!(Run::from(&range), run);
+            assert_eq!(TransmissionRange::from(Run::from(&range)), range);
         }
     }
 
