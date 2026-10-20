@@ -1,6 +1,6 @@
 //! The run records of SINCE and UNTIL and of their negated forms: emitted
-//! runs (`*Sat*`, [`RunRecord`]s) and parked betas (`*Seq*`,
-//! [`BetaRecord`]s), one list of each per subscriber.
+//! runs (`*Sat*`, [`RunRecord`]s), one list per subscriber, and the members
+//! of a subscriber's parked list read one at a time (`*Seq*`).
 
 use crate::operators::data_structures::runs::record::{BetaRecord, Direction, RunKey, RunRecord};
 
@@ -15,6 +15,9 @@ pub struct PastSat0 {
     pub(crate) highest_out: usize,
 }
 
+/// A parked beta of a past [a,b] or [a,*) subscriber: its time point and the
+/// end of the alpha stretch after it, one member of the subscriber's parked
+/// list (`Parked<StretchBound>`).
 #[derive(Clone, Debug, Copy)]
 pub struct PastSeqA {
     pub(crate) tp: usize,
@@ -57,6 +60,9 @@ pub struct FutureSat0 {
     pub(crate) highest_out: usize,
 }
 
+/// A parked beta of a future [a,b] or [a,*) subscriber: its time point and
+/// the start of the alpha stretch before it, one member of the subscriber's
+/// parked list (`Parked<StretchBound>`).
 #[derive(Clone, Debug, Copy)]
 pub struct FutureSeqA {
     pub(crate) tp: usize,
@@ -73,7 +79,9 @@ pub struct FutureSatA {
 }
 
 // Every list is searched by one tp per record: a 0-shape run by `tp`, a
-// two-ended run by its last beta, a parked beta by its own tp.
+// two-ended run by its last beta. In the tests a parked list is also written
+// out member by member as records of one beta each, searched by their own
+// tp, to compare its bands with the bands over those records.
 
 impl RunKey for PastSat0 {
     fn search_key(&self) -> usize {
@@ -87,6 +95,7 @@ impl RunKey for PastSatA {
     }
 }
 
+#[cfg(test)]
 impl RunKey for PastSeqA {
     fn search_key(&self) -> usize {
         self.tp
@@ -105,6 +114,7 @@ impl RunKey for FutureSatA {
     }
 }
 
+#[cfg(test)]
 impl RunKey for FutureSeqA {
     fn search_key(&self) -> usize {
         self.tp
@@ -131,6 +141,7 @@ impl BetaRecord for PastSatA {
     }
 }
 
+#[cfg(test)]
 impl BetaRecord for PastSeqA {
     fn witnesses(&self) -> (usize, usize) {
         (self.tp, self.tp)
@@ -160,6 +171,7 @@ impl BetaRecord for FutureSatA {
     }
 }
 
+#[cfg(test)]
 impl BetaRecord for FutureSeqA {
     fn witnesses(&self) -> (usize, usize) {
         (self.tp, self.tp)

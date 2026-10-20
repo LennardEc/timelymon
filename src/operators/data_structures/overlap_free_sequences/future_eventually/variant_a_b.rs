@@ -84,7 +84,7 @@ pub fn update_variant_a_b(
         None => Vec::new(),
     };
     if let Some(members) = parked {
-        let placed = betas.parked.release(members, one_by_one(|tp| probe(tp, time_interval, obs_seq)));
+        let placed = betas.parked.release(members, one_by_one(|tp, _| probe(tp, time_interval, obs_seq)));
         for (beta, reach) in placed {
             res.append(&mut eventually_insert_a_b(betas, beta.betas.lo, reach.start, reach.end));
         }

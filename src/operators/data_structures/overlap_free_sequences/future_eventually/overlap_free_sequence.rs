@@ -257,7 +257,7 @@ impl BetaSatisfactionA {
     /// Drops the parked betas no timestamp still to come can place.
     fn drop_dead_parked(&mut self, obs_seq: &mut ObservationSequence) {
         let interval = self.interval;
-        self.parked.drop_dead(one_by_one(|tp| probe(tp, interval, obs_seq)));
+        self.parked.drop_dead(one_by_one(|tp, _| probe(tp, interval, obs_seq)));
     }
 }
 

@@ -5,8 +5,8 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_sh
 use crate::operators::data_structures::runs::fold::{fold_extend, group_extensions, insert_run};
 use crate::operators::data_structures::runs::rules::Until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
-use crate::operators::data_structures::runs::record::Band;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{select, select_parked};
+use crate::operators::data_structures::runs::record::{Band, Members};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequenceAInf};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{flush_parked_a_generic, resolve_parked_a_generic, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
@@ -192,7 +192,7 @@ fn update_time_sats(
         obs_seq,
         relevant_range,
         |s, relevant_interval| select(&s.satisfactions, Band::UntilOpen, relevant_interval),
-        |s, relevant_interval, _new_interval| select(&s.parked, Band::UntilOpen, relevant_interval),
+        |s, relevant_interval, _new_interval| select_parked(&s.parked, Band::UntilOpen, relevant_interval),
         unpark_sats,
         time_update_sats,
         |s, pending| group_extensions::<_, Until>(&mut s.satisfactions, pending),
@@ -212,14 +212,14 @@ fn time_update_sats(
 
 fn unpark_sats(
     sats: &mut FutureSatsA,
-    span: Range<usize>,
+    members: Members,
     new_interval: Intervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<FutureSatA> {
     generic_unpark_sats(
         sats,
-        span,
+        members,
         new_interval,
         interval,
         obs_seq,
@@ -282,9 +282,9 @@ pub fn clean_up(
                 |fs| fs.prev_tp,
             );
             // Fold the parked minimum back into min_tp (see drain core comment;
-            // parked is sorted by tp).
-            if let Some(p) = subs.parked.first() {
-                subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+            // the parked list ascends by tp).
+            if let Some((tp, _)) = subs.parked.first() {
+                subs.min_tp = Some(subs.min_tp.map_or(tp, |m| m.min(tp)));
             }
 
             !subs.satisfactions.is_empty() || !subs.parked.is_empty()

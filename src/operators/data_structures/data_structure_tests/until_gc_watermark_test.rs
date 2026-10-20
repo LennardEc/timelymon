@@ -9,9 +9,8 @@ mod until_gc_watermark_test {
         BetaAlphaSequence0Inf, BetaAlphaSequenceAInf, OverlapFreePartialSequencesFuture,
     };
     use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
-    use crate::operators::data_structures::overlap_free_partial_sequences::types::{
-        FutureSat0, FutureSatA, FutureSeqA,
-    };
+    use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
+    use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
     use crate::operators::data_structures::types::CleanUp;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::{TimeInterval, TS};
@@ -43,7 +42,7 @@ mod until_gc_watermark_test {
                     lowest_out: 0,
                     highest_out: 0,
                 }],
-                parked: vec![FutureSeqA { tp: 1, seq: 1 }],
+                parked: Parked::from_members([(1, StretchBound::Own)]),
                 min_tp: Some(1),
                 max_tp: Some(1),
             },

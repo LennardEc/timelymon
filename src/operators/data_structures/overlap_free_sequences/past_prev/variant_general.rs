@@ -143,7 +143,7 @@ pub fn prev_general_update(
     let satisfactions = &mut betas.satisfactions;
     betas
         .parked
-        .release(members, one_by_one(|tp| probe(tp, time_interval, obs_seq)))
+        .release(members, one_by_one(|tp, _| probe(tp, time_interval, obs_seq)))
         .into_iter()
         .flat_map(|(placed, ())| insert_into_sats(satisfactions, placed.betas.lo))
         .collect()
@@ -179,7 +179,7 @@ pub fn clean_up(
     }
 
     let interval = betas.interval;
-    betas.parked.drop_dead(one_by_one(|tp| probe(tp, interval, obs_seq)));
+    betas.parked.drop_dead(one_by_one(|tp, _| probe(tp, interval, obs_seq)));
     let runs_left = match up_opt {
         Some(up) => up + 1 < betas.satisfactions.len(),
         None => !betas.satisfactions.is_empty(),

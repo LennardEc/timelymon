@@ -77,6 +77,7 @@ use crate::operators::data_structures::observation_sequence::{inside_tp, Infinit
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture as NegUntilSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::OverlapFreePartialSequencesFuture as UntilSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
@@ -442,7 +443,7 @@ pub(crate) fn first_window_a(
     mut window: impl FnMut(usize, usize, usize) -> DueWindow,
 ) -> Option<DueWindow> {
     let run = s.satisfactions.first().map(|r| window(r.seq, r.prev_tp, r.current_tp));
-    let park = if parked { s.parked.first().map(|p| window(p.seq, p.tp, p.tp)) } else { None };
+    let park = if parked { s.parked.first().map(|(tp, bound)| window(bound.at(tp), tp, tp)) } else { None };
     lowest(run, park)
 }
 
@@ -475,7 +476,13 @@ pub(crate) fn retain_unsettled_a(
         let before = (s.satisfactions.len(), s.parked.len());
         s.satisfactions.retain(|r| !settled(r.seq, r.prev_tp, r.current_tp));
         if parked {
-            s.parked.retain(|p| !settled(p.seq, p.tp, p.tp));
+            s.parked.drop_dead(one_by_one(|tp, bound: &mut StretchBound| {
+                if settled(bound.at(tp), tp, tp) {
+                    Probe::<()>::Dead
+                } else {
+                    Probe::Waiting
+                }
+            }));
         }
         if (s.satisfactions.len(), s.parked.len()) != before {
             s.min_tp = s.exact_min_tp();

@@ -479,21 +479,6 @@ pub fn check_runs<R: RunRecord>(runs: &[R], stretch: Stretch) {
     }
 }
 
-/// Asserts that `runs` is sorted by its key, the precondition of every search
-/// over a list that holds no emitted runs (parked betas).
-#[track_caller]
-pub fn check_keys<R: RunKey>(runs: &[R]) {
-    if let Some(i) = runs.windows(2).position(|p| p[0].search_key() > p[1].search_key()) {
-        panic!(
-            "{}: keys {} and {} at {i} and {} do not ascend",
-            std::any::type_name::<R>(),
-            runs[i].search_key(),
-            runs[i + 1].search_key(),
-            i + 1
-        );
-    }
-}
-
 /// A per-key structure whose run lists are well-formed between operations.
 pub trait CheckedRuns {
     /// Asserts the well-formedness of every run list the structure holds.

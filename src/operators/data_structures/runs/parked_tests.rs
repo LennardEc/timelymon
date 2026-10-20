@@ -463,7 +463,7 @@ mod bounded {
                         assert_eq!(selected, frozen_selected, "{script:?}");
                         let placed: BTreeSet<usize> = match band {
                             Some(m) => live
-                                .release(m, one_by_one(|tp| answer(k, tp).map_or(Probe::Waiting, Probe::Placed)))
+                                .release(m, one_by_one(|tp, _| answer(k, tp).map_or(Probe::Waiting, Probe::Placed)))
                                 .into_iter()
                                 .map(|(placed, _)| placed.betas.lo)
                                 .collect(),

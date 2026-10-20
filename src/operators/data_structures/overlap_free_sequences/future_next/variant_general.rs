@@ -142,7 +142,7 @@ pub fn next_general_update(
         return Vec::new();
     };
     let mut result = Vec::new();
-    for (unparked, ()) in betas.parked.release(members, one_by_one(|tp| probe(tp, time_interval, obs_seq))) {
+    for (unparked, ()) in betas.parked.release(members, one_by_one(|tp, _| probe(tp, time_interval, obs_seq))) {
         result.append(&mut insert_into_sats(&mut betas.satisfactions, unparked.betas.lo))
     }
     result
@@ -177,7 +177,7 @@ pub fn clean_up(
     }
 
     let interval = betas.interval;
-    betas.parked.drop_dead(one_by_one(|tp| probe(tp, interval, obs_seq)));
+    betas.parked.drop_dead(one_by_one(|tp, _| probe(tp, interval, obs_seq)));
     if let Some(up) = opt_up {
         let _ = betas.satisfactions.drain(0..=up);
     }

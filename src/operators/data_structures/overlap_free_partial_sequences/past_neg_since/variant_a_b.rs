@@ -5,6 +5,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::anti_part
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequenceAB};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{compute_beta_neg_a, insert_beta_neg_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::alpha_clean_up;
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -133,24 +134,24 @@ pub fn clean_up_a_b(
         // rule as the positive SINCE [a,b]; without it such betas stayed for
         // good and kept their key hot.
         let parked_before = subs.parked.len();
-        subs.parked.retain(|p| {
-            if p.tp >= frontier_tp {
-                return true;
+        subs.parked.drop_dead(one_by_one(|tp, _| {
+            if tp >= frontier_tp {
+                return Probe::<()>::Waiting;
             }
-            match _extract_ts(obs_seq.interval_at_capped(p.tp, frontier_tp)) {
-                Some(p_ts) => p_ts + beta_alpha.interval.get_raw_end() >= frontier_ts,
-                None => true,
+            match _extract_ts(obs_seq.interval_at_capped(tp, frontier_tp)) {
+                Some(p_ts) if p_ts + beta_alpha.interval.get_raw_end() < frontier_ts => Probe::Dead,
+                _ => Probe::Waiting,
             }
-        });
+        }));
         if subs.parked.len() != parked_before {
             subs.min_tp = subs.exact_min_tp();
         }
         // Fold the parked minimum back into min_tp (see drain core comment;
-        // parked is sorted by tp). Required for the operator's min_tp()
+        // the parked list ascends by tp). Required for the operator's min_tp()
         // quick-reject: a parked entry below the alpha frontier must keep
         // min_tp low enough that compute_sats still runs and unparks it.
-        if let Some(p) = subs.parked.first() {
-            subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+        if let Some((tp, _)) = subs.parked.first() {
+            subs.min_tp = Some(subs.min_tp.map_or(tp, |m| m.min(tp)));
         }
         !subs.satisfactions.is_empty() || !subs.parked.is_empty()
     });
@@ -163,13 +164,7 @@ pub fn clean_up_a_b(
     let min_tps = beta_alpha
         .subscribers
         .values()
-        .flat_map(|subs| {
-            subs.satisfactions
-                .first()
-                .map(|s| s.prev_tp)
-                .into_iter()
-                .chain(subs.parked.iter().map(|p| p.tp.min(p.seq)).min())
-        })
+        .flat_map(|subs| subs.satisfactions.first().map(|s| s.prev_tp).into_iter().chain(subs.parked.min_anchor()))
         .min()
         .unwrap_or(usize::MAX);
 

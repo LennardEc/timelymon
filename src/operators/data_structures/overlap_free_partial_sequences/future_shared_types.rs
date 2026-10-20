@@ -1,5 +1,6 @@
-use crate::operators::data_structures::runs::record::{check_keys, check_runs, Stretch};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA, FutureSeqA};
+use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
+use crate::operators::data_structures::runs::record::{check_runs, Stretch};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSat0, FutureSatA};
 
 #[derive(Clone, Debug)]
 pub struct FutureSats0 {
@@ -11,7 +12,7 @@ pub struct FutureSats0 {
 #[derive(Clone, Debug)]
 pub struct FutureSatsA {
     pub(crate) satisfactions: Vec<FutureSatA>,
-    pub(crate) parked: Vec<FutureSeqA>,
+    pub(crate) parked: Parked<StretchBound>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
@@ -26,23 +27,22 @@ impl FutureSats0 {
 }
 
 impl FutureSatsA {
-    /// Asserts that the subscriber's runs are well-formed and its parked
-    /// betas sorted by time point.
+    /// Asserts that the subscriber's runs are well-formed (its parked list
+    /// checks itself on every change).
     pub(crate) fn check(&self, stretch: Stretch) {
         check_runs(&self.satisfactions, stretch);
-        check_keys(&self.parked);
     }
 
     /// The earliest tp over the runs and the parked betas, computed exactly:
-    /// run anchors ascend along the run list and `parked` is sorted by tp.
-    /// For callers that drop parked betas, since folding the survivors'
+    /// run anchors ascend along the run list and the parked list ascends by
+    /// tp. For callers that drop parked betas, since folding the survivors'
     /// minimum into `min_tp` can only lower it.
     pub(crate) fn exact_min_tp(&self) -> Option<usize> {
         self.satisfactions
             .first()
             .map(|s| s.prev_tp)
             .into_iter()
-            .chain(self.parked.first().map(|p| p.tp))
+            .chain(self.parked.first().map(|(tp, _)| tp))
             .min()
     }
 }
@@ -83,6 +83,7 @@ pub fn until_band_edge(
 #[cfg(test)]
 mod relevant_search_tests {
     use super::*;
+    use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSeqA;
     use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{
         _maximum, _minimum,
     };

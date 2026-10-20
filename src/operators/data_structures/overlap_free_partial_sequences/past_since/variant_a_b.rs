@@ -5,8 +5,9 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::runs::fold::{fold_extend, group_extensions, insert_run};
 use crate::operators::data_structures::runs::rules::{Since, SinceTime};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
-use crate::operators::data_structures::runs::record::Band;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{select, select_parked};
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
+use crate::operators::data_structures::runs::record::{Band, Members};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceA};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, insert_into_sats_a, overlap_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
@@ -184,7 +185,7 @@ fn update_time_sats(
         obs_seq,
         relevant_range,
         |s, relevant_interval| select(&s.satisfactions, Band::SinceReachByFirst, relevant_interval),
-        |s, relevant_interval, _new_interval| select(&s.parked, Band::SinceReachByFirst, relevant_interval),
+        |s, relevant_interval, _new_interval| select_parked(&s.parked, Band::SinceReachByFirst, relevant_interval),
         unpark_sats,
         time_update_sats,
         |s, pending| group_extensions::<_, SinceTime>(&mut s.satisfactions, pending),
@@ -256,48 +257,50 @@ fn time_update_sats(
     }
 }
 
-fn unpark_sats(
+pub(crate) fn unpark_sats(
     sats: &mut PastSatsA,
-    span: Range<usize>,
+    members: Members,
     new_interval: Intervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<PastSatA> {
     let (lower, upper) = new_interval.flatten();
-    let mut to_remove = Vec::new();
-    let mut new_sats = Vec::new();
+    let placed = sats.parked.release(
+        members,
+        one_by_one(|tp, bound: &mut StretchBound| {
+            let seq = bound.at(tp);
+            let not_connect = (seq < lower && seq + 1 != lower) || seq > upper;
+            let not_relevant = lower >= tp && tp >= upper;
+            if not_relevant || not_connect {
+                return Probe::Waiting;
+            }
 
-    for index in span {
-        let Some(sat) = sats.parked.get_mut(index) else { continue; };
+            // the alpha stretch after the beta reaches the interval's end at
+            // least, also for a beta that stays parked
+            let seq = max(upper, seq);
+            *bound = StretchBound::At(seq);
+            let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, tp) else {
+                return Probe::Waiting;
+            };
 
-        let not_connect = (sat.seq < lower && sat.seq + 1 != lower) || sat.seq > upper;
-        let not_relevant = lower >= sat.tp && sat.tp >= upper;
-        if not_relevant || not_connect {
-            continue;
-        }
+            let adj_new_low = max(new_low, tp);
+            let adj_new_up = min(new_up, seq);
+            let to_high = adj_new_low > new_up || adj_new_up > new_up;
+            let to_low = adj_new_low < new_low || adj_new_up < new_low;
+            if to_high || to_low {
+                return Probe::Waiting;
+            }
 
-        sat.seq = max(upper, sat.seq);
-        let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) else { continue; };
-
-        let adj_new_low = max(new_low, sat.tp);
-        let adj_new_up = min(new_up, sat.seq);
-        let to_high = adj_new_low > new_up || adj_new_up > new_up;
-        let to_low = adj_new_low < new_low || adj_new_up < new_low;
-        if to_high || to_low { continue; }
-
-        new_sats.push(PastSatA {
-            prev_tp: sat.tp,
-            current_tp: sat.tp,
-            lowest_out: adj_new_low,
-            seq: sat.seq,
-            highest_out: adj_new_up,
-        });
-        to_remove.push(index);
-    }
-
-
-    for i in to_remove.into_iter().rev() { sats.parked.remove(i); }
-    new_sats
+            Probe::Placed(PastSatA {
+                prev_tp: tp,
+                current_tp: tp,
+                lowest_out: adj_new_low,
+                seq,
+                highest_out: adj_new_up,
+            })
+        }),
+    );
+    placed.into_iter().map(|(_, sat)| sat).collect()
 }
 
 pub fn clean_up(
@@ -348,22 +351,22 @@ pub fn clean_up(
             },
             |fs| fs.prev_tp,
         );
-        subs.parked.retain(|p| {
-            if p.tp >= frontier_tp {
-                return true;
+        subs.parked.drop_dead(one_by_one(|tp, _| {
+            if tp >= frontier_tp {
+                return Probe::<()>::Waiting;
             }
-            // same bounded-lookup replacement as above (p.tp < frontier_tp here)
-            match _extract_ts(obs_seq.interval_at_capped(p.tp, frontier_tp)) {
-                Some(p_ts) => p_ts + beta_alpha.interval.get_raw_end() >= frontier_ts,
-                None => true,
+            // same bounded-lookup replacement as above (tp < frontier_tp here)
+            match _extract_ts(obs_seq.interval_at_capped(tp, frontier_tp)) {
+                Some(p_ts) if p_ts + beta_alpha.interval.get_raw_end() < frontier_ts => Probe::Dead,
+                _ => Probe::Waiting,
             }
-        });
+        }));
         // drain_expired_sats_prefix recomputes min_tp from the surviving
         // satisfactions only; parked entries are live state covered by min_tp
         // too (insert lowers it for parked inserts), so fold the surviving
-        // parked minimum (parked is sorted by tp) back in.
-        if let Some(p) = subs.parked.first() {
-            subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+        // parked minimum (the parked list ascends by tp) back in.
+        if let Some((tp, _)) = subs.parked.first() {
+            subs.min_tp = Some(subs.min_tp.map_or(tp, |m| m.min(tp)));
         }
         !subs.satisfactions.is_empty() || !subs.parked.is_empty()
     });
@@ -376,13 +379,7 @@ pub fn clean_up(
     let min_tps = beta_alpha
         .subscribers
         .values()
-        .flat_map(|subs| {
-            subs.satisfactions
-                .first()
-                .map(|s| s.prev_tp)
-                .into_iter()
-                .chain(subs.parked.iter().map(|p| p.tp.min(p.seq)).min())
-        })
+        .flat_map(|subs| subs.satisfactions.first().map(|s| s.prev_tp).into_iter().chain(subs.parked.min_anchor()))
         .min()
         .unwrap_or(usize::MAX);
 

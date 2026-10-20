@@ -664,7 +664,7 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
         // then: a key holding only those waits for its parked betas'
         // resolution windows, or for the end.
         let parked = self.subscribers.values().fold(None, |acc, s| {
-            lowest(acc, s.parked.first().map(|p| parked_resolution(None, alphas, p.seq, p.tp, obs_seq)))
+            lowest(acc, s.parked.first().map(|(tp, bound)| parked_resolution(None, alphas, bound.at(tp), tp, obs_seq)))
         });
         window = lowest(window, parked);
         window.or((!self.resolved.is_empty()).then(waiting))

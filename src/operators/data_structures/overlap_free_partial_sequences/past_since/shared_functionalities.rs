@@ -12,8 +12,9 @@ use crate::timeunits::TimeInterval;
 use crate::types::Intervals::{Interval, Literal};
 use std::cmp::{max, min};
 use std::ops::Range;
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
-use crate::operators::data_structures::runs::record::Band;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{select, select_parked};
+use crate::operators::data_structures::runs::parked::Parked;
+use crate::operators::data_structures::runs::record::{Band, Members};
 
 /// Drops the alpha positions no verdict can still use. A retained beta at tp j
 /// uses only the alpha run above j, and every beta that can still arrive lies
@@ -130,7 +131,7 @@ pub fn insert_into_sats_a(
         if init {
             let res = sat.lowest_out..sat.highest_out + 1;
             let new_sats = PastSatsA {
-                parked: vec![],
+                parked: Parked::new(),
                 min_tp: Some(sat.current_tp),
                 max_tp: Some(sat.current_tp),
                 satisfactions: vec![sat],
@@ -138,12 +139,13 @@ pub fn insert_into_sats_a(
             subscribers.insert(valuation.clone(), new_sats);
             vec![res]
         } else {
-            let new_sats = PastSatsA {
+            let mut new_sats = PastSatsA {
                 satisfactions: vec![],
                 min_tp: Some(sat.current_tp),
                 max_tp: Some(sat.current_tp),
-                parked: vec![PastSeqA { tp: sat.current_tp, seq: sat.seq }],
+                parked: Parked::new(),
             };
+            insert_into_park(&mut new_sats, PastSeqA { tp: sat.current_tp, seq: sat.seq });
             subscribers.insert(valuation.clone(), new_sats);
             vec![]
         }
@@ -163,7 +165,7 @@ pub fn insert_alpha_sats_update_a_generic(
     band: Band,
     unpark_sats: fn(
         &mut PastSatsA,
-        Range<usize>,
+        Members,
         Intervals,
         TimeInterval,
         &mut ObservationSequence,
@@ -177,8 +179,8 @@ pub fn insert_alpha_sats_update_a_generic(
     ) -> Option<(usize, usize)>,
 ) -> Vec<Range<usize>> {
     let mut res = Vec::new();
-    if let Some(span) = select(&sats.parked, band, new_interval) {
-        for sat in unpark_sats(sats, span, new_interval, interval, obs_seq) {
+    if let Some(members) = select_parked(&sats.parked, band, new_interval) {
+        for sat in unpark_sats(sats, members, new_interval, interval, obs_seq) {
             res.append(&mut insert_run::<_, Since>(&mut sats.satisfactions, sat));
         }
     }

@@ -4,6 +4,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::anti_part
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequenceAInf};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_a, insert_beta_neg_a};
 use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::runs::rules::{NotUntil, Until};
 use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::time_update_neg;
@@ -31,50 +32,35 @@ pub fn compute_beta(
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     let mut result = Vec::new();
     for (tuple, beta) in betas.subscribers.iter_mut() {
-        let mut remove: Vec<(usize, usize, usize)> = Vec::new();
-        for (index, b) in beta.parked.iter().enumerate() {
-            // Evidence below the record only (see compute_beta_neg_0).
-            let low = cut.settled_down_from(b.tp);
-            if low >= b.tp {
-                continue;
-            }
-            if let Some(intervals) = betas.satisfactions.future_from_to(b.tp) {
-                if let Some((new_low, new_up)) =
-                    compute_sats(obs_seq, betas.interval, b.tp, intervals.clamp_lower(low))
-                {
-                    remove.push((index, new_low, new_up))
-                }
-            }
-        }
-
-        // Single-pass drain: `remove` holds strictly ascending parked
-        // indices, so one retain pass extracts the matched entries
-        // (FutureSeqA is Copy) and compacts the vec in O(n) — same removed
-        // set, same survivor order, same ascending emission order as the old
-        // remove(index - offset) loop. Inserting a run only
-        // touches beta.satisfactions, never beta.parked, so extracting first
-        // is behaviorally identical to the old interleaving.
-        let mut extracted = Vec::with_capacity(remove.len());
-        let mut hit = 0;
-        let mut pos = 0;
-        beta.parked.retain(|p| {
-            let matched = hit < remove.len() && remove[hit].0 == pos;
-            if matched {
-                hit += 1;
-                extracted.push(*p);
-            }
-            pos += 1;
-            !matched
+        // Evidence below the record only (see compute_beta_neg_0).
+        let placed = beta.parked.within(0, usize::MAX).map_or_else(Vec::new, |members| {
+            beta.parked.release(
+                members,
+                one_by_one(|tp, bound: &mut StretchBound| {
+                    let low = cut.settled_down_from(tp);
+                    if low >= tp {
+                        return Probe::Waiting;
+                    }
+                    let Some(intervals) = betas.satisfactions.future_from_to(tp) else {
+                        return Probe::Waiting;
+                    };
+                    match compute_sats(obs_seq, betas.interval, tp, intervals.clamp_lower(low)) {
+                        Some((new_low, new_up)) => Probe::Placed(FutureSatA {
+                            prev_tp: tp,
+                            current_tp: tp,
+                            seq: bound.at(tp),
+                            lowest_out: new_low,
+                            highest_out: new_up,
+                        }),
+                        None => Probe::Waiting,
+                    }
+                }),
+            )
         });
-        for ((_, new_low, new_high), seq) in remove.into_iter().zip(extracted) {
-            let sat = FutureSatA {
-                prev_tp: seq.tp,
-                current_tp: seq.tp,
-                seq: seq.seq,
-                lowest_out: new_low,
-                highest_out: new_high,
-            };
 
+        // The placed betas leave the list first and go in ascending; inserting
+        // a run only touches beta.satisfactions, never beta.parked.
+        for (_, sat) in placed {
             result.push((tuple.clone(), insert_run::<_, Until>(&mut beta.satisfactions, sat)));
         }
 

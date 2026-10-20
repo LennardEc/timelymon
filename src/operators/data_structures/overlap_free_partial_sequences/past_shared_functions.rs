@@ -14,8 +14,9 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use std::cmp::max;
 use std::ops::Range;
+use crate::core::run::Run;
 use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
-use crate::operators::data_structures::runs::record::insertion_point;
+use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe, StretchBound};
 use crate::operators::data_structures::runs::rules::{NotSince, Since};
 use crate::progress::settled::SettledCut;
 
@@ -73,19 +74,21 @@ pub fn insert_beta_neg_a(
         let res = insert_into_park(beta, PastSeqA { tp, seq: tp });
         res
     } else {
-        let p = PastSatsA {
+        let mut p = PastSatsA {
             satisfactions: vec![],
             min_tp: Some(tp),
             max_tp: Some(tp),
-            parked: vec![PastSeqA { tp, seq: tp }],
+            parked: Parked::new(),
         };
+        insert_into_park(&mut p, PastSeqA { tp, seq: tp });
         subscribers.insert(tuple.clone(), p);
         vec![]
     }
 }
 
+/// Parks `sat` as a copy before every copy of its time point.
 pub fn insert_into_park(sats: &mut PastSatsA, sat: PastSeqA) -> Vec<Range<usize>> {
-    sats.parked.insert(insertion_point(&sats.parked, sat.tp), sat);
+    sats.parked.park(Run::point(sat.tp), StretchBound::At(sat.seq));
     vec![]
 }
 
@@ -193,8 +196,8 @@ where
 
 /// Shared negative-Since compute_beta for the a-lower-bound variants (a_b / a_inf),
 /// parameterized by the variant-specific `compute_sats` window computation.
-/// The parked scan breaks early on `tp >= cut.scan_end()`: parked is sorted by
-/// tp (binary insertion in insert_into_park), so all later entries fail too.
+/// The parked scan stops at `cut.scan_end()`: the parked list ascends by tp,
+/// so it reads the members below it.
 pub(crate) fn compute_beta_neg_a<F>(
     subscribers: &mut HashMap<Vec<Constant>, PastSatsA>,
     alpha_sats: &mut AntiPartialSequence,
@@ -208,49 +211,31 @@ where
 {
     let mut result = Vec::new();
     for (tuple, beta) in subscribers.iter_mut() {
-        let mut remove: Vec<(usize, usize, usize)> = Vec::new();
-        for (index, b) in beta.parked.iter().enumerate() {
-            if b.tp >= cut.scan_end() {
-                break;
-            }
-            let Some(intervals) = alpha_sats.past_from_to(b.tp + 1, cut.bound_from(b.tp + 1))
-            else {
-                continue;
-            };
-            let Some((new_low, new_up)) = compute_sats(obs_seq, interval, b.tp, intervals) else {
-                continue;
-            };
-            remove.push((index, new_low, new_up));
-        }
-
-        // Single-pass drain: `remove` holds strictly ascending parked
-        // indices, so one retain pass extracts the matched entries (PastSeqA
-        // is Copy) and compacts the vec in O(n) — same removed set, same
-        // survivor order, and the same ascending emission order as the old
-        // remove(index - offset) loop, without its O(n) shift per removal.
-        // inserting a run only touches beta.satisfactions, so
-        // extracting first and inserting after is behaviorally identical to
-        // the old interleaving.
-        let mut extracted = Vec::with_capacity(remove.len());
-        let mut hit = 0;
-        let mut pos = 0;
-        beta.parked.retain(|p| {
-            let matched = hit < remove.len() && remove[hit].0 == pos;
-            if matched {
-                hit += 1;
-                extracted.push(*p);
-            }
-            pos += 1;
-            !matched
+        // The parked betas whose window the alphas after them place leave the
+        // list, ascending; inserting their runs only touches
+        // beta.satisfactions, so they go in after the scan.
+        let below_scan_end = cut.scan_end().checked_sub(1).and_then(|last| beta.parked.within(0, last));
+        let placed = below_scan_end.map_or_else(Vec::new, |members| {
+            beta.parked.release(
+                members,
+                one_by_one(|tp, bound: &mut StretchBound| {
+                    let Some(intervals) = alpha_sats.past_from_to(tp + 1, cut.bound_from(tp + 1)) else {
+                        return Probe::Waiting;
+                    };
+                    match compute_sats(obs_seq, interval, tp, intervals) {
+                        Some((new_low, new_up)) => Probe::Placed(PastSatA {
+                            prev_tp: tp,
+                            current_tp: tp,
+                            lowest_out: new_low,
+                            highest_out: new_up,
+                            seq: bound.at(tp),
+                        }),
+                        None => Probe::Waiting,
+                    }
+                }),
+            )
         });
-        for ((_, new_low, new_high), seq) in remove.into_iter().zip(extracted) {
-            let sat = PastSatA {
-                prev_tp: seq.tp,
-                current_tp: seq.tp,
-                lowest_out: new_low,
-                highest_out: new_high,
-                seq: seq.seq,
-            };
+        for (_, sat) in placed {
             result.push((tuple.clone(), insert_run::<_, Since>(&mut beta.satisfactions, sat)));
         }
 
@@ -390,7 +375,7 @@ mod insert_merge_seq_tests {
     }
 
     fn satsa(v: Vec<PastSatA>) -> PastSatsA {
-        PastSatsA { satisfactions: v, parked: vec![], min_tp: None, max_tp: None }
+        PastSatsA { satisfactions: v, parked: Parked::new(), min_tp: None, max_tp: None }
     }
 
     // Bug 4 twin (2026-07-15): a pending extension that bridges into a

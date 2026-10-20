@@ -1,12 +1,14 @@
-//! Betas that wait for a timestamp.
+//! Betas that wait for a timestamp or an alpha.
 //!
 //! A beta whose window cannot be placed when it arrives is parked under its
 //! time point until the timestamps that place it are known: PREVIOUS waits
 //! for the timestamps of the beta's time point and of the one after it, NEXT
 //! for those of the beta's time point and of the one before it, the bounded
 //! ONCE and EVENTUALLY windows that start above 0 for a time point whose
-//! timestamp lies certainly inside the window. A parked beta is only ever
-//! probed against the timestamps known at that moment, and [`Probe`] is the
+//! timestamp lies certainly inside the window. SINCE and UNTIL with a window
+//! that starts above 0, and their negations, park a beta until the alphas
+//! beside it and the timestamps place its window. A parked beta is only ever
+//! probed against what is known at that moment, and [`Probe`] is the
 //! answer: placed, still waiting, or dead.
 //!
 //! The formal model keeps a parked record while its time point is alive
@@ -21,30 +23,90 @@ use std::fmt::Debug;
 use crate::core::run::Run;
 use crate::operators::data_structures::runs::record::{band_span, Band, BandGroup, Entry, Group, Members, Reading};
 
-/// What the timestamps known now make of a parked time point.
+/// What the facts known now make of a parked member: the timestamps, and for
+/// SINCE, UNTIL and their negations also the alphas and the settled cut.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Probe<P> {
     /// The window can be placed now; `P` is what placing it needs.
     Placed(P),
-    /// A timestamp still to come can place it.
+    /// It stays parked: what is still to come can place it, or the walk
+    /// leaves it for a later one.
     Waiting,
-    /// No timestamp still to come can place it: the timestamps it reads are
-    /// known, or bounded by known neighbours, and leave no time point inside
-    /// its window.
+    /// It leaves the list unplaced: nothing still to come can place it, or
+    /// the family's clean-up rule drops it. For PREVIOUS, NEXT and the
+    /// bounded ONCE and EVENTUALLY windows, the timestamps it reads are known,
+    /// or bounded by known neighbours, and leave no time point inside its
+    /// window.
     Dead,
 }
 
-/// What the members of a parked run share besides their time points; `()`
-/// when they share nothing.
-pub trait ParkedBound: Copy + Eq + Debug {}
+/// How a parked list keeps a beta that arrives at a time point it holds
+/// already.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Copies {
+    /// The time point stays parked once: a probe answers both arrivals the
+    /// same.
+    Once,
+    /// Each arrival is a member of its own, a copy with its own bound, parked
+    /// before every copy of its time point that is parked already.
+    EachArrival,
+}
 
-impl ParkedBound for () {}
+/// What the members of a parked run share besides their time points.
+pub trait ParkedBound: Copy + Eq + Debug {
+    /// How the list keeps a beta that arrives again.
+    const COPIES: Copies;
+
+    /// What the members read as the end of their alpha stretch; `None` when
+    /// the list keeps no alpha stretch.
+    fn seq(self) -> Option<Reading>;
+
+    /// The bound of the member `tp` in its one written form.
+    fn normal(self, tp: usize) -> Self;
+}
+
+/// PREVIOUS, NEXT and the bounded ONCE and EVENTUALLY windows: the members
+/// share nothing, and a time point is parked once.
+impl ParkedBound for () {
+    const COPIES: Copies = Copies::Once;
+
+    fn seq(self) -> Option<Reading> {
+        None
+    }
+
+    fn normal(self, _tp: usize) {}
+}
+
+/// The bound of a parked SINCE or UNTIL beta (and of their negations): the
+/// end of the alpha stretch beside it (SINCE: how far the alphas after it
+/// reach; UNTIL: where those before it start), the beta's own time point or
+/// one time point that the run shares.
+pub type StretchBound = Reading;
+
+/// Readers take the first copy's bound and convert copies in list order, so
+/// every arrival is kept as a copy. A run whose members share the time point
+/// `s` does not hold the member `s`, which reads its own time point and is
+/// written as such.
+impl ParkedBound for StretchBound {
+    const COPIES: Copies = Copies::EachArrival;
+
+    fn seq(self) -> Option<Reading> {
+        Some(self)
+    }
+
+    fn normal(self, tp: usize) -> Self {
+        match self {
+            Reading::At(s) if s == tp => Reading::Own,
+            bound => bound,
+        }
+    }
+}
 
 /// A decide for [`Parked::release`] and [`Parked::drop_dead`] that answers
-/// for one member at a time, by `probe`: each placed run that a release
-/// returns then holds one member.
-pub fn one_by_one<B, P>(mut probe: impl FnMut(usize) -> Probe<P>) -> impl FnMut(Run, &mut B) -> (usize, Probe<P>) {
-    move |rest, _| (rest.lo, probe(rest.lo))
+/// for one member at a time, by `probe`, which may rewrite the member's
+/// bound: each placed run that a release returns then holds one member.
+pub fn one_by_one<B, P>(mut probe: impl FnMut(usize, &mut B) -> Probe<P>) -> impl FnMut(Run, &mut B) -> (usize, Probe<P>) {
+    move |rest, bound| (rest.lo, probe(rest.lo, bound))
 }
 
 /// The members `betas` of a parked list, all with the bound `bound`.
@@ -65,24 +127,54 @@ impl<B: ParkedBound> ParkedRun<B> {
     fn continued_by(&self, next: &ParkedRun<B>) -> bool {
         self.betas.hi.checked_add(1) == Some(next.betas.lo) && self.bound == next.bound
     }
-}
 
-/// For the bands a parked run is a group of members: each member is its own
-/// key and both its witnesses, and reads no alpha stretch.
-impl<B: ParkedBound> BandGroup for ParkedRun<B> {
-    #[inline]
-    fn group(&self) -> Group {
-        Group { items: self.betas, key: Reading::Own, witnesses: (Reading::Own, Reading::Own), seq: None }
+    /// The member of the run whose bound has another written form, if any:
+    /// the time point that the bound names as the end of the members' alpha
+    /// stretch, when the run holds it, since that member reads its own time
+    /// point ([`ParkedBound::normal`]).
+    fn written_apart(&self) -> Option<usize> {
+        match self.bound.seq() {
+            Some(Reading::At(s)) if self.betas.contains(s) && self.bound.normal(s) != self.bound => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The run in written form: the member written apart (if any) cut out as
+    /// a run of its own, with its bound in its one form.
+    fn written(self) -> impl Iterator<Item = ParkedRun<B>> {
+        let Run { lo, hi } = self.betas;
+        let pieces = match self.written_apart() {
+            Some(s) => [
+                (lo < s).then(|| self.over(lo, s - 1)),
+                Some(ParkedRun { betas: Run::point(s), bound: self.bound.normal(s) }),
+                (s < hi).then(|| self.over(s + 1, hi)),
+            ],
+            None => [Some(self), None, None],
+        };
+        pieces.into_iter().flatten()
     }
 }
 
-/// The parked betas of one key, ascending, each time point once, as runs. A
-/// beta that arrives twice at the same time point (an operator upstream can
-/// emit a position twice) is parked once: a probe answers both the same.
+/// For the bands a parked run is a group of members: each member is its own
+/// key and both its witnesses, and reads the end of its alpha stretch from
+/// the run's bound.
+impl<B: ParkedBound> BandGroup for ParkedRun<B> {
+    #[inline]
+    fn group(&self) -> Group {
+        Group { items: self.betas, key: Reading::Own, witnesses: (Reading::Own, Reading::Own), seq: self.bound.seq() }
+    }
+}
+
+/// The parked betas of one key, ascending by time point, as runs: each time
+/// point once ([`Copies::Once`]: a beta that arrives twice at the same time
+/// point, as an operator upstream can emit a position twice, is parked once,
+/// since a probe answers both the same), or once per arrival
+/// ([`Copies::EachArrival`]: the copies of a time point stand in the order
+/// the list put them, the latest arrival first).
 ///
 /// The runs are the maximal runs of members that follow each other in the
-/// list, have consecutive time points and one bound, so each list has
-/// exactly one representation.
+/// list, have consecutive time points and one written bound, so each list
+/// has exactly one representation.
 ///
 /// PREVIOUS and NEXT release the members inside a band of time points
 /// ([`Parked::within`]). ONCE and EVENTUALLY release by the band rule of
@@ -90,7 +182,8 @@ impl<B: ParkedBound> BandGroup for ParkedRun<B> {
 /// span: the band skips the list when it lies outside the span of the members
 /// parked since the list was last empty ([`Parked::band_rejects`]), a span
 /// that a leaving member does not narrow; inside that span, a band that meets
-/// no member selects the last member below it or the first above it.
+/// no member selects the last member below it or the first above it. SINCE
+/// and UNTIL release by their own band rules and never read the span.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Parked<B: ParkedBound = ()> {
     runs: Vec<ParkedRun<B>>,
@@ -115,9 +208,27 @@ impl<B: ParkedBound> Parked<B> {
         self.runs.is_empty()
     }
 
+    /// The number of members, copies counted.
+    pub fn len(&self) -> usize {
+        self.runs.iter().map(|r| r.betas.hi - r.betas.lo + 1).sum()
+    }
+
     /// The first member, with its bound.
     pub fn first(&self) -> Option<(usize, B)> {
         self.runs.first().map(|r| (r.betas.lo, r.bound))
+    }
+
+    /// The least of `min(tp, seq)` over the members, `seq` the end of a
+    /// member's alpha stretch where the list keeps one: per run, its first
+    /// member's.
+    pub fn min_anchor(&self) -> Option<usize> {
+        self.runs
+            .iter()
+            .map(|r| {
+                let tp = r.betas.lo;
+                r.bound.seq().map_or(tp, |seq| tp.min(seq.at(tp)))
+            })
+            .min()
     }
 
     /// Every member with its bound, in list order.
@@ -125,29 +236,99 @@ impl<B: ParkedBound> Parked<B> {
         self.runs.iter().flat_map(|r| (r.betas.lo..=r.betas.hi).map(move |tp| (tp, r.bound)))
     }
 
-    /// Parks the members of `betas` with `bound`; a member that is parked
-    /// already stays parked once, with its bound.
+    /// Parks the members of `betas` with `bound`. A member whose time point
+    /// is parked already stays parked once, with its bound
+    /// ([`Copies::Once`]), or is parked again as a copy before every copy of
+    /// its time point ([`Copies::EachArrival`]).
     pub fn park(&mut self, betas: Run, bound: B) {
-        self.span = Some(self.span.map_or((betas.lo, betas.hi), |(lo, hi)| (lo.min(betas.lo), hi.max(betas.hi))));
-        // runs[i..j] hold the members of `betas` that are parked already
+        self.widen(betas);
+        // runs[i..j] hold the members parked already at the time points of
+        // `betas`
         let i = self.runs.partition_point(|r| r.betas.hi < betas.lo);
         let j = self.runs.partition_point(|r| r.betas.lo <= betas.hi);
-        let mut pieces = Vec::with_capacity(2 * (j - i) + 1);
-        // the first member of `betas` above the runs passed so far; `None`
-        // past `usize::MAX`
-        let mut next = Some(betas.lo);
-        for r in &self.runs[i..j] {
+        let new = ParkedRun { betas, bound };
+        let pieces = match B::COPIES {
+            Copies::Once => Self::joined_once(&self.runs[i..j], new),
+            Copies::EachArrival => Self::joined_as_copies(&self.runs[i..j], new),
+        };
+        self.replace(i, j, pieces);
+        self.changed();
+    }
+
+    /// The runs `parked` with the members of `new` that they do not hold, in
+    /// list order.
+    fn joined_once(parked: &[ParkedRun<B>], new: ParkedRun<B>) -> Vec<ParkedRun<B>> {
+        let mut pieces = Vec::with_capacity(2 * parked.len() + 1);
+        // the first member of `new` above the runs passed so far; `None` past
+        // `usize::MAX`
+        let mut next = Some(new.betas.lo);
+        for r in parked {
             if let Some(n) = next.filter(|n| *n < r.betas.lo) {
-                pieces.push(ParkedRun { betas: Run::new(n, r.betas.lo - 1), bound });
+                pieces.push(new.over(n, r.betas.lo - 1));
             }
             pieces.push(*r);
             next = r.betas.hi.checked_add(1);
         }
-        if let Some(n) = next.filter(|n| *n <= betas.hi) {
-            pieces.push(ParkedRun { betas: Run::new(n, betas.hi), bound });
+        if let Some(n) = next.filter(|n| *n <= new.betas.hi) {
+            pieces.push(new.over(n, new.betas.hi));
         }
-        self.replace(i, j, pieces);
-        self.changed();
+        pieces
+    }
+
+    /// The runs `parked` with every member of `new` as a copy, in list order:
+    /// a new member goes after every member below its time point and before
+    /// every copy of its time point.
+    fn joined_as_copies(parked: &[ParkedRun<B>], new: ParkedRun<B>) -> Vec<ParkedRun<B>> {
+        let mut pieces = Vec::with_capacity(2 * parked.len() + 1);
+        // the first member of `new` not placed yet; `None` past `usize::MAX`
+        let mut next = Some(new.betas.lo);
+        for r in parked {
+            // the members of `r` at the time points of new members not placed
+            // yet: `[p, q]`
+            let Some(n) = next else {
+                pieces.push(*r);
+                continue;
+            };
+            let (p, q) = (r.betas.lo.max(n), r.betas.hi.min(new.betas.hi));
+            if p > q {
+                pieces.push(*r);
+                continue;
+            }
+            if r.betas.lo < p {
+                pieces.push(r.over(r.betas.lo, p - 1));
+            }
+            for tp in p..=q {
+                // the new members up to `tp` go before the copy of `tp`
+                pieces.push(new.over(if tp == p { n } else { tp }, tp));
+                pieces.push(r.over(tp, tp));
+            }
+            next = q.checked_add(1);
+            if q < r.betas.hi {
+                pieces.push(r.over(q + 1, r.betas.hi));
+            }
+        }
+        if let Some(n) = next.filter(|n| *n <= new.betas.hi) {
+            pieces.push(new.over(n, new.betas.hi));
+        }
+        pieces
+    }
+
+    /// Widens the span by `betas`.
+    fn widen(&mut self, betas: Run) {
+        self.span = Some(self.span.map_or((betas.lo, betas.hi), |(lo, hi)| (lo.min(betas.lo), hi.max(betas.hi))));
+    }
+
+    /// The list of `members`, given in list order (ascending by time point).
+    #[cfg(test)]
+    pub fn from_members(members: impl IntoIterator<Item = (usize, B)>) -> Self {
+        let mut list = Parked::new();
+        for (tp, bound) in members {
+            list.widen(Run::point(tp));
+            let end = list.runs.len();
+            list.replace(end, end, vec![ParkedRun { betas: Run::point(tp), bound }]);
+        }
+        list.changed();
+        list
     }
 
     /// Whether the band `[lo, hi]` skips the list (see the type).
@@ -253,12 +434,13 @@ impl<B: ParkedBound> Parked<B> {
     }
 
     /// Replaces `runs[i..j]` by `pieces`, which lie in list order between the
-    /// runs around them, and joins the runs that then continue each other,
-    /// those around the replaced ones included.
+    /// runs around them, in written form, and joins the runs that then
+    /// continue each other, those around the replaced ones included.
     fn replace(&mut self, i: usize, j: usize, pieces: Vec<ParkedRun<B>>) {
         let from = i.saturating_sub(1);
         let to = (j + 1).min(self.runs.len());
         let mut joined: Vec<ParkedRun<B>> = Vec::with_capacity(to - from + pieces.len());
+        let pieces = pieces.into_iter().flat_map(ParkedRun::written);
         for run in self.runs[from..i].iter().copied().chain(pieces).chain(self.runs[j..to].iter().copied()) {
             match joined.last_mut() {
                 Some(last) if last.continued_by(&run) => last.betas.hi = run.betas.hi,
@@ -277,24 +459,29 @@ impl<B: ParkedBound> Parked<B> {
         self.check();
     }
 
-    /// The members ascend strictly, the runs are in the one representation
-    /// (two runs whose members are consecutive differ in their bound), and
-    /// they lie in the span, which is unset exactly when no member is left
-    /// (checked in debug builds, in the library's unit tests and under the
-    /// `checks` feature).
+    /// The members ascend (strictly, unless the list keeps copies), the runs
+    /// are in the one representation (in written form, and two runs whose
+    /// members are consecutive differ in their bound), and they lie in the
+    /// span, which is unset exactly when no member is left (checked in debug
+    /// builds, in the library's unit tests and under the `checks` feature).
     #[inline(always)]
     fn check(&self) {
         #[cfg(any(test, debug_assertions, feature = "checks"))]
         {
-            if let Some(i) =
-                self.runs.windows(2).position(|w| w[0].betas.hi >= w[1].betas.lo || w[0].continued_by(&w[1]))
-            {
+            let ascend = |w: &[ParkedRun<B>]| match B::COPIES {
+                Copies::Once => w[0].betas.hi < w[1].betas.lo,
+                Copies::EachArrival => w[0].betas.hi <= w[1].betas.lo,
+            };
+            if let Some(i) = self.runs.windows(2).position(|w| !ascend(w) || w[0].continued_by(&w[1])) {
                 panic!(
                     "parked runs {:?} and {:?} at {i} and {} overlap or continue each other",
                     self.runs[i],
                     self.runs[i + 1],
                     i + 1
                 );
+            }
+            if let Some(r) = self.runs.iter().find(|r| r.written_apart().is_some()) {
+                panic!("parked run {r:?} holds the member its bound names");
             }
             match (self.runs.first(), self.runs.last(), self.span) {
                 (None, None, None) => {}
@@ -442,7 +629,7 @@ mod tests {
                         model.insert(tp);
                     }
                     Op::Release(lo, hi, k) => {
-                        let got = Selection::Within.release(&mut list, lo, hi, one_by_one(|tp| probe(k, tp)));
+                        let got = Selection::Within.release(&mut list, lo, hi, one_by_one(|tp, _| probe(k, tp)));
                         let expected: Vec<(usize, usize)> = model
                             .range(lo..=hi)
                             .filter_map(|&tp| match probe(k, tp) {
@@ -454,7 +641,7 @@ mod tests {
                         assert_eq!(got, expected, "{script:?}");
                     }
                     Op::DropDead(k) => {
-                        list.drop_dead(one_by_one(|tp| probe(k, tp)));
+                        list.drop_dead(one_by_one(|tp, _| probe(k, tp)));
                         model.retain(|&tp| probe(k, tp) != Probe::Dead);
                     }
                 }
@@ -523,11 +710,11 @@ mod tests {
                         (vec![], vec![])
                     }
                     Op::Release(selection, lo, hi, k) => (
-                        selection.release(&mut live, lo, hi, one_by_one(|tp| probe(k, tp))),
+                        selection.release(&mut live, lo, hi, one_by_one(|tp, _| probe(k, tp))),
                         selection.frozen(&mut frozen, lo, hi, |tp| probe(k, tp)),
                     ),
                     Op::DropDead(k) => {
-                        live.drop_dead(one_by_one(|tp| probe(k, tp)));
+                        live.drop_dead(one_by_one(|tp, _| probe(k, tp)));
                         frozen.drop_dead(|tp| probe(k, tp));
                         (vec![], vec![])
                     }
@@ -598,14 +785,14 @@ mod tests {
                         let hi = if rng.below(2) == 0 { rng.below(12) } else { lo + rng.below(5) };
                         let (placed, dead) = (rng.below(1 << 12), rng.below(1 << 12));
                         script.push(format!("{selection:?} {lo} {hi} placed {placed:b} dead {dead:b}"));
-                        let got = selection.release(&mut live, lo, hi, one_by_one(|tp| masked(placed, dead, tp)));
+                        let got = selection.release(&mut live, lo, hi, one_by_one(|tp, _| masked(placed, dead, tp)));
                         let want = selection.frozen(&mut frozen, lo, hi, |tp| masked(placed, dead, tp));
                         assert_eq!(got, want, "seed {seed}, step {step}, script {script:?}");
                     }
                     _ => {
                         let dead = rng.below(1 << 12);
                         script.push(format!("drop dead {dead:b}"));
-                        live.drop_dead(one_by_one(|tp| masked(0, dead, tp)));
+                        live.drop_dead(one_by_one(|tp, _| masked(0, dead, tp)));
                         frozen.drop_dead(|tp| masked(0, dead, tp));
                     }
                 }
@@ -639,7 +826,7 @@ mod tests {
                                         format!("{a:?} {b:?} {selection:?} [{lo}, {hi}] mask {mask:b} dead {dead:b}");
                                     let (mut l, mut f) = (live.clone(), frozen.clone());
                                     let got =
-                                        selection.release(&mut l, lo, hi, one_by_one(|tp| masked(mask, dead, tp)));
+                                        selection.release(&mut l, lo, hi, one_by_one(|tp, _| masked(mask, dead, tp)));
                                     let want = selection.frozen(&mut f, lo, hi, |tp| masked(mask, dead, tp));
                                     assert_eq!(got, want, "{ctx}");
                                     assert_same(&l, &f, 7, &ctx);
@@ -706,7 +893,7 @@ mod tests {
                 assert_eq!(got, want, "placed: {ctx}");
                 assert_same(&by_pieces, &frozen, 19, &ctx);
                 let mut by_member = parked.clone();
-                let one_each = selection.release(&mut by_member, lo, hi, one_by_one(answer));
+                let one_each = selection.release(&mut by_member, lo, hi, one_by_one(|tp, _| answer(tp)));
                 assert_eq!(got, one_each, "placed, member by member: {ctx}");
                 assert_eq!(by_pieces, by_member, "parked, member by member: {ctx}");
             }
@@ -717,7 +904,7 @@ mod tests {
             by_pieces.drop_dead(by_piece);
             assert_same(&by_pieces, &frozen, 19, &ctx);
             let mut by_member = parked.clone();
-            by_member.drop_dead(one_by_one(answer));
+            by_member.drop_dead(one_by_one(|tp, _| answer(tp)));
             assert_eq!(by_pieces, by_member, "parked, member by member: {ctx}");
         }
     }
@@ -732,11 +919,11 @@ mod tests {
         parked.park(Run::point(max), ());
         assert_eq!(runs(&parked), [Run::new(max - 3, max)]);
         // a member inside the band: that member
-        let placed = Selection::Band.release(&mut parked, max, max, one_by_one(|_| Probe::Placed(())));
+        let placed = Selection::Band.release(&mut parked, max, max, one_by_one(|_, _| Probe::Placed(())));
         assert_eq!(placed, [(max, ())]);
         assert_eq!(runs(&parked), [Run::new(max - 3, max - 1)]);
         // none inside: the nearest below
-        let placed = Selection::Band.release(&mut parked, max, max, one_by_one(|_| Probe::Placed(())));
+        let placed = Selection::Band.release(&mut parked, max, max, one_by_one(|_, _| Probe::Placed(())));
         assert_eq!(placed, [(max - 1, ())]);
         parked.park(Run::new(max - 1, max), ());
         assert_eq!(runs(&parked), [Run::new(max - 3, max)]);
@@ -744,7 +931,7 @@ mod tests {
             &mut parked,
             max - 1,
             max,
-            one_by_one(|tp| if tp == max { Probe::Dead } else { Probe::<()>::Waiting }),
+            one_by_one(|tp, _| if tp == max { Probe::Dead } else { Probe::<()>::Waiting }),
         );
         assert!(placed.is_empty());
         assert_eq!(runs(&parked), [Run::new(max - 3, max - 1)]);
@@ -752,5 +939,392 @@ mod tests {
         parked.drop_dead(|rest, _| (rest.hi, Probe::<()>::Dead));
         assert!(parked.is_empty());
         assert_eq!(parked.span, None);
+    }
+
+    mod copies {
+        //! [`Parked<StretchBound>`] against the per-point lists of `(tp, seq)`
+        //! entries it replaced: a new entry goes in before every entry of its
+        //! time point (`insertion_point`, as the frozen `insert_into_park`
+        //! put it), so the copies of one time point stand in their order, and
+        //! every walk reads and rewrites the entries in list order.
+
+        use super::{Lcg, Members, Parked, ParkedRun, Probe, Run, StretchBound};
+        use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSeqA, PastSeqA};
+        use crate::operators::data_structures::runs::legacy_parked::seqs;
+        use crate::operators::data_structures::runs::record::{band_span, insertion_point, Band, Reading};
+        use crate::types::Intervals;
+
+        const ARMS: [Band; 7] = [
+            Band::Key,
+            Band::Witnesses,
+            Band::SinceReach,
+            Band::SinceReachByFirst,
+            Band::UntilReach,
+            Band::SinceOpen,
+            Band::UntilOpen,
+        ];
+
+        /// The entries of a list, in list order.
+        fn entries(parked: &Parked<StretchBound>) -> Vec<(usize, usize)> {
+            parked.members().map(|(tp, bound)| (tp, bound.at(tp))).collect()
+        }
+
+        /// The entries of placed runs, in the order a release returned them.
+        fn placed_entries<P>(placed: &[(ParkedRun<StretchBound>, P)]) -> Vec<(usize, usize)> {
+            placed.iter().flat_map(|(run, _)| (run.betas.lo..=run.betas.hi).map(move |tp| (tp, run.bound.at(tp)))).collect()
+        }
+
+        /// The list index of each member of `m`, as a range.
+        fn indices(parked: &Parked<StretchBound>, m: Members) -> std::ops::Range<usize> {
+            let index = |run: usize, tp: usize| {
+                let before: usize = parked.runs[..run].iter().map(|r| r.betas.hi - r.betas.lo + 1).sum();
+                before + tp - parked.runs[run].betas.lo
+            };
+            index(m.first.run, m.first.tp)..index(m.last.run, m.last.tp) + 1
+        }
+
+        /// The list against its entries: the same entries, first entry,
+        /// least anchor, length, the maximal runs of one written bound as its
+        /// representation, and on every band of every arm and every `[lo,
+        /// hi]` in `0..=max` the members the same rule selects over the
+        /// entries written out as records, and the same members in a band.
+        fn assert_same(parked: &Parked<StretchBound>, list: &[(usize, usize)], max: usize, ctx: &str) {
+            parked.check();
+            assert_eq!(entries(parked), list, "entries: {ctx}");
+            assert_eq!(parked.first().map(|(tp, bound)| (tp, bound.at(tp))), list.first().copied(), "first: {ctx}");
+            assert_eq!(parked.min_anchor(), list.iter().map(|(tp, seq)| *tp.min(seq)).min(), "min_anchor: {ctx}");
+            assert_eq!((parked.len(), parked.is_empty()), (list.len(), list.is_empty()), "len: {ctx}");
+            let written = Parked::from_members(list.iter().map(|&(tp, seq)| (tp, Reading::At(seq))));
+            assert_eq!(parked.runs, written.runs, "representation: {ctx}");
+            let records: Vec<PastSeqA> = list.iter().map(|&(tp, seq)| PastSeqA { tp, seq }).collect();
+            for lo in 0..=max {
+                for hi in 0..=max {
+                    for band in ARMS {
+                        let got = parked.band(band, lo, hi).map(|m| indices(parked, m));
+                        assert_eq!(got, band_span(&records, band, lo, hi).map(|m| m.runs()), "{band:?} [{lo}, {hi}]: {ctx}");
+                    }
+                    let inside: Vec<usize> = (0..list.len()).filter(|i| (lo..=hi).contains(&list[*i].0)).collect();
+                    let want = inside.first().map(|first| *first..inside.last().unwrap() + 1);
+                    assert_eq!(parked.within(lo, hi).map(|m| indices(parked, m)), want, "within [{lo}, {hi}]: {ctx}");
+                }
+            }
+        }
+
+        /// A per-point list: `insert_into_park` as the frozen SINCE or UNTIL
+        /// subscriber ran it, or `insertion_point` over the entries as records.
+        #[derive(Clone, Copy, Debug)]
+        enum Oracle {
+            Since,
+            Until,
+            Records,
+        }
+
+        impl Oracle {
+            fn insert(self, list: &mut Vec<(usize, usize)>, tp: usize, seq: usize) {
+                match self {
+                    Oracle::Since => {
+                        let parked = list.iter().map(|&(tp, seq)| PastSeqA { tp, seq }).collect();
+                        let mut sats = seqs::PastSatsA { satisfactions: vec![], parked, min_tp: None, max_tp: None };
+                        seqs::since::insert_into_park(&mut sats, PastSeqA { tp, seq });
+                        *list = sats.parked.iter().map(|p| (p.tp, p.seq)).collect();
+                    }
+                    Oracle::Until => {
+                        let parked = list.iter().map(|&(tp, seq)| FutureSeqA { tp, seq }).collect();
+                        let mut sats = seqs::FutureSatsA { satisfactions: vec![], parked, min_tp: None, max_tp: None };
+                        seqs::until::insert_into_park(&mut sats, FutureSeqA { tp, seq });
+                        *list = sats.parked.iter().map(|p| (p.tp, p.seq)).collect();
+                    }
+                    Oracle::Records => {
+                        let records: Vec<PastSeqA> = list.iter().map(|&(tp, seq)| PastSeqA { tp, seq }).collect();
+                        list.insert(insertion_point(&records, tp), (tp, seq));
+                    }
+                }
+            }
+        }
+
+        /// What a walk makes of an entry: it stays, stays with a new bound,
+        /// or leaves (placed or dead), as a function of the entry.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Fate {
+            Keep,
+            Rebound(usize),
+            Placed,
+            Dead,
+        }
+
+        /// A fate per entry from three masks over `tp + seq` (keep, rebind to
+        /// `target`, place; dead otherwise).
+        fn fate(masks: [usize; 3], target: usize, tp: usize, seq: usize) -> Fate {
+            let bit = |mask: usize| mask >> ((tp + seq) % 14) & 1 == 1;
+            if bit(masks[0]) {
+                Fate::Keep
+            } else if bit(masks[1]) {
+                Fate::Rebound(target)
+            } else if bit(masks[2]) {
+                Fate::Placed
+            } else {
+                Fate::Dead
+            }
+        }
+
+        /// The walk over the entries `span` of the list: the placed entries
+        /// in order; the dead leave; the others stay, rebound or not.
+        fn walk(list: &mut Vec<(usize, usize)>, span: std::ops::Range<usize>, fate: impl Fn(usize, usize) -> Fate) -> Vec<(usize, usize)> {
+            let mut placed = Vec::new();
+            let mut kept = Vec::new();
+            for (i, &(tp, seq)) in list.iter().enumerate() {
+                if !span.contains(&i) {
+                    kept.push((tp, seq));
+                    continue;
+                }
+                match fate(tp, seq) {
+                    Fate::Keep => kept.push((tp, seq)),
+                    Fate::Rebound(to) => kept.push((tp, to)),
+                    Fate::Placed => placed.push((tp, seq)),
+                    Fate::Dead => {}
+                }
+            }
+            *list = kept;
+            placed
+        }
+
+        /// The same answer as a decide: for the first members of `rest`
+        /// whose fate is the first one's, at most `cut + 1` of them.
+        fn decide(fate: impl Fn(usize, usize) -> Fate, cut: usize) -> impl FnMut(Run, &mut StretchBound) -> (usize, Probe<()>) {
+            move |rest, bound| {
+                let answer = fate(rest.lo, bound.at(rest.lo));
+                let mut last = rest.lo;
+                while last < rest.hi && last - rest.lo < cut && fate(last + 1, bound.at(last + 1)) == answer {
+                    last += 1;
+                }
+                let probe = match answer {
+                    Fate::Keep => Probe::Waiting,
+                    Fate::Rebound(to) => {
+                        *bound = Reading::At(to);
+                        Probe::Waiting
+                    }
+                    Fate::Placed => Probe::Placed(()),
+                    Fate::Dead => Probe::Dead,
+                };
+                (last, probe)
+            }
+        }
+
+        /// A seq for a member: its own time point, one off it, or one that a
+        /// run of members shares.
+        fn seq(rng: &mut Lcg, tp: usize, shared: usize) -> usize {
+            match rng.below(4) {
+                0 => tp,
+                1 => tp + 1,
+                2 => tp.saturating_sub(1),
+                _ => shared,
+            }
+        }
+
+        /// Random scripts of parks (single betas, repeats with other bounds,
+        /// runs over parked betas), releases through every band of one
+        /// member at a time, and clean-ups, against the frozen
+        /// `insert_into_park` of SINCE and of UNTIL: after every step the
+        /// entries stand in the order the frozen list put them, each copy
+        /// with its bound, every band selects what it selects over the
+        /// entries as records, and every step places what the walk over the
+        /// frozen list places, in its order.
+        #[test]
+        fn parked_lists_keep_every_copy_where_the_list_put_it() {
+            let mut states_with_copies = 0usize;
+            for oracle in [Oracle::Since, Oracle::Until] {
+                for seed in 0..10_000u64 {
+                    let mut rng = Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+                    let mut parked = Parked::<StretchBound>::new();
+                    let mut list: Vec<(usize, usize)> = Vec::new();
+                    let mut script = Vec::new();
+                    for step in 0..20 {
+                        match rng.below(6) {
+                            0 | 1 => {
+                                let tp = rng.below(8);
+                                let shared = rng.below(10);
+                                let s = seq(&mut rng, tp, shared);
+                                script.push(format!("park {tp} at {s}"));
+                                parked.park(Run::point(tp), Reading::At(s));
+                                oracle.insert(&mut list, tp, s);
+                            }
+                            2 => {
+                                let lo = rng.below(8);
+                                let hi = lo + rng.below(3);
+                                let bound = if rng.below(2) == 0 { Reading::Own } else { Reading::At(rng.below(10)) };
+                                script.push(format!("park {lo}..={hi} {bound:?}"));
+                                parked.park(Run::new(lo, hi), bound);
+                                (lo..=hi).for_each(|tp| oracle.insert(&mut list, tp, bound.at(tp)));
+                            }
+                            3 | 4 => {
+                                let band = ARMS[rng.below(ARMS.len())];
+                                let lo = rng.below(10);
+                                let hi = lo + rng.below(4);
+                                let masks = [rng.below(1 << 14), rng.below(1 << 14), rng.below(1 << 14)];
+                                let target = rng.below(10);
+                                script.push(format!("release {band:?} [{lo}, {hi}] {masks:?} to {target}"));
+                                let records: Vec<PastSeqA> = list.iter().map(|&(tp, seq)| PastSeqA { tp, seq }).collect();
+                                let iv = if lo == hi { Intervals::Literal(lo) } else { Intervals::Interval(lo, hi) };
+                                let want = match seqs::select(&records, band, iv) {
+                                    Some(span) => walk(&mut list, span, |tp, seq| fate(masks, target, tp, seq)),
+                                    None => vec![],
+                                };
+                                let got = match parked.band(band, lo, hi) {
+                                    Some(m) => placed_entries(&parked.release(m, decide(|tp, seq| fate(masks, target, tp, seq), 0))),
+                                    None => vec![],
+                                };
+                                assert_eq!(got, want, "placed: {oracle:?} seed {seed} step {step} {script:?}");
+                            }
+                            _ => {
+                                let masks = [rng.below(1 << 14), 0, 0];
+                                script.push(format!("drop dead {:b}", masks[0]));
+                                // a clean-up drops the dead and keeps the others as they are
+                                let dead = |tp, seq| if fate(masks, 0, tp, seq) == Fate::Keep { Fate::Keep } else { Fate::Dead };
+                                walk(&mut list, 0..usize::MAX, dead);
+                                parked.drop_dead(decide(dead, 0));
+                            }
+                        }
+                        let ctx = format!("{oracle:?} seed {seed} step {step} {script:?}");
+                        states_with_copies += list.windows(2).any(|w| w[0].0 == w[1].0 && w[0].1 != w[1].1) as usize;
+                        assert_same(&parked, &list, 12, &ctx);
+                    }
+                }
+            }
+            assert!(states_with_copies > 10_000, "{states_with_copies} states with copies of different bounds");
+        }
+
+        /// Random scripts of parks (single betas, repeats with other bounds,
+        /// runs over parked betas) and walks over all members whose decide
+        /// keeps, rebinds, places and drops pieces of members cut at random
+        /// lengths, against the per-point list with `insertion_point`: after
+        /// every step the entries, in order, equal the list's.
+        #[test]
+        fn every_operation_equals_the_per_point_list() {
+            let mut steps_with_copies = 0;
+            for seed in 0..20_000u64 {
+                let mut rng = Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+                let mut parked = Parked::<StretchBound>::new();
+                let mut list: Vec<(usize, usize)> = Vec::new();
+                let mut script = Vec::new();
+                for step in 0..25 {
+                    match rng.below(5) {
+                        0 | 1 => {
+                            let tp = rng.below(12);
+                            let shared = rng.below(14);
+                            let s = seq(&mut rng, tp, shared);
+                            script.push(format!("park {tp} at {s}"));
+                            parked.park(Run::point(tp), Reading::At(s));
+                            Oracle::Records.insert(&mut list, tp, s);
+                        }
+                        2 => {
+                            let lo = rng.below(12);
+                            let hi = lo + rng.below(4);
+                            let bound = if rng.below(2) == 0 { Reading::Own } else { Reading::At(rng.below(16)) };
+                            script.push(format!("park {lo}..={hi} {bound:?}"));
+                            parked.park(Run::new(lo, hi), bound);
+                            (lo..=hi).for_each(|tp| Oracle::Records.insert(&mut list, tp, bound.at(tp)));
+                        }
+                        _ => {
+                            let masks = [rng.below(1 << 14), rng.below(1 << 14), rng.below(1 << 14)];
+                            let target = rng.below(16);
+                            let cut = rng.below(3);
+                            let fate = |tp, seq| fate(masks, target, tp, seq);
+                            if rng.below(3) == 0 {
+                                script.push(format!("drop dead {masks:?} to {target} cut {cut}"));
+                                // dead members leave, placed ones stay
+                                let dropped = |tp, seq| match fate(tp, seq) {
+                                    Fate::Placed => Fate::Keep,
+                                    other => other,
+                                };
+                                walk(&mut list, 0..usize::MAX, dropped);
+                                parked.drop_dead(decide(dropped, cut));
+                            } else {
+                                script.push(format!("release {masks:?} to {target} cut {cut}"));
+                                let want = walk(&mut list, 0..usize::MAX, fate);
+                                let got = match parked.within(0, usize::MAX) {
+                                    Some(m) => placed_entries(&parked.release(m, decide(fate, cut))),
+                                    None => vec![],
+                                };
+                                assert_eq!(got, want, "placed: seed {seed}, step {step}, script {script:?}");
+                            }
+                        }
+                    }
+                    steps_with_copies += list.windows(2).any(|w| w[0].0 == w[1].0 && w[0].1 != w[1].1) as usize;
+                    let ctx = format!("seed {seed}, step {step}, script {script:?}");
+                    assert_eq!(entries(&parked), list, "{ctx}");
+                    assert_eq!(parked.runs, Parked::from_members(list.iter().map(|&(tp, seq)| (tp, Reading::At(seq)))).runs, "{ctx}");
+                }
+            }
+            assert!(steps_with_copies > 1000, "{steps_with_copies} states with copies of different bounds");
+        }
+
+        /// On random lists with copies, the members every band and `within`
+        /// select are the index ranges the same rule selects over the
+        /// entries, and a release over them walks exactly those entries.
+        #[test]
+        fn positions_and_span_sweeps_equal_index_ranges_of_the_list() {
+            let mut checked = 0;
+            for seed in 0..20_000u64 {
+                let mut rng = Lcg(seed.wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
+                let mut parked = Parked::<StretchBound>::new();
+                let mut list: Vec<(usize, usize)> = Vec::new();
+                for _ in 0..rng.below(12) {
+                    if rng.below(3) == 0 {
+                        let lo = rng.below(12);
+                        let hi = lo + rng.below(4);
+                        let bound = if rng.below(2) == 0 { Reading::Own } else { Reading::At(rng.below(16)) };
+                        parked.park(Run::new(lo, hi), bound);
+                        (lo..=hi).for_each(|tp| Oracle::Records.insert(&mut list, tp, bound.at(tp)));
+                    } else {
+                        let tp = rng.below(12);
+                        let shared = rng.below(14);
+                        let s = seq(&mut rng, tp, shared);
+                        parked.park(Run::point(tp), Reading::At(s));
+                        Oracle::Records.insert(&mut list, tp, s);
+                    }
+                }
+                let (lo, hi) = (rng.below(16), rng.below(16));
+                let band = ARMS[rng.below(ARMS.len())];
+                let records: Vec<PastSeqA> = list.iter().map(|&(tp, seq)| PastSeqA { tp, seq }).collect();
+                let ctx = format!("seed {seed}, list {list:?}, {band:?} [{lo}, {hi}]");
+                let selected = if rng.below(2) == 0 {
+                    let m = parked.band(band, lo, hi);
+                    assert_eq!(m.map(|m| indices(&parked, m)), band_span(&records, band, lo, hi).map(|m| m.runs()), "band: {ctx}");
+                    m
+                } else {
+                    parked.within(lo, hi)
+                };
+                let Some(m) = selected else { continue };
+                let span = indices(&parked, m);
+                let masks = [rng.below(1 << 14), rng.below(1 << 14), rng.below(1 << 14)];
+                let target = rng.below(16);
+                let fate = |tp, seq| fate(masks, target, tp, seq);
+                let want = walk(&mut list, span, fate);
+                let got = placed_entries(&parked.release(m, decide(fate, rng.below(3))));
+                assert_eq!(got, want, "placed: {ctx}");
+                assert_same(&parked, &list, 15, &ctx);
+                checked += 1;
+            }
+            assert!(checked > 5_000, "{checked} releases");
+        }
+
+        /// Runs with copies that reach `usize::MAX` park and leave without
+        /// overflow.
+        #[test]
+        fn runs_with_copies_at_the_top_of_the_domain() {
+            let max = usize::MAX;
+            let mut parked = Parked::<StretchBound>::new();
+            parked.park(Run::new(max - 3, max), Reading::Own);
+            parked.park(Run::point(max), Reading::At(7));
+            assert_eq!(entries(&parked), [(max - 3, max - 3), (max - 2, max - 2), (max - 1, max - 1), (max, 7), (max, max)]);
+            assert_eq!((parked.len(), parked.min_anchor()), (5, Some(7)));
+            let every = parked.within(0, max).unwrap();
+            let placed = parked.release(every, |rest, _| (rest.hi, if rest.lo == max { Probe::Placed(()) } else { Probe::Waiting }));
+            // both copies of the top member leave, each its own run
+            assert_eq!(placed.iter().map(|(run, ())| run.betas).collect::<Vec<_>>(), [Run::point(max), Run::point(max)]);
+            assert_eq!(placed_entries(&placed), [(max, 7), (max, max)]);
+            assert_eq!(parked.first(), Some((max - 3, Reading::Own)));
+            assert_eq!(parked.runs.iter().map(|r| r.betas).collect::<Vec<_>>(), [Run::new(max - 3, max - 1)]);
+        }
     }
 }

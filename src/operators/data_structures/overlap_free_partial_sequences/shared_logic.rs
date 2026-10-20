@@ -7,7 +7,8 @@ use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use crate::types::{Intervals, Valuation};
 use crate::types::Intervals::Interval;
-use crate::operators::data_structures::runs::record::{band_span, Band, BetaRecord};
+use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
+use crate::operators::data_structures::runs::record::{band_span, Band, BetaRecord, Members};
 
 /// Implements `CheckedRuns` for a per-key structure from its subscribers:
 /// every subscriber's runs are well-formed, `stretch` saying whether a run's
@@ -30,6 +31,13 @@ pub(crate) use impl_checked_subscribers;
 pub fn select<R: BetaRecord>(runs: &[R], band: Band, iv: Intervals) -> Option<Range<usize>> {
     let (lo, hi) = iv.flatten();
     band_span(runs, band, lo, hi).map(|m| m.runs())
+}
+
+/// The parked members `band` selects for the alpha or time interval `iv`.
+#[inline]
+pub fn select_parked(parked: &Parked<StretchBound>, band: Band, iv: Intervals) -> Option<Members> {
+    let (lo, hi) = iv.flatten();
+    parked.band(band, lo, hi)
 }
 
 pub fn _minimum(_min: &mut Option<usize>, val: usize) {
@@ -199,8 +207,8 @@ pub fn update_time_sats_a_skeleton<Sats, Sat>(
     obs_seq: &mut ObservationSequence,
     relevant_range: &Range<usize>,
     select_sats: impl Fn(&Sats, Intervals) -> Option<Range<usize>>,
-    select_parked: impl Fn(&Sats, Intervals, Intervals) -> Option<Range<usize>>,
-    unpark: impl Fn(&mut Sats, Range<usize>, Intervals, TimeInterval, &mut ObservationSequence) -> Vec<Sat>,
+    select_parked: impl Fn(&Sats, Intervals, Intervals) -> Option<Members>,
+    unpark: impl Fn(&mut Sats, Members, Intervals, TimeInterval, &mut ObservationSequence) -> Vec<Sat>,
     time_update: impl Fn(&mut Sats, TimeInterval, &mut ObservationSequence, usize) -> Option<(usize, usize)>,
     group: impl Fn(&mut Sats, &[Pending]) -> (Vec<Pending>, Vec<Range<usize>>),
     fold: impl Fn(&mut Sats, &[Pending]) -> Vec<Range<usize>>,
@@ -236,8 +244,8 @@ pub fn update_time_sats_a_skeleton<Sats, Sat>(
 
     // unpark and insert
     let mut delayed_updates = Vec::new();
-    if let Some(span) = parked_opt {
-        for sat in unpark(sats, span, new_interval, interval, obs_seq) {
+    if let Some(members) = parked_opt {
+        for sat in unpark(sats, members, new_interval, interval, obs_seq) {
             delayed_updates.push(sat);
         }
     }

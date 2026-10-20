@@ -8,7 +8,8 @@ mod until_parked_flush_test {
         BetaAlphaSequenceAInf, OverlapFreePartialSequencesFuture,
     };
     use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
-    use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA};
+    use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
+    use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::{TimeInterval, TS};
     use crate::types::TransmissionRange;
@@ -75,7 +76,7 @@ mod until_parked_flush_test {
                     highest_out: 2,
                 }],
                 // ...while a parked duplicate of the same beta still waits.
-                parked: vec![FutureSeqA { tp: 3, seq: 3 }],
+                parked: Parked::from_members([(3, StretchBound::Own)]),
                 min_tp: Some(3),
                 max_tp: Some(3),
             },

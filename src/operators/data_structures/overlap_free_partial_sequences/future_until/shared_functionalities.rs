@@ -12,8 +12,9 @@ use crate::timeunits::TimeInterval;
 use crate::types::Intervals::{Interval, Literal};
 use std::cmp::{max, min};
 use std::ops::Range;
-use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
-use crate::operators::data_structures::runs::record::Band;
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{select, select_parked};
+use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe, StretchBound};
+use crate::operators::data_structures::runs::record::{Band, Members};
 
 pub fn insert_beta_relevant_sequence(beta_alpha: &PartialSequence, tp: usize) -> Intervals {
     match beta_alpha.get_seq_prefix(tp) {
@@ -103,7 +104,7 @@ pub fn insert_into_sats_a(
         if init {
             let res = sat.lowest_out..sat.highest_out + 1;
             let new_sats = FutureSatsA {
-                parked: vec![],
+                parked: Parked::new(),
                 min_tp: Some(sat.current_tp),
                 max_tp: Some(sat.current_tp),
                 satisfactions: vec![sat],
@@ -111,12 +112,13 @@ pub fn insert_into_sats_a(
             subscribers.insert(valuation.clone(), new_sats);
             vec![res]
         } else {
-            let new_sats = FutureSatsA {
+            let mut new_sats = FutureSatsA {
                 satisfactions: vec![],
                 min_tp: Some(sat.current_tp),
                 max_tp: Some(sat.current_tp),
-                parked: vec![FutureSeqA { tp: sat.current_tp, seq: sat.seq }],
+                parked: Parked::new(),
             };
+            insert_into_park(&mut new_sats, FutureSeqA { tp: sat.current_tp, seq: sat.seq });
             subscribers.insert(valuation.clone(), new_sats);
             vec![]
         }
@@ -136,7 +138,7 @@ pub fn insert_alpha_sats_update_a_generic(
     band: Band,
     unpark_sats: fn(
         &mut FutureSatsA,
-        Range<usize>,
+        Members,
         Intervals,
         TimeInterval,
         &mut ObservationSequence,
@@ -150,8 +152,8 @@ pub fn insert_alpha_sats_update_a_generic(
     ) -> Option<(usize, usize)>,
 ) -> Vec<Range<usize>> {
     let mut res = Vec::new();
-    if let Some(span) = select(&sats.parked, band, new_interval) {
-        for sat in unpark_sats(sats, span, new_interval, interval, obs_seq) {
+    if let Some(members) = select_parked(&sats.parked, band, new_interval) {
+        for sat in unpark_sats(sats, members, new_interval, interval, obs_seq) {
             res.append(&mut insert_run::<_, Until>(&mut sats.satisfactions, sat));
         }
     }
@@ -199,20 +201,25 @@ where
 {
     let mut result = Vec::new();
     for (tuple, subs) in subscribers.iter_mut() {
-        if subs.parked.is_empty() {
+        let Some(every) = subs.parked.within(0, usize::MAX) else {
             continue;
-        }
-        let mut kept = Vec::with_capacity(subs.parked.len());
-        let mut converted = Vec::new();
-        for sat in std::mem::take(&mut subs.parked) {
-            match convert_parked(satisfactions, interval, obs_seq, &compute_sat, sat) {
-                Ok(sat) => converted.push(sat),
-                Err(sat) => kept.push(sat),
-            }
-        }
-        subs.parked = kept;
+        };
+        // a beta that does not convert stays, with the start of its alpha
+        // stretch as the conversion re-anchored it
+        let converted = subs.parked.release(
+            every,
+            one_by_one(|tp, bound: &mut StretchBound| {
+                match convert_parked(satisfactions, interval, obs_seq, &compute_sat, FutureSeqA { tp, seq: bound.at(tp) }) {
+                    Ok(run) => Probe::Placed(run),
+                    Err(sat) => {
+                        *bound = StretchBound::At(sat.seq);
+                        Probe::Waiting
+                    }
+                }
+            }),
+        );
         let mut ranges = Vec::new();
-        for sat in converted {
+        for (_, sat) in converted {
             ranges.append(&mut insert_run::<_, Until>(&mut subs.satisfactions, sat));
         }
         if !ranges.is_empty() {
@@ -282,24 +289,28 @@ where
 {
     let mut result = Vec::new();
     for (tuple, subs) in subscribers.iter_mut() {
-        if subs.parked.is_empty() {
+        let Some(every) = subs.parked.within(0, usize::MAX) else {
             continue;
-        }
+        };
         let before = subs.parked.len();
-        let mut kept = Vec::with_capacity(subs.parked.len());
-        let mut converted = Vec::new();
-        for sat in std::mem::take(&mut subs.parked) {
-            if !settled(satisfactions, &sat, obs_seq) {
-                kept.push(sat);
-            } else if convert {
-                if let Ok(run) = convert_parked(satisfactions, interval, obs_seq, &compute_sat, sat) {
-                    converted.push(run);
+        let converted = subs.parked.release(
+            every,
+            one_by_one(|tp, bound: &mut StretchBound| {
+                let sat = FutureSeqA { tp, seq: bound.at(tp) };
+                if !settled(satisfactions, &sat, obs_seq) {
+                    return Probe::Waiting;
                 }
-            }
-        }
-        subs.parked = kept;
+                if !convert {
+                    return Probe::Dead;
+                }
+                match convert_parked(satisfactions, interval, obs_seq, &compute_sat, sat) {
+                    Ok(run) => Probe::Placed(run),
+                    Err(_) => Probe::Dead,
+                }
+            }),
+        );
         let mut ranges = Vec::new();
-        for sat in converted {
+        for (_, sat) in converted {
             ranges.append(&mut insert_run::<_, Until>(&mut subs.satisfactions, sat));
         }
         if subs.parked.len() != before {

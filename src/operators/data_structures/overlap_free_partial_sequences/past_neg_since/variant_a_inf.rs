@@ -5,6 +5,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::Pa
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{NegativeBetaAlphaSequenceAInf};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_functions::{compute_beta_neg_a, insert_beta_neg_a};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::alpha_clean_up;
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -123,15 +124,22 @@ pub fn clean_up_a_inf(
                 |fs| fs.prev_tp,
             );
             let parked_before = subs.parked.len();
-            subs.parked.retain(|parked| parked_owes(alpha, obs_seq, a, parked, frontier_tp));
+            subs.parked.drop_dead(one_by_one(|tp, bound: &mut StretchBound| {
+                let parked = PastSeqA { tp, seq: bound.at(tp) };
+                if parked_owes(alpha, obs_seq, a, &parked, frontier_tp) {
+                    Probe::<()>::Waiting
+                } else {
+                    Probe::Dead
+                }
+            }));
             if subs.parked.len() != parked_before {
                 subs.min_tp = subs.exact_min_tp();
             }
             // Fold the parked minimum back into min_tp (see drain core comment;
-            // parked is sorted by tp) — keeps the operator's min_tp()
+            // the parked list ascends by tp) — keeps the operator's min_tp()
             // quick-reject sound for parked entries below the alpha frontier.
-            if let Some(p) = subs.parked.first() {
-                subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+            if let Some((tp, _)) = subs.parked.first() {
+                subs.min_tp = Some(subs.min_tp.map_or(tp, |m| m.min(tp)));
             }
             !subs.satisfactions.is_empty() || !subs.parked.is_empty()
         });
@@ -147,13 +155,7 @@ pub fn clean_up_a_inf(
     let min_tps = beta_alpha
         .subscribers
         .values()
-        .flat_map(|subs| {
-            subs.satisfactions
-                .first()
-                .map(|s| s.prev_tp)
-                .into_iter()
-                .chain(subs.parked.iter().map(|p| p.tp.min(p.seq)).min())
-        })
+        .flat_map(|subs| subs.satisfactions.first().map(|s| s.prev_tp).into_iter().chain(subs.parked.min_anchor()))
         .min()
         .unwrap_or(usize::MAX);
 

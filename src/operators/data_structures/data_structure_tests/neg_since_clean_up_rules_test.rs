@@ -10,7 +10,7 @@ mod neg_since_clean_up_rules_test {
         init_overlap_free_partial_neg_since, NegativeBetaAlphaSequenceAInf, OverlapFreePartialSequencesPast,
     };
     use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
-    use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSeqA;
+    use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
     use crate::operators::data_structures::types::CleanUp;
     use crate::parser::formula_syntax_tree::Constant::Int;
     use crate::timeunits::{TimeInterval, TS};
@@ -191,7 +191,7 @@ mod neg_since_clean_up_rules_test {
             beta.clone(),
             PastSatsA {
                 satisfactions: vec![],
-                parked: vec![PastSeqA { tp: 1, seq: 1 }],
+                parked: Parked::from_members([(1, StretchBound::Own)]),
                 min_tp: Some(1),
                 max_tp: Some(1),
             },
@@ -205,7 +205,7 @@ mod neg_since_clean_up_rules_test {
 
         // Run 2..=4 is final at cut 10 and ts(4) = 4 >= ts(1) + 2.
         assert_eq!(CleanUp::Keep, ds.clean_up(10, &mut obs));
-        let parked: Vec<_> = ds.subscribers[&beta].parked.iter().map(|p| (p.tp, p.seq)).collect();
+        let parked: Vec<_> = ds.subscribers[&beta].parked.members().map(|(tp, bound)| (tp, bound.at(tp))).collect();
         assert_eq!(parked, vec![(1, 1)]);
         // The alpha at 5 that ends its run is kept too.
         assert!(!ds.satisfactions.contains(5) && ds.satisfactions.contains(4));

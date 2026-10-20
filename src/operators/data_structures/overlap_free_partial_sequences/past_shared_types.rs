@@ -1,5 +1,6 @@
-use crate::operators::data_structures::runs::record::{check_keys, check_runs, Stretch};
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA, PastSeqA};
+use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
+use crate::operators::data_structures::runs::record::{check_runs, Stretch};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 
@@ -27,7 +28,7 @@ pub struct PastSats0 {
 #[derive(Clone, Debug)]
 pub struct PastSatsA {
     pub(crate) satisfactions: Vec<PastSatA>,
-    pub(crate) parked: Vec<PastSeqA>,
+    pub(crate) parked: Parked<StretchBound>,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
 }
@@ -42,23 +43,22 @@ impl PastSats0 {
 }
 
 impl PastSatsA {
-    /// Asserts that the subscriber's runs are well-formed and its parked
-    /// betas sorted by time point.
+    /// Asserts that the subscriber's runs are well-formed (its parked list
+    /// checks itself on every change).
     pub(crate) fn check(&self, stretch: Stretch) {
         check_runs(&self.satisfactions, stretch);
-        check_keys(&self.parked);
     }
 
     /// The earliest tp over the runs and the parked betas, computed exactly:
-    /// run anchors ascend along the run list and `parked` is sorted by tp.
-    /// For callers that drop parked betas, since folding the survivors'
+    /// run anchors ascend along the run list and the parked list ascends by
+    /// tp. For callers that drop parked betas, since folding the survivors'
     /// minimum into `min_tp` can only lower it.
     pub(crate) fn exact_min_tp(&self) -> Option<usize> {
         self.satisfactions
             .first()
             .map(|s| s.prev_tp)
             .into_iter()
-            .chain(self.parked.first().map(|p| p.tp))
+            .chain(self.parked.first().map(|(tp, _)| tp))
             .min()
     }
 }
@@ -145,12 +145,8 @@ pub fn due_state_0(s: &PastSats0, end: fn(&PastSat0) -> usize) -> SinceDueState 
 /// parked beta's anchor.
 pub fn due_state_a(s: &PastSatsA, end: fn(&PastSatA) -> usize) -> SinceDueState {
     let first = s.satisfactions.first();
-    let parked = s.parked.first().map(|p| (p.tp, p.tp.max(p.seq)));
-    let oldest = first
-        .map(|f| f.prev_tp)
-        .into_iter()
-        .chain(s.parked.iter().map(|p| p.tp.min(p.seq)).min())
-        .min();
+    let parked = s.parked.first().map(|(tp, bound)| (tp, tp.max(bound.at(tp))));
+    let oldest = first.map(|f| f.prev_tp).into_iter().chain(s.parked.min_anchor()).min();
     SinceDueState {
         first_out: first.map(|f| f.lowest_out),
         first_top: first.map(|f| f.current_tp),
@@ -211,6 +207,7 @@ pub fn since_band_edge(
 #[cfg(test)]
 mod relevant_search_tests {
     use super::*;
+    use crate::operators::data_structures::overlap_free_partial_sequences::types::PastSeqA;
     use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{
         _maximum, _minimum,
     };

@@ -14,7 +14,7 @@ mod legacy;
 #[cfg(test)]
 mod legacy_fold;
 #[cfg(test)]
-mod legacy_parked;
+pub(crate) mod legacy_parked;
 #[cfg(test)]
 mod fold_tests;
 #[cfg(test)]

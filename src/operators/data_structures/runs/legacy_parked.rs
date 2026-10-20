@@ -1,16 +1,21 @@
 //! The parked lists that [`super::parked`] replaced, frozen as they were:
 //! those of PREVIOUS and NEXT with their clean-ups at 0a4d1528, those of the
 //! bounded ONCE and EVENTUALLY windows starting above 0 with their park and
-//! release at 1260fd0f; and the parked points that the parked runs replaced,
+//! release at 1260fd0f; the parked points that the parked runs replaced,
 //! with the four operators' park, release and clean-up of them, at ddfbb769
-//! (`points`). Oracles only: the tests in `parked_tests` compare the
-//! operators' key structures with the parked lists on every small script,
-//! the tests of `parked` the parked runs with the parked points.
+//! (`points`); and the parked lists of SINCE, UNTIL and their negations with
+//! a window starting above 0, with every walk over them, at ddfbb769
+//! (`seqs`). Oracles only: the tests in `parked_tests` compare the
+//! operators' key structures and walks with the parked lists, the tests of
+//! `parked` the parked runs with the parked points and lists.
 //!
-//! Each module of a parked list is its file verbatim, over a copy of the key
-//! structure it held (the same fields; the PREVIOUS and NEXT parked lists
-//! sorted vectors of time points, the ONCE and EVENTUALLY ones sorted vectors
-//! of records with the bounds of the band's fast reject).
+//! The PREVIOUS, NEXT, ONCE and EVENTUALLY modules are their files verbatim,
+//! over a copy of the key structure each held (the same fields; the PREVIOUS
+//! and NEXT parked lists sorted vectors of time points, the ONCE and
+//! EVENTUALLY ones sorted vectors of records with the bounds of the band's
+//! fast reject). `seqs` gathers the walks of SINCE, UNTIL and their negations
+//! from their files without their comments, over copies of the subscribers
+//! and of the key fields the walks read (`Key`).
 
 #![allow(clippy::all)]
 
@@ -1148,4 +1153,1409 @@ pub mod points {
         }
     }
 
+}
+
+/// The parked lists of SINCE, UNTIL and their negations with a window that
+/// starts above 0, which [`super::parked::Parked`] replaced, and every walk
+/// over them, as they were at ddfbb769 (comments left out). A list is a
+/// vector of `(tp, seq)` entries ascending by time point; a beta parked again
+/// is a copy before every copy of its time point (`insert_into_park`), and
+/// the bands select entries as records (`select`, over the band frozen in
+/// `legacy`). The walks are the unparks of the alpha and time paths, the
+/// activation walks of the negations, the clean-ups, and UNTIL's due visits
+/// and end-of-stream flush, over copies of the subscribers with the same
+/// fields and of the key fields the walks read (`Key`).
+pub mod seqs {
+    use crate::building_blocks::fast_hash::FastMap as HashMap;
+    use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+    use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiPartialSequence;
+    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
+    use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA, PastSatA, PastSeqA};
+    use crate::operators::data_structures::runs::legacy::band::band_span;
+    use crate::operators::data_structures::runs::record::{insertion_point, Band, BetaRecord};
+    use crate::parser::formula_syntax_tree::Constant;
+    use crate::timeunits::TimeInterval;
+    use crate::types::{Intervals, Valuation};
+    use std::cmp::{max, min};
+    use std::ops::Range;
+
+    /// A subscriber of a past window as it was: its runs and its parked list.
+    #[derive(Clone, Debug)]
+    pub struct PastSatsA {
+        pub satisfactions: Vec<PastSatA>,
+        pub parked: Vec<PastSeqA>,
+        pub min_tp: Option<usize>,
+        pub max_tp: Option<usize>,
+    }
+
+    impl PastSatsA {
+        pub fn exact_min_tp(&self) -> Option<usize> {
+            self.satisfactions
+                .first()
+                .map(|s| s.prev_tp)
+                .into_iter()
+                .chain(self.parked.first().map(|p| p.tp))
+                .min()
+        }
+    }
+
+    /// A subscriber of a future window as it was.
+    #[derive(Clone, Debug)]
+    pub struct FutureSatsA {
+        pub satisfactions: Vec<FutureSatA>,
+        pub parked: Vec<FutureSeqA>,
+        pub min_tp: Option<usize>,
+        pub max_tp: Option<usize>,
+    }
+
+    impl FutureSatsA {
+        pub fn exact_min_tp(&self) -> Option<usize> {
+            self.satisfactions
+                .first()
+                .map(|s| s.prev_tp)
+                .into_iter()
+                .chain(self.parked.first().map(|p| p.tp))
+                .min()
+        }
+    }
+
+    /// The fields of a key structure that the walks read: its alpha
+    /// sequence, its subscribers and its window.
+    pub struct Key<A, S> {
+        pub satisfactions: A,
+        pub subscribers: HashMap<Valuation, S>,
+        pub interval: TimeInterval,
+    }
+
+    /// The entries `band` selects for `iv`, as an index range
+    /// (`shared_logic::select`).
+    pub fn select<R: BetaRecord>(runs: &[R], band: Band, iv: Intervals) -> Option<Range<usize>> {
+        let (lo, hi) = iv.flatten();
+        band_span(runs, band, lo, hi)
+    }
+
+    pub mod since {
+        //! SINCE [a,b], with the park that every past window starting above
+        //! 0 shares (`past_shared_functions.rs`, `past_since/variant_a_b.rs`).
+
+        use super::*;
+        use crate::operators::data_structures::observation_sequence::InfinityIntervals;
+        use crate::operators::data_structures::observation_sequence::TimeMode::Past;
+        use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::trim_dead_alpha;
+        use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
+        use crate::operators::data_structures::types::{combined_verdict, CleanUp};
+        use crate::operators::data_structures::types::CleanUp::Keep;
+
+        pub fn insert_into_park(sats: &mut PastSatsA, sat: PastSeqA) -> Vec<Range<usize>> {
+            sats.parked.insert(insertion_point(&sats.parked, sat.tp), sat);
+            vec![]
+        }
+
+        pub fn unpark_sats(
+            sats: &mut PastSatsA,
+            span: Range<usize>,
+            new_interval: Intervals,
+            interval: TimeInterval,
+            obs_seq: &mut ObservationSequence,
+        ) -> Vec<PastSatA> {
+            let (lower, upper) = new_interval.flatten();
+            let mut to_remove = Vec::new();
+            let mut new_sats = Vec::new();
+
+            for index in span {
+                let Some(sat) = sats.parked.get_mut(index) else { continue; };
+
+                let not_connect = (sat.seq < lower && sat.seq + 1 != lower) || sat.seq > upper;
+                let not_relevant = lower >= sat.tp && sat.tp >= upper;
+                if not_relevant || not_connect {
+                    continue;
+                }
+
+                sat.seq = max(upper, sat.seq);
+                let Some((new_low, new_up)) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) else { continue; };
+
+                let adj_new_low = max(new_low, sat.tp);
+                let adj_new_up = min(new_up, sat.seq);
+                let to_high = adj_new_low > new_up || adj_new_up > new_up;
+                let to_low = adj_new_low < new_low || adj_new_up < new_low;
+                if to_high || to_low { continue; }
+
+                new_sats.push(PastSatA {
+                    prev_tp: sat.tp,
+                    current_tp: sat.tp,
+                    lowest_out: adj_new_low,
+                    seq: sat.seq,
+                    highest_out: adj_new_up,
+                });
+                to_remove.push(index);
+            }
+
+            for i in to_remove.into_iter().rev() { sats.parked.remove(i); }
+            new_sats
+        }
+
+        pub fn insert_alpha_compute_sat(
+            obs_seq: &mut ObservationSequence,
+            interval: TimeInterval,
+            tp: usize,
+        ) -> Option<(usize, usize)> {
+            let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
+            match obs_seq.associated_interval_ts_exact(
+                up_ts + interval.get_start(),
+                low_ts + interval.get_raw_end(),
+                Past,
+            ) {
+                InfinityIntervalsReturn::Literal(b) => Some((b, b)),
+                InfinityIntervalsReturn::Interval(a, b) => Some((a, b)),
+                _ => None,
+            }
+        }
+
+        pub fn clean_up(
+            beta_alpha: &mut Key<PartialSequence, PastSatsA>,
+            frontier_tp: usize,
+            obs_seq: &mut ObservationSequence,
+        ) -> CleanUp {
+            fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
+                if let InfinityIntervals::Literal(_, ts) = ii {
+                    Some(ts)
+                } else {
+                    None
+                }
+            }
+
+            let has_gap_opt = beta_alpha.satisfactions.has_gap(frontier_tp);
+            let has_gap = has_gap_opt.is_some();
+
+            let frontier_ts_opt = _extract_ts(obs_seq.interval_at(frontier_tp));
+
+            if frontier_ts_opt.is_none() {
+                return Keep;
+            }
+
+            let frontier_ts = frontier_ts_opt.unwrap();
+
+            beta_alpha.subscribers.retain(|_, subs| {
+                drain_expired_sats_prefix(
+                    &mut subs.satisfactions,
+                    &mut subs.min_tp,
+                    |sub| {
+                        if has_gap && sub.seq < has_gap_opt.unwrap() {
+                            true
+                        } else if sub.current_tp < frontier_tp {
+                            let beta_ts = _extract_ts(
+                                obs_seq.interval_at_capped(sub.current_tp, frontier_tp),
+                            )
+                            .unwrap();
+                            beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts
+                        } else {
+                            false
+                        }
+                    },
+                    |fs| fs.prev_tp,
+                );
+                subs.parked.retain(|p| {
+                    if p.tp >= frontier_tp {
+                        return true;
+                    }
+                    match _extract_ts(obs_seq.interval_at_capped(p.tp, frontier_tp)) {
+                        Some(p_ts) => p_ts + beta_alpha.interval.get_raw_end() >= frontier_ts,
+                        None => true,
+                    }
+                });
+                if let Some(p) = subs.parked.first() {
+                    subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+                }
+                !subs.satisfactions.is_empty() || !subs.parked.is_empty()
+            });
+            let verdict = if beta_alpha.subscribers.is_empty() {
+                CleanUp::CleanUp
+            } else {
+                Keep
+            };
+
+            let min_tps = beta_alpha
+                .subscribers
+                .values()
+                .flat_map(|subs| {
+                    subs.satisfactions
+                        .first()
+                        .map(|s| s.prev_tp)
+                        .into_iter()
+                        .chain(subs.parked.iter().map(|p| p.tp.min(p.seq)).min())
+                })
+                .min()
+                .unwrap_or(usize::MAX);
+
+            trim_dead_alpha(&mut beta_alpha.satisfactions, min_tps, frontier_tp);
+            combined_verdict(
+                verdict,
+                if beta_alpha.satisfactions.satisfactions.is_empty() {
+                    CleanUp::CleanUp
+                } else {
+                    Keep
+                },
+            )
+        }
+    }
+
+    pub mod since_inf {
+        //! SINCE [a,*) (`past_since/variant_a_inf.rs`).
+
+        use super::*;
+        use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{insert_beta_relevant_sequence, trim_dead_alpha};
+        use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
+        use crate::operators::data_structures::types::{combined_verdict, CleanUp};
+        use crate::operators::data_structures::types::CleanUp::Keep;
+        use crate::types::Intervals::{Interval, Literal};
+
+        pub fn unpark_sats(
+            sats: &mut PastSatsA,
+            span: Range<usize>,
+            new_interval: Intervals,
+            interval: TimeInterval,
+            obs_seq: &mut ObservationSequence,
+        ) -> Vec<PastSatA> {
+            let (lower, upper) = new_interval.flatten();
+            let mut to_remove = Vec::new();
+            let mut new_sats = Vec::new();
+
+            for index in span {
+                let Some(sat) = sats.parked.get_mut(index) else {
+                    continue;
+                };
+
+                let not_connects = (sat.seq < lower && sat.seq + 1 != lower) || sat.seq > upper;
+                if not_connects {
+                    continue;
+                }
+
+                sat.seq = max(upper, sat.seq);
+                let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, sat.tp) else {
+                    continue;
+                };
+
+                let adj_new_low = max(new_low, sat.tp);
+                if adj_new_low < new_low || sat.seq < new_low {
+                    continue;
+                }
+
+                new_sats.push(PastSatA {
+                    prev_tp: sat.tp,
+                    current_tp: sat.tp,
+                    lowest_out: adj_new_low,
+                    seq: sat.seq,
+                    highest_out: sat.seq,
+                });
+                to_remove.push(index);
+            }
+
+            for i in to_remove.into_iter().rev() { sats.parked.remove(i); }
+            new_sats
+        }
+
+        pub fn insert_alpha_compute_sat(
+            obs_seq: &mut ObservationSequence,
+            interval: TimeInterval,
+            tp: usize,
+        ) -> Option<usize> {
+            let (_, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
+            match obs_seq.associated_lower_bound_ts(up_ts + interval.get_start()) {
+                InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => Some(a),
+                _ => None,
+            }
+        }
+
+        pub fn parked_owes(
+            alphas: &PartialSequence,
+            obs_seq: &mut ObservationSequence,
+            a: usize,
+            parked: &PastSeqA,
+            frontier_tp: usize,
+        ) -> bool {
+            let reach = match insert_beta_relevant_sequence(alphas, parked.tp) {
+                Interval(_, end) => end,
+                Literal(_) => parked.tp,
+            };
+            if reach >= frontier_tp {
+                return true;
+            }
+            match (
+                obs_seq.new_associated_interval_tp(parked.tp),
+                obs_seq.new_associated_interval_tp(reach),
+            ) {
+                (Some((beta_ts, _)), Some((_, reach_ts))) => reach_ts >= beta_ts.saturating_add(a),
+                _ => true,
+            }
+        }
+
+        pub fn clean_up(
+            beta_alpha: &mut Key<PartialSequence, PastSatsA>,
+            frontier_tp: usize,
+            obs_seq: &mut ObservationSequence,
+        ) -> CleanUp {
+            let alpha_empty = beta_alpha.satisfactions.is_empty();
+            let alpha_gap = alpha_empty || beta_alpha.satisfactions.has_gap(frontier_tp).is_some();
+            let verdict = if alpha_gap {
+                let alphas = &beta_alpha.satisfactions;
+                let a = beta_alpha.interval.get_start();
+                beta_alpha.subscribers.retain(|_, subs| {
+                    drain_expired_sats_prefix(
+                        &mut subs.satisfactions,
+                        &mut subs.min_tp,
+                        |sub| sub.current_tp < frontier_tp && sub.seq < frontier_tp,
+                        |fs| fs.prev_tp,
+                    );
+                    let parked_before = subs.parked.len();
+                    subs.parked.retain(|parked| parked_owes(alphas, obs_seq, a, parked, frontier_tp));
+                    if subs.parked.len() != parked_before {
+                        subs.min_tp = subs.exact_min_tp();
+                    }
+                    if let Some(p) = subs.parked.first() {
+                        subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+                    }
+                    !subs.satisfactions.is_empty() || !subs.parked.is_empty()
+                });
+                if beta_alpha.subscribers.is_empty() {
+                    CleanUp::CleanUp
+                } else {
+                    Keep
+                }
+            } else {
+                Keep
+            };
+
+            let min_tps = beta_alpha
+                .subscribers
+                .values()
+                .flat_map(|subs| {
+                    subs.satisfactions
+                        .first()
+                        .map(|s| s.prev_tp)
+                        .into_iter()
+                        .chain(subs.parked.iter().map(|p| p.tp.min(p.seq)).min())
+                })
+                .min()
+                .unwrap_or(usize::MAX);
+
+            trim_dead_alpha(&mut beta_alpha.satisfactions, min_tps, frontier_tp);
+            combined_verdict(
+                verdict,
+                if beta_alpha.satisfactions.satisfactions.is_empty() {
+                    CleanUp::CleanUp
+                } else {
+                    Keep
+                },
+            )
+        }
+    }
+
+    pub mod neg_since {
+        //! NOT SINCE [a,b], with the activation walk that [a,*) shares
+        //! (`past_shared_functions.rs`, `past_neg_since/variant_a_b.rs`).
+
+        use super::*;
+        use crate::operators::data_structures::observation_sequence::InfinityIntervals;
+        use crate::operators::data_structures::observation_sequence::TimeMode::Past;
+        use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
+        use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::alpha_clean_up;
+        use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, time_update_neg};
+        use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+        use crate::operators::data_structures::runs::rules::{NotSince, Since};
+        use crate::operators::data_structures::types::{combined_verdict, CleanUp};
+        use crate::operators::data_structures::types::CleanUp::Keep;
+        use crate::progress::settled::SettledCut;
+        use std::cmp::max;
+
+        pub fn compute_beta_neg_a<F>(
+            subscribers: &mut HashMap<Vec<Constant>, PastSatsA>,
+            alpha_sats: &mut AntiPartialSequence,
+            interval: TimeInterval,
+            cut: &SettledCut,
+            obs_seq: &mut ObservationSequence,
+            compute_sats: F,
+        ) -> Vec<(Valuation, Vec<Range<usize>>)>
+        where
+            F: Fn(&mut ObservationSequence, TimeInterval, usize, AntiIntervals) -> Option<(usize, usize)>,
+        {
+            let mut result = Vec::new();
+            for (tuple, beta) in subscribers.iter_mut() {
+                let mut remove: Vec<(usize, usize, usize)> = Vec::new();
+                for (index, b) in beta.parked.iter().enumerate() {
+                    if b.tp >= cut.scan_end() {
+                        break;
+                    }
+                    let Some(intervals) = alpha_sats.past_from_to(b.tp + 1, cut.bound_from(b.tp + 1))
+                    else {
+                        continue;
+                    };
+                    let Some((new_low, new_up)) = compute_sats(obs_seq, interval, b.tp, intervals) else {
+                        continue;
+                    };
+                    remove.push((index, new_low, new_up));
+                }
+
+                let mut extracted = Vec::with_capacity(remove.len());
+                let mut hit = 0;
+                let mut pos = 0;
+                beta.parked.retain(|p| {
+                    let matched = hit < remove.len() && remove[hit].0 == pos;
+                    if matched {
+                        hit += 1;
+                        extracted.push(*p);
+                    }
+                    pos += 1;
+                    !matched
+                });
+                for ((_, new_low, new_high), seq) in remove.into_iter().zip(extracted) {
+                    let sat = PastSatA {
+                        prev_tp: seq.tp,
+                        current_tp: seq.tp,
+                        lowest_out: new_low,
+                        highest_out: new_high,
+                        seq: seq.seq,
+                    };
+                    result.push((tuple.clone(), insert_run::<_, Since>(&mut beta.satisfactions, sat)));
+                }
+
+                let mut res = Vec::new();
+                loop {
+                    let mut updates = Vec::new();
+                    for (index, b) in beta.satisfactions.iter().enumerate() {
+                        let lower = max(b.current_tp, b.highest_out);
+                        if lower >= cut.scan_end() {
+                            break;
+                        }
+                        let Some(intervals) = alpha_sats.past_from_to(lower + 1, cut.bound_from(lower + 1))
+                        else {
+                            continue;
+                        };
+                        let Some((new_low, new_high)) =
+                            time_update_neg(b.prev_tp, b.current_tp, intervals, interval, obs_seq, &compute_sats)
+                        else {
+                            continue;
+                        };
+                        updates.push(Pending::both(index, new_low, new_high));
+                    }
+
+                    let folded = fold_extend::<_, NotSince>(&mut beta.satisfactions, &updates);
+                    res.extend(folded.emitted);
+                    if !folded.skipped {
+                        break;
+                    }
+                }
+                if !res.is_empty() {
+                    result.push((tuple.clone(), res));
+                }
+            }
+            result
+        }
+
+        pub fn compute_sats(
+            obs_seq: &mut ObservationSequence,
+            interval: TimeInterval,
+            tp: usize,
+            intervals: AntiIntervals,
+        ) -> Option<(usize, usize)> {
+            let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
+            let tmp_res = match obs_seq.associated_interval_ts_exact(
+                up_ts + interval.get_start(),
+                low_ts + interval.get_raw_end(),
+                Past,
+            ) {
+                InfinityIntervalsReturn::Literal(b) => Some((b, b)),
+                InfinityIntervalsReturn::Interval(a, b) => Some((a, b)),
+                _ => None,
+            };
+
+            let (new_low, new_high) = tmp_res?;
+            match intervals {
+                AntiIntervals::Literal(low) => {
+                    if new_low == low || low == new_high || (low >= new_low && low <= new_high) {
+                        Some((low, low))
+                    } else {
+                        None
+                    }
+                }
+                AntiIntervals::Interval(low, up) => {
+                    if new_low > up {
+                        None
+                    } else {
+                        Some((
+                            if new_low >= low { new_low } else { low },
+                            if new_high > up { up } else { new_high },
+                        ))
+                    }
+                }
+                _ => None,
+            }
+        }
+
+        pub fn clean_up_a_b(
+            beta_alpha: &mut Key<AntiPartialSequence, PastSatsA>,
+            frontier_tp: usize,
+            obs_seq: &mut ObservationSequence,
+            window: bool,
+        ) -> CleanUp {
+            fn _extract_ts(ii: InfinityIntervals) -> Option<usize> {
+                if let InfinityIntervals::Literal(_, ts) = ii {
+                    Some(ts)
+                } else {
+                    None
+                }
+            }
+
+            let has_gap_opt = beta_alpha.satisfactions.has_gap(frontier_tp);
+            let has_gap = has_gap_opt.is_some();
+
+            let frontier_ts_opt = _extract_ts(obs_seq.interval_at(frontier_tp));
+
+            if frontier_ts_opt.is_none() {
+                return Keep;
+            }
+
+            let frontier_ts = frontier_ts_opt.unwrap();
+
+            beta_alpha.subscribers.retain(|_, subs| {
+                drain_expired_sats_prefix(
+                    &mut subs.satisfactions,
+                    &mut subs.min_tp,
+                    |sub| {
+                        if has_gap && sub.highest_out < has_gap_opt.unwrap() {
+                            true
+                        } else if sub.current_tp < frontier_tp {
+                            let beta_ts = _extract_ts(
+                                obs_seq.interval_at_capped(sub.current_tp, frontier_tp),
+                            )
+                            .unwrap();
+                            beta_ts + beta_alpha.interval.get_raw_end() < frontier_ts
+                        } else {
+                            false
+                        }
+                    },
+                    |fs| fs.prev_tp,
+                );
+                let parked_before = subs.parked.len();
+                subs.parked.retain(|p| {
+                    if p.tp >= frontier_tp {
+                        return true;
+                    }
+                    match _extract_ts(obs_seq.interval_at_capped(p.tp, frontier_tp)) {
+                        Some(p_ts) => p_ts + beta_alpha.interval.get_raw_end() >= frontier_ts,
+                        None => true,
+                    }
+                });
+                if subs.parked.len() != parked_before {
+                    subs.min_tp = subs.exact_min_tp();
+                }
+                if let Some(p) = subs.parked.first() {
+                    subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+                }
+                !subs.satisfactions.is_empty() || !subs.parked.is_empty()
+            });
+            let verdict = if beta_alpha.subscribers.is_empty() {
+                CleanUp::CleanUp
+            } else {
+                Keep
+            };
+
+            let min_tps = beta_alpha
+                .subscribers
+                .values()
+                .flat_map(|subs| {
+                    subs.satisfactions
+                        .first()
+                        .map(|s| s.prev_tp)
+                        .into_iter()
+                        .chain(subs.parked.iter().map(|p| p.tp.min(p.seq)).min())
+                })
+                .min()
+                .unwrap_or(usize::MAX);
+
+            combined_verdict(
+                verdict,
+                alpha_clean_up(&mut beta_alpha.satisfactions, min_tps, frontier_tp, window),
+            )
+        }
+    }
+
+    pub mod neg_since_inf {
+        //! NOT SINCE [a,*) (`past_neg_since/variant_a_inf.rs`).
+
+        use super::*;
+        use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
+        use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::alpha_clean_up;
+        use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
+        use crate::operators::data_structures::types::{combined_verdict, CleanUp};
+        use crate::operators::data_structures::types::CleanUp::Keep;
+
+        pub fn compute_sats(
+            obs_seq: &mut ObservationSequence,
+            interval: TimeInterval,
+            tp: usize,
+            intervals: AntiIntervals,
+        ) -> Option<(usize, usize)> {
+            let (_, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
+            let tmp_res = match obs_seq.associated_lower_bound_ts(up_ts + interval.get_start()) {
+                InfinityIntervalsReturn::Literal(b) => Some(b),
+                InfinityIntervalsReturn::Interval(a, _) => Some(a),
+                _ => None,
+            };
+
+            let new_low = tmp_res?;
+            match intervals {
+                AntiIntervals::Literal(low) => {
+                    if low >= new_low {
+                        Some((low, low))
+                    } else {
+                        None
+                    }
+                }
+                AntiIntervals::Interval(low, up) => {
+                    if new_low > up {
+                        None
+                    } else {
+                        Some((if new_low >= low { new_low } else { low }, up))
+                    }
+                }
+                _ => None,
+            }
+        }
+
+        pub fn parked_owes(
+            alpha: &mut AntiPartialSequence,
+            obs_seq: &mut ObservationSequence,
+            a: usize,
+            parked: &PastSeqA,
+            frontier_tp: usize,
+        ) -> bool {
+            if parked.tp >= frontier_tp {
+                return true;
+            }
+            let reach = match alpha.past_from_to(parked.tp + 1, frontier_tp + 1) {
+                None => parked.tp,
+                Some(AntiIntervals::Literal(end)) | Some(AntiIntervals::Interval(_, end)) => end,
+                Some(AntiIntervals::InfInterval(_)) => return true,
+            };
+            if reach >= frontier_tp {
+                return true;
+            }
+            match (
+                obs_seq.new_associated_interval_tp(parked.tp),
+                obs_seq.new_associated_interval_tp(reach),
+            ) {
+                (Some((beta_ts, _)), Some((_, reach_ts))) => reach_ts >= beta_ts.saturating_add(a),
+                _ => true,
+            }
+        }
+
+        pub fn clean_up_a_inf(
+            beta_alpha: &mut Key<AntiPartialSequence, PastSatsA>,
+            frontier_tp: usize,
+            obs_seq: &mut ObservationSequence,
+            window: bool,
+        ) -> CleanUp {
+            let verdict = if let Some(_) = beta_alpha.satisfactions.has_gap(frontier_tp) {
+                let alpha = &mut beta_alpha.satisfactions;
+                let a = beta_alpha.interval.get_start();
+                beta_alpha.subscribers.retain(|_, subs| {
+                    drain_expired_sats_prefix(
+                        &mut subs.satisfactions,
+                        &mut subs.min_tp,
+                        |sub| sub.current_tp < frontier_tp && sub.highest_out < frontier_tp,
+                        |fs| fs.prev_tp,
+                    );
+                    let parked_before = subs.parked.len();
+                    subs.parked.retain(|parked| parked_owes(alpha, obs_seq, a, parked, frontier_tp));
+                    if subs.parked.len() != parked_before {
+                        subs.min_tp = subs.exact_min_tp();
+                    }
+                    if let Some(p) = subs.parked.first() {
+                        subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+                    }
+                    !subs.satisfactions.is_empty() || !subs.parked.is_empty()
+                });
+                if beta_alpha.subscribers.is_empty() {
+                    CleanUp::CleanUp
+                } else {
+                    Keep
+                }
+            } else {
+                Keep
+            };
+
+            let min_tps = beta_alpha
+                .subscribers
+                .values()
+                .flat_map(|subs| {
+                    subs.satisfactions
+                        .first()
+                        .map(|s| s.prev_tp)
+                        .into_iter()
+                        .chain(subs.parked.iter().map(|p| p.tp.min(p.seq)).min())
+                })
+                .min()
+                .unwrap_or(usize::MAX);
+
+            combined_verdict(
+                verdict,
+                alpha_clean_up(&mut beta_alpha.satisfactions, min_tps, frontier_tp, window),
+            )
+        }
+    }
+
+    pub mod until {
+        //! UNTIL [a,b], with the park, the unpark, the end-of-stream flush and
+        //! the due visit's walks that every future window starting above 0
+        //! shares (`future_shared_functions.rs`, `future_until/variant_a_b.rs`,
+        //! `future_until/shared_functionalities.rs`, `future_temporal/until_due.rs`).
+
+        use super::*;
+        use crate::operators::data_structures::observation_sequence::TimeMode::Future;
+        use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
+        use crate::operators::data_structures::runs::fold::insert_run;
+        use crate::operators::data_structures::runs::rules::Until;
+        use crate::operators::data_structures::types::{combined_verdict, CleanUp};
+        use crate::operators::data_structures::types::CleanUp::Keep;
+        use crate::types::Intervals::{Interval, Literal};
+        use std::cmp::{max, min};
+
+        pub fn insert_into_park(sats: &mut FutureSatsA, sat: FutureSeqA) -> Vec<Range<usize>> {
+            sats.parked.insert(insertion_point(&sats.parked, sat.tp), sat);
+            vec![]
+        }
+
+        pub fn generic_unpark_sats<F>(
+            sats: &mut FutureSatsA,
+            span: Range<usize>,
+            new_interval: Intervals,
+            interval: TimeInterval,
+            obs_seq: &mut ObservationSequence,
+            compute_sat: F,
+        ) -> Vec<FutureSatA>
+        where
+            F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
+        {
+            let (lower, upper) = new_interval.flatten();
+            let mut to_remove: Vec<usize> = Vec::new();
+            let mut new_sats = Vec::new();
+
+            for index in span {
+                let Some(sat) = sats.parked.get_mut(index) else {
+                    continue;
+                };
+
+                let connect = sat.tp <= upper
+                    || sat.tp == upper + 1
+                    || upper >= sat.seq
+                    || upper + 1 == sat.seq;
+                let relevant = lower <= sat.seq || sat.tp < upper;
+                if !(relevant && connect) { continue; }
+
+                sat.seq = min(sat.tp, lower);
+                let Some((new_low, new_up)) = compute_sat(obs_seq, interval, sat.tp) else {
+                    continue;
+                };
+                let adj_new_low = max(new_low, sat.seq);
+                let adj_new_up = min(new_up, sat.tp);
+                let to_high = adj_new_low > new_up || adj_new_up > new_up;
+                let to_low = adj_new_low < new_low || adj_new_up < new_low;
+                if to_high || to_low {
+                    continue;
+                }
+
+                new_sats.push(FutureSatA {
+                    prev_tp: sat.tp,
+                    current_tp: sat.tp,
+                    seq: sat.seq,
+                    lowest_out: adj_new_low,
+                    highest_out: adj_new_up,
+                });
+                to_remove.push(index);
+            }
+
+            let mut hit = 0;
+            let mut pos = 0;
+            sats.parked.retain(|_| {
+                let matched = hit < to_remove.len() && to_remove[hit] == pos;
+                if matched {
+                    hit += 1;
+                }
+                pos += 1;
+                !matched
+            });
+            new_sats
+        }
+
+        pub fn insert_alpha_compute_sat(
+            obs_seq: &mut ObservationSequence,
+            interval: TimeInterval,
+            tp: usize,
+        ) -> Option<(usize, usize)> {
+            let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
+            let lower = up_ts.saturating_sub(interval.get_raw_end());
+            let upper = low_ts.saturating_sub(interval.get_start());
+            let valid = (lower < upper) || (up_ts == low_ts && up_ts >= interval.get_start());
+            if !valid {
+                return None;
+            }
+            match obs_seq.associated_interval_ts_exact(lower, upper, Future) {
+                InfinityIntervalsReturn::Literal(b) => Some((b, b)),
+                InfinityIntervalsReturn::Interval(a, b) => Some((a, b)),
+                _ => None,
+            }
+        }
+
+        pub fn clean_up(
+            beta_alpha: &mut Key<PartialSequence, FutureSatsA>,
+            frontier_tp: usize,
+        ) -> CleanUp {
+            beta_alpha.subscribers.retain(|_, subs| {
+                drain_expired_sats_prefix(
+                    &mut subs.satisfactions,
+                    &mut subs.min_tp,
+                    |beta| beta.current_tp < frontier_tp,
+                    |fs| fs.prev_tp,
+                );
+                subs.parked.retain(|p| p.tp >= frontier_tp);
+                if let Some(p) = subs.parked.first() {
+                    subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+                }
+                !subs.satisfactions.is_empty() || !subs.parked.is_empty()
+            });
+
+            let verdict = if beta_alpha.subscribers.is_empty() {
+                CleanUp::CleanUp
+            } else {
+                Keep
+            };
+            if frontier_tp > 0 {
+                beta_alpha.satisfactions.clean_up(frontier_tp - 1);
+            }
+            combined_verdict(
+                verdict,
+                if beta_alpha.satisfactions.satisfactions.is_empty() {
+                    CleanUp::CleanUp
+                } else {
+                    Keep
+                },
+            )
+        }
+
+        pub fn flush_parked_a_generic<F>(
+            satisfactions: &PartialSequence,
+            subscribers: &mut HashMap<Valuation, FutureSatsA>,
+            interval: TimeInterval,
+            obs_seq: &mut ObservationSequence,
+            compute_sat: F,
+        ) -> Vec<(Valuation, Vec<Range<usize>>)>
+        where
+            F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
+        {
+            let mut result = Vec::new();
+            for (tuple, subs) in subscribers.iter_mut() {
+                if subs.parked.is_empty() {
+                    continue;
+                }
+                let mut kept = Vec::with_capacity(subs.parked.len());
+                let mut converted = Vec::new();
+                for sat in std::mem::take(&mut subs.parked) {
+                    match convert_parked(satisfactions, interval, obs_seq, &compute_sat, sat) {
+                        Ok(sat) => converted.push(sat),
+                        Err(sat) => kept.push(sat),
+                    }
+                }
+                subs.parked = kept;
+                let mut ranges = Vec::new();
+                for sat in converted {
+                    ranges.append(&mut insert_run::<_, Until>(&mut subs.satisfactions, sat));
+                }
+                if !ranges.is_empty() {
+                    result.push((tuple.clone(), ranges));
+                }
+            }
+            result
+        }
+
+        pub fn convert_parked<F>(
+            satisfactions: &PartialSequence,
+            interval: TimeInterval,
+            obs_seq: &mut ObservationSequence,
+            compute_sat: &F,
+            mut sat: FutureSeqA,
+        ) -> Result<FutureSatA, FutureSeqA>
+        where
+            F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
+        {
+            if let Interval(seq_low, _) = insert_beta_relevant_sequence(satisfactions, sat.tp) {
+                sat.seq = min(sat.seq, seq_low);
+            }
+            let Some((new_low, new_up)) = compute_sat(obs_seq, interval, sat.tp) else {
+                return Err(sat);
+            };
+            let adj_low = max(new_low, sat.seq);
+            let adj_up = min(new_up, sat.tp);
+            if adj_low > new_up || adj_up < new_low || adj_low > adj_up {
+                return Err(sat);
+            }
+            Ok(FutureSatA {
+                prev_tp: sat.tp,
+                current_tp: sat.tp,
+                seq: sat.seq,
+                lowest_out: adj_low,
+                highest_out: adj_up,
+            })
+        }
+
+        pub fn insert_beta_relevant_sequence(beta_alpha: &PartialSequence, tp: usize) -> Intervals {
+            match beta_alpha.get_seq_prefix(tp) {
+                None => Literal(tp),
+                Some(intervals) => match intervals {
+                    Literal(a) => {
+                        if a == tp {
+                            Literal(tp)
+                        } else {
+                            if a + 1 == tp {
+                                Interval(a, tp)
+                            } else {
+                                Literal(tp)
+                            }
+                        }
+                    }
+                    Interval(a, b) => {
+                        if tp == b || (b + 1) == tp {
+                            Interval(a, tp)
+                        } else {
+                            Literal(tp)
+                        }
+                    }
+                },
+            }
+        }
+
+        pub fn resolve_parked_a_generic<F>(
+            satisfactions: &PartialSequence,
+            subscribers: &mut HashMap<Valuation, FutureSatsA>,
+            interval: TimeInterval,
+            obs_seq: &mut ObservationSequence,
+            mut settled: impl FnMut(&PartialSequence, &FutureSeqA, &mut ObservationSequence) -> bool,
+            convert: bool,
+            compute_sat: F,
+        ) -> Vec<(Valuation, Vec<Range<usize>>)>
+        where
+            F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
+        {
+            let mut result = Vec::new();
+            for (tuple, subs) in subscribers.iter_mut() {
+                if subs.parked.is_empty() {
+                    continue;
+                }
+                let before = subs.parked.len();
+                let mut kept = Vec::with_capacity(subs.parked.len());
+                let mut converted = Vec::new();
+                for sat in std::mem::take(&mut subs.parked) {
+                    if !settled(satisfactions, &sat, obs_seq) {
+                        kept.push(sat);
+                    } else if convert {
+                        if let Ok(run) = convert_parked(satisfactions, interval, obs_seq, &compute_sat, sat) {
+                            converted.push(run);
+                        }
+                    }
+                }
+                subs.parked = kept;
+                let mut ranges = Vec::new();
+                for sat in converted {
+                    ranges.append(&mut insert_run::<_, Until>(&mut subs.satisfactions, sat));
+                }
+                if subs.parked.len() != before {
+                    subs.min_tp = subs.exact_min_tp();
+                }
+                if !ranges.is_empty() {
+                    result.push((tuple.clone(), ranges));
+                }
+            }
+            result
+        }
+
+        pub fn retain_unsettled_a(
+            subscribers: &mut HashMap<Valuation, FutureSatsA>,
+            parked: bool,
+            mut settled: impl FnMut(usize, usize, usize) -> bool,
+        ) {
+            subscribers.retain(|_, s| {
+                let before = (s.satisfactions.len(), s.parked.len());
+                s.satisfactions.retain(|r| !settled(r.seq, r.prev_tp, r.current_tp));
+                if parked {
+                    s.parked.retain(|p| !settled(p.seq, p.tp, p.tp));
+                }
+                if (s.satisfactions.len(), s.parked.len()) != before {
+                    s.min_tp = s.exact_min_tp();
+                }
+                !s.satisfactions.is_empty() || !s.parked.is_empty()
+            });
+        }
+    }
+
+    pub mod until_inf {
+        //! UNTIL [a,*) (`future_until/variant_a_inf.rs`).
+
+        use super::*;
+
+        pub fn insert_alpha_compute_sat(
+            obs_seq: &mut ObservationSequence,
+            interval: TimeInterval,
+            tp: usize,
+        ) -> Option<(usize, usize)> {
+            let (low_ts, _) = obs_seq.new_associated_interval_tp(tp)?;
+            if low_ts < interval.get_start() {
+                return None;
+            }
+            match obs_seq.associated_upper_bound_ts(low_ts - interval.get_start()) {
+                InfinityIntervalsReturn::Literal(b) | InfinityIntervalsReturn::Interval(_, b) => {
+                    Some((0, b))
+                }
+                _ => None,
+            }
+        }
+    }
+
+    pub mod neg_until {
+        //! NOT UNTIL [a,b], with the clean-up that [a,*) shares
+        //! (`future_shared_functions.rs`, `future_neg_until/variant_a_b.rs`).
+
+        use super::*;
+        use crate::operators::data_structures::observation_sequence::TimeMode::Future;
+        use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
+        use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, time_update_neg};
+        use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+        use crate::operators::data_structures::runs::rules::{NotUntil, Until};
+        use crate::operators::data_structures::types::CleanUp;
+        use crate::progress::settled::SettledCut;
+        use std::cmp::min;
+
+        pub fn clean_up_neg_future_dead_below<S>(
+            satisfactions: &mut AntiPartialSequence,
+            subscribers: &mut HashMap<Vec<Constant>, S>,
+            dead_below: usize,
+            mut drain: impl FnMut(&mut S, usize) -> bool,
+        ) -> bool {
+            if dead_below == 0 {
+                return false;
+            }
+            subscribers.retain(|_, subs| drain(subs, dead_below));
+            satisfactions.clean_up(dead_below - 1);
+            subscribers.is_empty() && satisfactions.holds_no_alpha_above(dead_below - 1)
+        }
+
+        pub fn clean_up_neg_future_a(
+            satisfactions: &mut AntiPartialSequence,
+            subscribers: &mut HashMap<Vec<Constant>, FutureSatsA>,
+            frontier_tp: usize,
+            dead_below: Option<usize>,
+        ) -> CleanUp {
+            if let Some(gap_tp) = satisfactions.has_gap(frontier_tp) {
+                subscribers.retain(|_, subs| {
+                    drain_expired_sats_prefix(
+                        &mut subs.satisfactions,
+                        &mut subs.min_tp,
+                        |beta| beta.current_tp < gap_tp,
+                        |fs| fs.prev_tp,
+                    );
+                    if let Some(p) = subs.parked.first() {
+                        subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+                    }
+                    !subs.satisfactions.is_empty() || !subs.parked.is_empty()
+                });
+
+                satisfactions.clean_up(gap_tp);
+            }
+            let done = dead_below.map_or(false, |dead_below| {
+                clean_up_neg_future_dead_below(satisfactions, subscribers, dead_below, |subs, dead_below| {
+                    drain_expired_sats_prefix(
+                        &mut subs.satisfactions,
+                        &mut subs.min_tp,
+                        |beta| beta.highest_out < dead_below,
+                        |fs| fs.prev_tp,
+                    );
+                    let parked_before = subs.parked.len();
+                    subs.parked.retain(|p| p.tp >= dead_below);
+                    if subs.parked.len() != parked_before {
+                        subs.min_tp = subs.exact_min_tp();
+                    } else if let Some(p) = subs.parked.first() {
+                        subs.min_tp = Some(subs.min_tp.map_or(p.tp, |m| m.min(p.tp)));
+                    }
+                    !subs.satisfactions.is_empty() || !subs.parked.is_empty()
+                })
+            });
+            if done {
+                CleanUp::CleanUp
+            } else {
+                CleanUp::Keep
+            }
+        }
+
+        pub fn compute_beta(
+            betas: &mut Key<AntiPartialSequence, FutureSatsA>,
+            cut: &SettledCut,
+            obs_seq: &mut ObservationSequence,
+        ) -> Vec<(Valuation, Vec<Range<usize>>)> {
+            let mut result = Vec::new();
+            for (tuple, beta) in betas.subscribers.iter_mut() {
+                let mut remove: Vec<(usize, usize, usize)> = Vec::new();
+                for (index, b) in beta.parked.iter().enumerate() {
+                    if b.tp > cut.scan_end() {
+                        break;
+                    }
+                    let low = cut.settled_down_from(b.tp);
+                    if low >= b.tp {
+                        continue;
+                    }
+                    let Some(intervals) = betas.satisfactions.future_from_to(b.tp) else {
+                        continue;
+                    };
+                    if let Some((new_low, new_up)) =
+                        compute_sats(obs_seq, betas.interval, b.tp, intervals.clamp_lower(low))
+                    {
+                        remove.push((index, new_low, new_up))
+                    }
+                }
+
+                let mut extracted = Vec::with_capacity(remove.len());
+                let mut hit = 0;
+                let mut pos = 0;
+                beta.parked.retain(|p| {
+                    let matched = hit < remove.len() && remove[hit].0 == pos;
+                    if matched {
+                        hit += 1;
+                        extracted.push(*p);
+                    }
+                    pos += 1;
+                    !matched
+                });
+                for ((_, new_low, new_high), seq) in remove.into_iter().zip(extracted).rev() {
+                    let sat = FutureSatA {
+                        prev_tp: seq.tp,
+                        current_tp: seq.tp,
+                        seq: seq.seq,
+                        lowest_out: new_low,
+                        highest_out: new_high,
+                    };
+                    result.push((tuple.clone(), insert_run::<_, Until>(&mut beta.satisfactions, sat)));
+                }
+
+                let mut updates = Vec::new();
+                for (index, b) in beta.satisfactions.iter().enumerate() {
+                    let lower = min(b.prev_tp, b.lowest_out);
+                    if lower > cut.scan_end() {
+                        break;
+                    }
+                    let low = cut.settled_down_from(lower);
+                    if low >= lower {
+                        continue;
+                    }
+                    let Some(intervals) = betas.satisfactions.future_from_to(lower) else {
+                        continue;
+                    };
+                    if let Some((new_low, new_high)) = time_update_neg(
+                        b.prev_tp,
+                        b.current_tp,
+                        intervals.clamp_lower(low),
+                        betas.interval,
+                        obs_seq,
+                        compute_sats,
+                    ) {
+                        updates.push(Pending::both(index, new_low, new_high));
+                    }
+                }
+
+                let res = fold_extend::<_, NotUntil>(&mut beta.satisfactions, &updates).emitted;
+                if !res.is_empty() {
+                    result.push((tuple.clone(), res));
+                }
+            }
+            result
+        }
+
+        pub fn compute_sats(
+            obs_seq: &mut ObservationSequence,
+            interval: TimeInterval,
+            tp: usize,
+            intervals: AntiIntervals,
+        ) -> Option<(usize, usize)> {
+            let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
+            let lower = up_ts.saturating_sub(interval.get_raw_end());
+            let upper = low_ts.saturating_sub(interval.get_start());
+            let valid = (lower < upper) || (up_ts == low_ts && up_ts >= interval.get_start());
+            if !valid {
+                return None;
+            }
+
+            let tmp_res = match obs_seq.associated_interval_ts_exact(lower, upper, Future) {
+                InfinityIntervalsReturn::Literal(b) => Some((b, b)),
+                InfinityIntervalsReturn::Interval(a, b) => Some((a, b)),
+                _ => None,
+            };
+
+            let (new_low, new_high) = tmp_res?;
+            let (low, up) = match intervals {
+                AntiIntervals::Literal(l) => (l, l),
+                AntiIntervals::Interval(l, u) => (l, u),
+                _ => return None,
+            };
+
+            let lower = new_low.max(low);
+            let upper = new_high.min(up);
+
+            (lower <= upper).then_some((lower, upper))
+        }
+    }
+
+    pub mod neg_until_inf {
+        //! NOT UNTIL [a,*) (`future_neg_until/variant_a_inf.rs`).
+
+        use super::*;
+        use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
+        use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::time_update_neg;
+        use crate::operators::data_structures::runs::fold::{fold_extend, insert_run, Pending};
+        use crate::operators::data_structures::runs::rules::{NotUntil, Until};
+        use crate::progress::settled::SettledCut;
+
+        pub fn compute_beta(
+            betas: &mut Key<AntiPartialSequence, FutureSatsA>,
+            cut: &SettledCut,
+            obs_seq: &mut ObservationSequence,
+        ) -> Vec<(Valuation, Vec<Range<usize>>)> {
+            let mut result = Vec::new();
+            for (tuple, beta) in betas.subscribers.iter_mut() {
+                let mut remove: Vec<(usize, usize, usize)> = Vec::new();
+                for (index, b) in beta.parked.iter().enumerate() {
+                    let low = cut.settled_down_from(b.tp);
+                    if low >= b.tp {
+                        continue;
+                    }
+                    if let Some(intervals) = betas.satisfactions.future_from_to(b.tp) {
+                        if let Some((new_low, new_up)) =
+                            compute_sats(obs_seq, betas.interval, b.tp, intervals.clamp_lower(low))
+                        {
+                            remove.push((index, new_low, new_up))
+                        }
+                    }
+                }
+
+                let mut extracted = Vec::with_capacity(remove.len());
+                let mut hit = 0;
+                let mut pos = 0;
+                beta.parked.retain(|p| {
+                    let matched = hit < remove.len() && remove[hit].0 == pos;
+                    if matched {
+                        hit += 1;
+                        extracted.push(*p);
+                    }
+                    pos += 1;
+                    !matched
+                });
+                for ((_, new_low, new_high), seq) in remove.into_iter().zip(extracted) {
+                    let sat = FutureSatA {
+                        prev_tp: seq.tp,
+                        current_tp: seq.tp,
+                        seq: seq.seq,
+                        lowest_out: new_low,
+                        highest_out: new_high,
+                    };
+
+                    result.push((tuple.clone(), insert_run::<_, Until>(&mut beta.satisfactions, sat)));
+                }
+
+                let mut updates = Vec::new();
+                for (index, b) in beta.satisfactions.iter().enumerate() {
+                    let lower = if b.prev_tp < b.lowest_out {
+                        b.prev_tp
+                    } else {
+                        b.lowest_out
+                    };
+                    if lower > cut.scan_end() {
+                        break;
+                    }
+                    let low = cut.settled_down_from(lower);
+                    if low < lower {
+                        if let Some(intervals) = betas.satisfactions.future_from_to(lower) {
+                            if let Some((new_low, new_high)) = time_update_neg(
+                                b.prev_tp,
+                                b.current_tp,
+                                intervals.clamp_lower(low),
+                                betas.interval,
+                                obs_seq,
+                                compute_sats,
+                            ) {
+                                updates.push(Pending::both(index, new_low, new_high));
+                            }
+                        }
+                    }
+                }
+
+                let res = fold_extend::<_, NotUntil>(&mut beta.satisfactions, &updates).emitted;
+                if !res.is_empty() {
+                    result.push((tuple.clone(), res));
+                }
+            }
+            result
+        }
+
+        pub fn compute_sats(
+            obs_seq: &mut ObservationSequence,
+            interval: TimeInterval,
+            tp: usize,
+            intervals: AntiIntervals,
+        ) -> Option<(usize, usize)> {
+            let tmp_res = match obs_seq.associated_interval_tp(tp) {
+                InfinityIntervalsReturn::Literal(beta_ts) => {
+                    if beta_ts >= interval.get_start() {
+                        match obs_seq.associated_upper_bound_ts(beta_ts - interval.get_start()) {
+                            InfinityIntervalsReturn::Literal(b)
+                            | InfinityIntervalsReturn::Interval(_, b) => Some((0, b)),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                }
+                InfinityIntervalsReturn::Interval(low_ts, _up_ts) => {
+                    if low_ts >= interval.get_start() {
+                        match obs_seq.associated_upper_bound_ts(low_ts - interval.get_start()) {
+                            InfinityIntervalsReturn::Literal(b)
+                            | InfinityIntervalsReturn::Interval(_, b) => Some((0, b)),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+
+            if let Some((new_low, new_high)) = tmp_res {
+                match intervals {
+                    AntiIntervals::Literal(low) => {
+                        if new_low == low || low == new_high || (low >= new_low && low <= new_high) {
+                            Some((low, low))
+                        } else {
+                            None
+                        }
+                    }
+                    AntiIntervals::Interval(low, up) => {
+                        if new_low > up {
+                            None
+                        } else {
+                            let lower = if new_low >= low { new_low } else { low };
+                            let upper = if new_high > up { up } else { new_high };
+                            (lower <= upper).then_some((lower, upper))
+                        }
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        }
+    }
 }
