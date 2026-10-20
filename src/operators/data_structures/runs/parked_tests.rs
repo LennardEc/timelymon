@@ -82,11 +82,12 @@ impl Live {
             Live::Next(k) => next::clean_up(k, frontier, obs),
         }
     }
-    fn parked(&self) -> &[usize] {
-        match self {
-            Live::Previous(k) => k.parked.as_slice(),
-            Live::Next(k) => k.parked.as_slice(),
-        }
+    fn parked(&self) -> Vec<usize> {
+        let parked = match self {
+            Live::Previous(k) => &k.parked,
+            Live::Next(k) => &k.parked,
+        };
+        parked.members().map(|(tp, ())| tp).collect()
     }
 }
 
@@ -234,9 +235,9 @@ fn run_script(family: Family, events: &[Event], ts: &[usize], interval: TimeInte
         };
         cleaned_to = Some(frontier);
         if let Some(key) = live.as_mut() {
-            let before: Vec<usize> = key.parked().to_vec();
+            let before: Vec<usize> = key.parked();
             let finished = key.clean(frontier, &mut obs) == CleanUp::CleanUp;
-            let after: Vec<usize> = if finished { vec![] } else { key.parked().to_vec() };
+            let after: Vec<usize> = if finished { vec![] } else { key.parked() };
             for tp in before.iter().filter(|tp| !after.contains(tp)) {
                 assert_eq!(probe(family, *tp, interval, &mut obs), Probe::Dead, "{events:?} at {i}: dropped {tp}");
                 tally.dead_dropped += 1;
@@ -389,7 +390,8 @@ mod bounded {
     };
     use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
     use crate::operators::data_structures::runs::legacy_parked::{eventually_a_b, generic, once_a_b};
-    use crate::operators::data_structures::runs::parked::{ParkedPoints, Probe};
+    use crate::core::run::Run;
+    use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
     use crate::operators::data_structures::runs::record::Band;
     use crate::operators::future_temporal::future_shared_functionalities::eventually_relevant_range_a_b;
     use crate::operators::past_temporal::past_shared_functionalities::once_relevant_range_a_b;
@@ -438,28 +440,32 @@ mod bounded {
         let mut scripts: Vec<Vec<Op>> = vec![vec![]];
         let mut cases = 0usize;
         while let Some(script) = scripts.pop() {
-            let mut live = ParkedPoints::new();
+            let mut live = Parked::new();
             let (mut records, mut min, mut max): (Vec<PastSatA>, Option<usize>, Option<usize>) = (vec![], None, None);
             for op in &script {
                 match *op {
                     Op::Park(tp) => {
-                        live.park(tp);
+                        live.park(Run::point(tp), ());
                         generic::park_a_b_generic(&mut records, &mut min, &mut max, tp, PastSatA::new((tp, 0, 0)));
                     }
                     Op::Release(lo, hi, k) => {
                         assert_eq!(live.band_rejects(lo, hi), band_rejects(&records, min, max, lo, hi), "{script:?}");
-                        let selected: BTreeSet<usize> =
-                            live.band(lo, hi).map_or(BTreeSet::new(), |at| live.as_slice()[at].iter().copied().collect());
+                        // the selection of the operators: nothing outside the span
+                        let band = if live.band_rejects(lo, hi) { None } else { live.band(Band::Witnesses, lo, hi) };
+                        let selected: BTreeSet<usize> = band.map_or(BTreeSet::new(), |m| {
+                            let inside = m.first.tp..=m.last.tp;
+                            live.members().map(|(tp, ())| tp).filter(|tp| inside.contains(tp)).collect()
+                        });
                         let frozen_span = run_band(lo, hi, &records, Band::Witnesses, min, max);
                         let frozen_selected: BTreeSet<usize> = frozen_span
                             .clone()
                             .map_or(BTreeSet::new(), |at| records[at].iter().map(|r| r.highest_tp).collect());
                         assert_eq!(selected, frozen_selected, "{script:?}");
-                        let placed: BTreeSet<usize> = match live.band(lo, hi) {
-                            Some(at) => live
-                                .release(at, |tp| answer(k, tp).map_or(Probe::Waiting, Probe::Placed))
+                        let placed: BTreeSet<usize> = match band {
+                            Some(m) => live
+                                .release(m, one_by_one(|tp| answer(k, tp).map_or(Probe::Waiting, Probe::Placed)))
                                 .into_iter()
-                                .map(|(tp, _)| tp)
+                                .map(|(placed, _)| placed.betas.lo)
                                 .collect(),
                             None => BTreeSet::new(),
                         };
@@ -482,7 +488,8 @@ mod bounded {
                     }
                 }
                 let kept: BTreeSet<usize> = records.iter().map(|r| r.highest_tp).collect();
-                assert_eq!(live.as_slice(), kept.iter().copied().collect::<Vec<_>>().as_slice(), "{script:?}");
+                let members: Vec<usize> = live.members().map(|(tp, ())| tp).collect();
+                assert_eq!(members, kept.iter().copied().collect::<Vec<_>>(), "{script:?}");
                 assert_eq!(live.band_edge(), band_edge(&records, min, max), "{script:?}");
             }
             cases += 1;
@@ -526,11 +533,12 @@ mod bounded {
                 Live::Eventually(k) => k.update(obs, range),
             }
         }
-        fn parked(&self) -> &[usize] {
-            match self {
-                Live::Once(k) => k.parked.as_slice(),
-                Live::Eventually(k) => k.parked.as_slice(),
-            }
+        fn parked(&self) -> BTreeSet<usize> {
+            let parked = match self {
+                Live::Once(k) => &k.parked,
+                Live::Eventually(k) => &k.parked,
+            };
+            parked.members().map(|(tp, ())| tp).collect()
         }
     }
 
@@ -605,7 +613,7 @@ mod bounded {
         let mut dead: BTreeSet<usize> = BTreeSet::new();
         let mut dropped = false;
         for (i, &event) in events.iter().enumerate() {
-            let agree = live.parked().iter().copied().collect::<BTreeSet<usize>>() == frozen.parked();
+            let agree = live.parked() == frozen.parked();
             dropped |= !agree;
             let (l, f) = match event {
                 Event::Ts(tp) => {
@@ -638,7 +646,7 @@ mod bounded {
         live_out.sort_unstable();
         frozen_out.sort_unstable();
         tally.scripts += 1;
-        dropped |= live.parked().iter().copied().collect::<BTreeSet<usize>>() != frozen.parked();
+        dropped |= live.parked() != frozen.parked();
         tally.with_dead += dropped as usize;
         tally.probed_dead += (!dead.is_empty()) as usize;
         tally.differ += (live_out != frozen_out) as usize;

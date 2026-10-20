@@ -1,4 +1,4 @@
-use crate::operators::data_structures::runs::parked::{ParkedPoints, Probe};
+use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
 use crate::operators::data_structures::runs::record::{check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
@@ -169,13 +169,13 @@ pub fn init_overlap_free_future_next(
 /// known well enough yet.
 pub struct NextSatisfactionsGeneral {
     pub(crate) satisfactions: Vec<NextSat>,
-    pub(crate) parked: ParkedPoints,
+    pub(crate) parked: Parked,
     pub(crate) interval: TimeInterval,
 }
 
 impl NextSatisfactionsGeneral {
     pub fn new(interval: TimeInterval) -> NextSatisfactionsGeneral {
-        NextSatisfactionsGeneral { satisfactions: Vec::new(), parked: ParkedPoints::new(), interval }
+        NextSatisfactionsGeneral { satisfactions: Vec::new(), parked: Parked::new(), interval }
     }
 }
 
@@ -238,7 +238,7 @@ pub struct BetaSatisfaction0Inf {
 #[derive(Clone, Debug)]
 pub struct BetaSatisfactionA {
     pub(crate) satisfactions: Vec<FutureSatA>,
-    pub(crate) parked: ParkedPoints,
+    pub(crate) parked: Parked,
     pub(crate) min_tp: Option<usize>,
     pub(crate) max_tp: Option<usize>,
     pub(crate) interval: TimeInterval,
@@ -246,7 +246,7 @@ pub struct BetaSatisfactionA {
 
 impl BetaSatisfactionA {
     pub fn new(interval: TimeInterval) -> BetaSatisfactionA {
-        BetaSatisfactionA { satisfactions: Vec::new(), parked: ParkedPoints::new(), min_tp: None, max_tp: None, interval }
+        BetaSatisfactionA { satisfactions: Vec::new(), parked: Parked::new(), min_tp: None, max_tp: None, interval }
     }
 
     /// The beta at `tp` against the timestamps known now (`variant_a_b::probe`).
@@ -257,7 +257,7 @@ impl BetaSatisfactionA {
     /// Drops the parked betas no timestamp still to come can place.
     fn drop_dead_parked(&mut self, obs_seq: &mut ObservationSequence) {
         let interval = self.interval;
-        self.parked.drop_dead(|tp| probe(tp, interval, obs_seq));
+        self.parked.drop_dead(one_by_one(|tp| probe(tp, interval, obs_seq)));
     }
 }
 
@@ -446,13 +446,13 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
     }
 
     fn first_parked(&self) -> Option<usize> {
-        self.parked.first()
+        self.parked.first().map(|(p, ())| p)
     }
 
     /// Below the kept history the sequence answers with its first segment, a
     /// dated one: a beta there counts as dated.
     fn first_parked_undated(&self, obs_seq: &ObservationSequence) -> Option<usize> {
-        self.parked.as_slice().iter().copied().find(|tp| match obs_seq.interval_at(*tp) {
+        self.parked.members().map(|(tp, ())| tp).find(|tp| match obs_seq.interval_at(*tp) {
             InfinityIntervals::Literal(..) => false,
             segment => inside_tp(&segment, *tp),
         })
@@ -632,8 +632,8 @@ fn clean_up_a_b(
 }
 
 // A bounded EVENTUALLY key's runs are well-formed between operations (those
-// of a window starting above 0 not yet, below); its parked points check
-// themselves (`ParkedPoints`).
+// of a window starting above 0 not yet, below); its parked betas check
+// themselves (`Parked`).
 
 impl CheckedRuns for BetaSatisfaction0 {
     fn check(&self) {

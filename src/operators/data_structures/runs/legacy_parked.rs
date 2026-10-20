@@ -1,13 +1,16 @@
 //! The parked lists that [`super::parked`] replaced, frozen as they were:
 //! those of PREVIOUS and NEXT with their clean-ups at 0a4d1528, those of the
 //! bounded ONCE and EVENTUALLY windows starting above 0 with their park and
-//! release at 1260fd0f. Oracles only: the tests in `parked_tests` compare
-//! the operators' key structures with them on every small script.
+//! release at 1260fd0f; and the parked points that the parked runs replaced,
+//! with the four operators' park, release and clean-up of them, at ddfbb769
+//! (`points`). Oracles only: the tests in `parked_tests` compare the
+//! operators' key structures with the parked lists on every small script,
+//! the tests of `parked` the parked runs with the parked points.
 //!
-//! Each module is its file verbatim, over a copy of the key structure it
-//! held (the same fields; the PREVIOUS and NEXT parked lists sorted vectors
-//! of time points, the ONCE and EVENTUALLY ones sorted vectors of records
-//! with the bounds of the band's fast reject).
+//! Each module of a parked list is its file verbatim, over a copy of the key
+//! structure it held (the same fields; the PREVIOUS and NEXT parked lists
+//! sorted vectors of time points, the ONCE and EVENTUALLY ones sorted vectors
+//! of records with the bounds of the band's fast reject).
 
 #![allow(clippy::all)]
 
@@ -954,4 +957,195 @@ pub mod eventually_a_b {
             (Some(i), Some(j)) => Some(i.start..j.end),
         }
     }
+}
+
+/// The parked points that [`super::parked::Parked`] replaced
+/// (`runs/parked.rs`), and how the four operators that kept them released
+/// them, as they were at ddfbb769. Those operators parked a waiting beta with
+/// `ParkedPoints::park` and cleaned up with `ParkedPoints::drop_dead`. The
+/// band the points read is the band over record lists frozen in `legacy`,
+/// the one of that time.
+pub mod points {
+    use crate::operators::data_structures::runs::legacy::band::band_span;
+    use crate::operators::data_structures::runs::parked::Probe;
+    use crate::operators::data_structures::runs::record::{Band, BetaRecord, RunKey};
+    use std::ops::Range;
+
+    /// PREVIOUS and NEXT on a time message (`prev_general_update`,
+    /// `next_general_update`).
+    pub fn release_within<P>(
+        parked: &mut ParkedPoints,
+        relevant_tp: Range<usize>,
+        probe: impl FnMut(usize) -> Probe<P>,
+    ) -> Vec<(usize, P)> {
+        // the parked points from the range's start up to its end, both included
+        let span = parked.within(relevant_tp.start, relevant_tp.end);
+        parked.release(span, probe)
+    }
+
+    /// ONCE and EVENTUALLY with a window `[a, b]`, `a > 0`, on a time message
+    /// (`update_variant_a_b`).
+    pub fn release_band<P>(
+        parked: &mut ParkedPoints,
+        relevant_tp: Range<usize>,
+        probe: impl FnMut(usize) -> Probe<P>,
+    ) -> Vec<(usize, P)> {
+        match parked.band(relevant_tp.start, relevant_tp.end) {
+            Some(indices) => parked.release(indices, probe),
+            None => Vec::new(),
+        }
+    }
+
+    /// The parked time points of one key, ascending, each once.
+    ///
+    /// A beta that arrives twice at the same time point (an operator upstream
+    /// can emit a position twice) is parked once: a probe answers both the same.
+    ///
+    /// PREVIOUS and NEXT release the points inside a band of time points
+    /// ([`ParkedPoints::within`]). ONCE and EVENTUALLY release by the band rule
+    /// of their run lists ([`ParkedPoints::band`]): the band skips the list when
+    /// it lies outside the span of the points parked since the list was last
+    /// empty, a span that a leaving point does not narrow; inside that span, a
+    /// band that meets no point selects the last point below it or the first
+    /// above it ([`Band::Witnesses`]).
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct ParkedPoints {
+        points: Vec<usize>,
+        /// The lowest and the highest point parked since the list was last
+        /// empty; `None` exactly when the list is empty.
+        span: Option<(usize, usize)>,
+    }
+
+    impl ParkedPoints {
+        pub fn new() -> ParkedPoints {
+            ParkedPoints::default()
+        }
+
+        /// No point waits: with no run left either, the key is finished.
+        pub fn is_empty(&self) -> bool {
+            self.points.is_empty()
+        }
+
+        pub fn len(&self) -> usize {
+            self.points.len()
+        }
+
+        /// The earliest parked point.
+        pub fn first(&self) -> Option<usize> {
+            self.points.first().copied()
+        }
+
+        /// The parked points, ascending.
+        pub fn as_slice(&self) -> &[usize] {
+            &self.points
+        }
+
+        /// Parks `tp`; a point that is parked already stays parked once.
+        pub fn park(&mut self, tp: usize) {
+            if let Err(at) = self.points.binary_search(&tp) {
+                self.points.insert(at, tp);
+            }
+            self.span = Some(self.span.map_or((tp, tp), |(lo, hi)| (lo.min(tp), hi.max(tp))));
+            self.changed();
+        }
+
+        /// Whether the band `[lo, hi]` skips the list (see the type).
+        pub fn band_rejects(&self, lo: usize, hi: usize) -> bool {
+            self.span.map_or(true, |(first, last)| hi < first || lo > last)
+        }
+
+        /// An edge such that every band starting above it skips the list: the
+        /// top of the span, 0 for an empty list.
+        pub fn band_edge(&self) -> usize {
+            self.span.map_or(0, |(_, last)| last)
+        }
+
+        /// The points the band `[lo, hi]` selects (see the type), as an index
+        /// range for [`ParkedPoints::release`].
+        pub fn band(&self, lo: usize, hi: usize) -> Option<Range<usize>> {
+            if self.band_rejects(lo, hi) {
+                return None;
+            }
+            band_span(&self.points, Band::Witnesses, lo, hi)
+        }
+
+        /// The points in `[lo, hi]`, as an index range.
+        pub fn within(&self, lo: usize, hi: usize) -> Range<usize> {
+            let from = self.points.partition_point(|p| *p < lo);
+            let to = self.points.partition_point(|p| *p <= hi);
+            from..to.max(from)
+        }
+
+        /// Probes the points at the index range `indices`, ascending: a placed
+        /// or a dead point leaves the list, a waiting one stays. Returns the
+        /// placed points, each with what placing it needs, ascending.
+        pub fn release<P>(&mut self, indices: Range<usize>, mut probe: impl FnMut(usize) -> Probe<P>) -> Vec<(usize, P)> {
+            let mut placed = Vec::new();
+            let mut kept = indices.start;
+            for at in indices.clone() {
+                let tp = self.points[at];
+                match probe(tp) {
+                    Probe::Placed(p) => placed.push((tp, p)),
+                    Probe::Waiting => {
+                        self.points[kept] = tp;
+                        kept += 1;
+                    }
+                    Probe::Dead => {}
+                }
+            }
+            self.points.drain(kept..indices.end);
+            self.changed();
+            placed
+        }
+
+        /// Probes every point and drops the dead ones (the clean-up). A placed
+        /// point stays: the clean-up emits nothing, an update that reaches the
+        /// point places it.
+        pub fn drop_dead<P>(&mut self, mut probe: impl FnMut(usize) -> Probe<P>) {
+            self.points.retain(|tp| !matches!(probe(*tp), Probe::Dead));
+            self.changed();
+        }
+
+        /// Ends every change: a list left empty forgets its span, then the
+        /// check.
+        fn changed(&mut self) {
+            if self.points.is_empty() {
+                self.span = None;
+            }
+            self.check();
+        }
+
+        /// The points ascend strictly and lie in the span, which is unset exactly
+        /// when no point is left (checked in debug builds, in the library's unit
+        /// tests and under the `checks` feature).
+        #[inline(always)]
+        fn check(&self) {
+            #[cfg(any(test, debug_assertions, feature = "checks"))]
+            {
+                if let Some(i) = self.points.windows(2).position(|p| p[0] >= p[1]) {
+                    panic!("parked points {} and {} at {i} and {} do not ascend", self.points[i], self.points[i + 1], i + 1);
+                }
+                match (self.points.first(), self.points.last(), self.span) {
+                    (None, None, None) => {}
+                    (Some(first), Some(last), Some((lo, hi))) if lo <= *first && *last <= hi => {}
+                    (first, last, span) => panic!("parked points from {first:?} to {last:?} with the span {span:?}"),
+                }
+            }
+        }
+    }
+
+    /// A parked point is a record of the one beta at it, for the band rule of
+    /// the run lists.
+    impl RunKey for usize {
+        fn search_key(&self) -> usize {
+            *self
+        }
+    }
+
+    impl BetaRecord for usize {
+        fn witnesses(&self) -> (usize, usize) {
+            (*self, *self)
+        }
+    }
+
 }

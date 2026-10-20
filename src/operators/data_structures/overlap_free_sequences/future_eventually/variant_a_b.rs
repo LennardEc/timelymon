@@ -1,11 +1,12 @@
 use std::ops::Range;
+use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionA};
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
 use crate::operators::data_structures::runs::fold::{fold_grouped, insert_run, Pending};
-use crate::operators::data_structures::runs::parked::Probe;
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe};
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::runs::rules::Eventually;
 use crate::operators::data_structures::overlap_free_sequences::types::FutureSatA;
@@ -24,7 +25,7 @@ pub fn insert_variant_a_b(
     match probe(tp, time_interval, obs_seq) {
         Probe::Placed(reach) => eventually_insert_a_b(betas, tp, reach.start, reach.end),
         Probe::Waiting => {
-            betas.parked.park(tp);
+            betas.parked.park(Run::point(tp), ());
             vec![]
         }
         Probe::Dead => vec![],
@@ -71,16 +72,21 @@ pub fn update_variant_a_b(
         betas.min_tp,
         betas.max_tp,
     );
-    let parked = betas.parked.band(relevant_tp.start, relevant_tp.end);
+    let parked = if betas.parked.band_rejects(relevant_tp.start, relevant_tp.end) {
+        None
+    } else {
+        betas.parked.band(Band::Witnesses, relevant_tp.start, relevant_tp.end)
+    };
 
     // the runs first, then the parked betas the band places
     let mut res = match sats {
         Some(span) => process_time_eventually_a_b(betas, time_interval, obs_seq, span),
         None => Vec::new(),
     };
-    if let Some(indices) = parked {
-        for (tp, reach) in betas.parked.release(indices, |tp| probe(tp, time_interval, obs_seq)) {
-            res.append(&mut eventually_insert_a_b(betas, tp, reach.start, reach.end));
+    if let Some(members) = parked {
+        let placed = betas.parked.release(members, one_by_one(|tp| probe(tp, time_interval, obs_seq)));
+        for (beta, reach) in placed {
+            res.append(&mut eventually_insert_a_b(betas, beta.betas.lo, reach.start, reach.end));
         }
     }
     res

@@ -1,10 +1,11 @@
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::CleanUpReport;
+use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervalsReturn, ObservationSequence, TimeSeq,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::PrevSatisfactionsGeneral;
 use crate::operators::data_structures::overlap_free_sequences::types::PrevSatA;
-use crate::operators::data_structures::runs::parked::Probe;
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe};
 use crate::operators::data_structures::runs::record::neighbours;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
@@ -21,7 +22,7 @@ pub fn prev_general_insert(
     match probe(tp, time_interval, obs_seq) {
         Probe::Placed(()) => insert_into_sats(&mut betas.satisfactions, tp),
         Probe::Waiting => {
-            betas.parked.park(tp);
+            betas.parked.park(Run::point(tp), ());
             vec![]
         }
         Probe::Dead => vec![],
@@ -136,13 +137,15 @@ pub fn prev_general_update(
     relevant_tp: Range<usize>,
 ) -> Vec<Range<usize>> {
     // the parked points from the range's start up to its end, both included
-    let span = betas.parked.within(relevant_tp.start, relevant_tp.end);
+    let Some(members) = betas.parked.within(relevant_tp.start, relevant_tp.end) else {
+        return vec![];
+    };
     let satisfactions = &mut betas.satisfactions;
     betas
         .parked
-        .release(span, |tp| probe(tp, time_interval, obs_seq))
+        .release(members, one_by_one(|tp| probe(tp, time_interval, obs_seq)))
         .into_iter()
-        .flat_map(|(tp, ())| insert_into_sats(satisfactions, tp))
+        .flat_map(|(placed, ())| insert_into_sats(satisfactions, placed.betas.lo))
         .collect()
 }
 
@@ -176,7 +179,7 @@ pub fn clean_up(
     }
 
     let interval = betas.interval;
-    betas.parked.drop_dead(|tp| probe(tp, interval, obs_seq));
+    betas.parked.drop_dead(one_by_one(|tp| probe(tp, interval, obs_seq)));
     let runs_left = match up_opt {
         Some(up) => up + 1 < betas.satisfactions.len(),
         None => !betas.satisfactions.is_empty(),

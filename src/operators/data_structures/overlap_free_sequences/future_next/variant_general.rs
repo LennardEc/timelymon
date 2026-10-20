@@ -1,7 +1,8 @@
 use std::ops::Range;
+use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::NextSatisfactionsGeneral;
-use crate::operators::data_structures::runs::parked::Probe;
+use crate::operators::data_structures::runs::parked::{one_by_one, Probe};
 use crate::operators::data_structures::runs::record::neighbours;
 use crate::operators::data_structures::overlap_free_sequences::types::{NextSat};
 use crate::operators::data_structures::types::CleanUp;
@@ -20,7 +21,7 @@ pub fn next_general_insert(
     match probe(tp, time_interval, obs_seq) {
         Probe::Placed(()) => insert_into_sats(&mut betas.satisfactions, tp),
         Probe::Waiting => {
-            betas.parked.park(tp);
+            betas.parked.park(Run::point(tp), ());
             vec![]
         }
         Probe::Dead => vec![],
@@ -137,10 +138,12 @@ pub fn next_general_update(
     relevant_tp: Range<usize>,
 ) -> Vec<Range<usize>> {
     // the parked points from the range's start up to its end, both included
-    let span = betas.parked.within(relevant_tp.start, relevant_tp.end);
+    let Some(members) = betas.parked.within(relevant_tp.start, relevant_tp.end) else {
+        return Vec::new();
+    };
     let mut result = Vec::new();
-    for (unparked_tp, ()) in betas.parked.release(span, |tp| probe(tp, time_interval, obs_seq)) {
-        result.append(&mut insert_into_sats(&mut betas.satisfactions, unparked_tp))
+    for (unparked, ()) in betas.parked.release(members, one_by_one(|tp| probe(tp, time_interval, obs_seq))) {
+        result.append(&mut insert_into_sats(&mut betas.satisfactions, unparked.betas.lo))
     }
     result
 }
@@ -174,7 +177,7 @@ pub fn clean_up(
     }
 
     let interval = betas.interval;
-    betas.parked.drop_dead(|tp| probe(tp, interval, obs_seq));
+    betas.parked.drop_dead(one_by_one(|tp| probe(tp, interval, obs_seq)));
     if let Some(up) = opt_up {
         let _ = betas.satisfactions.drain(0..=up);
     }
