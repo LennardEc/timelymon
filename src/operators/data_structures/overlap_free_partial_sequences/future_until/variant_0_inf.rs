@@ -18,7 +18,9 @@ use crate::operators::data_structures::runs::range_insert::{Placement, Subscribe
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 
 /// Every beta holds a record: its positions run from the start of the alpha
-/// stretch before it to the beta.
+/// stretch before it to the beta. Inside a piece of the alpha runs
+/// (`alike_until`) those starts are equal or move with the betas, so the
+/// records rise with the betas.
 impl SubscriberKey for BetaAlphaSequence0Inf {
     type Entry = FutureSats0;
     type Rules = Until;
@@ -32,6 +34,11 @@ impl SubscriberKey for BetaAlphaSequence0Inf {
     fn place(alpha: &Self::Shared<'_>, tp: usize, _obs_seq: &mut ObservationSequence) -> Placement<FutureSat0, ()> {
         let seq_low = insert_beta_relevant_sequence(alpha, tp).minimum_of();
         Placement::Places(init_sat_0(tp, seq_low, seq_low, tp))
+    }
+
+    /// A beta's record reads the alpha stretch before it.
+    fn alike_until(alpha: &Self::Shared<'_>, from: usize, to: usize, _obs_seq: &mut ObservationSequence) -> usize {
+        to.min(alpha.piece_end(from))
     }
 }
 

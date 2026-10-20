@@ -1,5 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
-use crate::operators::data_structures::runs::range_insert::{first_time_point, insert_ranges, PerPoint, SubscriberKey};
+use crate::operators::data_structures::runs::range_insert::{first_time_point, insert_ranges, PerPoint, SubscriberBetas, SubscriberKey};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
@@ -26,20 +26,22 @@ pub trait OverlapFreePartialSequencesPast {
         cut: &SettledCut,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    fn insert_alpha(
-        self: &mut Self,
-        tp: usize,
-        obs_seq: &mut ObservationSequence,
-    ) -> Vec<(Valuation, Vec<Range<usize>>)>;
-    /// The alphas of `ranges`, inserted as `insert_alpha` takes them, one by
-    /// one, ranges in order (`insert_ranges`); the first of them, if any.
-    /// An alpha's insert emits no position.
-    fn insert_alphas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Option<usize> {
-        let alpha = |tp, obs: &mut ObservationSequence| {
-            self.insert_alpha(tp, obs);
-            Vec::new()
-        };
-        insert_ranges(&mut PerPoint(alpha), ranges, obs_seq);
+    /// The alphas the key knows. An alpha's insert takes its time point into
+    /// them and changes nothing else (`insert_alpha`, `insert_alphas`).
+    fn alphas(&mut self) -> &mut AntiPartialSequence;
+    /// The alpha at `tp`, which goes into the key's alphas alone; it emits no
+    /// position.
+    fn insert_alpha(&mut self, tp: usize, _obs_seq: &mut ObservationSequence) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        self.alphas().insert(tp);
+        Vec::new()
+    }
+    /// The alphas of `ranges`, a range at a time
+    /// (`AntiPartialSequence::insert_ranges`), which leaves the key as
+    /// `insert_alpha` taking them one by one, ranges in order, does; the
+    /// first of them, if any (`first_time_point`). An alpha's insert emits no
+    /// position.
+    fn insert_alphas(&mut self, ranges: &[TransmissionRange], _obs_seq: &mut ObservationSequence) -> Option<usize> {
+        self.alphas().insert_ranges(ranges);
         first_time_point(ranges)
     }
     fn insert_beta(
@@ -267,13 +269,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         self.checked(out)
     }
 
-    fn insert_alpha(
-        self: &mut Self,
-        tp: usize,
-        _obs_seq: &mut ObservationSequence,
-    ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_inf::insert_alpha_variant_0_inf(self, tp);
-        self.checked(vec![])
+    fn alphas(&mut self) -> &mut AntiPartialSequence {
+        &mut self.satisfactions
     }
 
     fn insert_beta(
@@ -283,6 +280,17 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
         let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
+        self.checked(out)
+    }
+
+    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    fn insert_betas(
+        &mut self,
+        tuple: &Valuation,
+        ranges: &[TransmissionRange],
+        obs_seq: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
+        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
         self.checked(out)
     }
 
@@ -336,13 +344,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         self.checked(out)
     }
 
-    fn insert_alpha(
-        self: &mut Self,
-        tp: usize,
-        _obs_seq: &mut ObservationSequence,
-    ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_0_b::insert_alpha_variant_0_b(self, tp);
-        self.checked(vec![])
+    fn alphas(&mut self) -> &mut AntiPartialSequence {
+        &mut self.satisfactions
     }
 
     fn insert_beta(
@@ -352,6 +355,17 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
         let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
+        self.checked(out)
+    }
+
+    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    fn insert_betas(
+        &mut self,
+        tuple: &Valuation,
+        ranges: &[TransmissionRange],
+        obs_seq: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
+        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
         self.checked(out)
     }
 
@@ -412,13 +426,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         self.checked(out)
     }
 
-    fn insert_alpha(
-        self: &mut Self,
-        tp: usize,
-        _obs_seq: &mut ObservationSequence,
-    ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_b::insert_alpha_variant_a_b(self, tp);
-        self.checked(vec![])
+    fn alphas(&mut self) -> &mut AntiPartialSequence {
+        &mut self.satisfactions
     }
 
     fn insert_beta(
@@ -481,13 +490,8 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         self.checked(out)
     }
 
-    fn insert_alpha(
-        self: &mut Self,
-        tp: usize,
-        _obs_seq: &mut ObservationSequence,
-    ) -> Vec<(Valuation, Vec<Range<usize>>)> {
-        variant_a_inf::insert_alpha_variant_a_inf(self, tp);
-        self.checked(vec![])
+    fn alphas(&mut self) -> &mut AntiPartialSequence {
+        &mut self.satisfactions
     }
 
     fn insert_beta(

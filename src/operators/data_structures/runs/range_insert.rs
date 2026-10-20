@@ -23,7 +23,9 @@
 //! of the list alone goes in by the records of its first and its last beta
 //! ([`extend_alone`]). SINCE, UNTIL and their negations do so per subscriber,
 //! through a view of the fields of the key that its subscribers share and of
-//! the subscriber's own entry ([`Subscriber`], [`SubscriberKey`]).
+//! the subscriber's own entry ([`Subscriber`], [`SubscriberKey`]); a beta of
+//! a subscriber without an entry goes in on its own, through the per-point
+//! insert, which creates the entry ([`SubscriberBetas`]).
 
 use crate::building_blocks::fast_hash::FastMap;
 use crate::core::gallop::prefix_end;
@@ -251,11 +253,12 @@ pub(crate) trait RecordInsert {
     fn parked_mut(&mut self) -> Option<&mut Parked<Self::Bound>>;
 
     /// The last time point of `[from, to]` up to which the per-point insert
-    /// gets the answers of the timestamp queries of the betas from `from` on
-    /// in one form (`ObservationSequence::window_piece_end`): inside it their
-    /// records rise with them, so whether each of them extends one run of the
-    /// list alone holds on a prefix of it. By default `from`: every beta goes
-    /// in on its own.
+    /// gets the answers of the queries it asks for the betas from `from` on
+    /// in one form, those about timestamps
+    /// (`ObservationSequence::window_piece_end`) and those about the alpha
+    /// runs (`PartialSequence::piece_end`): inside it their records rise with
+    /// them, so whether each of them extends one run of the list alone holds
+    /// on a prefix of it. By default `from`: every beta goes in on its own.
     fn alike_until(&mut self, from: usize, _to: usize, _obs: &mut ObservationSequence) -> usize {
         from
     }
@@ -385,6 +388,12 @@ pub(crate) trait SubscriberKey: Sized {
     /// default nothing.
     fn fold(_shared: &mut Self::Shared<'_>, _tp: usize, _p: &EntryPlacement<Self::Entry>) {}
 
+    /// [`RecordInsert::alike_until`] for the betas of a subscriber, whose
+    /// records read the shared fields and the timestamps; by default `from`.
+    fn alike_until(_shared: &Self::Shared<'_>, from: usize, _to: usize, _obs: &mut ObservationSequence) -> usize {
+        from
+    }
+
     /// The beta at `tp` of the subscriber `tuple`, as the per-point insert
     /// takes it, through the subscriber's view. The first beta of a subscriber
     /// goes into a new entry, which the subscriber keeps unless the beta
@@ -441,6 +450,39 @@ impl<'a, K: SubscriberKey + 'a> RecordInsert for Subscriber<'a, K> {
 
     fn parked_mut(&mut self) -> Option<&mut Parked<Self::Bound>> {
         self.entry.parked_mut()
+    }
+
+    fn alike_until(&mut self, from: usize, to: usize, obs: &mut ObservationSequence) -> usize {
+        K::alike_until(&self.key, from, to, obs)
+    }
+}
+
+/// The betas of the subscriber `tuple` of a key, as the range-insert driver
+/// takes them.
+pub(crate) struct SubscriberBetas<'a, K> {
+    pub(crate) key: &'a mut K,
+    pub(crate) tuple: &'a Valuation,
+}
+
+/// A beta of a subscriber without an entry goes in on its own, through the
+/// per-point insert, which creates the entry
+/// ([`SubscriberKey::insert_subscriber_beta`]). Once the subscriber has an
+/// entry, its alike runs are those of its view ([`Subscriber`]).
+impl<K: SubscriberKey> RangeInsert for SubscriberBetas<'_, K> {
+    fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.key.insert_subscriber_beta(self.tuple, tp, obs)
+    }
+
+    fn run_from(&mut self, from: usize, to: usize, obs: &mut ObservationSequence) -> Option<Alike> {
+        let (key, subscribers) = self.key.split();
+        let entry = subscribers.get_mut(self.tuple)?;
+        Subscriber::<K> { key, entry }.run_from(from, to, obs)
+    }
+
+    fn insert_alike(&mut self, a: Alike, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        let (key, subscribers) = self.key.split();
+        let entry = subscribers.get_mut(self.tuple).expect("an alike run of a subscriber with an entry");
+        Subscriber::<K> { key, entry }.insert_alike(a, obs)
     }
 }
 

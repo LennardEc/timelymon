@@ -20,7 +20,9 @@ use crate::types::{Intervals, TransmissionRange, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
 /// Every beta holds a record: its positions run from the beta to the end of
-/// the alpha stretch after it.
+/// the alpha stretch after it. Inside a piece of the alpha runs
+/// (`alike_until`) those ends are equal or move with the betas, so the
+/// records rise with the betas.
 impl SubscriberKey for BetaAlphaSequence0Inf {
     type Entry = PastSats0;
     type Rules = Since;
@@ -37,6 +39,11 @@ impl SubscriberKey for BetaAlphaSequence0Inf {
             Literal(a) => (a, a),
         };
         Placement::Places(init_sat_0(tp, low, up, up))
+    }
+
+    /// A beta's record reads the alpha stretch after it.
+    fn alike_until(alpha: &Self::Shared<'_>, from: usize, to: usize, _obs_seq: &mut ObservationSequence) -> usize {
+        to.min(alpha.piece_end(from))
     }
 }
 

@@ -18,10 +18,6 @@ use crate::operators::data_structures::runs::range_insert::{Placement, Subscribe
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 
-pub fn insert_alpha_variant_a_b(betas: &mut NegativeBetaAlphaSequenceAB, alpha_tp: usize) {
-    betas.satisfactions.insert(alpha_tp);
-}
-
 /// Every beta parks (`negated_beta_a`).
 impl SubscriberKey for NegativeBetaAlphaSequenceAB {
     type Entry = FutureSatsA;

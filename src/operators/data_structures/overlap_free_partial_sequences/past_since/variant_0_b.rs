@@ -23,7 +23,9 @@ use crate::types::Intervals::{Interval};
 
 /// Every beta holds a record: its positions run from the beta up to the
 /// last time point that both its window and the alpha stretch after it
-/// reach.
+/// reach. Inside a piece (`alike_until`) the last time points that the
+/// betas' windows reach are equal or move with the betas, and so are the
+/// ends of their alpha stretches, so the records rise with the betas.
 impl SubscriberKey for BetaAlphaSequence0 {
     type Entry = PastSats0;
     type Rules = Since;
@@ -45,6 +47,13 @@ impl SubscriberKey for BetaAlphaSequence0 {
         if let Placement::Places(sat) = p {
             **seq_ceiling = (**seq_ceiling).max(sat.seq);
         }
+    }
+
+    /// A beta's record reads the alpha stretch after it, the timestamp of
+    /// its time point and that of the last time point its timestamp plus b
+    /// reaches.
+    fn alike_until((alpha, interval, _): &Self::Shared<'_>, from: usize, to: usize, obs_seq: &mut ObservationSequence) -> usize {
+        obs_seq.window_piece_end(from, to, &[0, interval.get_raw_end() as isize]).min(alpha.piece_end(from))
     }
 }
 

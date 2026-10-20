@@ -15,11 +15,8 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::Pa
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSats0;
 use crate::operators::data_structures::runs::rules::Since;
 
-pub fn insert_alpha_variant_0_inf(betas: &mut NegativeBetaAlphaSequence0Inf, alpha_tp: usize) {
-    betas.satisfactions.insert(alpha_tp);
-}
-
-/// Every beta holds the record of its own position (`negated_beta_0`).
+/// Every beta holds the record of its own position (`negated_beta_0`), so
+/// the records rise with the betas.
 impl SubscriberKey for NegativeBetaAlphaSequence0Inf {
     type Entry = PastSats0;
     type Rules = Since;
@@ -38,6 +35,11 @@ impl SubscriberKey for NegativeBetaAlphaSequence0Inf {
     /// must be scanned again by `compute_beta`: the cursor lowers to it.
     fn fold(scan_cursor: &mut Self::Shared<'_>, tp: usize, _p: &Placement<PastSat0, ()>) {
         **scan_cursor = (**scan_cursor).min(tp);
+    }
+
+    /// A beta's record reads neither the timestamps nor the alphas.
+    fn alike_until(_: &Self::Shared<'_>, _from: usize, to: usize, _obs_seq: &mut ObservationSequence) -> usize {
+        to
     }
 }
 

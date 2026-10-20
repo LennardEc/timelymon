@@ -237,6 +237,28 @@ impl PartialSequence {
         anchors
     }
 
+    /// The last time point of the piece that holds `from`: a piece ends right
+    /// before the first time point above `from` that lies within two of a
+    /// run's first or last time point, the only places where the readers of
+    /// the alpha stretches next to a beta change their form. Every beta of a
+    /// piece reads the alpha stretch after it (`get_seq_suffix`) and the one
+    /// before it (`get_seq_prefix`) in the form the beta at `from` reads them:
+    /// no stretch, or a stretch each of whose ends is the beta itself or one
+    /// time point for the whole piece. `usize::MAX` when every run ends two or
+    /// more time points below `from`.
+    pub(crate) fn piece_end(&self, from: usize) -> usize {
+        // the runs are disjoint and ascending, so their first and last time
+        // points ascend too, and the first of them that is not two or more
+        // below `from` is the one whose neighbourhood comes first above `from`
+        let first = self.satisfactions.partition_point(|run| run.maximum_of().saturating_add(2) <= from);
+        let Some(run) = self.satisfactions.get(first) else {
+            return usize::MAX;
+        };
+        let (start, end) = run.flatten();
+        let edge = if start.saturating_add(2) > from { start } else { end };
+        from.max(edge.saturating_sub(3))
+    }
+
     // cutoff at tp but do not connect
     pub(crate) fn get_suffix(&self, tp: usize) -> Option<Intervals> {
         let index = find_index_neg(&self.satisfactions, tp)?;
@@ -602,6 +624,53 @@ mod test {
             failures.len().min(10),
             failures.iter().take(10).join("\n  ")
         );
+    }
+
+    /// Every time point of a piece (`piece_end`) reads the alpha stretch
+    /// after it (`get_seq_suffix`) and the one before it (`get_seq_prefix`)
+    /// in the form the piece's first time point reads them: no stretch, or a
+    /// stretch each of whose ends is the time point itself or one time point
+    /// for the whole piece. Every set of alphas on 0..12, built by inserts,
+    /// also after a clean-up, and the pieces from every time point of 0..=16.
+    #[test]
+    fn a_piece_reads_the_alpha_stretches_next_to_it_in_one_form() {
+        #[derive(Debug, PartialEq)]
+        enum End {
+            Itself,
+            At(usize),
+        }
+        let form = |stretch: Option<Intervals>, tp: usize| {
+            let end = |e: usize| if e == tp { End::Itself } else { End::At(e) };
+            stretch.map(|s| {
+                let (lo, hi) = s.flatten();
+                (end(lo), end(hi))
+            })
+        };
+        // time points that read alike with the first of their piece
+        let mut alike = 0;
+        for set in 0u32..(1 << 12) {
+            let mut built = PartialSequence::empty();
+            for tp in (0..12).filter(|tp| set >> tp & 1 == 1) {
+                built.insert(tp);
+            }
+            for cleaned in [None, Some(set as usize % 7)] {
+                let mut p = built.clone();
+                if let Some(x) = cleaned {
+                    p.clean_up(x);
+                }
+                for from in 0..=16 {
+                    let end = p.piece_end(from);
+                    assert!(end >= from, "the piece from {from} ends at {end} over {:?}", p.satisfactions);
+                    for tp in from..=end.min(20) {
+                        let ctx = || format!("{tp} in the piece {from}..={end} over {:?}", p.satisfactions);
+                        assert_eq!(form(p.get_seq_suffix(tp), tp), form(p.get_seq_suffix(from), from), "after: {}", ctx());
+                        assert_eq!(form(p.get_seq_prefix(tp), tp), form(p.get_seq_prefix(from), from), "before: {}", ctx());
+                    }
+                    alike += end.min(20) - from;
+                }
+            }
+        }
+        assert!(alike > 100_000, "{alike} time points read alike with the first of their piece");
     }
 
     #[test]

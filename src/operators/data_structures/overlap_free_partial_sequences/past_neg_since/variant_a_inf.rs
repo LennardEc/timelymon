@@ -17,10 +17,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::Pa
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
 use crate::operators::data_structures::runs::rules::Since;
 
-pub fn insert_alpha_variant_a_inf(betas: &mut NegativeBetaAlphaSequenceAInf, alpha_tp: usize) {
-    betas.satisfactions.insert(alpha_tp);
-}
-
 /// Every beta parks (`negated_beta_a`).
 impl SubscriberKey for NegativeBetaAlphaSequenceAInf {
     type Entry = PastSatsA;

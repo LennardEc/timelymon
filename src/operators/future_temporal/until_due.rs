@@ -176,10 +176,7 @@ pub(crate) fn hole_at_or_above(seq: &PartialSequence, tp: usize) -> usize {
 /// the final unbounded run.
 fn absence_run(seq: &AntiPartialSequence, tp: usize) -> Option<(usize, Option<usize>)> {
     let runs = &seq.satisfactions;
-    let low = |r: &AntiIntervals| match r {
-        AntiIntervals::Literal(a) | AntiIntervals::Interval(a, _) | AntiIntervals::InfInterval(a) => *a,
-    };
-    let i = runs.partition_point(|r| low(r) <= tp).checked_sub(1)?;
+    let i = runs.partition_point(|r| r.low() <= tp).checked_sub(1)?;
     match runs[i] {
         AntiIntervals::Literal(a) => (tp == a).then_some((a, Some(a))),
         AntiIntervals::Interval(a, b) => (tp <= b).then_some((a, Some(b))),

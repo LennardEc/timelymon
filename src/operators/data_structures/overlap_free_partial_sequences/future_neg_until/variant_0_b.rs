@@ -1,7 +1,7 @@
 use std::ops::Range;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
-use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiSatisfactionDs};
+use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequence0A};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_0, compute_beta_neg_0, negated_beta_0};
 use crate::operators::data_structures::types::CleanUp;
@@ -14,11 +14,8 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::Fu
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSats0;
 use crate::operators::data_structures::runs::rules::Until;
 
-pub fn insert_alpha_variant_0_b(betas: &mut NegativeBetaAlphaSequence0A, alpha_tp: usize) {
-    betas.satisfactions.insert(alpha_tp);
-}
-
-/// Every beta holds the record of its own position (`negated_beta_0`).
+/// Every beta holds the record of its own position (`negated_beta_0`), so
+/// the records rise with the betas.
 impl SubscriberKey for NegativeBetaAlphaSequence0A {
     type Entry = FutureSats0;
     type Rules = Until;
@@ -30,6 +27,11 @@ impl SubscriberKey for NegativeBetaAlphaSequence0A {
 
     fn place(_: &Self::Shared<'_>, tp: usize, _obs_seq: &mut ObservationSequence) -> Placement<FutureSat0, ()> {
         negated_beta_0(tp)
+    }
+
+    /// A beta's record reads neither the timestamps nor the alphas.
+    fn alike_until(_: &Self::Shared<'_>, _from: usize, to: usize, _obs_seq: &mut ObservationSequence) -> usize {
+        to
     }
 }
 

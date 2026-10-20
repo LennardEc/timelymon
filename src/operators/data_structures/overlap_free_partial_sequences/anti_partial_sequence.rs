@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals::{InfInterval, Interval, Literal};
+use crate::core::run::Run;
 use crate::operators::data_structures::runs::record::{search, RunKey};
+use crate::types::TransmissionRange;
 
 #[derive(Hash, Clone, Eq, PartialEq, PartialOrd, Ord, Debug)]
 pub enum AntiIntervals {
@@ -10,10 +12,18 @@ pub enum AntiIntervals {
 }
 
 impl AntiIntervals {
+    /// The first position of the run.
+    pub fn low(&self) -> usize {
+        match *self {
+            Literal(a) | Interval(a, _) | InfInterval(a) => a,
+        }
+    }
+
+    /// The first position of a bounded run; no caller asks an unbounded one.
     pub fn lower(self) -> usize {
         match self {
-            Literal(i) | Interval(i, _) => i,
-            _ => unreachable!(),
+            InfInterval(_) => unreachable!(),
+            run => run.low(),
         }
     }
 
@@ -239,6 +249,76 @@ impl AntiPartialSequence {
             _ => Some(0),
         }
     }
+
+    /// The alphas of `ranges`, a range at a time (`insert_range`), ranges in
+    /// order.
+    pub(crate) fn insert_ranges(&mut self, ranges: &[TransmissionRange]) {
+        for Run { lo, hi } in ranges.iter().filter_map(TransmissionRange::time_points) {
+            self.insert_range(lo, hi);
+        }
+    }
+
+    /// The alphas `lo..=hi`, as inserting them one by one, upwards, leaves
+    /// the sequence. The first goes in on its own: it may start the sequence
+    /// afresh. On a started sequence an alpha's insert moves the watermark
+    /// and takes its position out of the runs, so the others move the
+    /// watermark as their inserts would one after the other
+    /// (`move_watermark`) and take their positions out in one step.
+    pub(crate) fn insert_range(&mut self, lo: usize, hi: usize) {
+        self.insert(lo);
+        if lo == hi {
+            return;
+        }
+        self.move_watermark(lo + 1, hi);
+        self.remove_from_runs(lo + 1, hi);
+    }
+
+    /// Keeps the evidence watermark equal to the uncleaned low of the first
+    /// run while the alphas `lo..=hi` punch their holes, one after the other,
+    /// upwards, before the holes are taken out of the runs. Holes from the
+    /// watermark on, below the stored low of the first run, move the
+    /// uncleaned low up to the last of them plus one, and make the stored low
+    /// exact again once that is the stored low itself; so does a hole at the
+    /// stored low. Holes below the watermark or above the stored low leave the
+    /// watermark as it is: a split inside a run keeps its lower piece first,
+    /// so the watermark still applies to it.
+    fn move_watermark(&mut self, lo: usize, hi: usize) {
+        let Some(watermark) = self.first_run_orig_low else {
+            return;
+        };
+        let first_low = self.satisfactions[0].low();
+        self.first_run_orig_low = if lo <= first_low && first_low <= hi {
+            None
+        } else if first_low > hi && lo.max(watermark) <= hi {
+            (first_low > hi + 1).then_some(hi + 1)
+        } else {
+            Some(watermark)
+        };
+    }
+
+    /// Takes the positions `lo..=hi` out of the runs.
+    fn remove_from_runs(&mut self, lo: usize, hi: usize) {
+        let first = self.satisfactions.partition_point(|run| match run {
+            Literal(b) | Interval(_, b) => *b < lo,
+            InfInterval(_) => false,
+        });
+        let end = self.satisfactions.partition_point(|run| run.low() <= hi);
+        if first >= end {
+            return;
+        }
+        let run = |a: usize, b: usize| if a == b { Literal(a) } else { Interval(a, b) };
+        let mut pieces = Vec::with_capacity(2);
+        let first_low = self.satisfactions[first].low();
+        if first_low < lo {
+            pieces.push(run(first_low, lo - 1));
+        }
+        match self.satisfactions[end - 1] {
+            InfInterval(_) => pieces.push(InfInterval(hi + 1)),
+            Literal(b) | Interval(_, b) if b > hi => pieces.push(run(hi + 1, b)),
+            _ => {}
+        }
+        self.satisfactions.splice(first..end, pieces);
+    }
 }
 
 impl AntiSatisfactionDs for AntiPartialSequence {
@@ -253,29 +333,9 @@ impl AntiSatisfactionDs for AntiPartialSequence {
     }
 
     fn insert(&mut self, time_point: usize) {
-        // Evidence watermark maintenance: this insert punches an alpha hole at
-        // `time_point`. If the first stored run is watermarked (clean_up
-        // truncated its low end), keep the watermark consistent with the
-        // uncleaned sequence: a hole inside the virtually retained region
-        // moves the uncleaned low up to `time_point + 1`; a hole exactly at
-        // the stored low makes the stored low exact again.
-        if let Some(w) = self.first_run_orig_low {
-            let first_low = match self.satisfactions[0] {
-                Literal(a) | Interval(a, _) | InfInterval(a) => a,
-            };
-            if time_point >= w && time_point < first_low {
-                self.first_run_orig_low = if time_point + 1 == first_low {
-                    None
-                } else {
-                    Some(time_point + 1)
-                };
-            } else if time_point == first_low {
-                self.first_run_orig_low = None;
-            }
-            // time_point < w or time_point > first_low: the first run's
-            // uncleaned low is unaffected (an interior split keeps the lower
-            // piece at index 0, so the watermark still applies to it).
-        }
+        // The alpha punches a hole at `time_point`: if clean_up truncated the
+        // first run's low end, the watermark follows the uncleaned sequence.
+        self.move_watermark(time_point, time_point);
 
         // add directly if empty
         if !self.init {
@@ -636,13 +696,7 @@ impl AntiSatisfactionDs for AntiPartialSequence {
             }
         } else {
             if start > 0 {
-                if let Some(interval) = self.get_suffix(start - 1) {
-                    match interval {
-                        Literal(a) | Interval(a, _) | InfInterval(a) => Some(Interval(a, start)),
-                    }
-                } else {
-                    None
-                }
+                self.get_suffix(start - 1).map(|interval| Interval(interval.low(), start))
             } else {
                 None
             }
@@ -692,9 +746,7 @@ impl AntiSatisfactionDs for AntiPartialSequence {
 
         // Evidence watermark: if clean_up truncated the first run, answer with
         // its uncleaned low so cleanup never manufactures gap evidence.
-        let low = match self.satisfactions[index] {
-            Literal(a) | Interval(a, _) | InfInterval(a) => a,
-        };
+        let low = self.satisfactions[index].low();
         let low = if index == 0 {
             self.first_run_orig_low.unwrap_or(low)
         } else {
@@ -720,9 +772,7 @@ impl AntiSatisfactionDs for AntiPartialSequence {
             // run that becomes the first run after the drain). If that run is
             // already the watermarked first run, its uncleaned low is the
             // existing watermark, not its stored low.
-            let stored_low = match self.satisfactions[index] {
-                Literal(a) | Interval(a, _) | InfInterval(a) => a,
-            };
+            let stored_low = self.satisfactions[index].low();
             let orig_low = if index == 0 {
                 self.first_run_orig_low.unwrap_or(stored_low)
             } else {
@@ -760,9 +810,7 @@ impl AntiSatisfactionDs for AntiPartialSequence {
             let _ = self.satisfactions.drain(..=index);
 
             if update_index {
-                let new_low = match &new_elem {
-                    Literal(a) | Interval(a, _) | InfInterval(a) => *a,
-                };
+                let new_low = new_elem.low();
                 self.first_run_orig_low = if new_low != orig_low {
                     Some(orig_low)
                 } else {
