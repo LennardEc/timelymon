@@ -12,7 +12,8 @@
 //! The rule every structure keeps: inserting ranges through the driver leaves
 //! the same state, and emits every position as often, as inserting their time
 //! points one by one, ascending, ranges in order. An alike run may always end
-//! earlier than it could: that costs time, never a verdict.
+//! earlier than it could: that costs time, never a verdict. A skipped run
+//! leaves nothing behind, so the driver inserts nothing for it.
 //!
 //! A structure with a run list ([`RecordInsert`]) takes a beta in three
 //! steps: it places the beta (its record goes into the run list, it parks,
@@ -46,7 +47,8 @@ pub(crate) enum AlikeKind {
     /// It can hold at no position.
     Drop,
     /// It leaves nothing behind: whatever it changes, the beta right after
-    /// the run changes again, or it changes nothing.
+    /// the run changes again, or it changes nothing. The driver inserts
+    /// nothing for it.
     Skip,
 }
 
@@ -72,8 +74,9 @@ pub(crate) trait RangeInsert {
         None
     }
 
-    /// The betas of an alike run that `run_from` returned. By default they go
-    /// in one by one, which every alike run equals.
+    /// The betas of an alike run that `run_from` returned, unless it is a
+    /// skipped run. By default they go in one by one, which every alike run
+    /// equals.
     fn insert_alike(&mut self, a: Alike, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
         let Run { lo, hi } = a.betas;
         (lo..=hi).flat_map(|tp| self.insert_one(tp, obs)).collect()
@@ -140,7 +143,9 @@ fn walk_range<S: RangeInsert + ?Sized>(
                     );
                     s.check_alike(&alike, obs);
                 }
-                out.extend(s.insert_alike(alike, obs));
+                if alike.kind != AlikeKind::Skip {
+                    out.extend(s.insert_alike(alike, obs));
+                }
                 last
             }
             None => {
@@ -188,6 +193,36 @@ impl<R> Placement<R, ()> {
             Probe::Waiting => Placement::Parks(()),
             Probe::Dead => Placement::Drops,
         }
+    }
+}
+
+impl Alike {
+    /// The alike run from the first of `betas` on, all of which probe as
+    /// `probe`: dead, they drop; waiting, they park; placed, they extend the
+    /// run that `extends` finds for them, its index and the last of them that
+    /// extends it alone, or the first goes in on its own when it finds none.
+    /// A run of one beta goes in on its own.
+    pub(crate) fn probed<P>(betas: Run, probe: Probe<P>, extends: impl FnOnce(P) -> Option<(usize, usize)>) -> Option<Alike> {
+        let alike = match probe {
+            Probe::Dead => Alike { betas, kind: AlikeKind::Drop },
+            Probe::Waiting => Alike { betas, kind: AlikeKind::Park },
+            Probe::Placed(p) => {
+                let (at, last) = extends(p)?;
+                Alike { betas: Run::new(betas.lo, last), kind: AlikeKind::Extend { at } }
+            }
+        };
+        (alike.betas.hi > alike.betas.lo).then_some(alike)
+    }
+}
+
+impl AlikeKind {
+    /// Whether betas that probe as `probe` take this kind ([`Alike::probed`]).
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    pub(crate) fn fits<P>(self, probe: &Probe<P>) -> bool {
+        matches!(
+            (self, probe),
+            (AlikeKind::Extend { .. }, Probe::Placed(_)) | (AlikeKind::Park, Probe::Waiting) | (AlikeKind::Drop, Probe::Dead)
+        )
     }
 }
 

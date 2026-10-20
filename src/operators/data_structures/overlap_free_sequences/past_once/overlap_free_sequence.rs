@@ -9,6 +9,7 @@ use crate::operators::due_clean::{finish_by_ts, start_by_ts, ts_bounds};
 use crate::operators::data_structures::observation_sequence::{
     InfinityIntervals, ObservationSequence,
 };
+use crate::operators::data_structures::overlap_free_sequences::neighbour_position::NeighbourInsert;
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
     band_edge, band_rejects, AGENDA_EDGE_UNBOUNDED,
 };
@@ -185,9 +186,9 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
         prev_general_insert(self, tp, self.interval, obs_seq)
     }
 
-    /// An alike run of betas at a time (`RangeInsert for PrevSatisfactionsGeneral`).
+    /// An alike run of betas at a time (`RangeInsert for NeighbourInsert`).
     fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
-        insert_ranges(self, ranges, obs_seq)
+        insert_ranges(&mut NeighbourInsert(self), ranges, obs_seq)
     }
 
     fn update(

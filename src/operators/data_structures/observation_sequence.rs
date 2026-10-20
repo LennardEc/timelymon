@@ -953,7 +953,7 @@ impl ObservationSequence {
     /// predicate that is monotone in that form holds on a prefix of it. A
     /// rule that reads the timestamp of a neighbouring time point, as
     /// PREVIOUS reads its successor's, does not fit: the last beta of a span
-    /// reads that timestamp in the next span.
+    /// reads that timestamp in the next span ([`Self::neighbour_piece_end`]).
     pub(crate) fn window_piece_end(&mut self, from: usize, to: usize, offsets: &[isize]) -> usize {
         let span = self.timestamp_span(from, to);
         if span.shape == SpanShape::Same {
@@ -975,6 +975,25 @@ impl ObservationSequence {
         }
         debug_assert!(from <= end, "the piece from {from} ends at {end}");
         end
+    }
+
+    /// The last time point of `[from, to]` (`from <= to`) whose beta reads
+    /// the timestamps of its own time point and of its neighbour `t + offset`
+    /// (`offset` 1, the successor, or -1, the predecessor, with `from` above
+    /// 0) in the form the beta at `from` reads them: the betas whose time
+    /// point and neighbour lie in the timestamp span that holds the lower of
+    /// `from` and its neighbour. In a span whose time points all get the same
+    /// answers they all read the same two answers, and in a span answered by
+    /// number two timestamps one apart, so a per-point rule that reads only
+    /// these two, as the probes of PREVIOUS and NEXT do, answers each of them
+    /// as it answers the beta at `from`. `from` alone when its neighbour lies
+    /// in another span.
+    pub(crate) fn neighbour_piece_end(&mut self, from: usize, to: usize, offset: isize) -> usize {
+        debug_assert!(offset == 1 || offset == -1, "a neighbour {offset} time points away");
+        let below = usize::from(offset < 0);
+        let above = usize::from(offset > 0);
+        let span = self.timestamp_span(from - below, to.saturating_add(above));
+        span.tps.hi.saturating_sub(above).max(from)
     }
 
     /// The time points where the identities change how they answer: the

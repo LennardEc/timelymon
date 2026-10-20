@@ -31,7 +31,7 @@
 use std::marker::PhantomData;
 use std::ops::Range;
 
-use super::record::{neighbours, neighbours_with, Direction, RunRecord};
+use super::record::{neighbours, neighbours_with, Direction, RunKey, RunRecord};
 
 /// Whether positions up to `high` reach a run whose outputs start at `low`:
 /// they overlap it or end right below it.
@@ -566,9 +566,11 @@ pub trait InsertRules<R: RunRecord> {
 
 /// How the run of a new beta meets the runs of a list: the runs right below
 /// and right at or above the place its search finds (`found`, see
-/// [`neighbours`]), and which of the two it meets: the run below when that
-/// run's outputs reach the new run's first output (`pred`), the run above
-/// when the new run's outputs reach that run's first output (`succ`).
+/// [`neighbours`]), and which of the two it meets (`pred`, `succ`). For run
+/// records ([`meets`]) the run below meets it when that run's outputs reach
+/// the new run's first output, the run above when the new run's outputs
+/// reach that run's first output; a list whose runs meet a beta by other
+/// tests passes its own ([`meets_found`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Meets {
     pub found: (Option<usize>, Option<usize>),
@@ -605,29 +607,62 @@ impl Meets {
             _ => None,
         })
     }
+
+    /// The index at which the new run goes in as a run of its own, when it
+    /// meets neither run: that of the run found at or above it, else the one
+    /// right after the run found below it, else 0, in an empty list.
+    pub fn own_index(&self) -> usize {
+        let (pred, succ) = self.found;
+        succ.unwrap_or_else(|| pred.map_or(0, |p| p + 1))
+    }
 }
 
 /// How the run `new` meets the runs of `runs` (see [`Meets`]).
 pub fn meets<R: RunRecord>(runs: &[R], new: &R) -> Meets {
-    meets_found(runs, neighbours(runs, new.search_key()), None, new)
+    meets_reaching(runs, None, new)
 }
 
 /// How the run `new` meets the runs of `runs` once the run at index `at` has
 /// become `held`, without writing it: the same search and the same reach
 /// tests, which read that run as `held`.
 pub fn meets_with<R: RunRecord>(runs: &[R], at: usize, held: &R, new: &R) -> Meets {
-    meets_found(runs, neighbours_with(runs, at, held, new.search_key()), Some((at, held)), new)
+    meets_reaching(runs, Some((at, held)), new)
 }
 
-/// The runs of `found` that `new` meets, the run at the index of `held`, if
-/// given, read as `held`.
-fn meets_found<R: RunRecord>(runs: &[R], found: (Option<usize>, Option<usize>), held: Option<(usize, &R)>, new: &R) -> Meets {
+/// [`meets_found`] for the run record `new`, by the reach tests of
+/// [`Meets`].
+fn meets_reaching<R: RunRecord>(runs: &[R], held: Option<(usize, &R)>, new: &R) -> Meets {
+    meets_found(
+        runs,
+        new.search_key(),
+        held,
+        |run| reaches(run.highest_out(), new.lowest_out()),
+        |run| reaches(new.highest_out(), run.lowest_out()),
+    )
+}
+
+/// The runs of `runs` right below and right at or above `key`
+/// ([`neighbours`]), and which of them meet a new run: the run below when
+/// `meets_pred` holds for it, the run above when `meets_succ` does. With
+/// `held`, the run at its index reads as `held`, for the search too
+/// ([`neighbours_with`]).
+pub fn meets_found<R: RunKey>(
+    runs: &[R],
+    key: usize,
+    held: Option<(usize, &R)>,
+    meets_pred: impl Fn(&R) -> bool,
+    meets_succ: impl Fn(&R) -> bool,
+) -> Meets {
+    let found = match held {
+        Some((at, h)) => neighbours_with(runs, at, h, key),
+        None => neighbours(runs, key),
+    };
     let run = |i: usize| match held {
         Some((at, h)) if at == i => h,
         _ => &runs[i],
     };
-    let pred = found.0.filter(|&p| reaches(run(p).highest_out(), new.lowest_out()));
-    let succ = found.1.filter(|&s| reaches(new.highest_out(), run(s).lowest_out()));
+    let pred = found.0.filter(|&p| meets_pred(run(p)));
+    let succ = found.1.filter(|&s| meets_succ(run(s)));
     Meets { found, pred, succ }
 }
 
@@ -684,10 +719,8 @@ pub fn insert_run<R: RunRecord, I: InsertRules<R>>(runs: &mut Vec<R>, new: R) ->
     let mut out = Vec::new();
     match (m.pred, m.succ, R::DIRECTION) {
         (None, None, _) => {
-            let (pred, succ) = m.found;
-            let at = if runs.is_empty() { 0 } else { succ.unwrap_or_else(|| pred.unwrap() + 1) };
             out.push(new.lowest_out()..new.highest_out() + 1);
-            runs.insert(at, new);
+            runs.insert(m.own_index(), new);
         }
         (Some(p), None, Direction::Past) => pred_takes_in::<R, I>(&mut runs[p], &new, &mut out),
         (None, Some(s), Direction::Past) => {

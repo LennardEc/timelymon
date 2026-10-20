@@ -2,8 +2,8 @@ use std::ops::Range;
 use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::NextSatisfactionsGeneral;
-use crate::operators::data_structures::runs::parked::{one_by_one, Probe};
-use crate::operators::data_structures::runs::record::neighbours;
+use crate::operators::data_structures::overlap_free_sequences::neighbour_position::NeighbourPosition;
+use crate::operators::data_structures::runs::parked::{Parked, Probe};
 use crate::operators::data_structures::overlap_free_sequences::types::{NextSat};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::future_temporal::future_shared_functionalities::mem_until;
@@ -82,75 +82,98 @@ pub(crate) fn probe(tp: usize, interval: TimeInterval, obs_seq: &mut Observation
     }
 }
 
-fn insert_into_sats(satisfactions: &mut Vec<NextSat>, tp: usize) -> Vec<Range<usize>> {
-    let lowest = tp - 1;
-    if satisfactions.is_empty() {
-        satisfactions.push(NextSat::new((tp, lowest)));
-        return vec![lowest..tp];
+/// NEXT holds at the time point before its beta: a run of positions keeps
+/// its last beta (`tp`) and its first position (`lowest`), one below its
+/// first beta.
+impl NeighbourPosition for NextSatisfactionsGeneral {
+    type Run = NextSat;
+    const NEIGHBOUR: isize = -1;
+
+    fn interval(&self) -> TimeInterval {
+        self.interval
     }
 
-    let (opt_pred, opt_succ) = neighbours(satisfactions, tp);
-    let pred_overlap = if opt_pred.is_some() {
-        let highest = satisfactions.get(opt_pred.unwrap()).unwrap().tp;
-        highest == lowest
-    } else {
-        false
-    };
+    fn runs_mut(&mut self) -> &mut Vec<NextSat> {
+        &mut self.satisfactions
+    }
 
-    let has_succ = opt_succ.is_some();
-    let succ_overlap = if has_succ {
-        let lowest = satisfactions.get(opt_succ.unwrap()).unwrap().lowest;
-        tp == lowest
-    } else {
-        false
-    };
+    fn parked_mut(&mut self) -> &mut Parked {
+        &mut self.parked
+    }
 
-    if !pred_overlap && !succ_overlap {
-        // trivial insert no overlap
-        let index = if has_succ {
-            opt_succ.unwrap()
-        } else {
-            opt_pred.unwrap() + 1
-        };
-        satisfactions.insert(index, NextSat::new((tp, lowest)));
-        vec![lowest..tp]
-    } else if pred_overlap && !succ_overlap {
-        let pred = &mut satisfactions[opt_pred.unwrap()];
-        let range = pred.tp..tp;
-        pred.tp = tp;
+    fn probe(tp: usize, interval: TimeInterval, obs: &mut ObservationSequence) -> Probe<()> {
+        probe(tp, interval, obs)
+    }
+
+    fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        next_general_insert(self, tp, self.interval, obs)
+    }
+
+    /// The run below meets the beta when its last beta is the beta's
+    /// position, one below the beta.
+    fn meets_pred(run: &NextSat, tp: usize) -> bool {
+        run.tp == tp - 1
+    }
+
+    /// The run above meets the beta when its positions start at the beta.
+    fn meets_succ(run: &NextSat, tp: usize) -> bool {
+        run.lowest == tp
+    }
+
+    /// The run's positions rise to the beta, its new last beta.
+    fn raise_pred(run: &mut NextSat, tp: usize) -> Vec<Range<usize>> {
+        let range = run.tp..tp;
+        run.tp = tp;
         vec![range]
-    } else if !pred_overlap && succ_overlap {
-        let succ = &mut satisfactions[opt_succ.unwrap()];
-        succ.lowest = lowest;
-        vec![lowest..tp]
-    } else {
-        let succ = satisfactions.remove(opt_succ.unwrap());
-        let pred = &mut satisfactions[opt_pred.unwrap()];
-        pred.tp = succ.tp;
-        vec![lowest..tp]
+    }
+
+    /// The beta must lie below the next run's first position, or the beta
+    /// meets that run too.
+    fn raises_up_to(next: Option<&NextSat>) -> Option<usize> {
+        match next {
+            Some(next) => next.lowest.checked_sub(1),
+            None => Some(usize::MAX),
+        }
     }
 }
 
+fn insert_into_sats(satisfactions: &mut Vec<NextSat>, tp: usize) -> Vec<Range<usize>> {
+    let lowest = tp - 1;
+    let m = NextSatisfactionsGeneral::meets(satisfactions, tp, None);
+    match (m.pred, m.succ) {
+        (None, None) => {
+            satisfactions.insert(m.own_index(), NextSat::new((tp, lowest)));
+            vec![lowest..tp]
+        }
+        (Some(p), None) => NextSatisfactionsGeneral::raise_pred(&mut satisfactions[p], tp),
+        (None, Some(s)) => {
+            satisfactions[s].lowest = lowest;
+            vec![lowest..tp]
+        }
+        (Some(p), Some(s)) => {
+            let succ = satisfactions.remove(s);
+            satisfactions[p].tp = succ.tp;
+            vec![lowest..tp]
+        }
+    }
+}
+
+/// The parked betas from the range's start up to its end, both included, are
+/// released an alike run at a time, and the placed ones go in as the ranges
+/// they form, ascending (`NeighbourPosition::release_within`).
 pub fn next_general_update(
     betas: &mut NextSatisfactionsGeneral,
     time_interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
     relevant_tp: Range<usize>,
 ) -> Vec<Range<usize>> {
-    // the parked points from the range's start up to its end, both included
-    let Some(members) = betas.parked.within(relevant_tp.start, relevant_tp.end) else {
-        return Vec::new();
-    };
-    let mut result = Vec::new();
-    for (unparked, ()) in betas.parked.release(members, one_by_one(|tp, _| probe(tp, time_interval, obs_seq))) {
-        result.append(&mut insert_into_sats(&mut betas.satisfactions, unparked.betas.lo))
-    }
-    result
+    betas.release_within(time_interval, obs_seq, relevant_tp)
 }
 
 /// Drops the runs whose first output lies at or below `frontier_tp` and the
-/// parked points that are dead. The key is finished once neither a run nor a
-/// parked point is left; a waiting point keeps it.
+/// parked points that are dead, probed an alike run at a time
+/// (`NeighbourPosition::drop_dead`). The key is finished once neither a run
+/// nor a parked point is left; a waiting point keeps it.
 pub fn clean_up(
     betas: &mut NextSatisfactionsGeneral,
     frontier_tp: usize,
@@ -176,8 +199,7 @@ pub fn clean_up(
         }
     }
 
-    let interval = betas.interval;
-    betas.parked.drop_dead(one_by_one(|tp, _| probe(tp, interval, obs_seq)));
+    betas.drop_dead(obs_seq);
     if let Some(up) = opt_up {
         let _ = betas.satisfactions.drain(0..=up);
     }

@@ -51,11 +51,6 @@ impl RangeInsert for BetaSatisfaction0Inf {
         let reached = self.max_tp.is_some_and(|max| max <= self.highest);
         (self.initialized && reached && from >= self.lowest).then_some(Alike { betas: Run::new(from, to), kind: AlikeKind::Skip })
     }
-
-    fn insert_alike(&mut self, a: Alike, _obs: &mut ObservationSequence) -> Vec<Range<usize>> {
-        debug_assert_eq!(a.kind, AlikeKind::Skip, "ONCE [0,*) only skips betas");
-        Vec::new()
-    }
 }
 
 pub fn update_variant_0_inf(

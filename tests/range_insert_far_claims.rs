@@ -11,9 +11,9 @@
 //! with the claim 400 time points away, their ends near the claim moved up
 //! with it.
 //!
-//! Here so far: PREVIOUS, ONCE with an interval [0,b] and ONCE with an
-//! interval that has no end. Not yet: the operators that still take their
-//! betas one by one.
+//! Here so far: PREVIOUS and NEXT, and ONCE and EVENTUALLY with an interval
+//! [0,b] and with an interval that has no end. Not yet: the operators that
+//! still take their betas one by one.
 
 mod common;
 
@@ -67,6 +67,10 @@ fn range_inserts_take_a_claim_ten_billion_time_points_away_in_constant_memory() 
         ("ONCE [1,*) TRUE", on("()", &[(1, FAR)]), on("()", &[(5, FAR)])),
         ("ONCE [0,3] x0 = 1", on("(1)", &[(0, FAR)]), on("(1)", &[(4, FAR)])),
         ("PREVIOUS ONCE [0,*) A(x0,x1)", on("(1,1)", &[(1, FAR)]), vec![]),
+        ("EVENTUALLY [0,3] TRUE", on("()", &[(0, FAR)]), on("()", &[(4, FAR)])),
+        ("EVENTUALLY [0,*) TRUE", on("()", &[(0, FAR)]), on("()", &[(4, FAR)])),
+        ("EVENTUALLY [2,*) TRUE", on("()", &[(0, FAR - 2)]), on("()", &[(4, FAR - 2)])),
+        ("NEXT TRUE", on("()", &[(0, FAR - 1)]), on("()", &[(4, FAR - 1)])),
     ];
     far_claims(cases, &["--tp-eq-ts"]);
 }
@@ -79,6 +83,10 @@ fn range_inserts_take_time_points_without_a_timestamp_in_constant_memory() {
     let cases: Vec<(&str, Expected, Expected)> = vec![
         ("PREVIOUS TRUE", vec![], on("()", &[(FAR, FAR)])),
         ("ONCE [0,3] TRUE", on("()", &[(0, 0)]), on("()", &[(0, FAR)])),
+        ("EVENTUALLY [0,3] TRUE", on("()", &[(0, 0)]), on("()", &[(0, FAR)])),
+        ("EVENTUALLY [0,*) TRUE", on("()", &[(0, 0)]), on("()", &[(0, FAR)])),
+        ("EVENTUALLY [2,*) TRUE", vec![], vec![]),
+        ("NEXT TRUE", vec![], on("()", &[(FAR - 1, FAR - 1)])),
     ];
     far_claims(cases, &[]);
 }

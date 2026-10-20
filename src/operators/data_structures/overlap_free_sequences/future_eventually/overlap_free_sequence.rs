@@ -19,6 +19,7 @@ use crate::operators::data_structures::overlap_free_sequences::future_eventually
 use crate::operators::data_structures::overlap_free_sequences::future_next::variant_general::{
     clean_up, next_general_insert, next_general_update,
 };
+use crate::operators::data_structures::overlap_free_sequences::neighbour_position::NeighbourInsert;
 use crate::operators::data_structures::overlap_free_sequences::types::{
     FutureSat0, FutureSatA, FutureSatAInf, NextSat,
 };
@@ -194,6 +195,11 @@ impl OverlapFreeSequencesFuture for NextSatisfactionsGeneral {
         next_general_insert(self, tp, self.interval, obs_seq)
     }
 
+    /// An alike run of betas at a time (`RangeInsert for NeighbourInsert`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        insert_ranges(&mut NeighbourInsert(self), ranges, obs_seq)
+    }
+
     fn update(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
@@ -288,6 +294,12 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
         self.checked(out)
     }
 
+    /// An alike run of betas at a time (`RangeInsert` for a `RecordInsert`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        let out = insert_ranges(self, ranges, obs_seq);
+        self.checked(out)
+    }
+
     fn update(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
@@ -358,6 +370,11 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0Inf {
         _obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
         insert_variant_0_inf(self, tp)
+    }
+
+    /// An alike run of betas at a time (`RangeInsert for BetaSatisfaction0Inf`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        insert_ranges(self, ranges, obs_seq)
     }
 
     fn update(
@@ -498,6 +515,11 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionAInf {
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
         insert_variant_a_inf(self, tp, self.interval, obs_seq)
+    }
+
+    /// An alike run of betas at a time (`RangeInsert for BetaSatisfactionAInf`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        insert_ranges(self, ranges, obs_seq)
     }
 
     fn update(

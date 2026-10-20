@@ -1,6 +1,9 @@
 use std::cmp::{max};
 use std::ops::Range;
+use crate::core::gallop::prefix_end;
+use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::runs::range_insert::{Alike, AlikeKind, RangeInsert};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionAInf};
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatAInf};
@@ -125,5 +128,61 @@ fn process_time_eventually_a_inf_in(
         }
     } else {
         None
+    }
+}
+
+/// EVENTUALLY [a,*) covers the positions up to the window end of its latest
+/// beta, once a beta has one, and only a beta above the key's latest beta
+/// raises them. A beta reads the timestamps of its own time point and of the
+/// last time point that its timestamp less a reaches, so inside a window
+/// piece (`ObservationSequence::window_piece_end`) the betas without a window
+/// end come first, and the window ends rise with the betas. A run of betas
+/// without one changes only the latest beta and the highest time point,
+/// which the beta right after the run sets again, so it is skipped; so are
+/// the betas of a piece with window ends but its last, which reaches as far
+/// as all of them, once the key covers anything. The beta at 0, the first
+/// beta of a key, the first beta with a window end while the key covers
+/// nothing (it covers from 0 whatever the latest beta), the last beta of a
+/// piece with window ends, and the last beta of the range go in on their
+/// own.
+impl RangeInsert for BetaSatisfactionAInf {
+    fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        insert_variant_a_inf(self, tp, self.interval, obs)
+    }
+
+    fn run_from(&mut self, from: usize, to: usize, obs: &mut ObservationSequence) -> Option<Alike> {
+        if from == 0 || from == to || !self.initialized {
+            return None;
+        }
+        let end = obs.window_piece_end(from, to - 1, &[0, -(self.interval.get_start() as isize)]);
+        let interval = self.interval;
+        let mut has_end = |tp| process_time_eventually_a_inf_in(tp, obs, interval).is_some();
+        let last = if has_end(from) {
+            // the last beta of the piece goes in for the ones before it
+            if !self.satisfactions.init || end == from {
+                return None;
+            }
+            end - 1
+        } else {
+            prefix_end(from, end, |tp| !has_end(tp))
+        };
+        Some(Alike { betas: Run::new(from, last), kind: AlikeKind::Skip })
+    }
+
+    /// The first and the last beta of a skipped run both lack a window end,
+    /// or both have one, as the beta right after the run does, while the key
+    /// covers something already, and the window ends of the three rise.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_alike(&mut self, a: &Alike, obs: &mut ObservationSequence) {
+        let Run { lo, hi } = a.betas;
+        let ends = [lo, hi, hi + 1].map(|tp| process_time_eventually_a_inf_in(tp, obs, self.interval));
+        match ends {
+            [None, None, _] => {}
+            [Some(first), Some(last), Some(next)] => {
+                assert!(self.satisfactions.init, "{a:?} skips while the key covers nothing");
+                assert!(first <= last && last <= next, "{a:?}: window ends {ends:?}");
+            }
+            _ => panic!("{a:?}: window ends {ends:?}"),
+        }
     }
 }
