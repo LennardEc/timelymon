@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 use crate::building_blocks::fast_hash::FastMap;
 use crate::constants::RESERVED_EXTRA_SPACE;
+use crate::core::gallop::prefix_end;
+use crate::core::run::{Run, RunSet};
 use crate::progress::time_message::TimeMessage;
 use crate::progress::trace_domain::TraceDomain;
 use std::borrow::Cow;
@@ -548,8 +550,17 @@ pub struct ObservationSequence {
     // all tps < cleaned_below are cleaned up; received-tp membership is DERIVED from
     // the segment store: a tp >= cleaned_below is received iff its covering segment
     // is that tp's Literal (inserts always materialize Literal(tp); cleanups only
-    // drop whole leading segments; segments never merge)
+    // drop whole leading segments; segments never merge). The duplicate check in
+    // `insert` reads membership there; `known` below holds the same set as runs
+    // and is kept in step with the segments.
     cleaned_below: usize,
+    // The time points that hold their own `Literal` segment, as runs: the
+    // received time points from `cleaned_below` on. Between two of its runs
+    // lies a gap segment, so a run of it is an unbroken run of `Literal`
+    // segments, one per time point, and a search over such a run reaches its
+    // end by arithmetic. Kept by `insert` and the clean-ups; the identities
+    // leave it empty.
+    known: RunSet,
     max_chunk: usize,
     // How a timestamp is looked up (see `TimestampLookup`). Under both
     // identities the store stays empty and every query is answered in closed
@@ -637,6 +648,43 @@ impl TimestampLookup {
     }
 }
 
+/// A run of time points that every timestamp query answers alike (`Same`), or
+/// answers by the time point's own number (`Identity`): the timestamp of a
+/// time point (`associated_interval_tp`, `new_associated_interval_tp`) and
+/// the bounds its segment gives (`interval_at`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TimestampSpan {
+    pub(crate) tps: Run,
+    pub(crate) shape: SpanShape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SpanShape {
+    /// Every time point of the span gets the same answers.
+    Same,
+    /// Every time point's timestamp is its own number.
+    Identity,
+}
+
+/// The spans that cover a range of time points, ascending
+/// (`ObservationSequence::timestamp_spans`).
+pub(crate) struct TimestampSpans<'a> {
+    seq: &'a mut ObservationSequence,
+    next: Option<usize>,
+    hi: usize,
+}
+
+impl Iterator for TimestampSpans<'_> {
+    type Item = TimestampSpan;
+
+    fn next(&mut self) -> Option<TimestampSpan> {
+        let from = self.next?;
+        let span = self.seq.timestamp_span(from, self.hi);
+        self.next = (span.tps.hi < self.hi).then(|| span.tps.hi + 1);
+        Some(span)
+    }
+}
+
 /// A sequence of segments read by global index: the store's chunks
 /// (`GlobalView`) or the closed form of `IdentityInTrace` (`TraceView`). The
 /// timestamp-directed queries run on either.
@@ -707,6 +755,24 @@ impl TraceView {
             base + (tp - first)
         } else {
             base + count
+        }
+    }
+
+    /// The last time point of the span that holds `tp`, and its shape: the
+    /// time points below the first `Literal` answer alike (the unknown
+    /// stretch while it leads, else nothing), the `Literal`s answer by their
+    /// number, and the time points above the highest answer alike.
+    fn span_end(&self, tp: usize) -> (usize, SpanShape) {
+        let Some((_, hi)) = self.bounds else {
+            return (usize::MAX, SpanShape::Same);
+        };
+        let (first, count) = self.literals();
+        if tp < first {
+            (first - 1, SpanShape::Same)
+        } else if count > 0 && tp <= hi {
+            (hi, SpanShape::Identity)
+        } else {
+            (usize::MAX, SpanShape::Same)
         }
     }
 
@@ -837,6 +903,99 @@ impl ObservationSequence {
 }
 
 impl ObservationSequence {
+    /// The spans that cover `lo..=hi`, ascending; none for `lo > hi`.
+    pub(crate) fn timestamp_spans(&mut self, lo: usize, hi: usize) -> TimestampSpans<'_> {
+        TimestampSpans { seq: self, next: (lo <= hi).then_some(lo), hi }
+    }
+
+    /// The span that holds `from`, cut to `[from, hi]` (`from <= hi`).
+    ///
+    /// Under the store a span is one segment, or an unbroken run of known time
+    /// points with equal timestamps: spans are cut by the kind of segment that
+    /// holds the time points, never by timestamps alone, so a time point
+    /// without a timestamp between two with equal ones is a span of its own.
+    /// The run of equal timestamps is found by a galloping search, which
+    /// assumes that timestamps do not decrease along the time points; on a
+    /// store that took a decreasing timestamp a span may join known time
+    /// points whose timestamps differ. Under the identities there are at most
+    /// three spans: below the kept history or the trace, by number, above the
+    /// trace.
+    pub(crate) fn timestamp_span(&mut self, from: usize, hi: usize) -> TimestampSpan {
+        debug_assert!(from <= hi, "a span from {from} to {hi}");
+        let (last, shape) = match self.lookup {
+            TimestampLookup::Identity => match self.cleaned_below.checked_sub(1) {
+                // below the kept history nothing has a timestamp
+                Some(below) if from <= below => (below, SpanShape::Same),
+                _ => (usize::MAX, SpanShape::Identity),
+            },
+            TimestampLookup::IdentityInTrace => self.trace_view().span_end(from),
+            TimestampLookup::Given => (self.stored_span_end(from), SpanShape::Same),
+        };
+        let span = TimestampSpan { tps: Run::new(from, last.min(hi)), shape };
+        #[cfg(any(test, debug_assertions, feature = "checks"))]
+        self.check_span(&span);
+        span
+    }
+
+    /// Under the store: the last time point of the span that holds `tp`.
+    fn stored_span_end(&mut self, tp: usize) -> usize {
+        let pos = self.locate_find(tp);
+        match self.seg(pos) {
+            // below the first kept segment
+            seg if !inside_tp(&seg, tp) => seg_start_tp(&seg) - 1,
+            Interval(_, last, _, _) => last,
+            InfInterval(..) => usize::MAX,
+            Literal(first, ts) => {
+                // the known time points from `first` on hold Literals, one
+                // each, and their timestamps do not decrease: those equal to
+                // `ts` are a prefix of the run
+                self.ensure_view();
+                let view = self.view();
+                let gi = self.view_starts[pos.0] + pos.1;
+                let run_end = gi + (self.literal_run_end(first) - first);
+                let end = prefix_end(gi, run_end, |i| matches!(view.seg(i), Literal(_, t) if t == ts));
+                first + (end - gi)
+            }
+        }
+    }
+
+    /// The last time point of the run of known time points that holds the
+    /// known time point `tp`. Each of them holds its own `Literal` and a gap
+    /// segment lies between two runs, so its segments are an unbroken run of
+    /// `Literal`s, one per time point.
+    fn literal_run_end(&self, tp: usize) -> usize {
+        let run = self.known.successor(tp).filter(|run| run.lo <= tp);
+        debug_assert!(run.is_some(), "the Literal of {tp} is not known");
+        run.map_or(tp, |run| run.hi)
+    }
+
+    /// What the timestamp queries answer for `tp`: its timestamp, its bounds,
+    /// and the bounds its segment gives.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn ts_reading(&mut self, tp: usize) -> (InfinityIntervalsReturn, Option<(usize, usize)>, (usize, Option<usize>)) {
+        let bounds = crate::operators::due_clean::ts_bounds(self, tp);
+        (self.associated_interval_tp(tp), self.new_associated_interval_tp(tp), bounds)
+    }
+
+    /// The first and the last time point of `span` answer as its shape says.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_span(&mut self, span: &TimestampSpan) {
+        let Run { lo, hi } = span.tps;
+        match span.shape {
+            SpanShape::Same => {
+                assert_eq!(self.ts_reading(lo), self.ts_reading(hi), "{span:?} under {:?}", self.lookup)
+            }
+            SpanShape::Identity => {
+                for tp in [lo, hi] {
+                    let by_number = (InfinityIntervalsReturn::Literal(tp), Some((tp, tp)), (tp, Some(tp)));
+                    assert_eq!(self.ts_reading(tp), by_number, "{span:?} under {:?}", self.lookup);
+                }
+            }
+        }
+    }
+}
+
+impl ObservationSequence {
     fn new_with_max_chunk(max_chunk: usize) -> Self {
         let mut first = Vec::with_capacity(64.min(max_chunk + 2));
         first.push(InfInterval(0, 0));
@@ -844,6 +1003,7 @@ impl ObservationSequence {
             chunks: vec![first],
             cleaned_up: false,
             cleaned_below: 0,
+            known: RunSet::new(),
             max_chunk,
             lookup: TimestampLookup::Given,
             trace: TraceDomain::default(),
@@ -919,9 +1079,9 @@ impl ObservationSequence {
 
     /// Test-only replacement for the old `obs.observations = vec![...]` fixture
     /// assignments: chunks the flat input verbatim (no invariant repair).
-    /// Received-tp membership is derived from the store's Literals, so the old
-    /// mark-every-Literal-as-received loop is implicit now: the fixtures' Literal
-    /// tps ARE the derived membership, exactly what the loop used to record.
+    /// Received-tp membership is derived from the fixture's Literals: the
+    /// segments hold it as given, and `known` is built from them, the same set
+    /// as runs.
     #[cfg(test)]
     pub(crate) fn from_flat(observations: Vec<InfinityIntervals>) -> Self {
         let mut s = Self::new_with_max_chunk(MAX_CHUNK);
@@ -929,6 +1089,7 @@ impl ObservationSequence {
             .chunks(s.max_chunk)
             .map(|c| c.to_vec())
             .collect();
+        s.known = known_of(&s.chunks);
         s.touch();
         s
     }
@@ -937,23 +1098,6 @@ impl ObservationSequence {
     /// flat representation held. Used by tests and the differential fuzz.
     pub(crate) fn to_flat(&self) -> Vec<InfinityIntervals> {
         self.chunks.iter().flat_map(|c| c.iter().copied()).collect()
-    }
-
-    /// Test-only: the received-tp membership DERIVED from the segment store — the
-    /// set of tps whose covering segment is their Literal. With the HashSet gone,
-    /// this is the ground truth insert() rejects duplicates and picks fragment
-    /// shapes against; the differential fuzz compares it to the flat oracle's
-    /// independently maintained HashSet at every checkpoint.
-    #[cfg(test)]
-    pub(crate) fn derived_received_tps(&self) -> HashSet<usize> {
-        self.chunks
-            .iter()
-            .flat_map(|c| c.iter())
-            .filter_map(|seg| match seg {
-                Literal(tp, _) => Some(*tp),
-                _ => None,
-            })
-            .collect()
     }
 
     /// Highest timepoint whose timestamp is already resolved. The sequence keeps a
@@ -1201,7 +1345,22 @@ impl<'a> GlobalView<'a> {
             total: acc,
         }
     }
+}
 
+/// The time points that hold their own `Literal` among `chunks`: the received
+/// time points as the segments hold them. `insert` rejects a duplicate and
+/// picks the shape of its fragments by this membership, read straight from
+/// the segments; `ObservationSequence::known` keeps the same set alongside
+/// them. Built for test fixtures, and compared with `known` and with the flat
+/// oracle's own set in the tests.
+#[cfg(test)]
+fn known_of(chunks: &[Vec<InfinityIntervals>]) -> RunSet {
+    let mut known = RunSet::new();
+    known.extend_sorted(chunks.iter().flatten().filter_map(|seg| match *seg {
+        Literal(tp, _) => Some(Run::point(tp)),
+        _ => None,
+    }));
+    known
 }
 
 impl SegmentView for GlobalView<'_> {
@@ -1736,6 +1895,7 @@ impl TimeSeq for ObservationSequence {
                         self.chunks[last_ci].push(middle_tp);
                         self.chunks[last_ci].push(right_tp);
                     }
+                    self.known.insert(Run::point(time_point));
                     self.maybe_split(last_ci);
                 }
                 _ => {} // last element is always InfInterval
@@ -1797,6 +1957,7 @@ impl TimeSeq for ObservationSequence {
                     self.chunks[ci][si] = left_tp;
                     self.chunks[ci].splice(si + 1..si + 1, [middle_tp, right_tp]);
                 }
+                self.known.insert(Run::point(time_point));
                 self.maybe_split(ci);
             }
             _ => {}
@@ -1963,11 +2124,12 @@ impl TimeSeq for ObservationSequence {
             self.chunks.drain(..ci);
             self.chunks[0].drain(..si);
             self.cleaned_up = dropped_any || self.cleaned_up;
-            // Advance the bound; membership pruning is implicit — the drained
-            // segments WERE the received-tp records below the frontier.
+            // Advance the bound. The segments drop the drained received-tp
+            // records below the frontier; `known` is cut at the same bound.
             if frontier_tp > self.cleaned_below {
                 self.cleaned_below = frontier_tp;
             }
+            self.known.remove_below(frontier_tp);
         };
 
         if let Some(first) = self.chunks.first_mut() {
@@ -2049,13 +2211,19 @@ impl TimeSeq for ObservationSequence {
             if last_tp + 1 > self.cleaned_below {
                 self.cleaned_below = last_tp + 1;
             }
-            // membership pruning is implicit: drop_prefix_global removes exactly
-            // the drained run, whose Literals are the received tps below cleaned_below
+            // the segments drop the drained records: drop_prefix_global removes
+            // exactly the drained run, whose Literals are the received tps below
+            // cleaned_below; `known` is cut at the same bound
             self.drop_prefix_global(up + 1);
+            self.known.remove_below(last_tp + 1);
             self.cleaned_up = true;
         }
     }
 }
+
+#[cfg(test)]
+#[path = "data_structure_tests/timestamp_span_tests.rs"]
+mod timestamp_span_tests;
 
 // ============================================================================
 // Differential-testing support: the pre-chunking flat implementation, copied
@@ -2544,19 +2712,23 @@ mod chunked_differential_tests {
         // probabilistic detection-via-later-op into detection at every checkpoint.
         assert_eq!(cq.cleaned_below, f.cleaned_below, "cleaned_below diverged: {ctx}");
         assert_eq!(cq.cleaned_up, f.cleaned_up, "cleaned_up diverged: {ctx}");
-        // The chunked store derives received-tp membership from its Literals now.
-        // Comparing the oracle's INDEPENDENTLY maintained HashSet against the
-        // chunked store's derived membership keeps full detection power: any
+        // The chunked store derives received-tp membership from its Literals now
+        // (`known_of`). Comparing the oracle's INDEPENDENTLY maintained HashSet
+        // against the chunked store's derived membership keeps full detection power: any
         // accept/reject or fragment-shape divergence still flows from membership
         // (and flat-state equality is asserted at every op), while this assert now
         // additionally verifies the derivation invariant itself — previously it
         // compared two sets maintained by identical bookkeeping, which a shared
         // bookkeeping bug would have passed.
-        assert_eq!(
-            cq.derived_received_tps(),
-            f.received_tps,
-            "received_tps diverged: {ctx}"
-        );
+        let mut received: Vec<usize> = f.received_tps.iter().copied().collect();
+        received.sort_unstable();
+        let mut oracle_received = RunSet::new();
+        oracle_received.extend_sorted(received.into_iter().map(Run::point));
+        assert_eq!(known_of(&cq.chunks), oracle_received, "received_tps diverged: {ctx}");
+        // The store also keeps the received time points as runs (`known`), by
+        // its own bookkeeping in insert and both clean-ups; it must hold the
+        // oracle's set after every interleaving of them.
+        assert_eq!(cq.known, oracle_received, "known diverged: {ctx}");
         assert_eq!(
             cq.highest_resolved_tp(),
             f.observations.iter().rev().find_map(|o| match o {
