@@ -23,15 +23,21 @@ pub fn insert_variant_0_b(
     insert_run::<_, Eventually>(&mut betas.satisfactions, FutureSat0::new((tp, tmp_sats.start, tmp_sats.end)))
 }
 
+/// The positions of the record of the beta at `tp`, from the range's start
+/// up to its end, the beta, both included: from the first time point the
+/// beta's window certainly reaches. A window that starts at 0 always holds
+/// the beta's own time point, so the positions start at the beta at the
+/// latest, also when the first time point with a timestamp in the window lies
+/// above the beta (no time point at or below the beta has a timestamp yet).
+/// The record is then never empty and the beta's own verdict comes out at
+/// once; a later timestamp lowers the record.
 fn process_data_eventually_0_b(
     tp: usize,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Range<usize> {
-    match handle_eventually_time_0_b(tp, obs_seq, interval) {
-        Some(a) => a..tp,
-        None => tp..tp,
-    }
+    let lowest = handle_eventually_time_0_b(tp, obs_seq, interval).map_or(tp, |start| start.min(tp));
+    lowest..tp
 }
 
 pub fn update_variant_0_b(
@@ -53,6 +59,11 @@ pub fn update_variant_0_b(
     }
 }
 
+/// The runs at `range` lower to the window start of their earliest beta. A
+/// run starts at or below that beta already, so a window start above the beta
+/// lowers nothing; it is not cut back to the beta here, because runs whose
+/// window starts are equal first merge into one (`fold_grouped`) and emit the
+/// time points between them, which lie in the upper run's window.
 fn process_time_eventually_0_b(
     betas: &mut BetaSatisfaction0,
     time_interval: TimeInterval,
@@ -75,6 +86,12 @@ fn process_time_eventually_0_b(
     fold_grouped::<_, Eventually>(&mut betas.satisfactions, &pending)
 }
 
+/// The first time point that the window of the beta at `beta_tp` certainly
+/// reaches, by the timestamps known now; `None` while no timestamp bounds the
+/// beta's timestamp from above, or no time point with a timestamp lies in the
+/// window.
+/// Only time points with a timestamp count, so the answer can lie above the
+/// beta while the beta's own time point has none.
 fn handle_eventually_time_0_b(
     beta_tp: usize,
     obs_seq: &mut ObservationSequence,
@@ -134,20 +151,23 @@ mod test {
         assert_eq!(Some(2), handle_eventually_time_0_b(2, &mut obs, interval));
     }
 
-    /// The runs stay well-formed on 3,000 seeded scripts: up to 14 time
-    /// points with timestamps that step by 0..=2 and arrive in order, each a
-    /// beta with probability one half, every beta arriving before or after its
-    /// time point's timestamp. The test checks after every operation, also
-    /// in builds whose structures do not check themselves.
+    /// On 3,000 seeded scripts the runs stay well-formed and every verdict
+    /// comes out once: up to 14 time points with timestamps that step by
+    /// 0..=2, each a beta with probability one half, the time messages and
+    /// the betas arriving in any order, so a beta can arrive before its own
+    /// timestamp and after a later one. Each time message is swept as the
+    /// operator sweeps it. Every operation ends with the structure's own run
+    /// check; once every timestamp and every beta is in, the positions emitted
+    /// are the time points where the formula holds, each once.
     #[test]
     fn seeded_arrivals_keep_the_runs_well_formed() {
         use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
             BetaSatisfaction0, OverlapFreeSequencesFuture,
         };
         use crate::operators::data_structures::observation_sequence::TimeSeq;
-        use crate::operators::data_structures::runs::record::{check_runs, Stretch};
-        use crate::operators::future_temporal::future_shared_functionalities::eventually_relevant_range_0_b;
+        use crate::operators::future_temporal::future_shared_functionalities::eventually_message_selector;
         use crate::operators::test_infrastructure::test_seeds;
+        use crate::progress::time_message::TimeMessage;
         use crate::tools::seed::DerivedSeed;
         use rand::RngExt;
 
@@ -155,40 +175,111 @@ mod test {
         let mut rng = DerivedSeed::new(seeds.base()).label(seeds.test()).rng();
         let (mut emitted, mut most_runs) = (0, 0);
         for _ in 0..3_000 {
-            let interval = TimeInterval::new(0, TS::new(rng.random_range(0..=4usize)));
+            let b = rng.random_range(0..=4usize);
+            let interval = TimeInterval::new(0, TS::new(b));
             let n = rng.random_range(2..=14usize);
             let mut ts = 0;
             let stamps: Vec<usize> = (0..n).map(|_| { ts += rng.random_range(0..=2usize); ts }).collect();
-            // (key, tp, is_time), in the order of a key drawn for each beta,
-            // around the timestamps, which arrive in order: a beta that arrives
-            // before its own timestamp but after a later one still builds a run
-            // whose outputs start above it, which the check rejects
-            let mut events: Vec<(usize, usize, bool)> = (0..n).map(|tp| (2 * tp + 1, tp, true)).collect();
-            for tp in 0..n {
-                if rng.random_range(0..2) == 0 {
-                    events.push((rng.random_range(0..2 * n + 1), tp, false));
-                }
-            }
+            let betas: Vec<usize> = (0..n).filter(|_| rng.random_range(0..2) == 0).collect();
+            // (key, tp, is_time), in the order of a key drawn for each event
+            let mut events: Vec<(usize, usize, bool)> = (0..n).map(|tp| (rng.random_range(0..4 * n), tp, true)).collect();
+            events.extend(betas.iter().map(|&tp| (rng.random_range(0..4 * n), tp, false)));
             events.sort();
             let mut runs = BetaSatisfaction0 { satisfactions: Vec::new(), min_tp: None, max_tp: None, interval };
             let mut obs = ObservationSequence::init();
+            let mut times = vec![0usize; n];
             for &(_, tp, is_time) in &events {
                 let out = if is_time {
-                    let ts = stamps[tp];
-                    obs.insert(tp, ts);
-                    match eventually_relevant_range_0_b(ts + interval.get_start(), ts + interval.get_raw_end(), &mut obs, tp) {
+                    let m = TimeMessage { lo: tp, hi: tp, ts: stamps[tp] };
+                    obs.name(&m);
+                    match eventually_message_selector(&m, interval, &mut obs) {
                         Some(r) => runs.update(&mut obs, r),
                         None => vec![],
                     }
                 } else {
                     runs.insert_beta(tp, &mut obs)
                 };
-                check_runs(&runs.satisfactions, Stretch::Unused);
-                emitted += out.iter().map(|r| r.len()).sum::<usize>();
+                out.into_iter().flatten().for_each(|p| times[p] += 1);
                 most_runs = most_runs.max(runs.satisfactions.len());
             }
+            // the formula holds at i when a beta at some j >= i lies at most b after it
+            let holds: Vec<usize> =
+                (0..n).map(|i| usize::from(betas.iter().any(|&j| j >= i && stamps[j] - stamps[i] <= b))).collect();
+            assert_eq!(times, holds, "b {b}, timestamps {stamps:?}, events (key, tp, is_time) {events:?}");
+            emitted += times.iter().sum::<usize>();
         }
         // not vacuous: the scripts emit and keep several runs apart
         assert!(emitted > 10_000 && most_runs >= 4, "{emitted} positions, at most {most_runs} runs");
+    }
+
+    /// Betas whose window holds no time point with a timestamp at or below
+    /// them: the store names a later time point first, at timestamp 0, or
+    /// keeps only the history from a clean-up on (with the betas of the
+    /// records [3,4], [1,6] and 4, [2,3]), or the identity keeps the history
+    /// from a clean-up on. Every beta goes in on its own and its record passes
+    /// the run check, which ends every insert and update; once a beta is in,
+    /// its own position has come out.
+    #[test]
+    fn a_beta_whose_window_start_lies_above_it_gets_its_own_position() {
+        use crate::operators::data_structures::observation_sequence::{TimeSeq, TimestampLookup};
+        use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
+            BetaSatisfaction0, OverlapFreeSequencesFuture,
+        };
+        use crate::operators::data_structures::overlap_free_sequences::types::FutureSat0;
+        use crate::operators::future_temporal::future_shared_functionalities::eventually_message_selector;
+        use crate::progress::time_message::TimeMessage;
+
+        #[derive(Clone, Copy, Debug)]
+        enum Op {
+            /// A time message: the time point and its timestamp.
+            Name(usize, usize),
+            /// The betas at the time points of `lo..=hi`, one by one.
+            Betas(usize, usize),
+            /// The store's clean-up: it keeps the history from this time
+            /// point on.
+            CleanStore(usize),
+        }
+        use Op::{Betas, CleanStore, Name};
+        let store = [Name(0, 0), Name(2, 3), Name(4, 5), CleanStore(2)];
+        let after_store = |records: &[Op]| store.iter().chain(records).copied().collect::<Vec<Op>>();
+        let scripts: Vec<(TimestampLookup, Vec<Op>)> = vec![
+            (TimestampLookup::Given, vec![Name(1, 0), Betas(0, 0)]),
+            (TimestampLookup::Given, after_store(&[Betas(3, 4)])),
+            (TimestampLookup::Given, after_store(&[Betas(1, 6)])),
+            (TimestampLookup::Given, after_store(&[Betas(4, 4), Betas(2, 3)])),
+            (TimestampLookup::Identity, vec![CleanStore(2), Betas(3, 12), Betas(0, 14)]),
+        ];
+        for b in [0, 1, 2, 3, 5] {
+            let interval = TimeInterval::new(0, TS::new(b));
+            for (lookup, script) in &scripts {
+                let mut runs = BetaSatisfaction0 { satisfactions: Vec::new(), min_tp: None, max_tp: None, interval };
+                let mut obs = ObservationSequence::new(*lookup);
+                let mut out: Vec<usize> = Vec::new();
+                for op in script {
+                    match *op {
+                        Name(tp, ts) => {
+                            let m = TimeMessage { lo: tp, hi: tp, ts };
+                            obs.name(&m);
+                            if let Some(r) = eventually_message_selector(&m, interval, &mut obs) {
+                                out.extend(runs.update(&mut obs, r).into_iter().flatten());
+                            }
+                        }
+                        Betas(lo, hi) => {
+                            for tp in lo..=hi {
+                                out.extend(runs.insert_beta(tp, &mut obs).into_iter().flatten());
+                                assert!(out.contains(&tp), "b {b}, {script:?}: the beta at {tp} has not come out: {out:?}");
+                            }
+                        }
+                        CleanStore(edge) => obs.clean_up_tp(edge),
+                    }
+                }
+                if matches!(script[..], [Name(1, 0), Betas(0, 0)]) {
+                    // the beta alone, emitted once
+                    assert_eq!(out, vec![0], "b {b}");
+                    let only = &runs.satisfactions[..];
+                    assert!(matches!(only, [FutureSat0 { tp: 0, lowest: 0, highest: 0 }]), "b {b}: {only:?}");
+                }
+            }
+        }
     }
 }
