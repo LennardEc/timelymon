@@ -8,7 +8,7 @@ use crate::operators::data_structures::runs::fold::{fold_grouped, insert_run, Pe
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::runs::rules::Eventually;
 use crate::operators::data_structures::overlap_free_sequences::types::FutureSat0;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, window_start_at_most_beta};
 use crate::timeunits::TimeInterval;
 
 pub fn insert_variant_0_b(
@@ -25,19 +25,14 @@ pub fn insert_variant_0_b(
 
 /// The positions of the record of the beta at `tp`, from the range's start
 /// up to its end, the beta, both included: from the first time point the
-/// beta's window certainly reaches. A window that starts at 0 always holds
-/// the beta's own time point, so the positions start at the beta at the
-/// latest, also when the first time point with a timestamp in the window lies
-/// above the beta (no time point at or below the beta has a timestamp yet).
-/// The record is then never empty and the beta's own verdict comes out at
-/// once; a later timestamp lowers the record.
+/// beta's window certainly reaches, and from the beta at the latest
+/// (`window_start_at_most_beta`), so the record is never empty.
 fn process_data_eventually_0_b(
     tp: usize,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Range<usize> {
-    let lowest = handle_eventually_time_0_b(tp, obs_seq, interval).map_or(tp, |start| start.min(tp));
-    lowest..tp
+    window_start_at_most_beta(tp, handle_eventually_time_0_b(tp, obs_seq, interval))..tp
 }
 
 pub fn update_variant_0_b(

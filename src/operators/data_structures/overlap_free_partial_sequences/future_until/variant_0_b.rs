@@ -12,6 +12,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::{F
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::insert_alpha_subscribers_generic;
 use crate::operators::data_structures::runs::fold::{fold_extend, Pending};
 use crate::operators::data_structures::runs::rules::Until;
+use crate::operators::data_structures::shared_functionalities::window_start_at_most_beta;
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
@@ -32,6 +33,11 @@ pub fn insert_beta_variant(
     insert_into_sats_0(&mut beta_alpha.subscribers, valuation, sat)
 }
 
+/// The record of the beta at `tp`: its positions end at the beta and start
+/// at the lowest position its window lets them (`window_start_at_most_beta`),
+/// or where the alpha stretch below it starts if that lies higher. Both
+/// starts lie at or below the beta, so the record always holds the beta's
+/// own position.
 fn insert_beta_compute_sat(
     relevant_seq: Intervals,
     obs_seq: &mut ObservationSequence,
@@ -43,12 +49,8 @@ fn insert_beta_compute_sat(
     } else {
         tp
     };
-    let (out_low, out_up) = match insert_alpha_compute_sat(obs_seq, interval, tp) {
-        Some(a) => (if a < seq_low { seq_low } else { a }, tp),
-        None => (tp, tp),
-    };
-
-    let actual_out = overlap_0(seq_low, tp, out_low, out_up);
+    let capped_start = window_start_at_most_beta(tp, insert_alpha_compute_sat(obs_seq, interval, tp));
+    let actual_out = overlap_0(seq_low, tp, capped_start, tp);
     init_sat_0(tp, seq_low, actual_out.start, actual_out.end)
 }
 
@@ -108,6 +110,13 @@ fn insert_alpha_sats_update(
         .map(|new_low| new_low.max(sat.seq))
 }
 
+/// The first time point that the window of the beta at `tp` certainly
+/// reaches, by the timestamps known now; `None` while those leave the
+/// window's start open, or no time point with a timestamp lies in the window.
+/// Only time points with a timestamp count, so the answer can lie above the
+/// beta. The alpha and time updates lower a record only below its lowest
+/// output, which lies at or below its earliest beta, so such an answer lowers
+/// nothing there.
 fn insert_alpha_compute_sat(
     obs_seq: &mut ObservationSequence,
     interval: TimeInterval,
@@ -217,4 +226,135 @@ pub fn clean_up(
             Keep
         },
     )
+}
+
+#[cfg(test)]
+mod test {
+    use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq, TimestampLookup};
+    use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
+        BetaAlphaSequence0, OverlapFreePartialSequencesFuture,
+    };
+    use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
+    use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSat0;
+    use crate::operators::future_temporal::future_shared_functionalities::until_message_selector;
+    use crate::progress::time_message::TimeMessage;
+    use crate::timeunits::{TimeInterval, TS};
+    use crate::types::TransmissionRange::{Multiple, Single};
+    use crate::types::Valuation;
+    use std::collections::BTreeMap;
+
+    /// Betas above alphas whose window start, by the timestamps known when
+    /// they arrive, can lie above them: no time point at or below the beta
+    /// has a timestamp yet and the first one above it carries timestamp 0;
+    /// the store keeps only the history from a clean-up on (the betas of the
+    /// records [3,4], [1,6] and 4, [2,3] above the alphas 0 to 2); the
+    /// identity keeps the history from a clean-up on, without and with
+    /// alphas. Every operation ends with the structure's run check. Once a
+    /// beta is in, its own position has come out, and no position comes out
+    /// twice. Where every timestamp is named in the end, the positions
+    /// emitted are the time points where the formula holds.
+    #[test]
+    fn a_beta_whose_window_start_lies_above_it_gets_its_own_position() {
+        #[derive(Clone, Copy, Debug)]
+        enum Op {
+            /// A time message: the time point and its timestamp.
+            Name(usize, usize),
+            /// The alphas at the time points of `lo..=hi`, as one range.
+            Alphas(usize, usize),
+            /// The betas at the time points of `lo..=hi`, one by one.
+            Betas(usize, usize),
+            /// The store's clean-up: it keeps the history from this time
+            /// point on.
+            CleanStore(usize),
+        }
+        use Op::{Alphas, Betas, CleanStore, Name};
+        let store = [Name(0, 0), Name(2, 3), Name(4, 5), CleanStore(2)];
+        let after_store = |records: &[Op]| store.iter().chain(records).copied().collect::<Vec<Op>>();
+        // (lookup, script, the timestamps of every time point if the script
+        // names them all and cleans nothing up)
+        let scripts: Vec<(TimestampLookup, Vec<Op>, Option<Vec<usize>>)> = vec![
+            (
+                TimestampLookup::Given,
+                vec![Name(2, 0), Alphas(0, 0), Betas(1, 1), Name(1, 0), Name(0, 0)],
+                Some(vec![0, 0, 0]),
+            ),
+            (
+                TimestampLookup::Given,
+                vec![Name(3, 0), Alphas(0, 1), Betas(2, 2), Name(2, 0), Name(1, 0), Name(0, 0)],
+                Some(vec![0, 0, 0, 0]),
+            ),
+            (TimestampLookup::Given, after_store(&[Alphas(0, 2), Betas(3, 4)]), None),
+            (TimestampLookup::Given, after_store(&[Alphas(0, 2), Betas(1, 6)]), None),
+            (TimestampLookup::Given, after_store(&[Alphas(0, 2), Betas(4, 4), Betas(2, 3)]), None),
+            (TimestampLookup::Identity, vec![CleanStore(2), Betas(3, 12), Betas(0, 14)], None),
+            (TimestampLookup::Identity, vec![CleanStore(2), Alphas(0, 14), Betas(3, 12), Betas(0, 14)], None),
+        ];
+        let tuple: Valuation = vec![];
+        for b in [0, 1, 2, 3, 5] {
+            let interval = TimeInterval::new(0, TS::new(b));
+            for (lookup, script, stamps) in &scripts {
+                let mut key = BetaAlphaSequence0 {
+                    satisfactions: PartialSequence::empty(),
+                    subscribers: Default::default(),
+                    interval,
+                    tp_ceiling: 0,
+                };
+                let mut obs = ObservationSequence::new(*lookup);
+                let (mut alphas, mut betas) = (Vec::new(), Vec::new());
+                let mut out: Vec<usize> = Vec::new();
+                for op in script {
+                    match *op {
+                        Name(tp, ts) => {
+                            let m = TimeMessage { lo: tp, hi: tp, ts };
+                            obs.name(&m);
+                            if let Some(r) = until_message_selector(&m, interval, &mut obs) {
+                                let swept = key.insert_time_message(&mut obs, r, &m);
+                                out.extend(swept.into_iter().flat_map(|(_, ranges)| ranges).flatten());
+                            }
+                        }
+                        Alphas(lo, hi) => {
+                            alphas.extend(lo..=hi);
+                            let range = if lo == hi { Single(lo) } else { Multiple(lo, hi) };
+                            let swept = key.insert_alpha(vec![range], &mut obs);
+                            out.extend(swept.into_iter().flat_map(|(_, ranges)| ranges).flatten());
+                        }
+                        Betas(lo, hi) => {
+                            for tp in lo..=hi {
+                                betas.push(tp);
+                                out.extend(key.insert_beta(&tuple, tp, &mut obs).into_iter().flatten());
+                                assert!(out.contains(&tp), "b {b}, {script:?}: the beta at {tp} has not come out: {out:?}");
+                            }
+                        }
+                        CleanStore(edge) => obs.clean_up_tp(edge),
+                    }
+                }
+                let mut times: BTreeMap<usize, usize> = BTreeMap::new();
+                out.iter().for_each(|&p| *times.entry(p).or_default() += 1);
+                assert!(times.values().all(|&n| n == 1), "b {b}, {script:?}: a position came out twice: {times:?}");
+                if let Some(stamps) = stamps {
+                    // the formula holds at i when a beta at some j >= i lies
+                    // at most b after it and every time point from i up to
+                    // j, j excluded, is an alpha
+                    let holds: Vec<usize> = (0..stamps.len())
+                        .filter(|&i| {
+                            betas.iter().any(|&j| {
+                                j >= i && stamps[j] - stamps[i] <= b && (i..j).all(|k| alphas.contains(&k))
+                            })
+                        })
+                        .collect();
+                    assert_eq!(times.keys().copied().collect::<Vec<_>>(), holds, "b {b}, {script:?}");
+                }
+                if matches!(script[..], [Name(2, 0), Alphas(0, 0), ..]) {
+                    // the beta's own position at once, the alpha's once its
+                    // timestamp is known
+                    assert_eq!(out, vec![1, 0], "b {b}");
+                    let only = &key.subscribers[&tuple].satisfactions[..];
+                    assert!(
+                        matches!(only, [FutureSat0 { tp: 1, seq: 0, lowest_out: 0, highest_out: 1 }]),
+                        "b {b}: {only:?}"
+                    );
+                }
+            }
+        }
+    }
 }
