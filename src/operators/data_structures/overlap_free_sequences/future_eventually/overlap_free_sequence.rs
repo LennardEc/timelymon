@@ -1,4 +1,5 @@
 use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
+use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint};
 use crate::operators::data_structures::runs::record::{check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
@@ -29,7 +30,7 @@ use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
-use crate::types::MultiTemporal;
+use crate::types::{MultiTemporal, TransmissionRange};
 use std::ops::Range;
 
 pub trait OverlapFreeSequencesFuture {
@@ -38,6 +39,11 @@ pub trait OverlapFreeSequencesFuture {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>>;
+    /// The betas of `ranges`, inserted as `insert_beta` takes them, one by
+    /// one, ranges in order (`insert_ranges`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        insert_ranges(&mut PerPoint(|tp, obs: &mut ObservationSequence| self.insert_beta(tp, obs)), ranges, obs_seq)
+    }
     fn update(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,

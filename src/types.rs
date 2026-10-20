@@ -1,3 +1,4 @@
+use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimestampLookup};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::cycle::CyclePorts;
@@ -130,13 +131,24 @@ pub fn transmission_range_to_interval(v: &TransmissionRange) -> Intervals {
 }
 
 impl TransmissionRange {
-    fn to_vec(self: Self) -> Vec<usize> {
-        match self {
-            Single(a) => {
-                vec![a]
+    /// The time points the range holds, as a run, or `None` when it holds
+    /// none. A `Multiple(lo, hi)` holds `lo..hi + 1`: a reversed range holds
+    /// none, and so does a range ending at `usize::MAX` in a build without
+    /// overflow checks, where `hi + 1` wraps (a build with overflow checks
+    /// panics there). `flatten_transmission_ranges`, the range's iterator and
+    /// the range-insert driver walk these time points.
+    pub fn time_points(&self) -> Option<Run> {
+        match *self {
+            Single(tp) => Some(Run::point(tp)),
+            Multiple(lo, hi) => {
+                let end = hi + 1;
+                (lo < end).then(|| Run::new(lo, end - 1))
             }
-            Multiple(a, b) => (a..b + 1).collect(),
         }
+    }
+
+    fn to_vec(self: Self) -> Vec<usize> {
+        self.time_points().map_or_else(Vec::new, |r| (r.lo..=r.hi).collect())
     }
 }
 
@@ -209,10 +221,7 @@ impl IntoIterator for TransmissionRange {
     type IntoIter = Box<dyn Iterator<Item = usize>>;
 
     fn into_iter(self) -> Self::IntoIter {
-        match self {
-            Single(n) => Box::new(std::iter::once(n)),
-            Multiple(l, r) => Box::new((l..r + 1).into_iter()),
-        }
+        Box::new(self.time_points().into_iter().flat_map(|r| r.lo..=r.hi))
     }
 }
 

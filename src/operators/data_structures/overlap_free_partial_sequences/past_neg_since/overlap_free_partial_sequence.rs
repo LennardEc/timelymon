@@ -1,4 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
+use crate::operators::data_structures::runs::range_insert::{first_time_point, insert_ranges, PerPoint};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
@@ -14,7 +15,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::{P
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
-use crate::types::Valuation;
+use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use crate::progress::settled::SettledCut;
@@ -30,12 +31,34 @@ pub trait OverlapFreePartialSequencesPast {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    /// The alphas of `ranges`, inserted as `insert_alpha` takes them, one by
+    /// one, ranges in order (`insert_ranges`); the first of them, if any.
+    /// An alpha's insert emits no position.
+    fn insert_alphas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Option<usize> {
+        let alpha = |tp, obs: &mut ObservationSequence| {
+            self.insert_alpha(tp, obs);
+            Vec::new()
+        };
+        insert_ranges(&mut PerPoint(alpha), ranges, obs_seq);
+        first_time_point(ranges)
+    }
     fn insert_beta(
         self: &mut Self,
         tuple: &Valuation,
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>>;
+    /// The betas of `ranges` for the subscriber `tuple`, inserted as
+    /// `insert_beta` takes them, one by one, ranges in order
+    /// (`insert_ranges`).
+    fn insert_betas(
+        &mut self,
+        tuple: &Valuation,
+        ranges: &[TransmissionRange],
+        obs_seq: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
+        insert_ranges(&mut PerPoint(|tp, obs: &mut ObservationSequence| self.insert_beta(tuple, tp, obs)), ranges, obs_seq)
+    }
     fn clean_up(
         self: &mut Self,
         frontier_tp: usize,

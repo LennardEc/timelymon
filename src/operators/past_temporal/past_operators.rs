@@ -25,6 +25,7 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
+use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
@@ -681,12 +682,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let vals = flatten_transmission_ranges(sats)
-                                    .iter()
-                                    .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq)
-                                    })
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                 // A new key is filed; a beta moves an existing
                                 // key's window down by its own subscriber's items
                                 // alone, which no other subscriber's insert moves.
@@ -939,12 +935,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let vals = flatten_transmission_ranges(sats)
-                                    .iter()
-                                    .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq)
-                                    })
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                 // A new key is filed; a beta moves an existing
                                 // key's window down by its own subscriber's items
                                 // alone.
@@ -1301,9 +1292,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let vals =
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq);
+                                // one aggregate insert per beta
+                                let beta = |tp, obs: &mut ObservationSequence| {
+                                    let vals = pseq.insert_beta(&tuple, tp, obs);
                                     if !vals.is_empty() {
                                         let val_key =
                                             reorder_agg_attributes(&tuple, &group_by_indices);
@@ -1313,7 +1304,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             .or_insert(GroupAggregationSeqs::init(agg_f))
                                             .insert(cst, vals);
                                     }
-                                });
+                                    Vec::new()
+                                };
+                                insert_ranges(&mut PerPoint(beta), &sats, &mut obs_seq);
                                 // A new key is filed; a beta moves an existing
                                 // key's window down by its own subscriber's items
                                 // alone.
@@ -1751,9 +1744,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let vals =
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq);
+                                // one aggregate insert per beta
+                                let beta = |tp, obs: &mut ObservationSequence| {
+                                    let vals = pseq.insert_beta(&tuple, tp, obs);
                                     if !vals.is_empty() {
                                         let cst = tuple[term_index].clone();
                                         aggreg
@@ -1764,7 +1757,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             .or_insert(GroupAggregationSeqs::init(agg_f))
                                             .insert(cst, vals);
                                     }
-                                });
+                                    Vec::new()
+                                };
+                                insert_ranges(&mut PerPoint(beta), &sats, &mut obs_seq);
                                 // A new key is filed; a beta moves an existing
                                 // key's window down by its own subscriber's items
                                 // alone.
@@ -2067,10 +2062,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let pseq = betas.get_mut(&tuple).unwrap();
                                 let (old_min, old_max, old_n) = pseq.min_max_len();
-                                let vals = flatten_transmission_ranges(sats)
-                                    .iter()
-                                    .flat_map(|tp| pseq.insert_beta(*tp, &mut obs_seq))
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = pseq.insert_betas(&sats, &mut obs_seq);
 
                                 let (new_min, new_max, new_n) = pseq.min_max_len();
                                 state_cleaner
@@ -2367,10 +2359,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let before = once_due::mark(beta_sats.as_ref());
-                                let vals = flatten_transmission_ranges(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = beta_sats.insert_betas(&sats, &mut obs_seq);
                                 if old_u.is_none() {
                                     due.file(tuple.clone(), beta_sats.as_ref(), &mut obs_seq);
                                 } else {
@@ -3441,16 +3430,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 }
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
-                                let alpha_tps = flatten_transmission_ranges(sats);
-                                alpha_tps.iter().for_each(|tp| {
-                                    pseq.insert_alpha(*tp, &mut obs_seq);
-                                });
+                                let first_alpha = pseq.insert_alphas(&sats, &mut obs_seq);
                                 // A new key is filed. An alpha ends every run
                                 // below it, which is dead once it is settled: the
                                 // key's window ends there at the latest.
                                 if is_new {
                                     due.file(tuple.clone(), &pseq.due_state(None), &mut obs_seq);
-                                } else if let Some(&first) = alpha_tps.first() {
+                                } else if let Some(first) = first_alpha {
                                     due.alpha_arrived(&tuple, &pseq.due_state(None), first, &mut obs_seq);
                                 }
                             }
@@ -3483,12 +3469,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let old_min = pseq.min_tp();
-                                let vals = flatten_transmission_ranges(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, tp, &mut obs_seq)
-                                    })
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                 // A new key is filed; a beta moves an existing
                                 // key's window down by its own subscriber's items
                                 // alone.

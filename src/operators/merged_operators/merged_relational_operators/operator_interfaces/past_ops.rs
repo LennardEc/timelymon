@@ -19,7 +19,7 @@ use crate::operators::merged_operators::types::{
     StateCleaner, TemporalAntiJoinAlpha, TemporalAntiJoinBeta, TemporalSatisfactionSequence,
 };
 use crate::timeunits::TimeInterval;
-use crate::types::{flatten_transmission_ranges, get_first_and_last, Intervals, TransmissionRange};
+use crate::types::{get_first_and_last, Intervals, TransmissionRange};
 use std::ops::Range;
 
 pub fn init_once_merged_connectives(
@@ -246,10 +246,7 @@ impl TemporalSatisfactionSequence for BetaSatisfaction0 {
         ranges: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<TransmissionRange> {
-        flatten_transmission_ranges(ranges)
-            .into_iter()
-            .flat_map(|tp| ranges_to_transmission_range(self.insert_beta(tp, obs_seq)))
-            .collect()
+        ranges_to_transmission_range(self.insert_betas(&ranges, obs_seq))
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
@@ -370,10 +367,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionA {
         ranges: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<TransmissionRange> {
-        flatten_transmission_ranges(ranges)
-            .into_iter()
-            .flat_map(|tp| ranges_to_transmission_range(self.insert_beta(tp, obs_seq)))
-            .collect()
+        ranges_to_transmission_range(self.insert_betas(&ranges, obs_seq))
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
@@ -433,10 +427,7 @@ impl TemporalSatisfactionSequence for BetaSatisfactionAInf {
         ranges: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<TransmissionRange> {
-        flatten_transmission_ranges(ranges)
-            .into_iter()
-            .flat_map(|tp| ranges_to_transmission_range(self.insert_beta(tp, obs_seq)))
-            .collect()
+        ranges_to_transmission_range(self.insert_betas(&ranges, obs_seq))
     }
 
     fn join_wrapper(self: &mut Self, ranges: &Vec<TransmissionRange>) -> Vec<TransmissionRange> {
@@ -508,12 +499,7 @@ impl TemporalAntiJoinAlpha for PastAntiJoinAlpha {
         obs_seq: &mut ObservationSequence,
         beta_frontier: BetaFrontierInfo,
     ) -> Vec<TransmissionRange> {
-        let vals = flatten_transmission_ranges(ranges)
-            .into_iter()
-            .flat_map(|tp| {
-                ranges_to_transmission_range(self.temporal_logic.insert_beta(tp, obs_seq))
-            })
-            .collect::<Vec<TransmissionRange>>();
+        let vals = ranges_to_transmission_range(self.temporal_logic.insert_betas(&ranges, obs_seq));
 
         self.anti_join_alpha_logic.insert_alpha(vals, beta_frontier)
     }
@@ -582,12 +568,7 @@ impl TemporalAntiJoinBeta for PastAntiJoinBeta {
         ranges: Vec<TransmissionRange>,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<TransmissionRange> {
-        let vals = flatten_transmission_ranges(ranges)
-            .into_iter()
-            .flat_map(|tp| {
-                ranges_to_transmission_range(self.temporal_logic.insert_beta(tp, obs_seq))
-            })
-            .collect::<Vec<TransmissionRange>>();
+        let vals = ranges_to_transmission_range(self.temporal_logic.insert_betas(&ranges, obs_seq));
 
         let _ = self.anti_join_beta_logic.insert_beta(vals);
         vec![]

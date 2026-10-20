@@ -1,4 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
+use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
     until_band_edge, until_band_rejects,
@@ -40,6 +41,17 @@ pub trait OverlapFreePartialSequencesFuture {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>>;
+    /// The betas of `ranges` for the subscriber `tuple`, inserted as
+    /// `insert_beta` takes them, one by one, ranges in order
+    /// (`insert_ranges`).
+    fn insert_betas(
+        &mut self,
+        tuple: &Valuation,
+        ranges: &[TransmissionRange],
+        obs_seq: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
+        insert_ranges(&mut PerPoint(|tp, obs: &mut ObservationSequence| self.insert_beta(tuple, tp, obs)), ranges, obs_seq)
+    }
     fn insert_time(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,

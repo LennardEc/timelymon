@@ -19,6 +19,7 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::init_overlap_free_future_neg_until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{init_overlap_free_partial_future, OverlapFreePartialSequencesFuture};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually, init_overlap_free_future_next, OverlapFreeSequencesFuture};
+use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
@@ -334,12 +335,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let vals = flatten_transmission_ranges(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, tp, &mut obs_seq)
-                                    })
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), old_u.is_none(), &mut obs_seq);
                                 // Index maintenance (slot = agenda edge): insert_beta folds
                                 // the tp ceiling. Only the sweep reads it.
@@ -612,12 +608,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let vals = flatten_transmission_ranges(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, tp, &mut obs_seq)
-                                    })
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), is_new, &mut obs_seq);
                                 ranges_to_result(tuple, vals, &mut results);
                             }
@@ -1009,9 +1000,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                flatten_transmission_ranges(sats).iter().for_each(|tp| {
-                                    let vals =
-                                        pseq.insert_beta(&tuple, *tp, &mut obs_seq);
+                                // one aggregate insert per beta
+                                let beta = |tp, obs: &mut ObservationSequence| {
+                                    let vals = pseq.insert_beta(&tuple, tp, obs);
                                     if !vals.is_empty() {
                                         let val_key =
                                             reorder_agg_attributes(&tuple, &group_by_indices);
@@ -1021,7 +1012,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             .or_insert(GroupAggregationSeqs::init(agg_f))
                                             .insert(cst, vals);
                                     }
-                                });
+                                    Vec::new()
+                                };
+                                insert_ranges(&mut PerPoint(beta), &sats, &mut obs_seq);
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), old_u.is_none(), &mut obs_seq);
                                                             // Index maintenance (slot = agenda edge).
                                 if agenda_on {
@@ -1483,10 +1476,7 @@ let owed: Vec<TDataTime>;
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let (old_min, old_max, old_n) = beta_sats.min_max_len();
-                                let vals = flatten_transmission_ranges(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = beta_sats.insert_betas(&sats, &mut obs_seq);
 
                                 let (new_min, new_max, new_n) = beta_sats.min_max_len();
                                 state_cleaner
@@ -1753,10 +1743,7 @@ let owed: Vec<TDataTime>;
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let marks = window_marks(beta_sats.as_ref());
-                                let vals = flatten_transmission_ranges(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = beta_sats.insert_betas(&sats, &mut obs_seq);
                                 // A new key is filed under its first run's window; an
                                 // older beta can arrive after the key was filed and
                                 // lowers it.
@@ -1973,10 +1960,7 @@ let owed: Vec<TDataTime>;
                                 }
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
-                                let vals = flatten_transmission_ranges(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = beta_sats.insert_betas(&sats, &mut obs_seq);
 
                                 let vals = start.admit(&tuple, vals, obs_seq.trace_domain());
                                 ranges_to_result(tuple, vals, &mut results);
@@ -2705,13 +2689,7 @@ let owed: Vec<TDataTime>;
                                 }
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
-                                let alpha_tps = flatten_transmission_ranges(sats);
-                                let arrived = alpha_tps.first().copied();
-                                alpha_tps
-                                    .into_iter()
-                                    .for_each(|tp| {
-                                        pseq.insert_alpha(tp, &mut obs_seq);
-                                    });
+                                let arrived = pseq.insert_alphas(&sats, &mut obs_seq);
                                 if is_new {
                                     due.file(tuple.clone(), pseq.key_window(&mut obs_seq));
                                 } else if let Some(window) =
@@ -2745,12 +2723,7 @@ let owed: Vec<TDataTime>;
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let old_min = pseq.min_tp();
-                                let vals = flatten_transmission_ranges(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| {
-                                        pseq.insert_beta(&tuple, tp, &mut obs_seq)
-                                    })
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                 // A new key is filed under its window; an older beta can
                                 // arrive after a key was filed, and a beta serves the
                                 // positions before it: lower by the subscriber's window.

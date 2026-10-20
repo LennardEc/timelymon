@@ -229,11 +229,11 @@ impl RunSet {
     }
 }
 
-/// The time points of a transmitted range as a run. A `Multiple` must not be
-/// empty.
+/// The time points of a transmitted range as a run
+/// (`TransmissionRange::time_points`); the range must hold one.
 impl From<&TransmissionRange> for Run {
     fn from(range: &TransmissionRange) -> Run {
-        Run::new(range.start(), range.end())
+        range.time_points().expect("a transmitted range that holds no time point is no run")
     }
 }
 
@@ -490,6 +490,26 @@ mod tests {
             let range = TransmissionRange::from(run);
             assert_eq!(Run::from(&range), run);
             assert_eq!(TransmissionRange::from(Run::from(&range)), range);
+        }
+    }
+
+    /// A transmitted range holds the time points from its start to its end, a
+    /// reversed one none; flattening and iterating a range walk exactly those.
+    #[test]
+    fn a_transmitted_range_holds_the_time_points_from_its_start_to_its_end() {
+        use crate::types::flatten_transmission_ranges;
+        use crate::types::TransmissionRange::{self, Multiple, Single};
+        assert_eq!(Single(MAX).time_points(), Some(Run::point(MAX)));
+        for lo in 0..6 {
+            let mut ranges = vec![Single(lo)];
+            ranges.extend((0..6).map(|hi| Multiple(lo, hi)));
+            for range in ranges {
+                let held = (lo <= range.end()).then(|| Run::new(lo, range.end()));
+                let points: Vec<usize> = (lo..=range.end()).collect();
+                assert_eq!(range.time_points(), held, "{range:?}");
+                assert_eq!(flatten_transmission_ranges(vec![range.clone()]), points, "{range:?}");
+                assert_eq!(TransmissionRange::into_iter(range.clone()).collect::<Vec<_>>(), points, "{range:?}");
+            }
         }
     }
 
