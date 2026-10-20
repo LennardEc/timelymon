@@ -15,7 +15,12 @@ use crate::timeunits::TimeInterval;
 
 /// Every beta holds a record: its positions run from the beta to the last
 /// time point that its window certainly reaches, or are the beta alone while
-/// the timestamps known now place no such time point.
+/// the timestamps known now place no such time point. The last time points
+/// that the interval reaches from the betas are equal inside a timestamp span
+/// and move with the betas inside a piece of a span answered by number, so
+/// the betas above a run's last beta whose positions stop short of the next
+/// run extend that run alone, one after the other, and go in as one run of
+/// betas.
 impl RecordInsert for BetaSatisfaction0 {
     type Record = PastSat0;
     type Rules = Once;
@@ -40,6 +45,12 @@ impl RecordInsert for BetaSatisfaction0 {
 
     fn parked_mut(&mut self) -> Option<&mut Parked> {
         None
+    }
+
+    /// A beta's positions read the timestamps of its own time point and of
+    /// the last time point that its timestamp plus b reaches.
+    fn alike_until(&mut self, from: usize, to: usize, obs_seq: &mut ObservationSequence) -> usize {
+        obs_seq.window_piece_end(from, to, &[0, self.interval.get_raw_end() as isize])
     }
 }
 

@@ -5,12 +5,14 @@ use crate::operators::data_structures::observation_sequence::{
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::PrevSatisfactionsGeneral;
 use crate::operators::data_structures::overlap_free_sequences::types::PrevSatA;
-use crate::operators::data_structures::runs::parked::{one_by_one, Probe};
-use crate::operators::data_structures::runs::record::neighbours;
+use crate::operators::data_structures::runs::parked::Probe;
+use crate::operators::data_structures::runs::range_insert::{insert_ranges, Alike, AlikeKind, RangeInsert};
+use crate::operators::data_structures::runs::record::{neighbours, neighbours_with};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::past_temporal::past_shared_functionalities::mem_since;
 use crate::timeunits::TimeInterval;
+use crate::types::TransmissionRange;
 use std::ops::Range;
 
 pub fn prev_general_insert(
@@ -82,77 +84,202 @@ pub(crate) fn probe(tp: usize, interval: TimeInterval, obs_seq: &mut Observation
     }
 }
 
-fn insert_into_sats(satisfactions: &mut Vec<PrevSatA>, tp: usize) -> Vec<Range<usize>> {
-    let highest = tp + 1;
-    if satisfactions.is_empty() {
-        satisfactions.push(PrevSatA::new((tp, highest)));
-        return vec![highest..highest + 1];
-    }
+/// How the per-point insert puts the beta at `tp` into PREVIOUS's runs, found
+/// from the runs right below and right at or above it ([`neighbours`]): the
+/// run below meets the beta when it ends at the beta, the run above when it
+/// starts at the beta's position, one above the beta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrevBranch {
+    /// It meets neither run: a run of its own goes in at this index.
+    Starts(usize),
+    /// Only the run below meets it: that run rises by one position.
+    RaisesPred(usize),
+    /// Only the run above meets it: that run starts at the beta.
+    LowersSucc(usize),
+    /// Both meet it: the run below swallows the run above.
+    Bridges(usize, usize),
+}
 
-    let (opt_pred, opt_succ) = neighbours(satisfactions, tp);
-    let pred_overlap = if opt_pred.is_some() {
-        let highest = satisfactions.get(opt_pred.unwrap()).unwrap().highest;
-        highest == tp
-    } else {
-        false
+/// The branch the beta at `tp` takes in `satisfactions`, with the run at the
+/// index of `held`, if given, read as `held` (see [`PrevBranch`]).
+fn prev_branch(satisfactions: &[PrevSatA], tp: usize, held: Option<(usize, &PrevSatA)>) -> PrevBranch {
+    let run = |i: usize| match held {
+        Some((at, h)) if at == i => h,
+        _ => &satisfactions[i],
     };
-
-    let has_succ = opt_succ.is_some();
-    let succ_overlap = if has_succ {
-        let succ_tp = satisfactions.get(opt_succ.unwrap()).unwrap().tp;
-        highest == succ_tp
-    } else {
-        false
+    let (pred, succ) = match held {
+        Some((at, h)) => neighbours_with(satisfactions, at, h, tp),
+        None => neighbours(satisfactions, tp),
     };
-
-    if !pred_overlap && !succ_overlap {
-        let index = if has_succ {
-            opt_succ.unwrap()
-        } else {
-            opt_pred.unwrap() + 1
-        };
-        satisfactions.insert(index, PrevSatA::new((tp, highest)));
-        vec![highest..highest + 1]
-    } else if pred_overlap && !succ_overlap {
-        let pred = satisfactions.get_mut(opt_pred.unwrap()).unwrap();
-        let range = pred.highest + 1..highest + 1;
-        pred.highest = highest;
-        vec![range]
-    } else if !pred_overlap && succ_overlap {
-        let succ = satisfactions.get_mut(opt_succ.unwrap()).unwrap();
-        succ.tp = tp;
-        vec![highest..highest + 1]
-    } else {
-        let succ = satisfactions.remove(opt_succ.unwrap());
-        let pred = satisfactions.get_mut(opt_pred.unwrap()).unwrap();
-        pred.highest = succ.highest;
-        vec![highest..highest + 1]
+    let meets_pred = pred.filter(|&p| run(p).highest == tp);
+    let meets_succ = succ.filter(|&s| run(s).tp == tp + 1);
+    match (meets_pred, meets_succ) {
+        (None, None) => PrevBranch::Starts(succ.unwrap_or_else(|| pred.map_or(0, |p| p + 1))),
+        (Some(p), None) => PrevBranch::RaisesPred(p),
+        (None, Some(s)) => PrevBranch::LowersSucc(s),
+        (Some(p), Some(s)) => PrevBranch::Bridges(p, s),
     }
 }
 
+/// The run's positions rise to `highest`: the positions this adds are
+/// emitted.
+fn raise_pred(run: &mut PrevSatA, highest: usize) -> Vec<Range<usize>> {
+    let range = run.highest + 1..highest + 1;
+    run.highest = highest;
+    vec![range]
+}
+
+fn insert_into_sats(satisfactions: &mut Vec<PrevSatA>, tp: usize) -> Vec<Range<usize>> {
+    let highest = tp + 1;
+    match prev_branch(satisfactions, tp, None) {
+        PrevBranch::Starts(index) => {
+            satisfactions.insert(index, PrevSatA::new((tp, highest)));
+            vec![highest..highest + 1]
+        }
+        PrevBranch::RaisesPred(p) => raise_pred(&mut satisfactions[p], highest),
+        PrevBranch::LowersSucc(s) => {
+            satisfactions[s].tp = tp;
+            vec![highest..highest + 1]
+        }
+        PrevBranch::Bridges(p, s) => {
+            let succ = satisfactions.remove(s);
+            satisfactions[p].highest = succ.highest;
+            vec![highest..highest + 1]
+        }
+    }
+}
+
+/// The last of the betas from `first` up to `last` whose time point and
+/// successor lie in the timestamp span of `first`, and the probe that all of
+/// them answer: each reads the timestamps of its time point and its
+/// successor as `first` reads its own, the same ones in a span whose time
+/// points all get the same answers, and two that differ by one in a span
+/// answered by number. `first` alone when its successor lies in the next
+/// span. Not a window piece (`ObservationSequence::window_piece_end`): a
+/// beta reads the timestamp of its successor, a neighbouring time point,
+/// which for the last beta of a span lies in the next span.
+fn alike_probes(first: usize, last: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, Probe<()>) {
+    let span = obs_seq.timestamp_span(first, last.saturating_add(1));
+    (span.tps.hi.saturating_sub(1).max(first), probe(first, interval, obs_seq))
+}
+
+/// PREVIOUS takes a range of betas an alike run at a time: the betas whose
+/// successors lie in the timestamp span of the first probe alike
+/// (`alike_probes`). Dead ones drop as one run, waiting ones park as one,
+/// and placed ones each raise the run below them by one position for as long
+/// as that run ends at the beta and the next run's first beta lies above the
+/// beta's position. A placed beta that starts a run, joins the run above or
+/// repeats a stored beta goes in on its own.
+impl RangeInsert for PrevSatisfactionsGeneral {
+    fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        prev_general_insert(self, tp, self.interval, obs)
+    }
+
+    fn run_from(&mut self, from: usize, to: usize, obs: &mut ObservationSequence) -> Option<Alike> {
+        let (last, probe) = alike_probes(from, to, self.interval, obs);
+        let alike = match probe {
+            Probe::Dead => Alike { betas: Run::new(from, last), kind: AlikeKind::Drop },
+            Probe::Waiting => Alike { betas: Run::new(from, last), kind: AlikeKind::Park },
+            Probe::Placed(()) => {
+                let (at, last) = self.extension_from(from, last)?;
+                Alike { betas: Run::new(from, last), kind: AlikeKind::Extend { at } }
+            }
+        };
+        (alike.betas.hi > from).then_some(alike)
+    }
+
+    fn insert_alike(&mut self, a: Alike, _obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        match a.kind {
+            // the run ends at the first beta: it rises to the last beta's
+            // position
+            AlikeKind::Extend { at } => raise_pred(&mut self.satisfactions[at], a.betas.hi + 1),
+            AlikeKind::Park => {
+                self.parked.park(a.betas, ());
+                vec![]
+            }
+            AlikeKind::Drop => vec![],
+            AlikeKind::Skip => unreachable!("PREVIOUS skips no beta"),
+        }
+    }
+
+    /// The first and the last beta probe as the run's kind says. In an
+    /// Extend run the first beta raises the run below it, and so does the
+    /// last beta on that run as the betas before it left it, ending at the
+    /// last beta; no beta between meets the next run.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    fn check_alike(&mut self, a: &Alike, obs: &mut ObservationSequence) {
+        let Run { lo, hi } = a.betas;
+        for tp in [lo, hi] {
+            let p = probe(tp, self.interval, obs);
+            let fits = matches!(
+                (a.kind, &p),
+                (AlikeKind::Extend { .. }, Probe::Placed(())) | (AlikeKind::Park, Probe::Waiting) | (AlikeKind::Drop, Probe::Dead)
+            );
+            assert!(fits, "{a:?}: the beta at {tp} probes {p:?}");
+        }
+        if let AlikeKind::Extend { at } = a.kind {
+            let raises = PrevBranch::RaisesPred(at);
+            assert_eq!(prev_branch(&self.satisfactions, lo, None), raises, "{a:?}: the first beta");
+            let held = PrevSatA::new((self.satisfactions[at].tp, hi));
+            assert_eq!(prev_branch(&self.satisfactions, hi, Some((at, &held))), raises, "{a:?}: the last beta");
+            assert!(self.raises_up_to(at).is_some_and(|end| hi <= end), "{a:?}: a beta meets the next run");
+        }
+    }
+}
+
+impl PrevSatisfactionsGeneral {
+    /// The run that the placed betas from `from` on raise by one position
+    /// each, and the last of them up to `last`: the beta at `from` raises the
+    /// run below it (`PrevBranch::RaisesPred`), and so does each next one, up
+    /// to `raises_up_to`. `None` when the beta at `from` takes another
+    /// branch.
+    fn extension_from(&self, from: usize, last: usize) -> Option<(usize, usize)> {
+        let PrevBranch::RaisesPred(at) = prev_branch(&self.satisfactions, from, None) else {
+            return None;
+        };
+        let end = last.min(self.raises_up_to(at)?);
+        (end >= from).then_some((at, end))
+    }
+
+    /// The last beta that raises the run at index `at` by one position once
+    /// the run ends at it: the beta's position must lie below the next run's
+    /// first beta, or the beta meets that run too, and the range it emits,
+    /// which ends one above its position, must end inside the domain.
+    fn raises_up_to(&self, at: usize) -> Option<usize> {
+        let top = usize::MAX - 2;
+        match self.satisfactions.get(at + 1) {
+            Some(next) => next.tp.checked_sub(2).map(|end| end.min(top)),
+            None => Some(top),
+        }
+    }
+}
+
+/// The parked betas from the range's start up to its end, both included, are
+/// released an alike run at a time (`alike_probes`), and the placed ones go
+/// in as the ranges they form, ascending.
 pub fn prev_general_update(
     betas: &mut PrevSatisfactionsGeneral,
     time_interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
     relevant_tp: Range<usize>,
 ) -> Vec<Range<usize>> {
-    // the parked points from the range's start up to its end, both included
     let Some(members) = betas.parked.within(relevant_tp.start, relevant_tp.end) else {
         return vec![];
     };
-    let satisfactions = &mut betas.satisfactions;
-    betas
+    let placed: Vec<TransmissionRange> = betas
         .parked
-        .release(members, one_by_one(|tp, _| probe(tp, time_interval, obs_seq)))
+        .release(members, |rest: Run, _: &mut ()| alike_probes(rest.lo, rest.hi, time_interval, obs_seq))
         .into_iter()
-        .flat_map(|(placed, ())| insert_into_sats(satisfactions, placed.betas.lo))
-        .collect()
+        .map(|(placed, ())| placed.betas.into())
+        .collect();
+    insert_ranges(betas, &placed, obs_seq)
 }
 
 /// Drops the runs whose beta lies below `frontier_tp` and the parked points
-/// that are dead. The key is finished once neither a run nor a parked point
-/// is left: a waiting point keeps it, or the verdict that point emits once
-/// its timestamps arrive would be lost.
+/// that are dead, probed an alike run at a time (`alike_probes`). The key is
+/// finished once neither a run nor a parked point is left: a waiting point
+/// keeps it, or the verdict that point emits once its timestamps arrive would
+/// be lost.
 pub fn clean_up(
     betas: &mut PrevSatisfactionsGeneral,
     frontier_tp: usize,
@@ -179,7 +306,7 @@ pub fn clean_up(
     }
 
     let interval = betas.interval;
-    betas.parked.drop_dead(one_by_one(|tp, _| probe(tp, interval, obs_seq)));
+    betas.parked.drop_dead(|rest: Run, _: &mut ()| alike_probes(rest.lo, rest.hi, interval, obs_seq));
     let runs_left = match up_opt {
         Some(up) => up + 1 < betas.satisfactions.len(),
         None => !betas.satisfactions.is_empty(),

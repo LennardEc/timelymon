@@ -1,0 +1,715 @@
+//! Range inserts against the per-point path.
+//!
+//! A structure that takes a record's ranges an alike run of betas at a time
+//! (`RangeInsert`) must leave the state, and emit the positions, that
+//! inserting the same time points one by one, ranges in order, gives. Three
+//! instances run the same script: the reference inserts every beta on its
+//! own (`insert_beta`) and sweeps and cleans up as the per-point path did,
+//! the second takes each record's ranges whole (`insert_betas`) and sweeps
+//! and cleans up as the operator does, and the third does the same with the
+//! driver's steps counted. A script names time points (time messages, each
+//! swept as the operator sweeps it), raises the key before a record as the
+//! operator does, sends records of ranges, and cleans up, under each way of
+//! looking timestamps up: the store (timestamps that do not decrease along
+//! the time points, with ties and jumps, time points never named, messages
+//! out of order), the identity with a kept-history edge, and the identity
+//! within a trace named a range at a time. After every step each instance
+//! must hold the reference's state, field by field, and the step must have
+//! emitted the reference's multiset of positions; a clean-up that finishes
+//! the key finishes it in all three.
+//!
+//! The exhaustive part puts every range and every pair of disjoint ranges on
+//! eight time points between any two time messages of a set of histories;
+//! the random part runs longer scripts on twelve, with clean-ups, and records
+//! whose ranges overlap or do not ascend. The counted steps show that the
+//! scripts take betas in alike runs of every kind the structure has. Fixed
+//! scripts send the same betas twice. The last tests take a range of a
+//! billion time points, and release a billion parked betas, in a few steps.
+
+use std::ops::Range;
+
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
+
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq, TimestampLookup};
+use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{
+    BetaSatisfaction0, BetaSatisfaction0Inf, OverlapFreeSequencesPast, PrevSatisfactionsGeneral,
+};
+use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general as prev;
+use crate::operators::data_structures::overlap_free_sequences::types::PrevSatA;
+use crate::operators::data_structures::runs::legacy_parked::points::{self, ParkedPoints};
+use crate::operators::data_structures::runs::parked::one_by_one;
+use crate::operators::data_structures::runs::range_insert::{emitted_multiset, insert_ranges, Alike, AlikeKind, RangeInsert};
+use crate::operators::data_structures::types::CleanUp;
+use crate::operators::past_temporal::past_shared_functionalities::once_message_selector;
+use crate::operators::temporal_shared_functions::step_selector;
+use crate::progress::time_message::TimeMessage;
+use crate::timeunits::{TimeInterval, TS};
+use crate::types::TransmissionRange::{self, Multiple, Single};
+use crate::types::{flatten_transmission_ranges, get_last_elem};
+
+const LOOKUPS: [TimestampLookup; 3] = [TimestampLookup::Given, TimestampLookup::Identity, TimestampLookup::IdentityInTrace];
+
+/// A structure under test, as its operator drives it: one beta at a time
+/// (`insert_beta`), a record's ranges (`insert_betas`), the raise before a
+/// record (`set_max_tp`) and the clean-up (`clean_below`).
+trait Subject: OverlapFreeSequencesPast + RangeInsert + Sized {
+    fn fresh(interval: TimeInterval) -> Self;
+    /// The sweep of a time message, as the operator runs it; `reference` for
+    /// the instance that takes the per-point path, where the two sweeps
+    /// differ.
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool) -> Vec<Range<usize>>;
+    /// The clean-up below `frontier`, as the operator runs it; `reference`
+    /// as for `sweep`.
+    fn clean(&mut self, frontier: usize, obs: &mut ObservationSequence, _reference: bool) -> CleanUp {
+        self.clean_below(frontier, obs)
+    }
+    /// The state, field by field.
+    fn state(&self) -> String;
+}
+
+/// A step of a script.
+#[derive(Clone, Debug)]
+enum Op {
+    /// A time message for `lo..=hi`, the first at timestamp `ts`.
+    Name(usize, usize, usize),
+    /// The operator raises the key to a time point before a record.
+    Raise(usize),
+    /// A record of ranges.
+    Data(Vec<TransmissionRange>),
+    /// The clean-up below a frontier, then the store's below the frontier's
+    /// predecessor.
+    Clean(usize),
+}
+
+/// How an instance takes a script's records and time messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Path {
+    /// Every beta on its own, and the per-point path's sweep.
+    PerPoint,
+    /// Each record's ranges whole (`insert_betas`).
+    Ranges,
+    /// Each record's ranges through the driver, its steps counted.
+    Counted,
+}
+
+/// One instance of a structure under test.
+struct Instance<S> {
+    subject: S,
+    obs: ObservationSequence,
+    interval: TimeInterval,
+    path: Path,
+    /// How the driver took the records' betas (`Path::Counted`).
+    taken: Taken,
+}
+
+impl<S: Subject> Instance<S> {
+    fn new(lookup: TimestampLookup, interval: TimeInterval, path: Path) -> Self {
+        let obs = ObservationSequence::new(lookup);
+        Instance { subject: S::fresh(interval), obs, interval, path, taken: Taken::default() }
+    }
+
+    /// One step of a script, on the instance's path.
+    fn step(&mut self, op: &Op) -> Vec<Range<usize>> {
+        match op {
+            Op::Name(lo, hi, ts) => {
+                let m = TimeMessage { lo: *lo, hi: *hi, ts: *ts };
+                self.obs.name(&m);
+                self.subject.sweep(&m, &mut self.obs, self.path == Path::PerPoint)
+            }
+            Op::Raise(tp) => {
+                self.subject.set_max_tp(*tp);
+                Vec::new()
+            }
+            Op::Data(ranges) => match self.path {
+                Path::PerPoint => flatten_transmission_ranges(ranges.clone())
+                    .into_iter()
+                    .flat_map(|tp| self.subject.insert_beta(tp, &mut self.obs))
+                    .collect(),
+                Path::Ranges => self.subject.insert_betas(ranges, &mut self.obs),
+                Path::Counted => {
+                    let counting = Counting::insert(&mut self.subject, ranges, &mut self.obs);
+                    self.taken.add(counting.taken);
+                    counting.emitted
+                }
+            },
+            Op::Clean(frontier) => {
+                if self.subject.clean(*frontier, &mut self.obs, self.path == Path::PerPoint) == CleanUp::CleanUp {
+                    self.subject = S::fresh(self.interval);
+                }
+                if *frontier > 0 {
+                    self.obs.clean_up_tp(frontier - 1);
+                }
+                Vec::new()
+            }
+        }
+    }
+}
+
+/// The betas the driver took: on their own, and in alike runs by kind.
+#[derive(Clone, Copy, Debug, Default)]
+struct Taken {
+    on_their_own: usize,
+    extended: usize,
+    parked: usize,
+    dropped: usize,
+    skipped: usize,
+}
+
+impl Taken {
+    fn add(&mut self, other: Taken) {
+        self.on_their_own += other.on_their_own;
+        self.extended += other.extended;
+        self.parked += other.parked;
+        self.dropped += other.dropped;
+        self.skipped += other.skipped;
+    }
+
+    /// The betas of the alike run `a`, counted by its kind.
+    fn alike(&mut self, a: &Alike) {
+        let betas = a.betas.hi - a.betas.lo + 1;
+        match a.kind {
+            AlikeKind::Extend { .. } => self.extended += betas,
+            AlikeKind::Park => self.parked += betas,
+            AlikeKind::Drop => self.dropped += betas,
+            AlikeKind::Skip => self.skipped += betas,
+        }
+    }
+}
+
+/// What the scripts of a test did: the positions they emitted, and how the
+/// driver took their betas.
+#[derive(Debug, Default)]
+struct Tally {
+    emitted: usize,
+    taken: Taken,
+}
+
+impl Tally {
+    fn add(&mut self, other: Tally) {
+        self.emitted += other.emitted;
+        self.taken.add(other.taken);
+    }
+}
+
+/// Runs `script` on the per-point path, with the ranges whole, and through
+/// the counted driver, and compares them after every step.
+fn compare<S: Subject>(name: &str, lookup: TimestampLookup, interval: TimeInterval, script: &[Op]) -> Tally {
+    let mut reference: Instance<S> = Instance::new(lookup, interval, Path::PerPoint);
+    let mut ranged: Instance<S> = Instance::new(lookup, interval, Path::Ranges);
+    let mut counted: Instance<S> = Instance::new(lookup, interval, Path::Counted);
+    let mut emitted = 0;
+    for (step, op) in script.iter().enumerate() {
+        let want = emitted_multiset(&reference.step(op));
+        let ctx = || format!("{name} {interval:?} under {lookup:?}, step {step} of {script:?}");
+        for (path, instance) in [(Path::Ranges, &mut ranged), (Path::Counted, &mut counted)] {
+            assert_eq!(emitted_multiset(&instance.step(op)), want, "emitted on {path:?}: {}", ctx());
+            assert_eq!(instance.subject.state(), reference.subject.state(), "state on {path:?}: {}", ctx());
+        }
+        emitted += want.values().sum::<usize>();
+    }
+    Tally { emitted, taken: counted.taken }
+}
+
+/// The time messages of a random history on `0..n`, in the order they
+/// arrive. The store: one time point per message, timestamps that do not
+/// decrease along the time points, with ties and jumps, some time points
+/// never named, neighbours swapped. The identity: ranges named anywhere. The
+/// identity within the trace: a trace grown by ranges below and above where
+/// it started.
+fn history(rng: &mut StdRng, lookup: TimestampLookup, n: usize) -> Vec<Op> {
+    let mut out = Vec::new();
+    match lookup {
+        TimestampLookup::Given => {
+            let mut ts = rng.random_range(0..3);
+            for tp in 0..n {
+                if tp > 0 {
+                    ts += [0, 0, 1, 1, 2, 3, 7][rng.random_range(0..7)];
+                }
+                if rng.random_bool(0.75) {
+                    out.push(Op::Name(tp, tp, ts));
+                }
+            }
+            for i in 0..out.len() {
+                if rng.random_bool(0.3) {
+                    let j = (i + 1 + rng.random_range(0..2)).min(out.len() - 1);
+                    out.swap(i, j);
+                }
+            }
+        }
+        TimestampLookup::Identity => {
+            for _ in 0..rng.random_range(1..5) {
+                let lo = rng.random_range(0..n);
+                let hi = (lo + rng.random_range(0..4)).min(n - 1);
+                out.push(Op::Name(lo, hi, lo));
+            }
+        }
+        TimestampLookup::IdentityInTrace => {
+            let start = rng.random_range(0..n / 2);
+            let (mut lo, mut hi) = (start, start + rng.random_range(0..3));
+            out.push(Op::Name(lo, hi, lo));
+            while hi + 1 < n || lo > 0 {
+                if lo > 0 && rng.random_bool(0.3) {
+                    let to = lo - 1;
+                    lo = to.saturating_sub(rng.random_range(0..3));
+                    out.push(Op::Name(lo, to, lo));
+                } else if hi + 1 < n {
+                    let from = hi + 1;
+                    hi = (from + rng.random_range(0..4)).min(n - 1);
+                    out.push(Op::Name(from, hi, from));
+                } else {
+                    break;
+                }
+                if rng.random_bool(0.25) {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A record's ranges on `0..n + 3` (above the time points named, too): one
+/// range, or two in any order, overlapping now and then (betas that come
+/// twice); single time points now and then.
+fn record(rng: &mut StdRng, n: usize) -> Vec<TransmissionRange> {
+    let range = |rng: &mut StdRng| {
+        let lo = rng.random_range(0..n + 3);
+        let hi = lo + rng.random_range(0..n + 3 - lo);
+        if lo == hi && rng.random_bool(0.5) {
+            Single(lo)
+        } else {
+            Multiple(lo, hi)
+        }
+    };
+    let first = range(rng);
+    if rng.random_bool(0.6) {
+        return vec![first];
+    }
+    vec![first, range(rng)]
+}
+
+/// A random script: the history's messages with records, raises and
+/// clean-ups between them, and twenty more steps after the history ends.
+fn random_script(lookup: TimestampLookup, seed: u64, n: usize) -> Vec<Op> {
+    let mut rng = StdRng::seed_from_u64(seed ^ (n as u64) << 32);
+    let mut messages = history(&mut rng, lookup, n).into_iter();
+    let mut script = Vec::new();
+    // the highest time point named so far, which the operator raises a key to
+    let mut named = 0;
+    let mut ended = 0;
+    while ended < 20 {
+        match rng.random_range(0..10) {
+            0..=3 => match messages.next() {
+                Some(m) => {
+                    if let Op::Name(_, hi, _) = m {
+                        named = named.max(hi);
+                    }
+                    script.push(m);
+                }
+                None => ended += 1,
+            },
+            4..=8 => {
+                let ranges = record(&mut rng, n);
+                if rng.random_bool(0.5) {
+                    script.push(Op::Raise(named.max(get_last_elem(&ranges))));
+                }
+                script.push(Op::Data(ranges));
+            }
+            _ => script.push(Op::Clean(rng.random_range(0..n + 1))),
+        }
+        if messages.len() == 0 {
+            ended += 1;
+        }
+    }
+    script
+}
+
+/// Random scripts (`random_script`) under each lookup.
+fn random_scripts<S: Subject>(name: &str, interval: TimeInterval, seeds: Range<u64>, n: usize) -> Tally {
+    let mut tally = Tally::default();
+    for lookup in LOOKUPS {
+        for seed in seeds.clone() {
+            tally.add(compare::<S>(name, lookup, interval, &random_script(lookup, seed, n)));
+        }
+    }
+    tally
+}
+
+/// Every range and every pair of disjoint ranges on `0..8`, arriving after
+/// each prefix of the messages of a few histories, after prior betas and now
+/// and then a clean-up.
+fn exhaustive<S: Subject>(name: &str, interval: TimeInterval, histories: Range<u64>) -> Tally {
+    const N: usize = 8;
+    let mut records: Vec<Vec<TransmissionRange>> = Vec::new();
+    let range = |lo: usize, hi: usize| if lo == hi { Single(lo) } else { Multiple(lo, hi) };
+    for lo in 0..N {
+        for hi in lo..N {
+            records.push(vec![range(lo, hi)]);
+            for lo2 in hi + 2..N {
+                for hi2 in lo2..N {
+                    records.push(vec![range(lo, hi), range(lo2, hi2)]);
+                }
+            }
+        }
+    }
+    let mut tally = Tally::default();
+    for lookup in LOOKUPS {
+        for seed in histories.clone() {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let messages = history(&mut rng, lookup, N);
+            let prior: Vec<Op> = (0..rng.random_range(0..3)).map(|_| Op::Data(record(&mut rng, N))).collect();
+            let clean = rng.random_bool(0.3).then(|| Op::Clean(rng.random_range(0..N)));
+            for cut in 0..=messages.len() {
+                for record in &records {
+                    let mut script: Vec<Op> = prior.clone();
+                    script.extend(messages[..cut].iter().cloned());
+                    script.extend(clean.clone());
+                    script.push(Op::Data(record.clone()));
+                    script.extend(messages[cut..].iter().cloned());
+                    tally.add(compare::<S>(name, lookup, interval, &script));
+                }
+            }
+        }
+    }
+    tally
+}
+
+/// The driver's steps on a structure: the betas that go in on their own and
+/// the alike runs, with the betas these hold.
+struct Counting<'a, S> {
+    inner: &'a mut S,
+    taken: Taken,
+    alike_runs: usize,
+    emitted: Vec<Range<usize>>,
+}
+
+impl<'a, S: RangeInsert> Counting<'a, S> {
+    /// The driver's steps for `ranges` on `subject`.
+    fn insert(subject: &'a mut S, ranges: &[TransmissionRange], obs: &mut ObservationSequence) -> Self {
+        let mut counting = Counting { inner: subject, taken: Taken::default(), alike_runs: 0, emitted: Vec::new() };
+        counting.emitted = insert_ranges(&mut counting, ranges, obs);
+        counting
+    }
+
+    fn steps(&self) -> usize {
+        self.taken.on_their_own + self.alike_runs
+    }
+}
+
+impl<S: RangeInsert> RangeInsert for Counting<'_, S> {
+    fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.taken.on_their_own += 1;
+        self.inner.insert_one(tp, obs)
+    }
+
+    fn run_from(&mut self, from: usize, to: usize, obs: &mut ObservationSequence) -> Option<Alike> {
+        self.inner.run_from(from, to, obs)
+    }
+
+    fn insert_alike(&mut self, a: Alike, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        self.alike_runs += 1;
+        self.taken.alike(&a);
+        self.inner.insert_alike(a, obs)
+    }
+
+    fn check_alike(&mut self, a: &Alike, obs: &mut ObservationSequence) {
+        self.inner.check_alike(a, obs)
+    }
+}
+
+/// The steps the driver takes for one range of a billion time points on a
+/// fresh structure after `prior`, under each lookup with a few time points
+/// named and a clean-up.
+fn steps_on_a_billion<S: Subject>(interval: TimeInterval, prior: &[Op]) -> Vec<(TimestampLookup, usize)> {
+    let mut out = Vec::new();
+    for (lookup, messages) in [
+        (TimestampLookup::Given, vec![]),
+        (TimestampLookup::Identity, vec![Op::Name(0, 5, 0), Op::Clean(3)]),
+        (TimestampLookup::IdentityInTrace, vec![Op::Name(2, 9, 2), Op::Clean(4)]),
+    ] {
+        let mut instance: Instance<S> = Instance::new(lookup, interval, Path::Ranges);
+        for op in messages.iter().chain(prior) {
+            instance.step(op);
+        }
+        out.push((lookup, Counting::insert(&mut instance.subject, &[Multiple(0, 1_000_000_000)], &mut instance.obs).steps()));
+    }
+    out
+}
+
+fn bounded(a: usize, b: usize) -> TimeInterval {
+    TimeInterval::new(a, TS::FINITE(b))
+}
+
+fn unbounded(a: usize) -> TimeInterval {
+    TimeInterval::new(a, TS::INFINITY)
+}
+
+// ---------------------------------------------------------------- PREVIOUS
+
+/// The time path of PREVIOUS as it took the parked betas one at a time: the
+/// members in the range probed one by one, each placed one inserted on its
+/// own. Its release is checked against the parked points frozen at the merge
+/// (`legacy_parked::points`), on the same members: the same points placed,
+/// the same ones left parked.
+fn previous_update_one_by_one(
+    key: &mut PrevSatisfactionsGeneral,
+    relevant: Range<usize>,
+    obs: &mut ObservationSequence,
+) -> Vec<Range<usize>> {
+    let interval = key.interval;
+    let mut frozen = ParkedPoints::new();
+    for (tp, ()) in key.parked.members() {
+        frozen.park(tp);
+    }
+    let frozen_placed: Vec<usize> =
+        points::release_within(&mut frozen, relevant.clone(), |tp| prev::probe(tp, interval, obs)).into_iter().map(|(tp, ())| tp).collect();
+    let placed: Vec<usize> = match key.parked.within(relevant.start, relevant.end) {
+        Some(m) => {
+            key.parked.release(m, one_by_one(|tp, _| prev::probe(tp, interval, obs))).into_iter().map(|(run, ())| run.betas.lo).collect()
+        }
+        None => Vec::new(),
+    };
+    assert_eq!(placed, frozen_placed, "placed over {relevant:?}");
+    assert!(key.parked.members().map(|(tp, ())| tp).eq(frozen.as_slice().iter().copied()), "left parked over {relevant:?}");
+    placed.into_iter().flat_map(|tp| key.insert_beta(tp, obs)).collect()
+}
+
+/// The clean-up of PREVIOUS as it dropped the dead parked betas one at a
+/// time, checked against the parked points frozen at the merge on the same
+/// members; the clean-up that follows finds no dead one left.
+fn previous_clean_one_by_one(key: &mut PrevSatisfactionsGeneral, frontier: usize, obs: &mut ObservationSequence) -> CleanUp {
+    let interval = key.interval;
+    let mut frozen = ParkedPoints::new();
+    for (tp, ()) in key.parked.members() {
+        frozen.park(tp);
+    }
+    frozen.drop_dead(|tp| prev::probe(tp, interval, obs));
+    key.parked.drop_dead(one_by_one(|tp, _| prev::probe(tp, interval, obs)));
+    assert!(key.parked.members().map(|(tp, ())| tp).eq(frozen.as_slice().iter().copied()), "left parked below {frontier}");
+    key.clean_below(frontier, obs)
+}
+
+impl Subject for PrevSatisfactionsGeneral {
+    fn fresh(interval: TimeInterval) -> Self {
+        PrevSatisfactionsGeneral::new(interval)
+    }
+
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool) -> Vec<Range<usize>> {
+        let relevant = step_selector(m);
+        if reference {
+            previous_update_one_by_one(self, relevant, obs)
+        } else {
+            self.update(obs, relevant)
+        }
+    }
+
+    fn clean(&mut self, frontier: usize, obs: &mut ObservationSequence, reference: bool) -> CleanUp {
+        if reference {
+            previous_clean_one_by_one(self, frontier, obs)
+        } else {
+            self.clean_below(frontier, obs)
+        }
+    }
+
+    fn state(&self) -> String {
+        format!("{:?} {:?}", self.satisfactions, self.parked)
+    }
+}
+
+fn previous_intervals() -> [TimeInterval; 4] {
+    [unbounded(0), bounded(1, 1), bounded(0, 2), bounded(2, 3)]
+}
+
+#[test]
+fn previous_range_inserts_equal_the_per_point_path() {
+    let mut tally = Tally::default();
+    for interval in previous_intervals() {
+        tally.add(exhaustive::<PrevSatisfactionsGeneral>("PREVIOUS", interval, 0..6));
+        tally.add(random_scripts::<PrevSatisfactionsGeneral>("PREVIOUS", interval, 0..1500, 12));
+    }
+    eprintln!("PREVIOUS: {tally:?}");
+    let Taken { extended, parked, dropped, .. } = tally.taken;
+    assert!(extended > 100_000 && parked > 100_000 && dropped > 100_000, "{tally:?}");
+}
+
+/// The same betas twice: in two records, as a range over betas parked
+/// before, and as overlapping ranges in one record, both before their
+/// timestamps arrive or the second after, with or without a clean-up between
+/// the arrivals and the time messages. Every step emits each position as
+/// often as the per-point path does, whose time path releases as the parked
+/// points frozen at the merge did (`previous_update_one_by_one`).
+#[test]
+fn repeated_betas_emit_as_one_by_one() {
+    let records = [
+        vec![Multiple(2, 6)],
+        vec![Multiple(3, 5)],
+        vec![Multiple(1, 4), Multiple(3, 7)],
+        vec![Multiple(4, 6), Multiple(2, 3)],
+    ];
+    // timestamps with ties and a jump, one message per time point; the
+    // identities name the trace at once
+    let stamps = [0, 1, 2, 2, 3, 5, 6, 6, 7, 8];
+    let messages = |lookup: TimestampLookup| -> Vec<Op> {
+        match lookup {
+            TimestampLookup::Given => stamps.iter().enumerate().map(|(tp, ts)| Op::Name(tp, tp, *ts)).collect(),
+            _ => vec![Op::Name(0, stamps.len() - 1, 0)],
+        }
+    };
+    let mut tally = Tally::default();
+    for interval in previous_intervals() {
+        for lookup in LOOKUPS {
+            for first in &records {
+                for second in &records {
+                    for clean in [None, Some(Op::Clean(1))] {
+                        let both_before: Vec<Op> = [Op::Data(first.clone()), Op::Data(second.clone())]
+                            .into_iter()
+                            .chain(clean.clone())
+                            .chain(messages(lookup))
+                            .collect();
+                        let second_after: Vec<Op> = [Op::Data(first.clone())]
+                            .into_iter()
+                            .chain(clean.clone())
+                            .chain(messages(lookup))
+                            .chain([Op::Data(second.clone())])
+                            .collect();
+                        tally.add(compare::<PrevSatisfactionsGeneral>("PREVIOUS", lookup, interval, &both_before));
+                        tally.add(compare::<PrevSatisfactionsGeneral>("PREVIOUS", lookup, interval, &second_after));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("PREVIOUS, betas twice: {tally:?}");
+    assert!(tally.emitted > 1_000 && tally.taken.extended > 1_000 && tally.taken.parked > 1_000, "{tally:?}");
+}
+
+/// A billion parked betas are probed at once. Under the identity within the
+/// trace, the betas of a range above the trace wait for their timestamps and
+/// park as one run, which a clean-up keeps; the time message that names all
+/// but the last of them places every one whose successor it names, and they
+/// go in as one run, the first on its own and the others extending it.
+#[test]
+fn previous_releases_a_billion_parked_betas_at_once() {
+    const N: usize = 1_000_000_000;
+    let mut instance: Instance<PrevSatisfactionsGeneral> =
+        Instance::new(TimestampLookup::IdentityInTrace, unbounded(0), Path::Ranges);
+    assert!(instance.step(&Op::Data(vec![Multiple(0, N)])).is_empty());
+    instance.step(&Op::Clean(0));
+    assert_eq!(instance.subject.parked.len(), N + 1);
+    let emitted = instance.step(&Op::Name(0, N - 1, 0));
+    let positions = |r: &Range<usize>| r.end.saturating_sub(r.start);
+    assert_eq!(emitted.iter().map(positions).sum::<usize>(), N - 1, "{emitted:?}");
+    assert_eq!(emitted.iter().map(|r| (r.start, r.end)).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))), Some((1, N)));
+    let key = &instance.subject;
+    assert_eq!(format!("{:?}", key.satisfactions), format!("{:?}", [PrevSatA::new((0, N - 1))]));
+    assert_eq!(key.parked.members().collect::<Vec<_>>(), [(N - 1, ()), (N, ())]);
+}
+
+#[test]
+fn previous_takes_a_billion_time_points_in_few_steps() {
+    for interval in previous_intervals() {
+        for (lookup, steps) in steps_on_a_billion::<PrevSatisfactionsGeneral>(interval, &[]) {
+            let most = if lookup == TimestampLookup::Given { 10 } else { 200 };
+            assert!(steps < most, "PREVIOUS {interval:?} under {lookup:?}: {steps} steps");
+        }
+    }
+}
+
+// ------------------------------------------------------------- ONCE [0,b]
+
+impl Subject for BetaSatisfaction0 {
+    fn fresh(interval: TimeInterval) -> Self {
+        BetaSatisfaction0 { satisfactions: Vec::new(), min_tp: None, max_tp: None, interval }
+    }
+
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool) -> Vec<Range<usize>> {
+        match once_message_selector(m, self.interval, obs) {
+            Some(relevant) => self.update(obs, relevant),
+            None => Vec::new(),
+        }
+    }
+
+    fn state(&self) -> String {
+        format!("{self:?}")
+    }
+}
+
+const ONCE_0_B_ENDS: [usize; 4] = [0, 2, 3, 5];
+
+#[test]
+fn once_0_b_range_inserts_equal_the_per_point_path() {
+    for b in ONCE_0_B_ENDS {
+        let mut tally = exhaustive::<BetaSatisfaction0>("ONCE", bounded(0, b), 0..6);
+        tally.add(random_scripts::<BetaSatisfaction0>("ONCE", bounded(0, b), 0..1500, 12));
+        eprintln!("ONCE [0,{b}]: {tally:?}");
+        assert!(tally.taken.extended > 100_000, "ONCE [0,{b}]: {tally:?}");
+    }
+}
+
+#[test]
+fn once_0_b_takes_a_billion_time_points_in_few_steps() {
+    for b in ONCE_0_B_ENDS {
+        // a run far above, which the range does not reach
+        let prior = [Op::Data(vec![Single(2_000_000_000)])];
+        for (lookup, steps) in steps_on_a_billion::<BetaSatisfaction0>(bounded(0, b), &prior) {
+            let most = if lookup == TimestampLookup::Given { 10 } else { 200 };
+            assert!(steps < most, "ONCE [0,{b}] under {lookup:?}: {steps} steps");
+        }
+    }
+}
+
+// ------------------------------------------------------------- ONCE [0,*)
+
+impl Subject for BetaSatisfaction0Inf {
+    fn fresh(_interval: TimeInterval) -> Self {
+        BetaSatisfaction0Inf { lowest: 0, highest: 0, initialized: false, max_tp: None }
+    }
+
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool) -> Vec<Range<usize>> {
+        match once_message_selector(m, unbounded(0), obs) {
+            Some(relevant) => self.update(obs, relevant),
+            None => Vec::new(),
+        }
+    }
+
+    fn state(&self) -> String {
+        format!("{self:?}")
+    }
+}
+
+/// ONCE [0,*) inserted range by range leaves the key the per-point inserts
+/// leave, its lowest beta included, and emits what they emit, also for a
+/// record whose ranges overlap or do not ascend. A record whose time points
+/// ascend goes in by its first beta: every other beta of a range is in a
+/// skipped run, and a later range of one time point goes in on its own, as
+/// the driver hands it over, and changes nothing.
+#[test]
+fn once_unbounded_takes_a_record_by_its_first_beta() {
+    let mut tally = exhaustive::<BetaSatisfaction0Inf>("ONCE", unbounded(0), 0..6);
+    tally.add(random_scripts::<BetaSatisfaction0Inf>("ONCE", unbounded(0), 0..1500, 12));
+    eprintln!("ONCE [0,*): {tally:?}");
+    assert!(tally.taken.skipped > 100_000, "{tally:?}");
+    for seed in 0..2_000u64 {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut key = BetaSatisfaction0Inf::fresh(unbounded(0));
+        let mut obs = ObservationSequence::new(TimestampLookup::Given);
+        for _ in 0..5 {
+            let mut ranges = record(&mut rng, 12);
+            ranges.sort_by_key(TransmissionRange::start);
+            if rng.random_bool(0.5) {
+                key.set_max_tp(get_last_elem(&ranges));
+            }
+            let singles = ranges[1..].iter().filter(|r| r.is_single()).count();
+            let on_their_own = Counting::insert(&mut key, &ranges, &mut obs).taken.on_their_own;
+            assert!(on_their_own <= 1 + singles, "seed {seed}, {ranges:?}: {on_their_own} betas on their own");
+        }
+    }
+}
+
+#[test]
+fn once_unbounded_takes_a_billion_time_points_in_few_steps() {
+    for (lookup, steps) in steps_on_a_billion::<BetaSatisfaction0Inf>(unbounded(0), &[]) {
+        assert!(steps <= 2, "ONCE [0,*) under {lookup:?}: {steps} steps");
+    }
+}

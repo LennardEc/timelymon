@@ -185,6 +185,11 @@ impl OverlapFreeSequencesPast for PrevSatisfactionsGeneral {
         prev_general_insert(self, tp, self.interval, obs_seq)
     }
 
+    /// An alike run of betas at a time (`RangeInsert for PrevSatisfactionsGeneral`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        insert_ranges(self, ranges, obs_seq)
+    }
+
     fn update(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
@@ -265,6 +270,12 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
         self.checked(out)
     }
 
+    /// An alike run of betas at a time (`RangeInsert` for a `RecordInsert`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        let out = insert_ranges(self, ranges, obs_seq);
+        self.checked(out)
+    }
+
     fn update(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
@@ -335,6 +346,11 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0Inf {
         _obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
         insert_variant_0_inf(self, tp)
+    }
+
+    /// An alike run of betas at a time (`RangeInsert for BetaSatisfaction0Inf`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        insert_ranges(self, ranges, obs_seq)
     }
 
     fn update(

@@ -937,6 +937,66 @@ impl ObservationSequence {
         span
     }
 
+    /// The last time point of `[from, to]` (`from <= to`) whose beta gets the
+    /// answers of the beta at `from` in their form, for a per-point rule that
+    /// reads the timestamp `ts(t)` of its beta `t` and asks the timestamp
+    /// queries about the timestamps `ts(t) + offset`, one for each of
+    /// `offsets`; under the identities these are the timestamps of the time
+    /// points `t + offset`. Inside a span whose time points all get the same
+    /// answers every beta reads one timestamp, so the piece is the timestamp
+    /// span that holds `from`. In a span answered by number it is the piece
+    /// of that span that holds `from`, which ends before the first time point
+    /// above `from` whose queries come within two time points of a place
+    /// where the identities change how they answer
+    /// ([`Self::identity_edges`]). Inside the piece the time points that the
+    /// interval reaches from each beta move with the betas alike, so a
+    /// predicate that is monotone in that form holds on a prefix of it. A
+    /// rule that reads the timestamp of a neighbouring time point, as
+    /// PREVIOUS reads its successor's, does not fit: the last beta of a span
+    /// reads that timestamp in the next span.
+    pub(crate) fn window_piece_end(&mut self, from: usize, to: usize, offsets: &[isize]) -> usize {
+        let span = self.timestamp_span(from, to);
+        if span.shape == SpanShape::Same {
+            return span.tps.hi;
+        }
+        let mut end = span.tps.hi;
+        for edge in self.identity_edges() {
+            for &offset in offsets {
+                // the betas whose query `t + offset` lies within two time
+                // points of the edge; a cut past the top of the domain cuts
+                // nothing
+                let centre = edge as i128 - offset as i128;
+                for cut in centre - 2..=centre + 2 {
+                    if cut > from as i128 && cut - 1 < end as i128 {
+                        end = (cut - 1) as usize;
+                    }
+                }
+            }
+        }
+        debug_assert!(from <= end, "the piece from {from} ends at {end}");
+        end
+    }
+
+    /// The time points where the identities change how they answer: the
+    /// kept-history edge and, under `IdentityInTrace`, where the trace starts,
+    /// where its first timestamp lies and where it ends. A query about time
+    /// points on one side of all of them is answered in one form, by the
+    /// numbers it asks about. None under the store, whose answers are read
+    /// span by span.
+    fn identity_edges(&self) -> Vec<usize> {
+        match self.lookup {
+            TimestampLookup::Given => Vec::new(),
+            TimestampLookup::Identity => vec![self.cleaned_below],
+            TimestampLookup::IdentityInTrace => {
+                let mut edges = vec![self.cleaned_below];
+                if let Some((lo, hi)) = self.trace.bounds() {
+                    edges.extend([lo, lo.max(self.cleaned_below), hi.saturating_add(1)]);
+                }
+                edges
+            }
+        }
+    }
+
     /// Under the store: the last time point of the span that holds `tp`.
     fn stored_span_end(&mut self, tp: usize) -> usize {
         let pos = self.locate_find(tp);

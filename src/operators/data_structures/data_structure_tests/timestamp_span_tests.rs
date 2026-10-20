@@ -224,3 +224,51 @@ fn an_equal_timestamp_run_is_one_span() {
     let spans: Vec<Run> = store.timestamp_spans(3, n + 5).map(|s| s.tps).collect();
     assert_eq!(spans, [Run::new(3, n - 1), Run::point(n), Run::new(n + 1, n + 5)]);
 }
+
+/// Under the identities, a window piece of every range on 0..=11 is the
+/// span of its first time point when every time point there gets the same
+/// answers, and in a span answered by number a piece of it in which, for
+/// every offset, the time points `t + offset` of its betas `t` read their
+/// timestamps in one form: all by number, or all alike. The offsets are
+/// those of the intervals `[0, b]`, and some that reach below the beta. A
+/// trace that ends at the top of the domain has its end edge past the last
+/// time point, where it cuts no piece.
+#[test]
+fn window_pieces_read_every_offset_in_one_form() {
+    let offset_sets: [&[isize]; 6] = [&[0], &[0, 1], &[0, 3], &[0, 5], &[0, -2], &[-1, 4]];
+    let check = |seq: &mut ObservationSequence, ctx: &str| {
+        for offsets in offset_sets {
+            for from in 0..=11 {
+                for to in from..=11 {
+                    let end = seq.window_piece_end(from, to, offsets);
+                    let span = seq.timestamp_span(from, to);
+                    let ctx = format!("{ctx}, piece of [{from}, {to}] for {offsets:?} ends at {end}");
+                    if span.shape == SpanShape::Same {
+                        assert_eq!(end, span.tps.hi, "{ctx}");
+                        continue;
+                    }
+                    assert!(from <= end && end <= span.tps.hi, "{ctx}");
+                    for &offset in offsets {
+                        let forms: BTreeSet<String> = (from..=end)
+                            .filter_map(|t| t.checked_add_signed(offset))
+                            .map(|x| {
+                                let reading = seq.ts_reading(x);
+                                let by_number = (InfinityIntervalsReturn::Literal(x), Some((x, x)), (x, Some(x)));
+                                if reading == by_number {
+                                    "by number".to_string()
+                                } else {
+                                    format!("{reading:?}")
+                                }
+                            })
+                            .collect();
+                        assert!(forms.len() <= 1, "offset {offset} reads {forms:?}: {ctx}");
+                    }
+                }
+            }
+        }
+    };
+    identities(check);
+    let mut top = ObservationSequence::new(TimestampLookup::IdentityInTrace);
+    top.name(&TimeMessage::identity(2, usize::MAX - 1));
+    check(&mut top, "trace [2, usize::MAX - 1]");
+}

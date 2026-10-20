@@ -1,4 +1,7 @@
+use crate::core::run::Run;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::BetaSatisfaction0Inf;
+use crate::operators::data_structures::runs::range_insert::{Alike, AlikeKind, RangeInsert};
 use crate::operators::data_structures::shared_functionalities::{max_tp, new_max_tp};
 use std::ops::Range;
 
@@ -31,6 +34,28 @@ pub fn insert_variant_0_inf(betas: &mut BetaSatisfaction0Inf, tp: usize) -> Vec<
     }
 
     result
+}
+
+/// ONCE [0,*) keeps its lowest beta, and its positions run from there up to
+/// the highest time point the key was raised to. Once a beta is in and the
+/// positions reach that time point, a beta at or above the lowest one changes
+/// nothing: the rest of a range from such a beta on is skipped. A record whose
+/// time points ascend is taken by its first beta, and a beta below the lowest
+/// one goes in on its own.
+impl RangeInsert for BetaSatisfaction0Inf {
+    fn insert_one(&mut self, tp: usize, _obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        insert_variant_0_inf(self, tp)
+    }
+
+    fn run_from(&mut self, from: usize, to: usize, _obs: &mut ObservationSequence) -> Option<Alike> {
+        let reached = self.max_tp.is_some_and(|max| max <= self.highest);
+        (self.initialized && reached && from >= self.lowest).then_some(Alike { betas: Run::new(from, to), kind: AlikeKind::Skip })
+    }
+
+    fn insert_alike(&mut self, a: Alike, _obs: &mut ObservationSequence) -> Vec<Range<usize>> {
+        debug_assert_eq!(a.kind, AlikeKind::Skip, "ONCE [0,*) only skips betas");
+        Vec::new()
+    }
 }
 
 pub fn update_variant_0_inf(
