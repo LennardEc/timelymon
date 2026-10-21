@@ -363,7 +363,17 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let pid_file = dir.join("grandchild");
         let script = format!("set -m; sleep 30 & echo $! > {}; sleep 30", pid_file.display());
-        let mut child = Command::new("/bin/sh").arg("-c").arg(&script).process_group(0).spawn().unwrap();
+        // A session of its own (so also a group of its own): with a controlling
+        // terminal, `set -m` in a background group would be stopped by SIGTTOU.
+        let mut cmd = Command::new("/bin/sh");
+        // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let mut child = cmd.arg("-c").arg(&script).spawn().unwrap();
         let root = child.id() as i32;
         let started = std::time::Instant::now();
         let grandchild: i32 = loop {

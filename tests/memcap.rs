@@ -5,6 +5,7 @@
 //! writes the highest footprints. The memory a test uses comes from this test
 //! binary itself, run as a helper (`hog`) that holds a given number of MB.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -31,10 +32,21 @@ fn hog_command(mb: usize, secs: u64) -> String {
     format!("MEMCAP_TEST_HOG_MB={mb} MEMCAP_TEST_HOG_SECS={secs} '{}' --ignored --exact hog --quiet", exe.display())
 }
 
+/// memcap over `/bin/sh -c script`, in a session of its own: with a
+/// controlling terminal, a script's `set -m` in memcap's background group
+/// would be stopped by SIGTTOU.
 fn memcap(limits: &str, script: &str) -> Output {
     let mut args: Vec<String> = limits.split_whitespace().map(String::from).collect();
     args.extend(["--".into(), "/bin/sh".into(), "-c".into(), script.into()]);
-    Command::new(env!("CARGO_BIN_EXE_memcap")).args(&args).stdout(Stdio::null()).output().expect("memcap")
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_memcap"));
+    // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.args(&args).stdout(Stdio::null()).output().expect("memcap")
 }
 
 fn stderr(out: &Output) -> String {

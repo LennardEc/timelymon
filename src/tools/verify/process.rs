@@ -20,7 +20,10 @@ use crate::tools::deadline::{Deadline, Stop};
 /// buffer immediately.
 ///
 /// A deadline hit returns `ErrorKind::TimedOut` after killing the child, so
-/// the caller can tell a hang apart from a missing binary.
+/// the caller can tell a hang apart from a missing binary. Only the child is
+/// killed: a child that leaves descendants holding its pipes (a wrapper script
+/// that does not `exec`) delays the return until they exit, so run the binary
+/// itself.
 pub fn run_with_deadline(cmd: Command, limit: Option<Duration>) -> std::io::Result<Output> {
     run_with_deadline_fed(cmd, None, limit)
 }
@@ -168,7 +171,9 @@ mod oracle_deadline {
     #[test]
     fn kills_the_child_at_the_deadline() {
         let started = Instant::now();
-        let err = run_with_deadline(sh("sleep 60"), Some(Duration::from_secs(1)))
+        // `exec`: the child is the sleep itself, as with VeriMon, also under a
+        // `sh` (dash) that would otherwise fork it and keep the pipes open.
+        let err = run_with_deadline(sh("exec sleep 60"), Some(Duration::from_secs(1)))
             .expect_err("should have timed out");
         assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "{err}");
         assert!(
