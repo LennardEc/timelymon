@@ -5,6 +5,7 @@ use crate::core::gallop::prefix_end;
 use crate::core::run::{Run, RunSet};
 use crate::progress::time_message::TimeMessage;
 use crate::progress::trace_domain::TraceDomain;
+use crate::timeunits::TimeInterval;
 use std::borrow::Cow;
 use crate::operators::data_structures::observation_sequence::InfinityIntervals::{
     InfInterval, Interval, Literal,
@@ -505,6 +506,18 @@ pub trait TimeSeq {
 pub enum TimeMode {
     Future,
     Past,
+}
+
+/// The timestamps the window `interval` of a beta reads, as offsets from the
+/// timestamp of its time point (`ObservationSequence::window_piece_end`):
+/// that timestamp, and that timestamp plus a and plus b (`Past`) or less a
+/// and less b (`Future`). A window without an end reads a alone.
+pub(crate) fn window_offsets(interval: TimeInterval, mode: TimeMode) -> [isize; 3] {
+    let (a, b) = (interval.get_start() as isize, interval.get_raw_end() as isize);
+    match mode {
+        TimeMode::Past => [0, a, b],
+        TimeMode::Future => [0, -a, -b],
+    }
 }
 
 /// The widest `range_query` under the identities, which answer it with one

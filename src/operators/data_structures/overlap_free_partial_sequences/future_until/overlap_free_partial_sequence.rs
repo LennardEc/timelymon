@@ -1,5 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint, SubscriberBetas, SubscriberKey};
+use crate::operators::data_structures::runs::range_insert::{insert_subscriber_betas, SubscriberKey};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
     until_band_edge, until_band_rejects,
@@ -8,8 +8,8 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::shared
 use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::until_due::{
-    alpha_run_window, alpha_runs_trim, alpha_window, bounded_trim, bounded_window, first_window_0,
-    first_window_a, lowest, min_subscriber_tp, parked_resolution, retain_unsettled_0,
+    alpha_run_window, alpha_runs_trim, alpha_window, bounded_trim, bounded_window, bounded_window_reads,
+    first_window_0, first_window_a, lowest, min_subscriber_tp, parked_resolution, retain_unsettled_0,
     retain_unsettled_a, until_item_window,
 };
 use crate::operators::due_clean::waiting;
@@ -41,17 +41,15 @@ pub trait OverlapFreePartialSequencesFuture {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>>;
-    /// The betas of `ranges` for the subscriber `tuple`, inserted as
-    /// `insert_beta` takes them, one by one, ranges in order
-    /// (`insert_ranges`).
+    /// The betas of `ranges` for the subscriber `tuple`, leaving the state,
+    /// and emitting every position as often, as `insert_beta` taking them
+    /// one by one, ranges in order (`insert_ranges`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        insert_ranges(&mut PerPoint(|tp, obs: &mut ObservationSequence| self.insert_beta(tuple, tp, obs)), ranges, obs_seq)
-    }
+    ) -> Vec<Range<usize>>;
     fn insert_time(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
@@ -353,15 +351,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
         self.checked(out)
     }
 
-    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
-        self.checked(out)
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn insert_time(
@@ -477,15 +474,14 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
         self.checked(out)
     }
 
-    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
-        self.checked(out)
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn insert_time(
@@ -581,17 +577,12 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         // Parked betas whose outcome is final are resolved first: the runs
         // are the dedup memory such a conversion merges into.
         let flushes = self.flushes;
-        let resolved = variant_a_b::resolve_parked(
-            self,
-            obs_seq,
-            |alphas, p, obs_seq| parked_resolution(Some(b), alphas, p.seq, p.tp, obs_seq).settled_in(cut),
-            flushes,
-        );
+        let resolved = variant_a_b::resolve_parked(self, obs_seq, cut, flushes);
         self.resolved.extend(resolved);
         // A parked beta left dies with its window, as behind the settled
         // prefix (`clean_up` drops it once its window is passed).
-        retain_unsettled_a(&mut self.subscribers, true, |_, first, last| {
-            bounded_window(obs_seq, first, last, b).settled_in(cut)
+        retain_unsettled_a(&mut self.subscribers, cut, obs_seq, Some(&bounded_window_reads(b)), |_, first, last, obs_seq| {
+            bounded_window(obs_seq, first, last, b)
         });
         trim_bounded(&mut self.satisfactions, cut, b, obs_seq);
         let out = if self.resolved.is_empty() {
@@ -623,6 +614,16 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
     ) -> Vec<Range<usize>> {
         let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
+    }
+
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
+    fn insert_betas(
+        &mut self,
+        tuple: &Valuation,
+        ranges: &[TransmissionRange],
+        obs_seq: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn insert_time(
@@ -727,16 +728,11 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
         // Parked betas whose outcome is final are resolved first (see
         // BetaAlphaSequenceA).
         let flushes = self.flushes;
-        let resolved = variant_a_inf::resolve_parked(
-            self,
-            obs_seq,
-            |alphas, p, obs_seq| parked_resolution(None, alphas, p.seq, p.tp, obs_seq).settled_in(cut),
-            flushes,
-        );
+        let resolved = variant_a_inf::resolve_parked(self, obs_seq, cut, flushes);
         self.resolved.extend(resolved);
         let alphas = &self.satisfactions;
-        retain_unsettled_a(&mut self.subscribers, false, |seq, _, last| {
-            until_item_window(true, alphas, seq, last, obs_seq).settled_in(cut)
+        retain_unsettled_a(&mut self.subscribers, cut, obs_seq, None, |seq, _, last, obs_seq| {
+            until_item_window(true, alphas, seq, last, obs_seq)
         });
         trim_unbounded(&mut self.satisfactions, cut);
         let out = if self.resolved.is_empty() {
@@ -768,6 +764,16 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
     ) -> Vec<Range<usize>> {
         let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
+    }
+
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
+    fn insert_betas(
+        &mut self,
+        tuple: &Valuation,
+        ranges: &[TransmissionRange],
+        obs_seq: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn insert_time(

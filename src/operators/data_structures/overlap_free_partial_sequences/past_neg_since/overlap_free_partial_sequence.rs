@@ -1,5 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
-use crate::operators::data_structures::runs::range_insert::{first_time_point, insert_ranges, PerPoint, SubscriberBetas, SubscriberKey};
+use crate::operators::data_structures::runs::range_insert::{first_time_point, insert_ranges, insert_subscriber_betas, PerPoint, SubscriberKey};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
@@ -283,15 +283,14 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         self.checked(out)
     }
 
-    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
-        self.checked(out)
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn clean_up(
@@ -358,15 +357,14 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         self.checked(out)
     }
 
-    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
-        self.checked(out)
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn clean_up(

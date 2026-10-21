@@ -20,6 +20,7 @@
 
 use std::fmt::Debug;
 
+use crate::core::gallop::prefix_end;
 use crate::core::run::Run;
 #[cfg(test)]
 use crate::operators::data_structures::runs::legacy_parked::points::{self, ParkedPoints};
@@ -121,6 +122,40 @@ impl ParkedBound for StretchBound {
 /// bound: each placed run that a release returns then holds one member.
 pub fn one_by_one<B, P>(mut probe: impl FnMut(usize, &mut B) -> Probe<P>) -> impl FnMut(Run, &mut B) -> (usize, Probe<P>) {
     move |rest, bound| (rest.lo, probe(rest.lo, bound))
+}
+
+/// The answer of a decide for the members of a run from `first` on, found
+/// by a galloping search ([`prefix_end`]): the last of the members up to
+/// `end` that `probe` answers as it answers the member at `first`, with the
+/// bound it leaves them in one written form, and that answer, without what
+/// placing the members needs. `probe(tp, &mut bound)` answers for the member
+/// `tp` of the run whose bound is `bound`, and may rewrite that bound; the
+/// members answered for take the bound it left the member at `first`. For a
+/// `probe` whose answers, bounds included, are alike on a prefix of
+/// `first..=end`.
+pub fn alike_answers<B: ParkedBound, P>(
+    first: usize,
+    end: usize,
+    bound: &mut B,
+    mut probe: impl FnMut(usize, &mut B) -> Probe<P>,
+) -> (usize, Probe<()>) {
+    let run_bound = *bound;
+    let mut left = run_bound;
+    let answer = probe(first, &mut left).kind();
+    let left = left.normal(first);
+    let last = prefix_end(first, end, |tp| {
+        let mut b = run_bound;
+        probe(tp, &mut b).kind() == answer && b.normal(tp) == left
+    });
+    *bound = left;
+    (last, answer)
+}
+
+/// The last time point of `from..=to` before the first of `cuts` above
+/// `from`: an answer that changes only at the cuts keeps its value up to
+/// there.
+pub fn before_cuts(from: usize, to: usize, cuts: &[usize]) -> usize {
+    cuts.iter().filter(|cut| **cut > from).map(|cut| cut - 1).fold(to, usize::min)
 }
 
 /// The members `betas` of a parked list, all with the bound `bound`.

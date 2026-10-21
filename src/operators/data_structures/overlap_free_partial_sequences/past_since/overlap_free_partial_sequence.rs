@@ -1,5 +1,5 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint, SubscriberBetas, SubscriberKey};
+use crate::operators::data_structures::runs::range_insert::{insert_subscriber_betas, SubscriberKey};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
@@ -32,17 +32,15 @@ pub trait OverlapFreePartialSequencesPast {
         tp: usize,
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>>;
-    /// The betas of `ranges` for the subscriber `tuple`, inserted as
-    /// `insert_beta` takes them, one by one, ranges in order
-    /// (`insert_ranges`).
+    /// The betas of `ranges` for the subscriber `tuple`, leaving the state,
+    /// and emitting every position as often, as `insert_beta` taking them
+    /// one by one, ranges in order (`insert_ranges`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
-    ) -> Vec<Range<usize>> {
-        insert_ranges(&mut PerPoint(|tp, obs: &mut ObservationSequence| self.insert_beta(tuple, tp, obs)), ranges, obs_seq)
-    }
+    ) -> Vec<Range<usize>>;
     fn insert_time(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
@@ -269,15 +267,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         self.checked(out)
     }
 
-    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
-        self.checked(out)
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn insert_time(
@@ -358,15 +355,14 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0Inf {
         self.checked(out)
     }
 
-    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
-        self.checked(out)
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn insert_time(
@@ -444,6 +440,16 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
     ) -> Vec<Range<usize>> {
         let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
+    }
+
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
+    fn insert_betas(
+        &mut self,
+        tuple: &Valuation,
+        ranges: &[TransmissionRange],
+        obs_seq: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn insert_time(
@@ -526,6 +532,16 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
     ) -> Vec<Range<usize>> {
         let out = self.insert_subscriber_beta(tuple, tp, obs_seq);
         self.checked(out)
+    }
+
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
+    fn insert_betas(
+        &mut self,
+        tuple: &Valuation,
+        ranges: &[TransmissionRange],
+        obs_seq: &mut ObservationSequence,
+    ) -> Vec<Range<usize>> {
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn insert_time(

@@ -1,14 +1,15 @@
 use std::cmp::{max};
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::runs::fold::{fold_extend, group_extensions, insert_run};
+use crate::operators::data_structures::observation_sequence::{window_offsets, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::TimeMode::Past;
+use crate::operators::data_structures::runs::fold::{fold_extend, group_extensions};
 use crate::operators::data_structures::runs::rules::{Since, SinceTime};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{select, select_parked};
-use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
+use crate::operators::data_structures::runs::parked::{alike_answers, before_cuts, ParkedRun, Probe, StretchBound};
 use crate::operators::data_structures::runs::record::{Band, Members};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{BetaAlphaSequenceAInf};
-use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, overlap_a, placement_a};
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::{trim_dead_alpha, init_sat_a, generic_insert_unparked, generic_unpark_sats, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, overlap_a, placement_a};
 use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
@@ -20,7 +21,15 @@ use crate::timeunits::TimeInterval;
 use crate::types::{Intervals, TransmissionRange, Valuation};
 use crate::types::Intervals::{Interval, Literal};
 
-/// A beta holds its record or parks (`placement_a`).
+/// A beta holds its record or parks (`placement_a`). Inside a piece
+/// (`alike_until`) the betas that hold their records come first, and those
+/// records rise with them: their positions start at the first time
+/// point after the beta whose timestamp lies a above the beta's or later and
+/// end at the end of the alpha stretch after the beta, and these are equal
+/// inside a timestamp span and move with the betas, or stay, inside a piece
+/// of a span answered by number. The betas that park do so with the end of
+/// that alpha stretch, the beta itself or one time point for the whole
+/// piece.
 impl SubscriberKey for BetaAlphaSequenceAInf {
     type Entry = PastSatsA;
     type Rules = Since;
@@ -35,6 +44,12 @@ impl SubscriberKey for BetaAlphaSequenceAInf {
         let relevant_seq = insert_beta_relevant_sequence(alpha, tp);
         let (sat, init) = insert_beta_compute_sat(relevant_seq, obs_seq, *interval, tp);
         placement_a(sat, init)
+    }
+
+    /// A beta's record reads the alpha stretch after it, the timestamp of its
+    /// time point and the timestamp a above it.
+    fn alike_until((alpha, interval): &Self::Shared<'_>, from: usize, to: usize, obs_seq: &mut ObservationSequence) -> usize {
+        obs_seq.window_piece_end(from, to, &window_offsets(*interval, Past)).min(alpha.piece_end(from))
     }
 }
 
@@ -86,6 +101,7 @@ pub fn insert_alpha_variant(
                 obs_seq,
                 Band::SinceOpen,
                 unpark_sats,
+                insert_unparked,
                 insert_alpha_sats_update_sat,
             )
         },
@@ -180,11 +196,11 @@ fn update_time_sats(
         time_update_sats,
         |s, pending| group_extensions::<_, SinceTime>(&mut s.satisfactions, pending),
         |s, pending| fold_extend::<_, SinceTime>(&mut s.satisfactions, pending).emitted,
-        |s, sat| insert_run::<_, Since>(&mut s.satisfactions, sat),
+        |s, run, obs_seq| insert_unparked(s, run, interval, obs_seq),
     )
 }
 
-fn time_update_sats(
+pub(crate) fn time_update_sats(
     sats: &mut PastSatsA,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
@@ -240,62 +256,54 @@ fn time_update_sats(
     }
 }
 
+/// The record of the parked beta at `tp` that the alpha stretch after it,
+/// reaching `seq`, places: its positions from the first that both the beta
+/// and its window reach up to `seq`; `None` when the window starts above
+/// `seq`.
+pub(crate) fn unparked_record(tp: usize, seq: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> Option<PastSatA> {
+    let new_low = insert_alpha_compute_sat(obs_seq, interval, tp)?;
+    let adj_new_low = max(new_low, tp);
+    if adj_new_low < new_low || seq < new_low {
+        return None;
+    }
+    Some(PastSatA {
+        prev_tp: tp,
+        current_tp: tp,
+        lowest_out: adj_new_low,
+        seq,
+        // [lowest_out, highest_out] is the emitted range and everything in
+        // [adj_new_low, seq] is proven (ts monotone at or past new_low,
+        // alphas contiguous from the beta up to seq); seq is the end of the
+        // alpha stretch the unpark raised it to, and lies at or above
+        // lowest_out.
+        highest_out: seq,
+    })
+}
+
+/// The parked betas `members` that the alpha stretch `new_interval` places
+/// leave the list ([`generic_unpark_sats`]): every stretch concerns every
+/// beta.
 pub(crate) fn unpark_sats(
     sats: &mut PastSatsA,
     members: Members,
     new_interval: Intervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
-) -> Vec<PastSatA> {
+) -> Vec<ParkedRun<StretchBound>> {
     let (lower, upper) = new_interval.flatten();
-    let placed = sats.parked.release(
-        members,
-        one_by_one(|tp, bound: &mut StretchBound| {
-            let seq = bound.at(tp);
-            // Skip on EITHER condition, mirroring variant_a_b's unpark guard: a
-            // non-connecting interval must never fold into `seq` (that fabricates
-            // alpha reach across a gap), and an interval entirely below the
-            // recorded reach (`seq > upper`) carries no new information — the old
-            // AND-guard let both through for any parked beta with tp < seq,
-            // producing inverted runs (highest_out below lowest_out) whose next
-            // time update emitted from highest_out + 1, i.e. below the window
-            // start (spurious verdicts at and before the beta's own tp).
-            // `seq == upper` stays scannable so a later timestamp refinement can
-            // still open the window for this beta.
-            let not_connects = (seq < lower && seq + 1 != lower) || seq > upper;
-            if not_connects {
-                return Probe::Waiting;
-            }
+    let cuts = [lower.saturating_sub(1), upper.saturating_add(1)];
+    generic_unpark_sats(sats, members, new_interval, interval, obs_seq, &cuts, |_| true, unparked_record)
+}
 
-            // the alpha stretch after the beta reaches the interval's end at
-            // least, also for a beta that stays parked
-            let seq = max(upper, seq);
-            *bound = StretchBound::At(seq);
-            let Some(new_low) = insert_alpha_compute_sat(obs_seq, interval, tp) else {
-                return Probe::Waiting;
-            };
-
-            let adj_new_low = max(new_low, tp);
-            if adj_new_low < new_low || seq < new_low {
-                return Probe::Waiting;
-            }
-
-            Probe::Placed(PastSatA {
-                prev_tp: tp,
-                current_tp: tp,
-                lowest_out: adj_new_low,
-                seq,
-                // [lowest_out, highest_out] is the emitted range and everything in
-                // [adj_new_low, seq] is proven (ts monotone at or past new_low,
-                // alphas contiguous from the beta up to seq). Post-guard seq always
-                // equals `upper` here, so this is value-identical to the old
-                // `upper` on every surviving path — but it can never go below
-                // lowest_out even if the guard drifts.
-                highest_out: seq,
-            })
-        }),
-    );
-    placed.into_iter().map(|(_, sat)| sat).collect()
+/// The parked betas `run` that an alpha stretch placed go into the
+/// subscriber's run list ([`generic_insert_unparked`]).
+pub(crate) fn insert_unparked(
+    sats: &mut PastSatsA,
+    run: ParkedRun<StretchBound>,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+) -> Vec<Range<usize>> {
+    generic_insert_unparked(sats, run, interval, obs_seq, unparked_record)
 }
 
 /// Whether the parked beta at `tp` can still produce a verdict. Its run
@@ -304,7 +312,7 @@ pub(crate) fn unpark_sats(
 /// final. A parked beta has emitted nothing, so it owes verdicts exactly when
 /// the window opens inside the final run: ts(reach) >= ts(tp) + a. Timestamps
 /// at or below the cut are known; a lookup that finds none keeps the beta.
-fn parked_owes(
+pub(crate) fn parked_owes(
     alphas: &PartialSequence,
     obs_seq: &mut ObservationSequence,
     a: usize,
@@ -350,13 +358,21 @@ pub fn clean_up(
                 |fs| fs.prev_tp,
             );
             let parked_before = subs.parked.len();
-            subs.parked.drop_dead(one_by_one(|tp, _: &mut StretchBound| {
-                if parked_owes(alphas, obs_seq, a, tp, frontier_tp) {
-                    Probe::<()>::Waiting
-                } else {
-                    Probe::Dead
-                }
-            }));
+            // Inside a piece of the alpha stretch after the beta and of its
+            // timestamp, below the frontier or at and above it, a parked beta
+            // reads its reach as itself or one time point for the whole
+            // piece, and the timestamps are equal or move with the betas, so
+            // the betas that still owe a verdict come first.
+            subs.parked.drop_dead(|rest, bound| {
+                let end = obs_seq.window_piece_end(rest.lo, rest.hi, &[0]).min(alphas.piece_end(rest.lo));
+                alike_answers(rest.lo, before_cuts(rest.lo, end, &[frontier_tp]), bound, |tp, _| {
+                    if parked_owes(alphas, obs_seq, a, tp, frontier_tp) {
+                        Probe::<()>::Waiting
+                    } else {
+                        Probe::Dead
+                    }
+                })
+            });
             if subs.parked.len() != parked_before {
                 subs.min_tp = subs.exact_min_tp();
             }

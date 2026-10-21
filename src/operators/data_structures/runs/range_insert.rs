@@ -26,18 +26,21 @@
 //! through a view of the fields of the key that its subscribers share and of
 //! the subscriber's own entry ([`Subscriber`], [`SubscriberKey`]); a beta of
 //! a subscriber without an entry goes in on its own, through the per-point
-//! insert, which creates the entry ([`SubscriberBetas`]).
+//! insert, which creates the entry ([`SubscriberBetas`]). The parked betas of
+//! SINCE and UNTIL that a release placed go into the run list the same way
+//! ([`insert_released`]).
 
 use crate::building_blocks::fast_hash::FastMap;
 use crate::core::gallop::prefix_end;
 use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::runs::fold::{extend_alone, extended, extends_alone, insert_run, meets, InsertRules};
-use crate::operators::data_structures::runs::parked::{Parked, ParkedBound, Probe};
-use crate::operators::data_structures::runs::record::RunRecord;
+use crate::operators::data_structures::runs::parked::{alike_answers, Parked, ParkedBound, ParkedRun, Probe, StretchBound};
+use crate::operators::data_structures::runs::record::{CheckedRuns, RunRecord};
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
 use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
+use std::marker::PhantomData;
 use std::ops::Range;
 
 /// What every beta of an alike run does when the per-point insert takes it.
@@ -95,12 +98,12 @@ pub(crate) trait RangeInsert {
 
 /// The last of the parked members from `first` up to `last` up to which
 /// `probe` answers as it answers the member at `first`, inside the piece of
-/// `first` that `ObservationSequence::window_piece_end` gives for `offsets`,
-/// found by a galloping search ([`prefix_end`]); and that answer, without
-/// what placing the members needs, as the decide of [`Parked::release`] and
-/// [`Parked::drop_dead`] answers. For a `probe` that reads the timestamp of a
-/// member's time point and asks the timestamp queries about that timestamp
-/// plus each of `offsets`, and that answers alike on a prefix of each piece.
+/// `first` that `ObservationSequence::window_piece_end` gives for `offsets`
+/// ([`alike_answers`]); and that answer, without what placing the members
+/// needs, as the decide of [`Parked::release`] and [`Parked::drop_dead`]
+/// answers. For a `probe` that reads the timestamp of a member's time point
+/// and asks the timestamp queries about that timestamp plus each of
+/// `offsets`, and that answers alike on a prefix of each piece.
 pub(crate) fn alike_in_window_piece<P>(
     first: usize,
     last: usize,
@@ -109,8 +112,7 @@ pub(crate) fn alike_in_window_piece<P>(
     mut probe: impl FnMut(usize, &mut ObservationSequence) -> Probe<P>,
 ) -> (usize, Probe<()>) {
     let end = obs.window_piece_end(first, last, offsets);
-    let answer = probe(first, obs).kind();
-    (prefix_end(first, end, |tp| probe(tp, obs).kind() == answer), answer)
+    alike_answers(first, end, &mut (), |tp, _| probe(tp, obs))
 }
 
 /// A decide for [`Parked::release`] and [`Parked::drop_dead`] on a list
@@ -406,6 +408,69 @@ impl<K: RecordInsert> RangeInsert for K {
     }
 }
 
+/// Parked betas of a SINCE or UNTIL subscriber that a release placed, going
+/// into the subscriber's run list: each with the record `record(tp, seq,
+/// obs)` gives the member `tp` whose alpha stretch ends (SINCE) or starts
+/// (UNTIL) at `seq`, as its bound says. The members share the bound, and a
+/// record reads the timestamps that the member's window reads, `offsets`
+/// from the member's own; inside a piece of those
+/// (`ObservationSequence::window_piece_end`) the records rise with the
+/// members.
+struct Released<'a, R, I, F> {
+    runs: &'a mut Vec<R>,
+    bound: StretchBound,
+    offsets: &'a [isize],
+    record: F,
+    rules: PhantomData<I>,
+}
+
+impl<R, I, F> RecordInsert for Released<'_, R, I, F>
+where
+    R: RunRecord,
+    I: InsertRules<R>,
+    F: FnMut(usize, usize, &mut ObservationSequence) -> R,
+{
+    type Record = R;
+    type Rules = I;
+    type Bound = ();
+
+    fn place(&mut self, tp: usize, obs: &mut ObservationSequence) -> Placement<R, ()> {
+        Placement::Places((self.record)(tp, self.bound.at(tp), obs))
+    }
+
+    /// A placed member changes nothing besides the run list.
+    fn fold(&mut self, _tp: usize, _p: &Placement<R, ()>) {}
+
+    fn runs_mut(&mut self) -> &mut Vec<R> {
+        self.runs
+    }
+
+    fn parked_mut(&mut self) -> Option<&mut Parked> {
+        None
+    }
+
+    fn alike_until(&mut self, from: usize, to: usize, obs: &mut ObservationSequence) -> usize {
+        obs.window_piece_end(from, to, self.offsets)
+    }
+}
+
+/// The members of `placed`, a run of parked SINCE or UNTIL betas that a
+/// release placed, go into the run list `runs` in ascending order, as the
+/// per-point path inserts their records one by one, each the record that
+/// `record` gives it ([`Released`]): members whose records each extend one
+/// run of the list alone go in by the records of the first and the last.
+/// Returns the positions emitted.
+pub(crate) fn insert_released<R: RunRecord, I: InsertRules<R>>(
+    runs: &mut Vec<R>,
+    placed: ParkedRun<StretchBound>,
+    offsets: &[isize],
+    obs: &mut ObservationSequence,
+    record: impl FnMut(usize, usize, &mut ObservationSequence) -> R,
+) -> Vec<Range<usize>> {
+    let mut released = Released { runs, bound: placed.bound, offsets, record, rules: PhantomData::<I> };
+    insert_ranges(&mut released, &[placed.betas.into()], obs)
+}
+
 /// A subscriber's own entry in a SINCE, UNTIL, NOT SINCE or NOT UNTIL key:
 /// its run list, its parked list where it keeps one, and the lowest and the
 /// highest time point of its betas.
@@ -549,6 +614,20 @@ impl<K: SubscriberKey> RangeInsert for SubscriberBetas<'_, K> {
         let entry = subscribers.get_mut(self.tuple).expect("an alike run of a subscriber with an entry");
         Subscriber::<K> { key, entry }.insert_alike(a, obs)
     }
+}
+
+/// The betas of `ranges` for the subscriber `tuple` of `key`, an alike run of
+/// them at a time ([`SubscriberBetas`]); the key's run lists are checked
+/// afterwards, as after every operation that changes them.
+#[track_caller]
+pub(crate) fn insert_subscriber_betas<K: SubscriberKey + CheckedRuns>(
+    key: &mut K,
+    tuple: &Valuation,
+    ranges: &[TransmissionRange],
+    obs: &mut ObservationSequence,
+) -> Vec<Range<usize>> {
+    let out = insert_ranges(&mut SubscriberBetas { key: &mut *key, tuple }, ranges, obs);
+    key.checked(out)
 }
 
 /// The positions of `out`, each with how often it was emitted: a range

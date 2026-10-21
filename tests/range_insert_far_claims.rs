@@ -14,10 +14,12 @@
 //! Here so far: PREVIOUS and NEXT; ONCE and EVENTUALLY with an interval
 //! [0,b], with an interval [a,b] and with an interval that has no end;
 //! SINCE, UNTIL, NOT SINCE and NOT UNTIL with an interval that starts at 0;
-//! the alphas of NOT SINCE and NOT UNTIL; and the aggregations over ONCE,
-//! SINCE, UNTIL and EVENTUALLY with an interval [0,b], and over ONCE and
-//! EVENTUALLY with an interval [a,b]. Not yet: the operators that still take
-//! their betas one by one.
+//! SINCE and UNTIL with an interval that starts above 0; the alphas of NOT
+//! SINCE and NOT UNTIL; and the aggregations over ONCE, SINCE, UNTIL and
+//! EVENTUALLY with an interval [0,b], and over ONCE, EVENTUALLY, SINCE and
+//! UNTIL with an interval [a,b]. Not yet: the operators that still take
+//! their betas one by one, NOT SINCE and NOT UNTIL with an interval that
+//! starts above 0.
 
 mod common;
 
@@ -128,6 +130,35 @@ fn windows_a_b_take_a_claim_ten_billion_time_points_away_in_constant_memory() {
     far_claims(cases, &["--tp-eq-ts"]);
 }
 
+/// SINCE and UNTIL with an interval [a,b] or [a,*): a beta placed by the
+/// alphas next to it, or parked until they and its timestamps place it, under
+/// `--tp-eq-ts`.
+#[test]
+fn windows_from_a_take_a_claim_ten_billion_time_points_away_in_constant_memory() {
+    let cases: Vec<(&str, Expected, Expected)> = vec![
+        ("A(1,1) SINCE [2,*) TRUE", vec![], vec![]),
+        ("A(1,1) SINCE [2,5] TRUE", vec![], vec![]),
+        ("(ONCE [0,*) A(x0,x1)) SINCE [1,*) B(x0,x1)", on("(1,1)", &[(1, FAR)]), vec![]),
+        ("(ONCE [0,*) A(x0,x1)) SINCE [1,3] B(x0,x1)", on("(1,1)", &[(1, 3)]), vec![]),
+        ("A(x0,x0) SINCE [1,3] x0 = 1", vec![], on("(1)", &[(FAR, FAR)])),
+        ("A(x0,x0) SINCE [2,*) x0 = 1", vec![], vec![]),
+        ("A(x0,x0) UNTIL [1,3] x0 = 1", on("(1)", &[(0, 0)]), vec![]),
+        ("A(x0,x0) UNTIL [1,*) x0 = 1", on("(1)", &[(0, 0)]), vec![]),
+        ("(EVENTUALLY [0,*) A(x0,x1)) UNTIL [1,3] B(x0,x1)", vec![], on("(1,1)", &[(FAR - 3, FAR - 1)])),
+        (
+            "c <- CNT x0 (A(x0,x0) SINCE [1,3] x0 = 1)",
+            on("(0)", &[(0, FAR)]),
+            both(on("(0)", &[(4, FAR - 1)]), on("(1)", &[(FAR, FAR)])),
+        ),
+        (
+            "c <- CNT x0 (A(x0,x0) UNTIL [1,3] x0 = 1)",
+            both(on("(0)", &[(1, FAR)]), on("(1)", &[(0, 0)])),
+            on("(0)", &[(4, FAR)]),
+        ),
+    ];
+    far_claims(cases, &["--tp-eq-ts"]);
+}
+
 /// Without the flag the time points a claim settles have no timestamp: the
 /// betas over them go in as one timestamp span, and an interval that needs a
 /// timestamp there gives no verdict.
@@ -144,6 +175,8 @@ fn range_inserts_take_time_points_without_a_timestamp_in_constant_memory() {
         ("A(x0,x0) UNTIL [0,3] x0 = 1", on("(1)", &[(0, 0)]), on("(1)", &[(0, FAR)])),
         ("ONCE [2,5] TRUE", vec![], vec![]),
         ("EVENTUALLY [2,5] TRUE", vec![], vec![]),
+        ("A(1,1) SINCE [2,5] TRUE", vec![], vec![]),
+        ("A(x0,x0) UNTIL [1,3] x0 = 1", vec![], vec![]),
     ];
     far_claims(cases, &[]);
 }

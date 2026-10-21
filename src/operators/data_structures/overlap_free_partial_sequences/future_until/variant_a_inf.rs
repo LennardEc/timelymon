@@ -1,20 +1,22 @@
 use std::cmp::{min};
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{generic_insert_alpha_sats_update_sat_a, generic_time_update_sats, generic_unpark_sats};
-use crate::operators::data_structures::runs::fold::{fold_extend, group_extensions, insert_run};
+use crate::operators::data_structures::observation_sequence::{window_offsets, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::TimeMode::Future;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{generic_insert_alpha_sats_update_sat_a, generic_insert_unparked, generic_time_update_sats, generic_unpark_sats};
+use crate::operators::data_structures::runs::fold::{fold_extend, group_extensions};
 use crate::operators::data_structures::runs::rules::Until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{select, select_parked};
 use crate::operators::data_structures::runs::record::{Band, Members};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{BetaAlphaSequenceAInf};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::{flush_parked_a_generic, resolve_parked_a_generic, init_sat_a, insert_alpha_sats_update_a_generic, insert_beta_relevant_sequence, placement_a};
-use crate::operators::data_structures::runs::parked::StretchBound;
+use crate::operators::data_structures::runs::parked::{ParkedRun, StretchBound};
 use crate::operators::data_structures::runs::range_insert::{Placement, SubscriberKey};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{drain_expired_sats_prefix, insert_alpha_subscribers_generic, update_time_sats_a_skeleton, update_time_subscribers};
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
-use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
+use crate::progress::settled::SettledCut;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
@@ -24,7 +26,15 @@ use crate::types::Intervals::{Interval};
 /// A beta holds its record or parks (`placement_a`), or drops: at time point
 /// 0, since a window that starts above 0 holds only time points below the
 /// beta, and where `insert_beta_compute_sat` finds that its window lies below
-/// timestamp 0.
+/// timestamp 0. Inside a piece (`alike_until`) the betas that drop come
+/// first and the betas that hold their records come last, with records that
+/// rise with them: their positions start at the start of the
+/// alpha stretch before the beta and end at the last time point whose
+/// timestamp lies a below the beta's or earlier, and these are equal inside
+/// a timestamp span and move with the betas, or stay, inside a piece of a
+/// span answered by number. The betas that park do so with the start of
+/// that alpha stretch, the beta itself or one time point for the whole
+/// piece.
 impl SubscriberKey for BetaAlphaSequenceAInf {
     type Entry = FutureSatsA;
     type Rules = Until;
@@ -44,6 +54,12 @@ impl SubscriberKey for BetaAlphaSequenceAInf {
             Some((sat, init)) => placement_a(sat, init),
             None => Placement::Drops,
         }
+    }
+
+    /// A beta's record reads the alpha stretch before it, the timestamp of
+    /// its time point and the timestamp a below it.
+    fn alike_until((alpha, interval): &Self::Shared<'_>, from: usize, to: usize, obs_seq: &mut ObservationSequence) -> usize {
+        obs_seq.window_piece_end(from, to, &window_offsets(*interval, Future)).min(alpha.piece_end(from))
     }
 }
 
@@ -128,6 +144,7 @@ pub fn insert_alpha_variant(
                 obs_seq,
                 Band::UntilOpen,
                 unpark_sats,
+                insert_unparked,
                 insert_alpha_sats_update_sat,
             )
         },
@@ -151,7 +168,7 @@ fn insert_alpha_sats_update_sat(
     )
 }
 
-fn insert_alpha_compute_sat(
+pub(crate) fn insert_alpha_compute_sat(
     obs_seq: &mut ObservationSequence,
     interval: TimeInterval,
     tp: usize,
@@ -207,7 +224,7 @@ fn update_time_sats(
         time_update_sats,
         |s, pending| group_extensions::<_, Until>(&mut s.satisfactions, pending),
         |s, pending| fold_extend::<_, Until>(&mut s.satisfactions, pending).emitted,
-        |s, sat| insert_run::<_, Until>(&mut s.satisfactions, sat),
+        |s, run, obs_seq| insert_unparked(s, run, interval, obs_seq),
     )
 }
 
@@ -226,7 +243,7 @@ fn unpark_sats(
     new_interval: Intervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
-) -> Vec<FutureSatA> {
+) -> Vec<ParkedRun<StretchBound>> {
     generic_unpark_sats(
         sats,
         members,
@@ -235,6 +252,15 @@ fn unpark_sats(
         obs_seq,
         insert_alpha_compute_sat,
     )
+}
+
+fn insert_unparked(
+    sats: &mut FutureSatsA,
+    run: ParkedRun<StretchBound>,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+) -> Vec<Range<usize>> {
+    generic_insert_unparked(sats, run, interval, obs_seq, insert_alpha_compute_sat)
 }
 
 /// End-of-stream parked-beta conversion; see flush_parked_a_generic.
@@ -251,12 +277,12 @@ pub fn flush_parked(
     )
 }
 
-/// Due-window resolution of the parked betas `settled` admits; see
-/// resolve_parked_a_generic.
+/// Due-window resolution of the parked betas whose outcome is final under
+/// `cut`; see resolve_parked_a_generic.
 pub fn resolve_parked(
     beta_alpha: &mut BetaAlphaSequenceAInf,
     obs_seq: &mut ObservationSequence,
-    settled: impl FnMut(&PartialSequence, &FutureSeqA, &mut ObservationSequence) -> bool,
+    cut: &SettledCut,
     convert: bool,
 ) -> Vec<(Valuation, Vec<Range<usize>>)> {
     resolve_parked_a_generic(
@@ -264,7 +290,7 @@ pub fn resolve_parked(
         &mut beta_alpha.subscribers,
         beta_alpha.interval,
         obs_seq,
-        settled,
+        cut,
         convert,
         insert_alpha_compute_sat,
     )

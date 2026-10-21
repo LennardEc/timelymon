@@ -77,7 +77,7 @@ use crate::operators::data_structures::observation_sequence::{inside_tp, Infinit
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{FutureSats0, FutureSatsA};
-use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
+use crate::operators::data_structures::runs::parked::{alike_answers, Probe};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture as NegUntilSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::OverlapFreePartialSequencesFuture as UntilSeq;
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
@@ -462,30 +462,69 @@ pub(crate) fn retain_unsettled_0(
 }
 
 /// Drop every record (and, when the rule drops parked betas, every parked
-/// beta) of the a-shape subscribers whose own window is settled, and the
-/// subscribers left with nothing.
+/// beta) of the a-shape subscribers whose own window is settled in `cut`,
+/// and the subscribers left with nothing. `window(seq, first, last, obs)` is
+/// the window of an item whose chain starts at `seq` and whose earliest and
+/// latest witness are `first` and `last`; a parked beta has the window of a
+/// record whose only witness it is. `parked`, when the rule drops parked
+/// betas: the timestamps the window of a parked beta reads, as offsets from
+/// the timestamp of its time point (`ObservationSequence::window_piece_end`);
+/// inside a piece of them the ends of the windows of a run's members do not
+/// fall and rise by at most one time point per member, so the members go an
+/// alike run at a time (`settled_alike_end`).
 pub(crate) fn retain_unsettled_a(
     subscribers: &mut HashMap<Valuation, FutureSatsA>,
-    parked: bool,
-    mut settled: impl FnMut(usize, usize, usize) -> bool,
+    cut: &SettledCut,
+    obs_seq: &mut ObservationSequence,
+    parked: Option<&[isize]>,
+    mut window: impl FnMut(usize, usize, usize, &mut ObservationSequence) -> DueWindow,
 ) {
     subscribers.retain(|_, s| {
         let before = (s.satisfactions.len(), s.parked.len());
-        s.satisfactions.retain(|r| !settled(r.seq, r.prev_tp, r.current_tp));
-        if parked {
-            s.parked.drop_dead(one_by_one(|tp, bound: &mut StretchBound| {
-                if settled(bound.at(tp), tp, tp) {
-                    Probe::<()>::Dead
-                } else {
-                    Probe::Waiting
-                }
-            }));
+        s.satisfactions.retain(|r| !window(r.seq, r.prev_tp, r.current_tp, obs_seq).settled_in(cut));
+        if let Some(offsets) = parked {
+            s.parked.drop_dead(|rest, bound| {
+                let end = obs_seq.window_piece_end(rest.lo, rest.hi, offsets);
+                let end = settled_alike_end(cut, rest.lo, end, window(bound.at(rest.lo), rest.lo, rest.lo, obs_seq));
+                alike_answers(rest.lo, end, bound, |tp, bound| {
+                    if window(bound.at(tp), tp, tp, obs_seq).settled_in(cut) {
+                        Probe::<()>::Dead
+                    } else {
+                        Probe::Waiting
+                    }
+                })
+            });
         }
         if (s.satisfactions.len(), s.parked.len()) != before {
             s.min_tp = s.exact_min_tp();
         }
         !s.satisfactions.is_empty() || !s.parked.is_empty()
     });
+}
+
+/// The last of the members from `first` up to `end` whose windows the
+/// settled set of `cut` covers, or misses, as it covers or misses `window`,
+/// the window of the member at `first`; for members whose windows' ends do
+/// not fall and rise by at most one time point per member, and whose
+/// finishes are known for all or for none. A covered window stays covered
+/// while its finish lies below the first live time point above its start; a
+/// missed one keeps that first live time point while its start has not
+/// passed it, or misses for good when its finish is not known.
+pub(crate) fn settled_alike_end(cut: &SettledCut, first: usize, end: usize, window: DueWindow) -> usize {
+    let Finish::At(finish) = window.finish else {
+        return end;
+    };
+    let live = cut.bound_from(window.start);
+    let alike = if live > finish { live - 1 - finish } else { live - window.start };
+    end.min(first.saturating_add(alike))
+}
+
+/// The timestamps the window of a bounded parked beta reads
+/// (`bounded_window` of the beta alone), as offsets from the timestamp of
+/// its time point: that timestamp, and those just past b below and above it.
+pub(crate) fn bounded_window_reads(b: usize) -> [isize; 3] {
+    let reach = b as isize + 1;
+    [0, -reach, reach]
 }
 
 /// The earliest beta any subscriber stores.

@@ -18,7 +18,17 @@
 //! time. After every step each instance must hold the reference's state,
 //! field by field, and the step must have emitted the reference's multiset of
 //! positions for every subscriber; a clean-up that finishes the key finishes
-//! it in all three.
+//! it in all three. SINCE and UNTIL with a window from a above 0 sweep and
+//! clean up on all three instances as the operator does (their walks are
+//! checked against the walks frozen at the merge, member by member, in
+//! `overlap_free_partial_sequences::parked_tests`), and their exhaustive and
+//! random scripts send a record only at time points named before it
+//! (`named_first`); the betas that the fixed scripts send twice, and the
+//! billion betas, may arrive before their time points are named. The scripts
+//! that send the same betas twice also run, with clean-ups between and after
+//! their time messages, on the time path, the SINCE clean-up and UNTIL's due
+//! visit as these took the parked betas one member at a time
+//! (`PerMemberTimePath`), which mirrors the operator's paths in this file.
 //!
 //! The exhaustive part puts every range and every pair of disjoint ranges on
 //! eight time points between any two time messages of a set of histories;
@@ -39,8 +49,8 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
 use crate::building_blocks::fast_hash::FastMap;
-use crate::core::run::Run;
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq, TimestampLookup};
+use crate::core::run::{Run, RunSet};
+use crate::operators::data_structures::observation_sequence::{InfinityIntervals, ObservationSequence, TimeSeq, TimestampLookup};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
     AntiPartialSequence, AntiSatisfactionDs,
 };
@@ -48,17 +58,36 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_ne
     NegativeBetaAlphaSequence0A as NotUntilWithin, NegativeBetaAlphaSequence0Inf as NotUntilFromZero,
     OverlapFreePartialSequencesFuture as NotUntilFamily,
 };
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{
+    generic_time_update_sats, unpark_answer as until_unpark_answer, unparked_record as until_record,
+};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
-    BetaAlphaSequence0 as UntilWithin, BetaAlphaSequence0Inf as UntilFromZero, OverlapFreePartialSequencesFuture as UntilFamily,
+    BetaAlphaSequence0 as UntilWithin, BetaAlphaSequence0Inf as UntilFromZero, BetaAlphaSequenceA as UntilBetween,
+    BetaAlphaSequenceAInf as UntilFrom, OverlapFreePartialSequencesFuture as UntilFamily,
+};
+use crate::operators::data_structures::overlap_free_partial_sequences::future_until::shared_functionalities::convert_parked;
+use crate::operators::data_structures::overlap_free_partial_sequences::future_until::{
+    variant_a_b as until_a_b, variant_a_inf as until_a_inf,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{
     NegativeBetaAlphaSequence0A as NotSinceWithin, NegativeBetaAlphaSequence0Inf as NotSinceFromZero,
     OverlapFreePartialSequencesPast as NotSinceFamily,
 };
+use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{
-    BetaAlphaSequence0 as SinceWithin, BetaAlphaSequence0Inf as SinceFromZero, OverlapFreePartialSequencesPast as SinceFamily,
+    BetaAlphaSequence0 as SinceWithin, BetaAlphaSequence0Inf as SinceFromZero, BetaAlphaSequenceA as SinceBetween,
+    BetaAlphaSequenceAInf as SinceFrom, OverlapFreePartialSequencesPast as SinceFamily,
 };
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::shared_functionalities::unpark_answer as since_unpark_answer;
+use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{
+    variant_a_b as since_a_b, variant_a_inf as since_a_inf,
+};
+use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{
+    select, select_parked, update_time_sats_a_skeleton, update_time_subscribers,
+};
+use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA, PastSatA};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
     parked_without_timestamp, BetaSatisfaction0 as EventuallyWithin, BetaSatisfaction0Inf as EventuallyFromZero,
     BetaSatisfactionA as EventuallyBetween, BetaSatisfactionAInf as EventuallyFrom, NextSatisfactionsGeneral,
@@ -74,21 +103,25 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::overla
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b as once_a_b;
 use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general as prev;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatAInf, NextSat, PrevSatA};
+use crate::operators::data_structures::runs::fold::{fold_extend, group_extensions, insert_run};
 use crate::operators::data_structures::runs::legacy_parked::points::ParkedPoints;
-use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe, Selection};
+use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe, Selection, StretchBound};
 use crate::operators::data_structures::runs::range_insert::{
     alike_run_by_run, emitted_multiset, insert_ranges, Alike, AlikeKind, RangeInsert, SubscriberBetas,
 };
+use crate::operators::data_structures::runs::record::{Band, CheckedRuns, Members};
+use crate::operators::data_structures::runs::rules;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_message_selector, until_message_selector};
+use crate::operators::future_temporal::until_due::{bounded_window, parked_resolution};
 use crate::operators::past_temporal::past_shared_functionalities::{once_message_selector, since_message_selector};
 use crate::operators::temporal_shared_functions::step_selector;
 use crate::parser::formula_syntax_tree::Constant;
-use crate::progress::settled::SettledView;
+use crate::progress::settled::{SettledCut, SettledView};
 use crate::progress::time_message::TimeMessage;
 use crate::timeunits::{TimeInterval, TS};
 use crate::types::TransmissionRange::{self, Multiple, Single};
-use crate::types::{flatten_transmission_ranges, get_last_elem, Valuation};
+use crate::types::{flatten_transmission_ranges, get_last_elem, Intervals, Valuation};
 
 const LOOKUPS: [TimestampLookup; 3] = [TimestampLookup::Given, TimestampLookup::Identity, TimestampLookup::IdentityInTrace];
 
@@ -125,6 +158,9 @@ trait Subject: Sized {
     /// nothing more: the scripts send it no alpha and no beta below the
     /// frontier of an earlier clean-up.
     const ALPHAS: bool = false;
+    /// Whether the generated scripts send a record only at time points
+    /// named before it ([`named_first`]).
+    const NAMED_FIRST: bool = false;
     fn fresh(interval: TimeInterval) -> Self;
     /// Runs `f` on the betas of `subscriber` as the range-insert driver
     /// takes them.
@@ -591,10 +627,50 @@ fn random_scripts<S: Subject>(name: &str, interval: TimeInterval, seeds: Range<u
     let mut tally = Tally::default();
     for lookup in LOOKUPS {
         for seed in seeds.clone() {
-            tally.add(compare::<S>(name, lookup, interval, &random_script::<S>(lookup, seed, n)));
+            tally.add(compare::<S>(name, lookup, interval, &named_first::<S>(lookup, random_script::<S>(lookup, seed, n))));
         }
     }
     tally
+}
+
+/// For a structure whose scripts send a record only at time points named
+/// before it (`Subject::NAMED_FIRST`), `script` with every record cut to
+/// those time points: under the store the time points of the time messages
+/// so far, under the identity within the trace the trace so far; the
+/// identity gives every time point its number. SINCE and UNTIL with a window
+/// from a above 0 sweep a time message on the rule that a time point's
+/// timestamp arrives before any record at it (`update_time_sats_a_skeleton`).
+fn named_first<S: Subject>(lookup: TimestampLookup, script: Vec<Op>) -> Vec<Op> {
+    if !S::NAMED_FIRST || lookup == TimestampLookup::Identity {
+        return script;
+    }
+    let mut named = RunSet::new();
+    let cut = |ranges: &[TransmissionRange], named: &RunSet| -> Vec<TransmissionRange> {
+        let known = |tp: usize| match lookup {
+            TimestampLookup::Given => named.contains(tp),
+            _ => named.as_slice().first().is_some_and(|first| first.lo <= tp) && named.as_slice().last().is_some_and(|last| tp <= last.hi),
+        };
+        let mut out: Vec<Run> = Vec::new();
+        for tp in ranges.iter().filter_map(TransmissionRange::time_points).flat_map(|r| r.lo..=r.hi).filter(|tp| known(*tp)) {
+            match out.last_mut() {
+                Some(last) if last.hi + 1 == tp => last.hi = tp,
+                _ => out.push(Run::point(tp)),
+            }
+        }
+        out.into_iter().map(TransmissionRange::from).collect()
+    };
+    script
+        .into_iter()
+        .map(|op| match op {
+            Op::Name(lo, hi, ts) => {
+                named.insert(Run::new(lo, hi));
+                Op::Name(lo, hi, ts)
+            }
+            Op::Data(subscriber, ranges) => Op::Data(subscriber, cut(&ranges, &named)),
+            Op::Alpha(ranges) => Op::Alpha(cut(&ranges, &named)),
+            other => other,
+        })
+        .collect()
 }
 
 /// Every range and every pair of disjoint ranges on `0..8`, arriving after
@@ -636,7 +712,7 @@ fn exhaustive<S: Subject>(name: &str, interval: TimeInterval, histories: Range<u
                     script.extend(clean.map(Op::Clean));
                     script.push(Op::Data(0, at_or_above(record, floor)));
                     script.extend(messages[cut..].iter().cloned());
-                    tally.add(compare::<S>(name, lookup, interval, &script));
+                    tally.add(compare::<S>(name, lookup, interval, &named_first::<S>(lookup, script)));
                 }
             }
         }
@@ -794,11 +870,21 @@ fn one_step_intervals() -> [TimeInterval; 4] {
 /// The same betas twice: in two records, as a range over betas parked
 /// before, and as overlapping ranges in one record, both before their
 /// timestamps arrive or the second after, with or without a clean-up between
-/// the arrivals and the time messages, under each of `intervals`. Every step
-/// emits each position as often as the per-point path does, whose time path
-/// releases as the parked points frozen at the merge did
+/// the arrivals and the time messages, under each of `intervals`, after the
+/// steps `prior`. Every step emits each position as often as the per-point
+/// path does, whose time path releases the parked points of PREVIOUS, NEXT,
+/// ONCE and EVENTUALLY as the parked points frozen at the merge did
 /// (`release_one_by_one`).
-fn repeated_betas<S: Subject>(name: &str, intervals: &[TimeInterval]) -> Tally {
+fn repeated_betas<S: Subject>(name: &str, intervals: &[TimeInterval], prior: &[Op]) -> Tally {
+    let mut tally = Tally::default();
+    for (interval, lookup, script) in repeated_scripts(intervals, prior) {
+        tally.add(compare::<S>(name, lookup, interval, &script));
+    }
+    tally
+}
+
+/// The scripts of `repeated_betas`, each with its interval and lookup.
+fn repeated_scripts(intervals: &[TimeInterval], prior: &[Op]) -> Vec<(TimeInterval, TimestampLookup, Vec<Op>)> {
     let records = [
         vec![Multiple(2, 6)],
         vec![Multiple(3, 5)],
@@ -814,31 +900,35 @@ fn repeated_betas<S: Subject>(name: &str, intervals: &[TimeInterval]) -> Tally {
             _ => vec![Op::Name(0, stamps.len() - 1, 0)],
         }
     };
-    let mut tally = Tally::default();
+    let mut scripts = Vec::new();
     for &interval in intervals {
         for lookup in LOOKUPS {
             for first in &records {
                 for second in &records {
                     for clean in [None, Some(Op::Clean(1))] {
-                        let both_before: Vec<Op> = [Op::Data(0, first.clone()), Op::Data(0, second.clone())]
-                            .into_iter()
+                        let both_before: Vec<Op> = prior
+                            .iter()
+                            .cloned()
+                            .chain([Op::Data(0, first.clone()), Op::Data(0, second.clone())])
                             .chain(clean.clone())
                             .chain(messages(lookup))
                             .collect();
-                        let second_after: Vec<Op> = [Op::Data(0, first.clone())]
-                            .into_iter()
+                        let second_after: Vec<Op> = prior
+                            .iter()
+                            .cloned()
+                            .chain([Op::Data(0, first.clone())])
                             .chain(clean.clone())
                             .chain(messages(lookup))
                             .chain([Op::Data(0, second.clone())])
                             .collect();
-                        tally.add(compare::<S>(name, lookup, interval, &both_before));
-                        tally.add(compare::<S>(name, lookup, interval, &second_after));
+                        scripts.push((interval, lookup, both_before));
+                        scripts.push((interval, lookup, second_after));
                     }
                 }
             }
         }
     }
-    tally
+    scripts
 }
 
 #[test]
@@ -846,10 +936,10 @@ fn repeated_betas_emit_as_one_by_one() {
     let windows_a_b = A_B_WINDOWS.map(|(a, b)| bounded(a, b));
     // each family takes more betas than this in Extend runs
     for (name, tally, extended) in [
-        ("PREVIOUS", repeated_betas::<PrevSatisfactionsGeneral>("PREVIOUS", &one_step_intervals()), 1_000),
-        ("NEXT", repeated_betas::<NextSatisfactionsGeneral>("NEXT", &one_step_intervals()), 500),
-        ("ONCE [a,b]", repeated_betas::<OnceBetween>("ONCE", &windows_a_b), 1_000),
-        ("EVENTUALLY [a,b]", repeated_betas::<EventuallyBetween>("EVENTUALLY", &windows_a_b), 1_000),
+        ("PREVIOUS", repeated_betas::<PrevSatisfactionsGeneral>("PREVIOUS", &one_step_intervals(), &[]), 1_000),
+        ("NEXT", repeated_betas::<NextSatisfactionsGeneral>("NEXT", &one_step_intervals(), &[]), 500),
+        ("ONCE [a,b]", repeated_betas::<OnceBetween>("ONCE", &windows_a_b, &[]), 1_000),
+        ("EVENTUALLY [a,b]", repeated_betas::<EventuallyBetween>("EVENTUALLY", &windows_a_b, &[]), 1_000),
     ] {
         eprintln!("{name}, betas twice: {tally:?}");
         assert!(tally.emitted > 1_000 && tally.taken.extended > extended && tally.taken.parked > 1_000, "{name}: {tally:?}");
@@ -1715,14 +1805,19 @@ fn subscribers<E: std::fmt::Debug>(subscribers: &FastMap<Valuation, E>) -> Strin
 /// A key with subscribers under test, which the operator drives through
 /// `$family`: two subscribers, records of alphas; `$fresh` builds the key,
 /// `$sweeps` gives the window of a key that the operator sweeps on a time
-/// message (none for SINCE and UNTIL [0,*), whose sweeps do nothing), and
-/// `$fields` lists its fields besides its alphas and its subscribers.
+/// message (none for SINCE and UNTIL [0,*), whose sweeps do nothing),
+/// `$fields` lists its fields besides its alphas and its subscribers, and
+/// `$named_first` (false when left out) is `Subject::NAMED_FIRST`.
 macro_rules! subscriber_subject {
     ($structure:ident, $family:ident, $fresh:expr, $sweeps:expr, $fields:expr) => {
+        subscriber_subject!($structure, $family, $fresh, $sweeps, $fields, false);
+    };
+    ($structure:ident, $family:ident, $fresh:expr, $sweeps:expr, $fields:expr, $named_first:expr) => {
         impl Subject for $structure {
             type Family = $family;
             const SUBSCRIBERS: u8 = 2;
             const ALPHAS: bool = true;
+            const NAMED_FIRST: bool = $named_first;
 
             fn fresh(interval: TimeInterval) -> Self {
                 $fresh(interval)
@@ -1880,5 +1975,791 @@ fn windows_from_zero_take_a_billion_time_points_in_few_steps() {
         for (lookup, steps) in steps {
             assert!(steps < 20, "{window} under {lookup:?}: {steps} steps");
         }
+    }
+}
+
+// ------------------------------------- SINCE and UNTIL from a above 0
+
+subscriber_subject!(
+    SinceBetween,
+    Since,
+    |interval| SinceBetween { satisfactions: PartialSequence::empty(), subscribers: FastMap::default(), interval, seq_ceiling: 0 },
+    |key: &SinceBetween| Some(key.interval),
+    |key: &SinceBetween| key.seq_ceiling,
+    true
+);
+subscriber_subject!(
+    SinceFrom,
+    Since,
+    |interval| SinceFrom { satisfactions: PartialSequence::empty(), subscribers: FastMap::default(), interval },
+    |key: &SinceFrom| Some(key.interval),
+    |_: &SinceFrom| (),
+    true
+);
+// The due visits convert the parked betas whose outcome is final, as under
+// an operator that flushes at the end of the stream.
+subscriber_subject!(
+    UntilBetween,
+    Until,
+    |interval| UntilBetween {
+        satisfactions: PartialSequence::empty(),
+        subscribers: FastMap::default(),
+        interval,
+        tp_ceiling: 0,
+        resolved: Vec::new(),
+        flushes: true
+    },
+    |key: &UntilBetween| Some(key.interval),
+    |key: &UntilBetween| (key.tp_ceiling, key.resolved.clone()),
+    true
+);
+subscriber_subject!(
+    UntilFrom,
+    Until,
+    |interval| UntilFrom {
+        satisfactions: PartialSequence::empty(),
+        subscribers: FastMap::default(),
+        interval,
+        resolved: Vec::new(),
+        flushes: true
+    },
+    |key: &UntilFrom| Some(key.interval),
+    |key: &UntilFrom| key.resolved.clone(),
+    true
+);
+
+/// The windows [a,*) with a above 0 under test.
+const FROM_A_STARTS: [usize; 3] = [1, 2, 4];
+
+/// The exhaustive and the random scripts on a family's structures with a
+/// window from a above 0: `Between` under each window of `A_B_WINDOWS`,
+/// `From` under each start of `FROM_A_STARTS`; the tally of each window.
+fn from_a<Between: Subject, From: Subject>(name: &str) -> Vec<(String, Tally)> {
+    let mut out = Vec::new();
+    for (a, b) in A_B_WINDOWS {
+        let mut tally = exhaustive::<Between>(name, bounded(a, b), 0..6);
+        tally.add(random_scripts::<Between>(name, bounded(a, b), 0..1500, 12));
+        out.push((format!("{name} [{a},{b}]"), tally));
+    }
+    for a in FROM_A_STARTS {
+        let mut tally = exhaustive::<From>(name, unbounded(a), 0..6);
+        tally.add(random_scripts::<From>(name, unbounded(a), 0..1500, 12));
+        out.push((format!("{name} [{a},*)"), tally));
+    }
+    out
+}
+
+/// SINCE from a above 0: a beta holds its record or parks with the end of
+/// the alpha stretch after it; betas whose records extend one run alone go
+/// in by the records of the first and the last, and betas that park with one
+/// bound park as one run.
+#[test]
+fn since_from_a_range_inserts_equal_the_per_point_path() {
+    let mut tally = Tally::default();
+    for (window, window_tally) in from_a::<SinceBetween, SinceFrom>("SINCE") {
+        eprintln!("{window}: {window_tally:?}");
+        tally.add(window_tally);
+    }
+    let Taken { extended, parked, .. } = tally.taken;
+    assert!(extended > 50_000 && parked > 300_000, "{tally:?}");
+}
+
+/// UNTIL from a above 0: as SINCE, with the start of the alpha stretch
+/// before the beta, and the betas whose window lies below timestamp 0 drop.
+#[test]
+fn until_from_a_range_inserts_equal_the_per_point_path() {
+    let mut tally = Tally::default();
+    for (window, window_tally) in from_a::<UntilBetween, UntilFrom>("UNTIL") {
+        eprintln!("{window}: {window_tally:?}");
+        tally.add(window_tally);
+    }
+    let Taken { extended, parked, dropped, .. } = tally.taken;
+    assert!(extended > 40_000 && parked > 200_000 && dropped > 200, "{tally:?}");
+}
+
+// --------------- SINCE and UNTIL from a above 0, one member at a time
+
+/// The time path of SINCE and UNTIL with a window from a above 0 as the
+/// operator took it before its walks over the parked betas answered an alike
+/// run of members at a time: a time message releases the parked betas one
+/// member at a time (`Parked::release` with `one_by_one` answers of the
+/// operator's `unpark_answer`) and inserts each placed record on its own
+/// (`insert_run`), and the SINCE clean-up and UNTIL's due visit drop, and
+/// convert, the parked betas one member at a time; the rest of the clean-up
+/// and of the visit is the operator's, which then finds no parked member
+/// left to drop or convert. It mirrors the operator's paths on purpose, the
+/// glue around the walks and the answer for one member alike, and must be
+/// kept in step with them.
+trait PerMemberTimePath: Subject {
+    /// The time points a time message makes relevant
+    /// (`since_message_selector`, `until_message_selector`).
+    fn relevant(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>>;
+    /// The time points of `lo..=hi` that the sweep runs `time` at
+    /// (`time_anchors`).
+    fn anchors(&self, lo: usize, hi: usize) -> Vec<usize>;
+    /// `insert_time` at `tp`, with the parked betas taken one member at a
+    /// time.
+    fn time(&mut self, obs: &mut ObservationSequence, relevant: &Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)>;
+    /// The walks over the parked betas of the clean-up below `frontier`, one
+    /// member at a time.
+    fn walks(&mut self, frontier: usize, obs: &mut ObservationSequence);
+    /// The parked members, by subscriber (`members_by_subscriber`).
+    fn parked_members(&self) -> BTreeMap<Valuation, Vec<(usize, usize)>>;
+    /// The verdicts kept for the end-of-stream flush, which count as
+    /// emitted.
+    fn held(&self) -> Emitted {
+        Vec::new()
+    }
+}
+
+/// The parked members of each subscriber that holds some, each with the
+/// end of its alpha stretch.
+fn members_by_subscriber<S>(
+    subscribers: &FastMap<Valuation, S>,
+    parked: impl Fn(&S) -> &Parked<StretchBound>,
+) -> BTreeMap<Valuation, Vec<(usize, usize)>> {
+    subscribers
+        .iter()
+        .map(|(v, s)| (v.clone(), parked(s).members().map(|(tp, bound)| (tp, bound.at(tp))).collect::<Vec<_>>()))
+        .filter(|(_, members)| !members.is_empty())
+        .collect()
+}
+
+/// The sweep of the time message `m` as the operator runs it
+/// (`insert_time_message`), on the path one member at a time: `time` at each
+/// anchor, the passes repeated while a message for a range emits.
+fn per_member_message<S: PerMemberTimePath>(key: &mut S, m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
+    let Some(relevant) = key.relevant(m, obs) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    loop {
+        let mut emitted = false;
+        for tp in key.anchors(m.lo, m.hi) {
+            let pass = key.time(obs, &relevant, tp);
+            emitted |= pass.iter().any(|(_, ranges)| ranges.iter().any(|r| !r.is_empty()));
+            out.extend(pass);
+        }
+        if m.lo == m.hi || !emitted {
+            return by_valuation(out);
+        }
+    }
+}
+
+/// How many parked members `members` holds.
+fn parked_count(members: &BTreeMap<Valuation, Vec<(usize, usize)>>) -> usize {
+    members.values().map(Vec::len).sum()
+}
+
+/// One step of a script on the path one member at a time: the betas and
+/// alphas as on the per-point path, the time messages through
+/// `per_member_message`, and the clean-up after `walks`; with how many
+/// parked members the walks took off the lists.
+fn per_member_step<S: PerMemberTimePath>(instance: &mut Instance<S>, op: &Op) -> (Emitted, usize) {
+    match op {
+        Op::Name(lo, hi, ts) => {
+            let m = TimeMessage { lo: *lo, hi: *hi, ts: *ts };
+            instance.obs.name(&m);
+            (per_member_message(&mut instance.subject, &m, &mut instance.obs), 0)
+        }
+        Op::Clean(frontier) => {
+            let before = parked_count(&instance.subject.parked_members());
+            instance.subject.walks(*frontier, &mut instance.obs);
+            let walked = instance.subject.parked_members();
+            let out = instance.step(op);
+            assert_eq!(instance.subject.parked_members(), walked, "the clean-up after the walks one member at a time at {frontier}");
+            (out, before - parked_count(&walked))
+        }
+        _ => (instance.step(op), 0),
+    }
+}
+
+/// What the path one member at a time did on its scripts: the positions it
+/// emitted, the verdicts it held for the flush at the end of a script, and
+/// the parked members the walks of its clean-ups took off the lists.
+#[derive(Debug, Default)]
+struct PerMember {
+    emitted: usize,
+    held: usize,
+    walked: usize,
+}
+
+impl PerMember {
+    fn add(&mut self, other: PerMember) {
+        self.emitted += other.emitted;
+        self.held += other.held;
+        self.walked += other.walked;
+    }
+}
+
+/// Runs `script` with the ranges whole and on the path one member at a time
+/// ([`PerMemberTimePath`]), and compares after every step the positions each
+/// emitted, by subscriber, the members each keeps parked and the verdicts
+/// each holds for the flush.
+fn compare_per_member<S: PerMemberTimePath>(name: &str, lookup: TimestampLookup, interval: TimeInterval, script: &[Op]) -> PerMember {
+    let mut per_member: Instance<S> = Instance::new(lookup, interval, Path::PerPoint);
+    let mut ranged: Instance<S> = Instance::new(lookup, interval, Path::Ranges);
+    let count = |m: &BTreeMap<u8, BTreeMap<usize, usize>>| m.values().flat_map(|m| m.values()).sum::<usize>();
+    let mut tally = PerMember::default();
+    for (step, op) in script.iter().enumerate() {
+        let (out, walked) = per_member_step(&mut per_member, op);
+        let want = by_subscriber(&out);
+        let ctx = || format!("{name} {interval:?} under {lookup:?}, step {step} of {script:?}");
+        assert_eq!(by_subscriber(&ranged.step(op)), want, "emitted against one member at a time: {}", ctx());
+        assert_eq!(ranged.subject.parked_members(), per_member.subject.parked_members(), "parked against one member at a time: {}", ctx());
+        assert_eq!(
+            by_subscriber(&ranged.subject.held()),
+            by_subscriber(&per_member.subject.held()),
+            "held for the flush against one member at a time: {}",
+            ctx()
+        );
+        tally.emitted += count(&want);
+        tally.walked += walked;
+    }
+    tally.held = count(&by_subscriber(&per_member.subject.held()));
+    tally
+}
+
+/// `script` with its time messages split by a clean-up at `k`: the messages
+/// before it name the time points below k, those after it the rest, and a
+/// record after it keeps its time points at or above k.
+fn cleaned_between(script: &[Op], k: usize) -> Vec<Op> {
+    let mut out = Vec::new();
+    let mut cleaned = false;
+    for op in script {
+        match op {
+            Op::Name(lo, hi, ts) if !cleaned && *hi >= k => {
+                if *lo < k {
+                    out.push(Op::Name(*lo, k - 1, *ts));
+                }
+                out.push(Op::Clean(k));
+                out.push(Op::Name(k.max(*lo), *hi, *ts + k.saturating_sub(*lo)));
+                cleaned = true;
+            }
+            Op::Data(subscriber, ranges) if cleaned => out.push(Op::Data(*subscriber, at_or_above(ranges, k))),
+            _ => out.push(op.clone()),
+        }
+    }
+    out
+}
+
+/// The scripts the path one member at a time runs: those of `repeated_betas`
+/// after `prior`, and each again with a clean-up after its last step, at the
+/// last time point the messages name and just above it, below which every
+/// time point has its timestamp; and the same betas after an alpha run that
+/// ends inside them (on 0 to 4), whose time messages a clean-up just above
+/// that end splits, with a clean-up just above the last time point after the
+/// last step. The clean-ups after the last step drop the parked betas of
+/// SINCE that no alpha stretch places any more, and resolve UNTIL's; behind
+/// the split, the betas just above the end of the alpha run get their
+/// timestamps after the frontier passed the end, and UNTIL [a,b]'s due visit
+/// converts them and holds their verdicts for the flush.
+fn per_member_scripts(intervals: &[TimeInterval], prior: &[Op]) -> Vec<(TimeInterval, TimestampLookup, Vec<Op>)> {
+    let mut scripts = repeated_scripts(intervals, prior);
+    let cleaned_after: Vec<_> = scripts
+        .iter()
+        .flat_map(|(interval, lookup, script)| {
+            [9, 10].map(|frontier| (*interval, *lookup, script.iter().cloned().chain([Op::Clean(frontier)]).collect()))
+        })
+        .collect();
+    let split = repeated_scripts(intervals, &[Op::Alpha(vec![Multiple(0, 4)])]).into_iter().map(|(interval, lookup, script)| {
+        let mut script = cleaned_between(&script, 5);
+        script.push(Op::Clean(10));
+        (interval, lookup, script)
+    });
+    scripts.extend(cleaned_after);
+    scripts.extend(split);
+    scripts
+}
+
+/// `repeated_betas`, whose scripts also run on the path one member at a time
+/// (`compare_per_member`) with clean-ups between and after the time messages
+/// (`per_member_scripts`); with what that path did.
+fn repeated_betas_per_member<S: PerMemberTimePath>(name: &str, intervals: &[TimeInterval], prior: &[Op]) -> (Tally, PerMember) {
+    let mut per_member = PerMember::default();
+    for (interval, lookup, script) in per_member_scripts(intervals, prior) {
+        per_member.add(compare_per_member::<S>(name, lookup, interval, &script));
+    }
+    (repeated_betas::<S>(name, intervals, prior), per_member)
+}
+
+/// A one-member answer of the operator's `unpark_answer`, with the record a
+/// placed member goes in with.
+fn with_record<R>(answer: Probe<()>, record: impl FnOnce() -> Option<R>) -> Probe<R> {
+    match answer {
+        Probe::Placed(()) => Probe::Placed(record().expect("a placed beta's record fits its window")),
+        Probe::Waiting => Probe::Waiting,
+        Probe::Dead => Probe::Dead,
+    }
+}
+
+/// What tells SINCE [a,b] and [a,*) apart on the time path
+/// (`update_time_sats` and `unpark_sats` of `variant_a_b` and
+/// `variant_a_inf`).
+#[derive(Clone, Copy)]
+struct SinceVariant {
+    band: Band,
+    /// Whether the band selects the parked betas by the alpha stretch after
+    /// the time point ([a,*)) or by the relevant time points ([a,b]).
+    parked_by_stretch: bool,
+    time_update: fn(&mut PastSatsA, TimeInterval, &mut ObservationSequence, usize) -> Option<(usize, usize)>,
+    record: fn(usize, usize, TimeInterval, &mut ObservationSequence) -> Option<PastSatA>,
+    /// Whether the alpha stretch `[lower, upper]` concerns the parked beta
+    /// at `tp`.
+    concerns: fn(usize, usize, usize) -> bool,
+}
+
+const SINCE_A_B: SinceVariant = SinceVariant {
+    band: Band::SinceReachByFirst,
+    parked_by_stretch: false,
+    time_update: since_a_b::time_update_sats,
+    record: since_a_b::unparked_record,
+    // a stretch of the beta's own time point alone does not concern it
+    concerns: |lower, upper, tp| !(lower >= tp && tp >= upper),
+};
+
+const SINCE_FROM_A: SinceVariant = SinceVariant {
+    band: Band::SinceOpen,
+    parked_by_stretch: true,
+    time_update: since_a_inf::time_update_sats,
+    record: since_a_inf::unparked_record,
+    concerns: |_, _, _| true,
+};
+
+/// SINCE's `update_time_variant` with a window from a above 0, one member
+/// at a time; the agenda ceiling of [a,b] (`seq_ceiling`) takes in the end of
+/// the alpha stretch after `tp`.
+#[allow(clippy::too_many_arguments)]
+fn since_time(
+    alphas: &PartialSequence,
+    subscribers: &mut FastMap<Valuation, PastSatsA>,
+    seq_ceiling: Option<&mut usize>,
+    interval: TimeInterval,
+    obs: &mut ObservationSequence,
+    relevant: &Range<usize>,
+    tp: usize,
+    w: SinceVariant,
+) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    if alphas.is_empty() {
+        return Vec::new();
+    }
+    let stretch = alphas.get_suffix(tp);
+    if let (Some(ceiling), Some(iv)) = (seq_ceiling, stretch) {
+        *ceiling = (*ceiling).max(iv.flatten().1);
+    }
+    update_time_subscribers(
+        subscribers,
+        |s| s.satisfactions.is_empty() && s.parked.is_empty(),
+        |sats| {
+            update_time_sats_a_skeleton(
+                sats,
+                stretch,
+                interval,
+                obs,
+                relevant,
+                |s, relevant| select(&s.satisfactions, w.band, relevant),
+                |s, relevant, stretch| select_parked(&s.parked, w.band, if w.parked_by_stretch { stretch } else { relevant }),
+                |s, members, stretch, interval, obs| since_release(s, members, stretch, interval, obs, w),
+                w.time_update,
+                |s, pending| group_extensions::<_, rules::SinceTime>(&mut s.satisfactions, pending),
+                |s, pending| fold_extend::<_, rules::SinceTime>(&mut s.satisfactions, pending).emitted,
+                |s, sat, _| insert_run::<_, rules::Since>(&mut s.satisfactions, sat),
+            )
+        },
+    )
+}
+
+/// SINCE's unpark one member at a time: the parked members that the alpha
+/// stretch `stretch` places leave the list, each with its record.
+fn since_release(
+    sats: &mut PastSatsA,
+    members: Members,
+    stretch: Intervals,
+    interval: TimeInterval,
+    obs: &mut ObservationSequence,
+    w: SinceVariant,
+) -> Vec<PastSatA> {
+    let (lower, upper) = stretch.flatten();
+    let placed = sats.parked.release(
+        members,
+        one_by_one(|tp, bound: &mut StretchBound| {
+            let answer = since_unpark_answer(tp, bound, (lower, upper), (w.concerns)(lower, upper, tp), interval, obs, &w.record);
+            with_record(answer, || (w.record)(tp, bound.at(tp), interval, obs))
+        }),
+    );
+    placed.into_iter().map(|(_, sat)| sat).collect()
+}
+
+/// The positions the interval of an UNTIL beta reaches
+/// (`insert_alpha_compute_sat` of the variant).
+type ComputeSat = fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>;
+
+/// UNTIL's `update_time_variant` with a window from a above 0, one member
+/// at a time.
+#[allow(clippy::too_many_arguments)]
+fn until_time(
+    alphas: &mut PartialSequence,
+    subscribers: &mut FastMap<Valuation, FutureSatsA>,
+    interval: TimeInterval,
+    obs: &mut ObservationSequence,
+    relevant: &Range<usize>,
+    tp: usize,
+    band: Band,
+    compute_sat: ComputeSat,
+) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    if alphas.is_empty() {
+        return Vec::new();
+    }
+    let stretch = alphas.get_prefix(tp);
+    update_time_subscribers(
+        subscribers,
+        |s| s.satisfactions.is_empty() && s.parked.is_empty(),
+        |sats| {
+            update_time_sats_a_skeleton(
+                sats,
+                stretch,
+                interval,
+                obs,
+                relevant,
+                |s, relevant| select(&s.satisfactions, band, relevant),
+                |s, relevant, _| select_parked(&s.parked, band, relevant),
+                |s, members, stretch, interval, obs| until_release(s, members, stretch, interval, obs, compute_sat),
+                |s, interval, obs, index| generic_time_update_sats(s, interval, obs, index, compute_sat),
+                |s, pending| group_extensions::<_, rules::Until>(&mut s.satisfactions, pending),
+                |s, pending| fold_extend::<_, rules::Until>(&mut s.satisfactions, pending).emitted,
+                |s, sat, _| insert_run::<_, rules::Until>(&mut s.satisfactions, sat),
+            )
+        },
+    )
+}
+
+/// UNTIL's unpark one member at a time: the parked members that the alpha
+/// stretch `stretch` places leave the list, each with its record.
+fn until_release(
+    sats: &mut FutureSatsA,
+    members: Members,
+    stretch: Intervals,
+    interval: TimeInterval,
+    obs: &mut ObservationSequence,
+    compute_sat: ComputeSat,
+) -> Vec<FutureSatA> {
+    let stretch = stretch.flatten();
+    let placed = sats.parked.release(
+        members,
+        one_by_one(|tp, bound: &mut StretchBound| {
+            let answer = until_unpark_answer(tp, bound, stretch, interval, obs, compute_sat);
+            with_record(answer, || until_record(tp, bound.at(tp), interval, obs, compute_sat))
+        }),
+    );
+    placed.into_iter().map(|(_, sat)| sat).collect()
+}
+
+/// UNTIL's resolution of the parked betas at a due visit
+/// (`resolve_parked_a_generic`) under an operator that flushes, as the keys
+/// under test do, one member at a time: a parked beta whose resolution window
+/// `cut` settles is converted, each record inserted on its own, or goes when
+/// it does not convert. Returns the verdicts of the conversions.
+fn until_resolve(
+    alphas: &PartialSequence,
+    subscribers: &mut FastMap<Valuation, FutureSatsA>,
+    interval: TimeInterval,
+    obs: &mut ObservationSequence,
+    cut: &SettledCut,
+    compute_sat: ComputeSat,
+) -> Vec<(Valuation, Vec<Range<usize>>)> {
+    let b = interval.get_end();
+    let mut resolved = Vec::new();
+    for (tuple, s) in subscribers.iter_mut() {
+        let Some(every) = s.parked.within(0, usize::MAX) else {
+            continue;
+        };
+        let before = s.parked.len();
+        let converted = s.parked.release(
+            every,
+            one_by_one(|tp, bound: &mut StretchBound| {
+                if !parked_resolution(b, alphas, bound.at(tp), tp, obs).settled_in(cut) {
+                    return Probe::Waiting;
+                }
+                match convert_parked(alphas, interval, obs, &compute_sat, FutureSeqA { tp, seq: bound.at(tp) }) {
+                    Ok(sat) => Probe::Placed(sat),
+                    Err(_) => Probe::Dead,
+                }
+            }),
+        );
+        let ranges: Vec<Range<usize>> =
+            converted.into_iter().flat_map(|(_, sat)| insert_run::<_, rules::Until>(&mut s.satisfactions, sat)).collect();
+        if s.parked.len() != before {
+            s.min_tp = s.exact_min_tp();
+        }
+        if !ranges.is_empty() {
+            resolved.push((tuple.clone(), ranges));
+        }
+    }
+    resolved
+}
+
+impl PerMemberTimePath for SinceBetween {
+    fn relevant(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>> {
+        since_message_selector(m, self.interval, obs)
+    }
+
+    fn anchors(&self, lo: usize, hi: usize) -> Vec<usize> {
+        SinceFamily::time_anchors(self, lo, hi)
+    }
+
+    fn time(&mut self, obs: &mut ObservationSequence, relevant: &Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        let out = since_time(&self.satisfactions, &mut self.subscribers, Some(&mut self.seq_ceiling), self.interval, obs, relevant, tp, SINCE_A_B);
+        self.checked(out)
+    }
+
+    /// The clean-up keeps everything while the frontier has no timestamp;
+    /// a parked beta below the frontier goes once its timestamp plus b lies
+    /// below the frontier's.
+    fn walks(&mut self, frontier: usize, obs: &mut ObservationSequence) {
+        let InfinityIntervals::Literal(_, frontier_ts) = obs.interval_at(frontier) else {
+            return;
+        };
+        let b = self.interval.get_raw_end();
+        for s in self.subscribers.values_mut() {
+            s.parked.drop_dead(one_by_one(|tp, _| {
+                if tp >= frontier {
+                    return Probe::<()>::Waiting;
+                }
+                match obs.interval_at_capped(tp, frontier) {
+                    InfinityIntervals::Literal(_, ts) if ts + b < frontier_ts => Probe::Dead,
+                    _ => Probe::Waiting,
+                }
+            }));
+        }
+    }
+
+    fn parked_members(&self) -> BTreeMap<Valuation, Vec<(usize, usize)>> {
+        members_by_subscriber(&self.subscribers, |s| &s.parked)
+    }
+}
+
+impl PerMemberTimePath for SinceFrom {
+    fn relevant(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>> {
+        since_message_selector(m, self.interval, obs)
+    }
+
+    fn anchors(&self, lo: usize, hi: usize) -> Vec<usize> {
+        SinceFamily::time_anchors(self, lo, hi)
+    }
+
+    fn time(&mut self, obs: &mut ObservationSequence, relevant: &Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        let out = since_time(&self.satisfactions, &mut self.subscribers, None, self.interval, obs, relevant, tp, SINCE_FROM_A);
+        self.checked(out)
+    }
+
+    /// The clean-up drops parked betas only behind a gap in the alphas, or
+    /// without any alpha: those that owe no verdict (`parked_owes`).
+    fn walks(&mut self, frontier: usize, obs: &mut ObservationSequence) {
+        if !(self.satisfactions.is_empty() || self.satisfactions.has_gap(frontier).is_some()) {
+            return;
+        }
+        let a = self.interval.get_start();
+        for s in self.subscribers.values_mut() {
+            let before = s.parked.len();
+            s.parked.drop_dead(one_by_one(|tp, _| {
+                if since_a_inf::parked_owes(&self.satisfactions, obs, a, tp, frontier) {
+                    Probe::<()>::Waiting
+                } else {
+                    Probe::Dead
+                }
+            }));
+            if s.parked.len() != before {
+                s.min_tp = s.exact_min_tp();
+            }
+        }
+    }
+
+    fn parked_members(&self) -> BTreeMap<Valuation, Vec<(usize, usize)>> {
+        members_by_subscriber(&self.subscribers, |s| &s.parked)
+    }
+}
+
+impl PerMemberTimePath for UntilBetween {
+    fn relevant(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>> {
+        until_message_selector(m, self.interval, obs)
+    }
+
+    fn anchors(&self, lo: usize, hi: usize) -> Vec<usize> {
+        UntilFamily::time_anchors(self, lo, hi)
+    }
+
+    fn time(&mut self, obs: &mut ObservationSequence, relevant: &Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        let compute_sat = until_a_b::insert_alpha_compute_sat;
+        let out = until_time(&mut self.satisfactions, &mut self.subscribers, self.interval, obs, relevant, tp, Band::UntilReach, compute_sat);
+        self.checked(out)
+    }
+
+    /// The due visit at the cut the clean-ups run at: the resolution, then
+    /// the drop of the parked betas whose own window is settled
+    /// (`retain_unsettled_a`).
+    fn walks(&mut self, frontier: usize, obs: &mut ObservationSequence) {
+        let view = SettledView::scalar(frontier);
+        let cut = view.cut(frontier);
+        let compute_sat = until_a_b::insert_alpha_compute_sat;
+        let resolved = until_resolve(&self.satisfactions, &mut self.subscribers, self.interval, obs, &cut, compute_sat);
+        self.resolved.extend(resolved);
+        let b = self.interval.get_raw_end();
+        for s in self.subscribers.values_mut() {
+            let before = s.parked.len();
+            s.parked.drop_dead(one_by_one(|tp, _| {
+                if bounded_window(obs, tp, tp, b).settled_in(&cut) {
+                    Probe::<()>::Dead
+                } else {
+                    Probe::Waiting
+                }
+            }));
+            if s.parked.len() != before {
+                s.min_tp = s.exact_min_tp();
+            }
+        }
+    }
+
+    fn parked_members(&self) -> BTreeMap<Valuation, Vec<(usize, usize)>> {
+        members_by_subscriber(&self.subscribers, |s| &s.parked)
+    }
+
+    fn held(&self) -> Emitted {
+        by_valuation(self.resolved.clone())
+    }
+}
+
+impl PerMemberTimePath for UntilFrom {
+    fn relevant(&self, m: &TimeMessage, obs: &mut ObservationSequence) -> Option<Range<usize>> {
+        until_message_selector(m, self.interval, obs)
+    }
+
+    fn anchors(&self, lo: usize, hi: usize) -> Vec<usize> {
+        UntilFamily::time_anchors(self, lo, hi)
+    }
+
+    fn time(&mut self, obs: &mut ObservationSequence, relevant: &Range<usize>, tp: usize) -> Vec<(Valuation, Vec<Range<usize>>)> {
+        let compute_sat = until_a_inf::insert_alpha_compute_sat;
+        let out = until_time(&mut self.satisfactions, &mut self.subscribers, self.interval, obs, relevant, tp, Band::UntilOpen, compute_sat);
+        self.checked(out)
+    }
+
+    /// The due visit at the cut the clean-ups run at: the resolution; a
+    /// window without an end leaves the parked betas that it does not
+    /// resolve.
+    fn walks(&mut self, frontier: usize, obs: &mut ObservationSequence) {
+        let view = SettledView::scalar(frontier);
+        let compute_sat = until_a_inf::insert_alpha_compute_sat;
+        let resolved = until_resolve(&self.satisfactions, &mut self.subscribers, self.interval, obs, &view.cut(frontier), compute_sat);
+        self.resolved.extend(resolved);
+    }
+
+    fn parked_members(&self) -> BTreeMap<Valuation, Vec<(usize, usize)>> {
+        members_by_subscriber(&self.subscribers, |s| &s.parked)
+    }
+
+    fn held(&self) -> Emitted {
+        by_valuation(self.resolved.clone())
+    }
+}
+
+/// The same betas twice (`repeated_betas`) after an alpha run that reaches
+/// over all of them and one above it: a parked beta that arrives again is
+/// parked again as a copy, and every step emits each position as often as
+/// the per-point path does. The same scripts, with clean-ups between and
+/// after the time messages and after an alpha run that ends inside the
+/// betas (`per_member_scripts`), also run on the time path that takes the
+/// parked betas one member at a time ([`PerMemberTimePath`]: each member
+/// released, dropped or converted on its own, each placed record inserted on
+/// its own), which after every step must have emitted the same positions,
+/// keep the same members parked and hold the same verdicts for the flush.
+/// Its walks take parked members off the lists of all four keys, and UNTIL
+/// [a,b]'s due visits convert members and hold their verdicts; on these
+/// scripts UNTIL [a,*)'s visits hold none. That path mirrors the operator's
+/// paths on purpose and must be kept in step with them. The alphas arrive
+/// before any beta, so the alpha path finds no parked beta to release.
+#[test]
+fn repeated_betas_keep_their_copies_as_one_by_one() {
+    let windows_a_b = A_B_WINDOWS.map(|(a, b)| bounded(a, b));
+    let windows_from_a = FROM_A_STARTS.map(unbounded);
+    let prior = [Op::Alpha(vec![Multiple(0, 9)]), Op::Alpha(vec![Multiple(11, 13)])];
+    // the verdicts the path one member at a time holds at least
+    for (name, (tally, per_member), min_held) in [
+        ("SINCE [a,b]", repeated_betas_per_member::<SinceBetween>("SINCE", &windows_a_b, &prior), 0),
+        ("SINCE [a,*)", repeated_betas_per_member::<SinceFrom>("SINCE", &windows_from_a, &prior), 0),
+        ("UNTIL [a,b]", repeated_betas_per_member::<UntilBetween>("UNTIL", &windows_a_b, &prior), 100),
+        ("UNTIL [a,*)", repeated_betas_per_member::<UntilFrom>("UNTIL", &windows_from_a, &prior), 0),
+    ] {
+        eprintln!("{name}, betas twice: {tally:?}, one member at a time: {per_member:?}");
+        assert!(tally.emitted > 1_000 && tally.taken.extended > 100 && tally.taken.parked > 1_000, "{name}: {tally:?}");
+        let PerMember { emitted, held, walked } = per_member;
+        assert!(emitted > tally.emitted && walked > 100 && held >= min_held, "{name}: one member at a time {per_member:?}, {tally:?}");
+    }
+}
+
+/// A range of a billion betas after an alpha run and a beta far above, which
+/// the range does not reach, goes in in a few steps; and a billion parked
+/// betas are released at once: under the identity within the trace, the
+/// betas of a range above the trace, inside an alpha run, wait for their
+/// timestamps and park as one run, which a clean-up keeps; the time message
+/// that names them and the time points their windows reach places every one
+/// whose window fits, and they go in as one run. Its positions are those the
+/// per-point path emits for the same script on forty time points, scaled up.
+#[test]
+fn windows_from_a_take_a_billion_time_points_in_few_steps() {
+    const N: usize = 1_000_000_000;
+    let prior = [Op::Alpha(vec![Multiple(3, 7)]), Op::Data(0, vec![Single(2 * N)])];
+    let mut cases: Vec<(String, Vec<(TimestampLookup, usize)>)> = Vec::new();
+    for (a, b) in A_B_WINDOWS {
+        cases.push((format!("SINCE [{a},{b}]"), steps_on_a_billion::<SinceBetween>(bounded(a, b), &prior)));
+        cases.push((format!("UNTIL [{a},{b}]"), steps_on_a_billion::<UntilBetween>(bounded(a, b), &prior)));
+    }
+    for a in FROM_A_STARTS {
+        cases.push((format!("SINCE [{a},*)"), steps_on_a_billion::<SinceFrom>(unbounded(a), &prior)));
+        cases.push((format!("UNTIL [{a},*)"), steps_on_a_billion::<UntilFrom>(unbounded(a), &prior)));
+    }
+    for (window, steps) in cases {
+        for (lookup, steps) in steps {
+            assert!(steps < 20, "{window} under {lookup:?}: {steps} steps");
+        }
+    }
+    // betas on 1..=n inside an alpha run on 0..=n + reach, a clean-up, and
+    // the time message that names them and the time points their windows
+    // reach, `reach` above
+    let released = |n: usize, reach: usize| {
+        [
+            Op::Name(0, 0, 0),
+            Op::Alpha(vec![Multiple(0, n + reach)]),
+            Op::Data(0, vec![Multiple(1, n)]),
+            Op::Clean(0),
+            Op::Name(1, n + reach, 1),
+        ]
+    };
+    let positions = |out: &Emitted| out.iter().map(|(_, r)| r.end.saturating_sub(r.start)).sum::<usize>();
+    let lookup = TimestampLookup::IdentityInTrace;
+    for (a, b) in A_B_WINDOWS {
+        let interval = bounded(a, b);
+        // SINCE places every beta, with the positions a to b above it; UNTIL
+        // the betas a above 0 and more, with the positions down to 0
+        let since_emitted = |n: usize| n + b - a;
+        let until_emitted = |n: usize| n - a + 1;
+        assert_eq!(compare::<SinceBetween>("SINCE", lookup, interval, &released(40, b)).emitted, since_emitted(40));
+        assert_eq!(compare::<UntilBetween>("UNTIL", lookup, interval, &released(40, 0)).emitted, until_emitted(40));
+        let mut since: Instance<SinceBetween> = Instance::new(lookup, interval, Path::Ranges);
+        let mut until: Instance<UntilBetween> = Instance::new(lookup, interval, Path::Ranges);
+        let (since_script, until_script) = (released(N, b), released(N, 0));
+        for (since_op, until_op) in since_script[..4].iter().zip(&until_script[..4]) {
+            assert!(since.step(since_op).is_empty() && until.step(until_op).is_empty(), "{since_op:?}");
+        }
+        assert_eq!(since.subject.subscribers[&valuation(0)].parked.len(), N);
+        let since_out = since.step(&since_script[4]);
+        let until_out = until.step(&until_script[4]);
+        assert_eq!(positions(&since_out), since_emitted(N), "SINCE [{a},{b}]: {since_out:?}");
+        assert_eq!(positions(&until_out), until_emitted(N), "UNTIL [{a},{b}]: {until_out:?}");
+        let since_sats = &since.subject.subscribers[&valuation(0)];
+        let until_sats = &until.subject.subscribers[&valuation(0)];
+        assert!(since_sats.parked.is_empty(), "SINCE [{a},{b}]: {:?}", since_sats.parked);
+        // UNTIL's betas below a stay parked
+        assert_eq!(until_sats.parked.len(), a - 1, "UNTIL [{a},{b}]: {:?}", until_sats.parked);
+        assert_eq!((since_sats.satisfactions.len(), until_sats.satisfactions.len()), (1, 1), "[{a},{b}]");
     }
 }

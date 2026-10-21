@@ -1,6 +1,6 @@
 pub mod anti_partial_sequence;
 pub mod future_neg_until;
-mod future_shared_functions;
+pub(crate) mod future_shared_functions;
 pub(crate) mod future_shared_types;
 pub mod future_until;
 pub mod partial_sequence;

@@ -9,10 +9,17 @@
 //! key; after the walk they must emit the same, in the same order, and hold
 //! the same: the parked entries in their order, the runs, `min_tp`, the
 //! subscriber itself, and where the walk changes them the alphas.
+//!
+//! The walks of SINCE and UNTIL answer an alike run of members at a time,
+//! and the betas they place go into the runs a run of them at a time: their
+//! keys read the time points 0..LONG, hold runs of parked members with one
+//! bound, take their timestamps from the store, with stretches of equal
+//! ones, or from either identity, and answer alike over long pieces
+//! (`Case::random_with_runs`).
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::building_blocks::state_cleaner_data_structures::due_test_support::{open, view_of};
-use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq, TimestampLookup};
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{
     AntiPartialSequence, AntiSatisfactionDs,
 };
@@ -21,7 +28,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_ne
     OverlapFreePartialSequencesFuture as NegUntilSeq,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{
-    clean_up_neg_future_a, generic_unpark_sats,
+    clean_up_neg_future_a, generic_insert_unparked, generic_unpark_sats, unparked_record,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
@@ -39,18 +46,26 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{variant_a_b as since_a_b, variant_a_inf as since_a_inf};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select_parked;
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{FutureSatA, FutureSeqA, PastSatA, PastSeqA};
+use crate::operators::data_structures::runs::fold::insert_run;
 use crate::operators::data_structures::runs::legacy_parked::seqs::{self as frozen, Key};
-use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
-use crate::operators::data_structures::runs::record::Band;
-use crate::operators::future_temporal::until_due::{bounded_window, parked_resolution, retain_unsettled_a, until_item_window};
+use crate::operators::data_structures::runs::parked::{Parked, ParkedRun, StretchBound};
+use crate::operators::data_structures::runs::range_insert::emitted_multiset;
+use crate::operators::data_structures::runs::record::{Band, Members};
+use crate::operators::data_structures::runs::rules::{Since, Until};
+use crate::operators::future_temporal::until_due::{
+    bounded_window, bounded_window_reads, parked_resolution, retain_unsettled_a, until_item_window,
+};
 use crate::parser::formula_syntax_tree::Constant::Int;
 use crate::progress::settled::SettledView;
+use crate::progress::time_message::TimeMessage;
 use crate::timeunits::{TimeInterval, TS};
 use crate::types::{Intervals, TransmissionRange, Valuation};
 use std::ops::Range;
 
 /// The time points a key reads.
 const TPS: usize = 9;
+/// The time points a key of the walks that answer alike runs reads.
+const LONG: usize = 24;
 /// Random keys per test.
 const SEEDS: u64 = 100_000;
 
@@ -78,7 +93,15 @@ enum Side {
 
 /// A random key, before it is built live or frozen.
 struct Case {
+    /// The time points the key reads: 0..n.
+    n: usize,
     ts: Vec<Option<usize>>,
+    /// How the key looks timestamps up: from `ts` in the store, or by the
+    /// identities, after the time messages `named` and a clean-up below
+    /// `cleaned`.
+    lookup: TimestampLookup,
+    named: Vec<(usize, usize)>,
+    cleaned: usize,
     alphas: Vec<(usize, usize)>,
     parked: Vec<(usize, usize)>,
     /// A run's fields: past `(prev_tp, current_tp, lowest_out, seq,
@@ -94,16 +117,21 @@ struct Case {
 
 impl Case {
     fn random(rng: &mut Lcg, side: Side) -> Case {
-        let mut ts = Vec::with_capacity(TPS);
+        Case::random_on(rng, side, TPS)
+    }
+
+    /// A random key on the time points 0..n.
+    fn random_on(rng: &mut Lcg, side: Side, n: usize) -> Case {
+        let mut ts = Vec::with_capacity(n);
         let mut t = rng.below(3);
-        for _ in 0..TPS {
+        for _ in 0..n {
             ts.push((rng.below(4) > 0).then_some(t));
             t += rng.below(3);
         }
         let mut alphas = Vec::new();
         for _ in 0..rng.below(4) {
-            let lo = rng.below(TPS);
-            alphas.push((lo, (lo + rng.below(4)).min(TPS - 1)));
+            let lo = rng.below(n);
+            alphas.push((lo, (lo + rng.below(4)).min(n - 1)));
         }
         let mut runs = Vec::new();
         let mut next = rng.below(3);
@@ -133,13 +161,13 @@ impl Case {
         // the betas of a run have their timestamps, and a beta is parked only
         // at a time point that no run holds as a beta
         for r in &runs {
-            for tp in r[0]..=r[1].min(TPS - 1) {
+            for tp in r[0]..=r[1].min(n - 1) {
                 if ts[tp].is_none() {
                     ts[tp] = Some(ts[..tp].iter().rev().find_map(|t| *t).unwrap_or(0));
                 }
             }
         }
-        let free: Vec<usize> = (0..TPS).filter(|tp| !runs.iter().any(|r| r[0] <= *tp && *tp <= r[1])).collect();
+        let free: Vec<usize> = (0..n).filter(|tp| !runs.iter().any(|r| r[0] <= *tp && *tp <= r[1])).collect();
         let mut parked: Vec<(usize, usize)> = (0..rng.below(7))
             .map(|_| {
                 let tp = free[rng.below(free.len())];
@@ -154,7 +182,7 @@ impl Case {
         parked.sort_by_key(|(tp, _)| *tp);
         let a = 1 + rng.below(2);
         let b = a + rng.below(4);
-        let tail = rng.below(TPS + 2);
+        let tail = rng.below(n + 2);
         let live = match rng.below(3) {
             0 if tail > 1 => {
                 let p = rng.below(tail - 1);
@@ -162,10 +190,61 @@ impl Case {
             }
             _ => vec![],
         };
-        Case { ts, alphas, parked, runs, a, b, live, tail }
+        Case { n, ts, lookup: TimestampLookup::Given, named: Vec::new(), cleaned: 0, alphas, parked, runs, a, b, live, tail }
+    }
+
+    /// A random key (`random_on`) on 0..LONG whose parked list also holds a
+    /// run of up to twelve members on consecutive free time points with one
+    /// bound, the time point of each member or one for all, under `lookup`:
+    /// under the store, now and then with equal timestamps over a stretch;
+    /// under the identities, after a few time messages and a clean-up.
+    fn random_with_runs(rng: &mut Lcg, side: Side, lookup: TimestampLookup) -> Case {
+        let n = LONG;
+        let mut case = Case::random_on(rng, side, n);
+        let held = |tp: usize| case.runs.iter().any(|r| r[0] <= tp && tp <= r[1]);
+        let lo = rng.below(n);
+        if !held(lo) {
+            let hi = (lo..(lo + 12).min(n)).take_while(|tp| !held(*tp)).last().unwrap_or(lo);
+            let shared = (rng.below(2) == 0).then(|| rng.below(n + 2));
+            case.parked.extend((lo..=hi).map(|tp| (tp, shared.unwrap_or(tp))));
+            case.parked.sort_by_key(|(tp, _)| *tp);
+        }
+        case.lookup = lookup;
+        if lookup == TimestampLookup::Given {
+            if rng.below(2) == 0 {
+                // the timestamp of the last time point known up to `lo`, kept
+                // up to `hi`: the timestamps still do not decrease
+                let lo = rng.below(n);
+                let hi = (lo + rng.below(12)).min(n - 1);
+                let ts = case.ts[..=lo].iter().rev().find_map(|t| *t).unwrap_or(0);
+                case.ts[lo..=hi].iter_mut().for_each(|t| *t = Some(ts));
+            }
+        } else {
+            for _ in 0..rng.below(4) {
+                let lo = rng.below(n);
+                case.named.push((lo, (lo + rng.below(12)).min(n - 1)));
+            }
+            case.cleaned = rng.below(4);
+            // the betas of a run have their timestamps
+            if let (Some(first), Some(last)) = (case.runs.first(), case.runs.last()) {
+                case.named.push((first[0], last[1].min(n - 1)));
+                case.cleaned = case.cleaned.min(first[0]);
+            }
+        }
+        case
     }
 
     fn obs(&self) -> ObservationSequence {
+        if self.lookup != TimestampLookup::Given {
+            let mut obs = ObservationSequence::new(self.lookup);
+            for &(lo, hi) in &self.named {
+                obs.name(&TimeMessage { lo, hi, ts: lo });
+            }
+            if self.cleaned > 0 {
+                obs.clean_up_tp(self.cleaned - 1);
+            }
+            return obs;
+        }
         let mut obs = ObservationSequence::init();
         for (tp, ts) in self.ts.iter().enumerate() {
             if let Some(ts) = ts {
@@ -243,8 +322,8 @@ impl Case {
 
     /// A random interval of time points, as the alpha and time paths pass
     /// them.
-    fn interval(rng: &mut Lcg) -> Intervals {
-        let lo = rng.below(TPS + 1);
+    fn interval(rng: &mut Lcg, n: usize) -> Intervals {
+        let lo = rng.below(n + 1);
         let hi = lo + rng.below(4);
         if lo == hi {
             Intervals::Literal(lo)
@@ -302,6 +381,12 @@ fn future_run(r: &FutureSatA) -> [usize; 5] {
     [r.prev_tp, r.current_tp, r.seq, r.lowest_out, r.highest_out]
 }
 
+/// What a walk emitted for each valuation: the positions, each with how often
+/// it was emitted.
+fn emitted_by_valuation(out: &[(Valuation, Vec<Range<usize>>)]) -> Vec<(Valuation, std::collections::BTreeMap<usize, usize>)> {
+    out.iter().map(|(valuation, ranges)| (valuation.clone(), emitted_multiset(ranges))).collect()
+}
+
 /// The subscriber's holdings, or `None` when the key dropped it.
 fn held<S, T>(subs: &HashMap<Valuation, S>, of: impl Fn(&S) -> T) -> Option<T> {
     subs.get(&subscriber()).map(of)
@@ -336,53 +421,110 @@ impl Tally {
     }
 }
 
-/// The SINCE unparks of the alpha and time paths, [a,b] and [a,*): the band
-/// over the parked runs selects the entries the band over the frozen list
-/// selects, and the unpark raises the same bounds, places the same records
-/// in the same order and keeps the same entries in the same order.
+/// The lookups the keys of the walks that answer alike runs take turns in.
+const LOOKUPS: [TimestampLookup; 3] = [TimestampLookup::Given, TimestampLookup::Identity, TimestampLookup::IdentityInTrace];
+
+/// The lookup of a random key: each in turn.
+fn lookup_of(seed: u64) -> TimestampLookup {
+    LOOKUPS[(seed % 3) as usize]
+}
+
+/// The members an unpark walks: those the band selects for `selection`, as
+/// the alpha and time paths select them, or `every` member, which the band
+/// never selects at once but whose answers the walk must give alike as well.
+fn selected(parked: &Parked<StretchBound>, band: Band, selection: Intervals, every: bool) -> Option<Members> {
+    if every {
+        parked.within(0, usize::MAX)
+    } else {
+        select_parked(parked, band, selection)
+    }
+}
+
+/// The same members of the frozen list, as an index range.
+fn frozen_selected<E: crate::operators::data_structures::runs::record::BetaRecord>(
+    parked: &[E],
+    band: Band,
+    selection: Intervals,
+    every: bool,
+) -> Option<Range<usize>> {
+    if every {
+        (!parked.is_empty()).then(|| 0..parked.len())
+    } else {
+        frozen::select(parked, band, selection)
+    }
+}
+
+/// The members of placed runs, in list order, each with its bound.
+fn placed_members(placed: &[ParkedRun<StretchBound>]) -> Vec<(usize, usize)> {
+    placed.iter().flat_map(|run| (run.betas.lo..=run.betas.hi).map(move |tp| (tp, run.bound.at(tp)))).collect()
+}
+
+/// The SINCE unparks of the alpha and time paths, [a,b] and [a,*), and the
+/// insert of the betas they place, against the frozen unparks with each
+/// record inserted on its own: the band over the parked runs selects the
+/// entries the band over the frozen list selects; the unpark, an alike run of
+/// members at a time, raises the same bounds, places the same betas in the
+/// same order, with the same records, and keeps the same entries in the same
+/// order; the placed betas, a run of them at a time, leave the runs the
+/// frozen records leave and emit every position as often.
 #[test]
 fn since_unparks_equal_the_frozen_unparks() {
-    type Unpark = fn(&mut PastSatsA, crate::operators::data_structures::runs::record::Members, Intervals, TimeInterval, &mut ObservationSequence) -> Vec<PastSatA>;
+    type Unpark = fn(&mut PastSatsA, Members, Intervals, TimeInterval, &mut ObservationSequence) -> Vec<ParkedRun<StretchBound>>;
+    type Insert = fn(&mut PastSatsA, ParkedRun<StretchBound>, TimeInterval, &mut ObservationSequence) -> Vec<Range<usize>>;
+    type Record = fn(usize, usize, TimeInterval, &mut ObservationSequence) -> Option<PastSatA>;
     type FrozenUnpark = fn(&mut frozen::PastSatsA, Range<usize>, Intervals, TimeInterval, &mut ObservationSequence) -> Vec<PastSatA>;
-    let variants: [(Band, Unpark, FrozenUnpark, bool); 2] = [
-        (Band::SinceReachByFirst, since_a_b::unpark_sats, frozen::since::unpark_sats, true),
-        (Band::SinceOpen, since_a_inf::unpark_sats, frozen::since_inf::unpark_sats, false),
+    let variants: [(Band, Unpark, Insert, Record, FrozenUnpark, bool); 2] = [
+        (Band::SinceReachByFirst, since_a_b::unpark_sats, since_a_b::insert_unparked, since_a_b::unparked_record, frozen::since::unpark_sats, true),
+        (Band::SinceOpen, since_a_inf::unpark_sats, since_a_inf::insert_unparked, since_a_inf::unparked_record, frozen::since_inf::unpark_sats, false),
     ];
-    for (band, unpark, frozen_unpark, bounded) in variants {
+    for (band, unpark, insert, record, frozen_unpark, bounded) in variants {
         let mut tally = Tally::default();
         for seed in 0..SEEDS {
             let mut rng = Lcg::new(seed);
-            let case = Case::random(&mut rng, Side::Past);
+            let case = Case::random_with_runs(&mut rng, Side::Past, lookup_of(seed));
             let interval = if bounded { case.bounded() } else { case.unbounded() };
-            let (selection, new_interval) = (Case::interval(&mut rng), Case::interval(&mut rng));
+            let (selection, new_interval) = (Case::interval(&mut rng, case.n), Case::interval(&mut rng, case.n));
             let (mut live, mut old) = case.past();
             let before = frozen_past_held(&old).0;
-            let got = match select_parked(&live.parked, band, selection) {
-                Some(members) => unpark(&mut live, members, new_interval, interval, &mut case.obs()),
+            let mut obs = case.obs();
+            let every = rng.below(3) == 0;
+            let placed = match selected(&live.parked, band, selection, every) {
+                Some(members) => unpark(&mut live, members, new_interval, interval, &mut obs),
                 None => vec![],
             };
-            let want = match frozen::select(&old.parked, band, selection) {
-                Some(span) => frozen_unpark(&mut old, span, new_interval, interval, &mut case.obs()),
+            let got_records: Vec<[usize; 5]> = placed_members(&placed)
+                .into_iter()
+                .map(|(tp, seq)| past_run(&record(tp, seq, interval, &mut obs).expect("a placed beta's record")))
+                .collect();
+            let got: Vec<Range<usize>> = placed.into_iter().flat_map(|run| insert(&mut live, run, interval, &mut obs)).collect();
+            let mut frozen_obs = case.obs();
+            let want_records = match frozen_selected(&old.parked, band, selection, every) {
+                Some(span) => frozen_unpark(&mut old, span, new_interval, interval, &mut frozen_obs),
                 None => vec![],
             };
-            let ctx = format!("seed {seed} {band:?} {selection:?} {new_interval:?} {:?} {:?}", case.parked, case.ts);
-            assert_eq!(got.iter().map(past_run).collect::<Vec<_>>(), want.iter().map(past_run).collect::<Vec<_>>(), "{ctx}");
+            let placed = want_records.len();
+            let want: Vec<Range<usize>> =
+                want_records.iter().flat_map(|sat| insert_run::<_, Since>(&mut old.satisfactions, sat.clone())).collect();
+            let ctx = format!("seed {seed} {:?} {band:?} {selection:?} {new_interval:?} {:?} {:?} {:?}", case.lookup, case.parked, case.ts, case.named);
+            assert_eq!(got_records, want_records.iter().map(past_run).collect::<Vec<_>>(), "records: {ctx}");
+            assert_eq!(emitted_multiset(&got), emitted_multiset(&want), "emitted: {ctx}");
             assert_eq!(past_held(&live), frozen_past_held(&old), "{ctx}");
-            tally.count(&case, &before, &frozen_past_held(&old).0, want.len());
+            tally.count(&case, &before, &frozen_past_held(&old).0, placed);
         }
         tally.assert_moved(true);
     }
 }
 
-/// The SINCE clean-ups, [a,b] and [a,*), at every frontier.
+/// The SINCE clean-ups, [a,b] and [a,*), at every frontier: the live ones
+/// drop an alike run of parked members at a time.
 #[test]
 fn since_clean_ups_equal_the_frozen_clean_ups() {
     for bounded in [true, false] {
         let mut tally = Tally::default();
         for seed in 0..SEEDS {
             let mut rng = Lcg::new(seed);
-            let case = Case::random(&mut rng, Side::Past);
-            let frontier = rng.below(TPS + 2);
+            let case = Case::random_with_runs(&mut rng, Side::Past, lookup_of(seed));
+            let frontier = rng.below(case.n + 2);
             let (live, old) = case.past();
             let before = frozen_past_held(&old).0;
             let mut old = Key { satisfactions: case.alpha_runs(), subscribers: one(old), interval: case.bounded() };
@@ -420,7 +562,7 @@ fn not_since_activations_equal_the_frozen_walk() {
             let mut rng = Lcg::new(seed);
             let case = Case::random(&mut rng, Side::Past);
             let view = case.view();
-            let cut = view.cut(TPS + 2);
+            let cut = view.cut(case.n + 2);
             let (live, old) = case.past();
             let before = frozen_past_held(&old).0;
             let mut old = Key { satisfactions: case.alpha_points(), subscribers: one(old), interval: case.bounded() };
@@ -469,7 +611,7 @@ fn not_since_clean_ups_equal_the_frozen_clean_ups() {
             for seed in 0..SEEDS {
                 let mut rng = Lcg::new(seed);
                 let case = Case::random(&mut rng, Side::Past);
-                let frontier = rng.below(TPS + 2);
+                let frontier = rng.below(case.n + 2);
                 let (live, old) = case.past();
                 let before = frozen_past_held(&old).0;
                 let mut old = Key { satisfactions: case.alpha_points(), subscribers: one(old), interval: case.bounded() };
@@ -505,8 +647,8 @@ fn not_since_clean_ups_equal_the_frozen_clean_ups() {
     }
 }
 
-/// The UNTIL unparks of the alpha and time paths, [a,b] and [a,*), as the
-/// SINCE ones.
+/// The UNTIL unparks of the alpha and time paths, [a,b] and [a,*), and the
+/// insert of the betas they place, as the SINCE ones.
 #[test]
 fn until_unparks_equal_the_frozen_unparks() {
     type Compute = fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>;
@@ -518,36 +660,50 @@ fn until_unparks_equal_the_frozen_unparks() {
         let mut tally = Tally::default();
         for seed in 0..SEEDS {
             let mut rng = Lcg::new(seed);
-            let case = Case::random(&mut rng, Side::Future);
+            let case = Case::random_with_runs(&mut rng, Side::Future, lookup_of(seed));
             let interval = if bounded { case.bounded() } else { case.unbounded() };
-            let (selection, new_interval) = (Case::interval(&mut rng), Case::interval(&mut rng));
+            let (selection, new_interval) = (Case::interval(&mut rng, case.n), Case::interval(&mut rng, case.n));
             let (mut live, mut old) = case.future();
             let before = frozen_future_held(&old).0;
-            let got = match select_parked(&live.parked, band, selection) {
-                Some(members) => generic_unpark_sats(&mut live, members, new_interval, interval, &mut case.obs(), compute),
+            let mut obs = case.obs();
+            let every = rng.below(3) == 0;
+            let placed = match selected(&live.parked, band, selection, every) {
+                Some(members) => generic_unpark_sats(&mut live, members, new_interval, interval, &mut obs, compute),
                 None => vec![],
             };
-            let want = match frozen::select(&old.parked, band, selection) {
-                Some(span) => frozen::until::generic_unpark_sats(&mut old, span, new_interval, interval, &mut case.obs(), compute),
+            let got_records: Vec<[usize; 5]> = placed_members(&placed)
+                .into_iter()
+                .map(|(tp, seq)| future_run(&unparked_record(tp, seq, interval, &mut obs, compute).expect("a placed beta's record")))
+                .collect();
+            let got: Vec<Range<usize>> =
+                placed.into_iter().flat_map(|run| generic_insert_unparked(&mut live, run, interval, &mut obs, compute)).collect();
+            let mut frozen_obs = case.obs();
+            let want_records = match frozen_selected(&old.parked, band, selection, every) {
+                Some(span) => frozen::until::generic_unpark_sats(&mut old, span, new_interval, interval, &mut frozen_obs, compute),
                 None => vec![],
             };
-            let ctx = format!("seed {seed} {band:?} {selection:?} {new_interval:?} {:?} {:?}", case.parked, case.ts);
-            assert_eq!(got.iter().map(future_run).collect::<Vec<_>>(), want.iter().map(future_run).collect::<Vec<_>>(), "{ctx}");
+            let placed = want_records.len();
+            let want: Vec<Range<usize>> =
+                want_records.iter().flat_map(|sat| insert_run::<_, Until>(&mut old.satisfactions, sat.clone())).collect();
+            let ctx = format!("seed {seed} {:?} {band:?} {selection:?} {new_interval:?} {:?} {:?} {:?}", case.lookup, case.parked, case.ts, case.named);
+            assert_eq!(got_records, want_records.iter().map(future_run).collect::<Vec<_>>(), "records: {ctx}");
+            assert_eq!(emitted_multiset(&got), emitted_multiset(&want), "emitted: {ctx}");
             assert_eq!(future_held(&live), frozen_future_held(&old), "{ctx}");
-            tally.count(&case, &before, &frozen_future_held(&old).0, want.len());
+            tally.count(&case, &before, &frozen_future_held(&old).0, placed);
         }
         tally.assert_moved(true);
     }
 }
 
-/// The UNTIL [a,b] clean-up at every frontier.
+/// The UNTIL [a,b] clean-up at every frontier, which drops an alike run of
+/// parked members at a time.
 #[test]
 fn until_clean_up_equals_the_frozen_clean_up() {
     let mut tally = Tally::default();
     for seed in 0..SEEDS {
         let mut rng = Lcg::new(seed);
-        let case = Case::random(&mut rng, Side::Future);
-        let frontier = rng.below(TPS + 2);
+        let case = Case::random_with_runs(&mut rng, Side::Future, lookup_of(seed));
+        let frontier = rng.below(case.n + 2);
         let (live, old) = case.future();
         let before = frozen_future_held(&old).0;
         let mut live = until_a(&case, live, false);
@@ -581,14 +737,16 @@ fn until_a_inf(case: &Case, s: FutureSatsA, flushes: bool) -> UntilAInf {
 
 /// The UNTIL end-of-stream flush, [a,b] and [a,*): the same betas convert,
 /// in list order, and the others stay with the bound the conversion
-/// re-anchored.
+/// re-anchored; the live flush answers an alike run of members at a time and
+/// inserts the converted ones a run at a time, emitting what the frozen one
+/// emits, in the same order.
 #[test]
 fn until_flushes_equal_the_frozen_flush() {
     for bounded in [true, false] {
         let mut tally = Tally::default();
         for seed in 0..SEEDS {
             let mut rng = Lcg::new(seed);
-            let case = Case::random(&mut rng, Side::Future);
+            let case = Case::random_with_runs(&mut rng, Side::Future, lookup_of(seed));
             let (live, old) = case.future();
             let before = frozen_future_held(&old).0;
             let alphas = case.alpha_runs();
@@ -616,8 +774,8 @@ fn until_flushes_equal_the_frozen_flush() {
                 );
                 (got, want, live.subscribers)
             };
-            let ctx = format!("seed {seed} bounded {bounded} {:?} {:?} {:?}", case.parked, case.alphas, case.ts);
-            assert_eq!(got, want, "{ctx}");
+            let ctx = format!("seed {seed} {:?} bounded {bounded} {:?} {:?} {:?} {:?}", case.lookup, case.parked, case.alphas, case.ts, case.named);
+            assert_eq!(emitted_by_valuation(&got), emitted_by_valuation(&want), "{ctx}");
             assert_eq!(held(&live, future_held), held(&subscribers, frozen_future_held), "{ctx}");
             let after = held(&subscribers, frozen_future_held).map_or(vec![], |h| h.0);
             tally.count(&case, &before, &after, before.len() - after.len());
@@ -629,7 +787,8 @@ fn until_flushes_equal_the_frozen_flush() {
 /// The UNTIL due visit, [a,b] and [a,*), converting or not: the parked
 /// betas whose outcome is final resolve as the frozen walk resolves them,
 /// and the records and parked betas whose window is settled go as the
-/// frozen retain drops them.
+/// frozen retain drops them; the live visit answers an alike run of members
+/// at a time.
 #[test]
 fn until_due_visits_equal_the_frozen_visits() {
     for bounded in [true, false] {
@@ -637,9 +796,9 @@ fn until_due_visits_equal_the_frozen_visits() {
             let mut tally = Tally::default();
             for seed in 0..SEEDS {
                 let mut rng = Lcg::new(seed);
-                let case = Case::random(&mut rng, Side::Future);
+                let case = Case::random_with_runs(&mut rng, Side::Future, lookup_of(seed));
                 let view = case.view();
-                let cut = view.cut(TPS + 2);
+                let cut = view.cut(case.n + 2);
                 let (live, old) = case.future();
                 let before = frozen_future_held(&old).0;
                 let alphas = case.alpha_runs();
@@ -684,8 +843,9 @@ fn until_due_visits_equal_the_frozen_visits() {
                     });
                     want
                 };
-                let ctx = format!("seed {seed} bounded {bounded} flushes {flushes} cut {:?} {} {:?}", case.live, case.tail, case.parked);
-                assert_eq!(resolved, want, "{ctx}");
+                let ctx =
+                    format!("seed {seed} {:?} bounded {bounded} flushes {flushes} cut {:?} {} {:?}", case.lookup, case.live, case.tail, case.parked);
+                assert_eq!(emitted_by_valuation(&resolved), emitted_by_valuation(&want), "{ctx}");
                 assert_eq!(held(&live, future_held), held(&subscribers, frozen_future_held), "{ctx}");
                 let after = held(&subscribers, frozen_future_held).map_or(vec![], |h| h.0);
                 tally.count(&case, &before, &after, 0);
@@ -705,7 +865,7 @@ fn not_until_activations_equal_the_frozen_walks() {
             let mut rng = Lcg::new(seed);
             let case = Case::random(&mut rng, Side::Future);
             let view = case.view();
-            let cut = view.cut(TPS + 2);
+            let cut = view.cut(case.n + 2);
             let (live, old) = case.future();
             let before = frozen_future_held(&old).0;
             let mut old = Key { satisfactions: case.alpha_points(), subscribers: one(old), interval: case.bounded() };
@@ -739,8 +899,8 @@ fn not_until_clean_up_equals_the_frozen_clean_up() {
     for seed in 0..SEEDS {
         let mut rng = Lcg::new(seed);
         let case = Case::random(&mut rng, Side::Future);
-        let frontier = rng.below(TPS + 2);
-        let dead_below = (rng.below(3) > 0).then(|| rng.below(TPS + 2));
+        let frontier = rng.below(case.n + 2);
+        let dead_below = (rng.below(3) > 0).then(|| rng.below(case.n + 2));
         let (live, old) = case.future();
         let before = frozen_future_held(&old).0;
         let (mut live_alphas, mut live_subscribers) = (case.alpha_points(), one(live));
@@ -757,23 +917,30 @@ fn not_until_clean_up_equals_the_frozen_clean_up() {
     tally.assert_moved(false);
 }
 
-/// The due visit's drop of settled records and parked betas under random
-/// answers of `settled`, keyed by what it reads.
+/// The due visit's drop of settled records and parked betas, as UNTIL and NOT
+/// UNTIL [a,b] call it (an alike run of parked members at a time), and of
+/// settled records alone, as the windows without an end call it, both under
+/// bounded windows, under every settled cut, against the frozen retain.
 #[test]
 fn retain_unsettled_equals_the_frozen_retain() {
     for parked in [true, false] {
         let mut tally = Tally::default();
         for seed in 0..SEEDS {
             let mut rng = Lcg::new(seed);
-            let case = Case::random(&mut rng, Side::Future);
-            let mask = rng.below(1 << 12);
-            let settled = |seq: usize, first: usize, last: usize| mask >> ((seq * 5 + first * 3 + last) % 12) & 1 == 1;
+            let case = Case::random_with_runs(&mut rng, Side::Future, lookup_of(seed));
+            let view = case.view();
+            let cut = view.cut(case.n + 2);
+            let b = case.b;
             let (live, old) = case.future();
             let before = frozen_future_held(&old).0;
             let (mut live, mut old) = (one(live), one(old));
-            retain_unsettled_a(&mut live, parked, settled);
-            frozen::until::retain_unsettled_a(&mut old, parked, settled);
-            let ctx = format!("seed {seed} parked {parked} mask {mask:b} {:?} {:?}", case.parked, case.runs);
+            let reads = bounded_window_reads(b);
+            retain_unsettled_a(&mut live, &cut, &mut case.obs(), parked.then_some(&reads[..]), |_, first, last, obs| {
+                bounded_window(obs, first, last, b)
+            });
+            let mut obs = case.obs();
+            frozen::until::retain_unsettled_a(&mut old, parked, |_, first, last| bounded_window(&mut obs, first, last, b).settled_in(&cut));
+            let ctx = format!("seed {seed} {:?} parked {parked} cut {:?} {} {:?} {:?}", case.lookup, case.live, case.tail, case.parked, case.runs);
             assert_eq!(held(&live, future_held), held(&old, frozen_future_held), "{ctx}");
             let after = held(&old, frozen_future_held).map_or(vec![], |h| h.0);
             tally.count(&case, &before, &after, 0);
@@ -782,4 +949,33 @@ fn retain_unsettled_equals_the_frozen_retain() {
             tally.assert_moved(false);
         }
     }
+}
+
+/// NOT UNTIL [a,b]'s due visit: the parked betas whose bounded window is
+/// settled go, an alike run of members at a time, and the records whose
+/// window is settled go, as the frozen retain drops them, under every
+/// settled cut.
+#[test]
+fn not_until_a_b_due_visits_equal_the_frozen_visits() {
+    let mut tally = Tally::default();
+    for seed in 0..SEEDS {
+        let mut rng = Lcg::new(seed);
+        let case = Case::random_with_runs(&mut rng, Side::Future, lookup_of(seed));
+        let view = case.view();
+        let cut = view.cut(case.n + 2);
+        let b = case.b;
+        let (live, old) = case.future();
+        let before = frozen_future_held(&old).0;
+        let mut live =
+            NegUntilAB { satisfactions: case.alpha_points(), subscribers: one(live), interval: case.bounded(), evidence_low: 0 };
+        NegUntilSeq::clean_settled(&mut live, &cut, &mut case.obs());
+        let mut old = one(old);
+        let mut obs = case.obs();
+        frozen::until::retain_unsettled_a(&mut old, true, |_, first, last| bounded_window(&mut obs, first, last, b).settled_in(&cut));
+        let ctx = format!("seed {seed} {:?} cut {:?} {} {:?} {:?}", case.lookup, case.live, case.tail, case.parked, case.runs);
+        assert_eq!(held(&live.subscribers, future_held), held(&old, frozen_future_held), "{ctx}");
+        let after = held(&old, frozen_future_held).map_or(vec![], |h| h.0);
+        tally.count(&case, &before, &after, 0);
+    }
+    tally.assert_moved(false);
 }

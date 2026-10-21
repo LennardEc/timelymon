@@ -1,5 +1,5 @@
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
+use crate::operators::data_structures::observation_sequence::{window_offsets, InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
 use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{BetaSatisfactionA};
@@ -55,14 +55,8 @@ impl RecordInsert for BetaSatisfactionA {
     /// A beta's probe reads the timestamp of its own time point and asks
     /// about that timestamp less a and less b (`window_offsets`).
     fn alike_until(&mut self, from: usize, to: usize, obs_seq: &mut ObservationSequence) -> usize {
-        obs_seq.window_piece_end(from, to, &window_offsets(self.interval))
+        obs_seq.window_piece_end(from, to, &window_offsets(self.interval, Future))
     }
-}
-
-/// The timestamps a beta's window reads, as offsets from the timestamp of
-/// its time point: that timestamp, and that timestamp less a and less b.
-fn window_offsets(interval: TimeInterval) -> [isize; 3] {
-    [0, -(interval.get_start() as isize), -(interval.get_raw_end() as isize)]
 }
 
 /// The beta at `tp` against the timestamps known now: placed with the
@@ -91,7 +85,7 @@ pub(crate) fn probe(tp: usize, interval: TimeInterval, obs_seq: &mut Observation
 /// the clean-up drops the dead ones, an alike run at a time. Inside a piece
 /// the members whose timestamp lies below a, which are dead, come first.
 pub(crate) fn alike_probes(first: usize, last: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, Probe<()>) {
-    alike_in_window_piece(first, last, &window_offsets(interval), obs_seq, |tp, obs| probe(tp, interval, obs))
+    alike_in_window_piece(first, last, &window_offsets(interval, Future), obs_seq, |tp, obs| probe(tp, interval, obs))
 }
 
 /// The runs the relevant range selects take the time message first; then

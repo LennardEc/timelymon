@@ -198,7 +198,7 @@ pub fn update_time_subscribers<Sats>(
 /// both the caller's relevant interval and the alpha suffix/prefix interval
 /// and picks the one its variant used), unparking, the per-index time update,
 /// the grouping of the pending extensions, the fold and the final insert of
-/// unparked satisfactions.
+/// the unparked betas, a run of them at a time.
 #[inline]
 pub fn update_time_sats_a_skeleton<Sats, Sat>(
     sats: &mut Sats,
@@ -212,7 +212,7 @@ pub fn update_time_sats_a_skeleton<Sats, Sat>(
     time_update: impl Fn(&mut Sats, TimeInterval, &mut ObservationSequence, usize) -> Option<(usize, usize)>,
     group: impl Fn(&mut Sats, &[Pending]) -> (Vec<Pending>, Vec<Range<usize>>),
     fold: impl Fn(&mut Sats, &[Pending]) -> Vec<Range<usize>>,
-    insert_sat: impl Fn(&mut Sats, Sat) -> Vec<Range<usize>>,
+    insert_sat: impl Fn(&mut Sats, Sat, &mut ObservationSequence) -> Vec<Range<usize>>,
 ) -> Vec<Range<usize>> {
     // Bail when the caller found no alpha interval at/after (past) or
     // at/before (future) the arriving tp (get_suffix/get_prefix == None).
@@ -272,7 +272,7 @@ pub fn update_time_sats_a_skeleton<Sats, Sat>(
         vec![]
     };
     for update in delayed_updates {
-        results.append(&mut insert_sat(sats, update));
+        results.append(&mut insert_sat(sats, update, obs_seq));
     }
 
     results.append(&mut grouped);

@@ -1,11 +1,11 @@
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::impl_checked_subscribers;
-use crate::operators::data_structures::runs::range_insert::{first_time_point, insert_ranges, PerPoint, SubscriberBetas, SubscriberKey};
+use crate::operators::data_structures::runs::range_insert::{first_time_point, insert_ranges, insert_subscriber_betas, PerPoint, SubscriberKey};
 use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::until_due::{
-    absence_trim, alpha_window, bounded_trim, bounded_window, first_window_0, first_window_a,
-    lowest, min_subscriber_tp, neg_until_item_window, presence_at_or_above, presences,
+    absence_trim, alpha_window, bounded_trim, bounded_window, bounded_window_reads, first_window_0,
+    first_window_a, lowest, min_subscriber_tp, neg_until_item_window, presence_at_or_above, presences,
     retain_unsettled_0, retain_unsettled_a,
 };
 use crate::operators::due_clean::waiting;
@@ -323,15 +323,14 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
         self.checked(out)
     }
 
-    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
-        self.checked(out)
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn clean_up(
@@ -425,15 +424,14 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
         self.checked(out)
     }
 
-    /// An alike run of a subscriber's betas at a time (`SubscriberBetas`).
+    /// An alike run of a subscriber's betas at a time (`insert_subscriber_betas`).
     fn insert_betas(
         &mut self,
         tuple: &Valuation,
         ranges: &[TransmissionRange],
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
-        let out = insert_ranges(&mut SubscriberBetas { key: self, tuple }, ranges, obs_seq);
-        self.checked(out)
+        insert_subscriber_betas(self, tuple, ranges, obs_seq)
     }
 
     fn clean_up(
@@ -504,8 +502,8 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
 
     fn clean_settled(self: &mut Self, cut: &SettledCut, obs_seq: &mut ObservationSequence) -> CleanUp {
         let evidence = &self.satisfactions;
-        retain_unsettled_a(&mut self.subscribers, false, |_, first, last| {
-            neg_until_item_window(true, evidence, first, last, obs_seq).settled_in(cut)
+        retain_unsettled_a(&mut self.subscribers, cut, obs_seq, None, |_, first, last, obs_seq| {
+            neg_until_item_window(true, evidence, first, last, obs_seq)
         });
         self.evidence_low = trim_evidence_unbounded(&mut self.satisfactions, self.evidence_low, cut, true, obs_seq);
         self.checked(CleanUp::Keep)
@@ -588,8 +586,8 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
         // A parked beta still unresolved once its window is settled emits
         // nothing any more (the sweep ran under all of it), as behind the
         // settled prefix.
-        retain_unsettled_a(&mut self.subscribers, true, |_, first, last| {
-            bounded_window(obs_seq, first, last, b).settled_in(cut)
+        retain_unsettled_a(&mut self.subscribers, cut, obs_seq, Some(&bounded_window_reads(b)), |_, first, last, obs_seq| {
+            bounded_window(obs_seq, first, last, b)
         });
         self.evidence_low = trim_evidence_bounded(&mut self.satisfactions, self.evidence_low, cut, b, obs_seq);
         let out = if self.subscribers.is_empty() && presences_settled(&self.satisfactions, self.evidence_low, cut, b, obs_seq) {

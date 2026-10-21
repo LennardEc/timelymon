@@ -1,4 +1,5 @@
-use crate::operators::data_structures::observation_sequence::ObservationSequence;
+use crate::operators::data_structures::observation_sequence::{window_offsets, ObservationSequence};
+use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::{AntiIntervals, AntiPartialSequence, AntiSatisfactionDs};
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::drain_expired_sats_prefix;
 use crate::operators::data_structures::types::CleanUp;
@@ -10,11 +11,11 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::{F
 use crate::timeunits::TimeInterval;
 use std::cmp::{max, min};
 use std::ops::Range;
-use crate::operators::data_structures::runs::range_insert::Placement;
+use crate::operators::data_structures::runs::range_insert::{insert_released, Placement};
 use crate::operators::data_structures::runs::fold::{fold_extend, Pending};
-use crate::operators::data_structures::runs::parked::{one_by_one, Probe, StretchBound};
+use crate::operators::data_structures::runs::parked::{alike_answers, before_cuts, one_by_one, ParkedRun, Probe, StretchBound};
 use crate::operators::data_structures::runs::record::Members;
-use crate::operators::data_structures::runs::rules::NotUntil;
+use crate::operators::data_structures::runs::rules::{NotUntil, Until};
 use crate::progress::settled::SettledCut;
 
 /// A beta of a NOT UNTIL subscriber whose window starts at 0 holds the
@@ -112,6 +113,77 @@ where
     }
 }
 
+/// The record of the parked beta at `tp` whose alpha stretch starts at
+/// `seq`, as an unpark places it and as a conversion makes it: its positions
+/// from the first that both its window and the stretch reach up to the last
+/// that both the beta and its window reach; `None` when they do not fit in
+/// the window, or when the stretch starts above the beta. `compute_sat`
+/// gives the window.
+pub(crate) fn unparked_record<F>(
+    tp: usize,
+    seq: usize,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+    compute_sat: F,
+) -> Option<FutureSatA>
+where
+    F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
+{
+    let (new_low, new_up) = compute_sat(obs_seq, interval, tp)?;
+    let adj_low = max(new_low, seq);
+    let adj_up = min(new_up, tp);
+    // a stretch that starts above the beta gives it no position; an unpark
+    // starts the stretch at the beta at the latest
+    if adj_low > new_up || adj_up < new_low || adj_low > adj_up {
+        return None;
+    }
+    Some(FutureSatA {
+        prev_tp: tp,
+        current_tp: tp,
+        seq,
+        lowest_out: adj_low,
+        highest_out: adj_up,
+    })
+}
+
+/// What the alpha stretch `[lower, upper]` makes of the parked beta at `tp`
+/// whose bound is `bound`: it stays as it is unless the beta's alpha stretch
+/// connects to it and it is relevant to the beta; then the beta's stretch
+/// starts where the interval starts (at the beta at the latest), also for a
+/// beta that stays parked, and the beta is placed when its record fits
+/// (`unparked_record`).
+pub(crate) fn unpark_answer<F>(
+    tp: usize,
+    bound: &mut StretchBound,
+    (lower, upper): (usize, usize),
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+    compute_sat: F,
+) -> Probe<()>
+where
+    F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
+{
+    let seq = bound.at(tp);
+    let connect = tp <= upper || tp == upper + 1 || upper >= seq || upper + 1 == seq;
+    let relevant = lower <= seq || tp < upper;
+    if !(relevant && connect) {
+        return Probe::Waiting;
+    }
+    let seq = min(tp, lower);
+    *bound = StretchBound::At(seq);
+    match unparked_record(tp, seq, interval, obs_seq, compute_sat) {
+        Some(_) => Probe::Placed(()),
+        None => Probe::Waiting,
+    }
+}
+
+/// The parked betas `members` that the alpha stretch `new_interval` places
+/// leave the list (`unpark_answer`), an alike run at a time: a run's members
+/// answer alike between the time points where their connection to the
+/// stretch, their relevance and the start of their stretch change, inside a
+/// piece of their window's timestamps, where the members that are placed come
+/// last. Returns the placed members, in list order, with the bound their
+/// records read.
 pub fn generic_unpark_sats<F>(
     sats: &mut FutureSatsA,
     members: Members,
@@ -119,47 +191,35 @@ pub fn generic_unpark_sats<F>(
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
     compute_sat: F,
-) -> Vec<FutureSatA>
+) -> Vec<ParkedRun<StretchBound>>
 where
     F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
 {
     let (lower, upper) = new_interval.flatten();
-    let placed = sats.parked.release(
-        members,
-        one_by_one(|tp, bound: &mut StretchBound| {
-            let seq = bound.at(tp);
-            let connect = tp <= upper || tp == upper + 1 || upper >= seq || upper + 1 == seq;
-            let relevant = lower <= seq || tp < upper;
-            if !(relevant && connect) {
-                return Probe::Waiting;
-            }
+    let cuts = [upper, upper.saturating_add(2), lower];
+    let offsets = window_offsets(interval, Future);
+    let placed = sats.parked.release(members, |rest, bound| {
+        let end = before_cuts(rest.lo, obs_seq.window_piece_end(rest.lo, rest.hi, &offsets), &cuts);
+        alike_answers(rest.lo, end, bound, |tp, bound| unpark_answer(tp, bound, (lower, upper), interval, obs_seq, &compute_sat))
+    });
+    placed.into_iter().map(|(run, ())| run).collect()
+}
 
-            // the alpha stretch before the beta starts where the interval
-            // starts (at the beta at the latest), also for a beta that stays
-            // parked
-            let seq = min(tp, lower);
-            *bound = StretchBound::At(seq);
-            let Some((new_low, new_up)) = compute_sat(obs_seq, interval, tp) else {
-                return Probe::Waiting;
-            };
-            let adj_new_low = max(new_low, seq);
-            let adj_new_up = min(new_up, tp);
-            let to_high = adj_new_low > new_up || adj_new_up > new_up;
-            let to_low = adj_new_low < new_low || adj_new_up < new_low;
-            if to_high || to_low {
-                return Probe::Waiting;
-            }
-
-            Probe::Placed(FutureSatA {
-                prev_tp: tp,
-                current_tp: tp,
-                seq,
-                lowest_out: adj_new_low,
-                highest_out: adj_new_up,
-            })
-        }),
-    );
-    placed.into_iter().map(|(_, sat)| sat).collect()
+/// The parked betas `run` that an alpha stretch placed go into the
+/// subscriber's run list, each with its record (`unparked_record`).
+pub fn generic_insert_unparked<F>(
+    sats: &mut FutureSatsA,
+    run: ParkedRun<StretchBound>,
+    interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+    compute_sat: F,
+) -> Vec<Range<usize>>
+where
+    F: Fn(&mut ObservationSequence, TimeInterval, usize) -> Option<(usize, usize)>,
+{
+    insert_released::<_, Until>(&mut sats.satisfactions, run, &window_offsets(interval, Future), obs_seq, |tp, seq, obs| {
+        unparked_record(tp, seq, interval, obs, &compute_sat).expect("a placed beta's record fits its window")
+    })
 }
 
 pub fn generic_insert_alpha_sats_update_sat_a<F>(
