@@ -5,8 +5,10 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Past;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{BetaSatisfactionA, OverlapFreeSequencesPast};
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
 use crate::operators::data_structures::runs::fold::{fold_grouped, Pending};
-use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
-use crate::operators::data_structures::runs::range_insert::{Placement, RecordInsert};
+use crate::operators::data_structures::runs::parked::{Parked, Probe};
+use crate::operators::data_structures::runs::range_insert::{
+    alike_in_window_piece, alike_run_by_run, insert_ranges, Placement, RecordInsert,
+};
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::runs::rules::Once;
 use crate::operators::data_structures::overlap_free_sequences::types::PastSatA;
@@ -15,7 +17,10 @@ use crate::timeunits::TimeInterval;
 
 /// A beta goes in as it probes (`probe`): placed, it holds the record of the
 /// positions whose timestamp lies certainly in its window; waiting, it parks;
-/// dead, it drops.
+/// dead, it drops. The betas of a piece (`alike_until`) are placed alike, and
+/// the records of placed ones rise with them: their positions are equal
+/// inside a timestamp span and move with the betas inside a piece of a span
+/// answered by number.
 impl RecordInsert for BetaSatisfactionA {
     type Record = PastSatA;
     type Rules = Once;
@@ -40,6 +45,18 @@ impl RecordInsert for BetaSatisfactionA {
     fn parked_mut(&mut self) -> Option<&mut Parked> {
         Some(&mut self.parked)
     }
+
+    /// A beta's probe reads the timestamp of its own time point and asks
+    /// about that timestamp plus a and plus b (`window_offsets`).
+    fn alike_until(&mut self, from: usize, to: usize, obs_seq: &mut ObservationSequence) -> usize {
+        obs_seq.window_piece_end(from, to, &window_offsets(self.interval))
+    }
+}
+
+/// The timestamps a beta's window reads, as offsets from the timestamp of
+/// its time point: that timestamp, and that timestamp plus a and plus b.
+fn window_offsets(interval: TimeInterval) -> [isize; 3] {
+    [0, interval.get_start() as isize, interval.get_raw_end() as isize]
 }
 
 /// The beta at `tp` against the timestamps known now: placed with the
@@ -60,39 +77,49 @@ pub(crate) fn probe(tp: usize, interval: TimeInterval, obs_seq: &mut Observation
     }
 }
 
+/// The last of the parked members from `first` up to `last` up to which
+/// they probe as the member at `first` does, and that probe
+/// ([`alike_in_window_piece`]): the time path releases the parked betas, and
+/// the clean-up drops the dead ones, an alike run at a time. Inside a piece
+/// every member probes alike.
+pub(crate) fn alike_probes(first: usize, last: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, Probe<()>) {
+    alike_in_window_piece(first, last, &window_offsets(interval), obs_seq, |tp, obs| probe(tp, interval, obs))
+}
+
+/// The runs the relevant range selects take the time message first; then
+/// the parked betas the band selects are released an alike run at a time
+/// (`alike_probes`, `Parked::release_ranges`), and the range insert takes
+/// the placed ones.
 pub fn update_variant_a_b(
     betas: &mut BetaSatisfactionA,
     time_interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
     relevant_tp: Range<usize>,
 ) -> Vec<Range<usize>> {
-    let sats = run_band(
-        relevant_tp.start,
-        relevant_tp.end,
-        &betas.satisfactions,
-        Band::Witnesses,
-        betas.min_tp,
-        betas.max_tp,
-    );
     let parked = if betas.parked.band_rejects(relevant_tp.start, relevant_tp.end) {
         None
     } else {
         betas.parked.band(Band::Witnesses, relevant_tp.start, relevant_tp.end)
     };
-
-    // the runs first, then the parked betas the band places
-    let mut res = match sats {
-        Some(span) => process_time_once_a_b(betas, time_interval, obs_seq, span),
-        None => Vec::new(),
-    };
+    let mut res = update_runs_a_b(betas, time_interval, obs_seq, &relevant_tp);
     if let Some(members) = parked {
-        let placed = betas.parked.release(members, one_by_one(|tp, _| probe(tp, time_interval, obs_seq)));
-        for (beta, reach) in placed {
-            let tp = beta.betas.lo;
-            res.append(&mut betas.insert_placed(tp, Placement::Places(PastSatA::new((tp, reach.start, reach.end)))));
-        }
+        let placed = betas.parked.release_ranges(members, alike_run_by_run(alike_probes, time_interval, obs_seq));
+        res.extend(insert_ranges(betas, &placed, obs_seq));
     }
     res
+}
+
+/// The runs the relevant range selects take the time message.
+pub(crate) fn update_runs_a_b(
+    betas: &mut BetaSatisfactionA,
+    time_interval: TimeInterval,
+    obs_seq: &mut ObservationSequence,
+    relevant_tp: &Range<usize>,
+) -> Vec<Range<usize>> {
+    match run_band(relevant_tp.start, relevant_tp.end, &betas.satisfactions, Band::Witnesses, betas.min_tp, betas.max_tp) {
+        Some(span) => process_time_once_a_b(betas, time_interval, obs_seq, span),
+        None => Vec::new(),
+    }
 }
 
 fn process_time_once_a_b(

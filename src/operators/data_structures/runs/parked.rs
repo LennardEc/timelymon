@@ -21,7 +21,10 @@
 use std::fmt::Debug;
 
 use crate::core::run::Run;
+#[cfg(test)]
+use crate::operators::data_structures::runs::legacy_parked::points::{self, ParkedPoints};
 use crate::operators::data_structures::runs::record::{band_span, Band, BandGroup, Entry, Group, Members, Reading};
+use crate::types::TransmissionRange;
 
 /// What the facts known now make of a parked member: the timestamps, and for
 /// SINCE, UNTIL and their negations also the alphas and the settled cut.
@@ -38,6 +41,17 @@ pub enum Probe<P> {
     /// or bounded by known neighbours, and leave no time point inside its
     /// window.
     Dead,
+}
+
+impl<P> Probe<P> {
+    /// The answer without what placing the member needs.
+    pub fn kind(&self) -> Probe<()> {
+        match self {
+            Probe::Placed(_) => Probe::Placed(()),
+            Probe::Waiting => Probe::Waiting,
+            Probe::Dead => Probe::Dead,
+        }
+    }
 }
 
 /// How a parked list keeps a beta that arrives at a time point it holds
@@ -231,6 +245,11 @@ impl<B: ParkedBound> Parked<B> {
             .min()
     }
 
+    /// The runs, in list order.
+    pub fn runs(&self) -> &[ParkedRun<B>] {
+        &self.runs
+    }
+
     /// Every member with its bound, in list order.
     pub fn members(&self) -> impl Iterator<Item = (usize, B)> + '_ {
         self.runs.iter().flat_map(|r| (r.betas.lo..=r.betas.hi).map(move |tp| (tp, r.bound)))
@@ -329,6 +348,13 @@ impl<B: ParkedBound> Parked<B> {
         }
         list.changed();
         list
+    }
+
+    /// The lowest and the highest member parked since the list was last
+    /// empty.
+    #[cfg(test)]
+    pub fn span(&self) -> Option<(usize, usize)> {
+        self.span
     }
 
     /// Whether the band `[lo, hi]` skips the list (see the type).
@@ -492,10 +518,51 @@ impl<B: ParkedBound> Parked<B> {
     }
 }
 
+impl Parked<()> {
+    /// Releases the members `m` by `decide`, as [`Parked::release`] does, and
+    /// returns the placed ones as the ranges they form, ascending, one range
+    /// per answer: the time path of PREVIOUS, NEXT and of ONCE and EVENTUALLY
+    /// with a window that starts above 0 releases its parked betas an alike
+    /// run at a time and hands these ranges to the range insert.
+    pub fn release_ranges(&mut self, m: Members, decide: impl FnMut(Run, &mut ()) -> (usize, Probe<()>)) -> Vec<TransmissionRange> {
+        self.release(m, decide).into_iter().map(|(placed, ())| placed.betas.into()).collect()
+    }
+}
+
+/// The two ways the operators select parked betas on a time message.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub enum Selection {
+    /// PREVIOUS and NEXT: the members in the range.
+    Within,
+    /// ONCE and EVENTUALLY with a window `[a, b]`, `a > 0`: nothing when the
+    /// range lies outside the span, else the band of the witnesses.
+    Band,
+}
+
+#[cfg(test)]
+impl Selection {
+    /// The members the selection picks for `[lo, hi]`.
+    pub fn select(self, list: &Parked, lo: usize, hi: usize) -> Option<Members> {
+        match self {
+            Selection::Within => list.within(lo, hi),
+            Selection::Band if list.band_rejects(lo, hi) => None,
+            Selection::Band => list.band(Band::Witnesses, lo, hi),
+        }
+    }
+
+    /// The same release on the parked points frozen at the merge.
+    pub fn frozen<P>(self, list: &mut ParkedPoints, lo: usize, hi: usize, probe: impl FnMut(usize) -> Probe<P>) -> Vec<(usize, P)> {
+        match self {
+            Selection::Within => points::release_within(list, lo..hi, probe),
+            Selection::Band => points::release_band(list, lo..hi, probe),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::operators::data_structures::runs::legacy_parked::points::{self, ParkedPoints};
     use std::collections::{BTreeMap, BTreeSet};
 
     /// The placed runs as their members, each with its run's answer.
@@ -503,25 +570,7 @@ mod tests {
         placed.into_iter().flat_map(|(run, p)| (run.betas.lo..=run.betas.hi).map(move |tp| (tp, p.clone()))).collect()
     }
 
-    /// The two ways the operators select parked betas on a time message.
-    #[derive(Clone, Copy, Debug)]
-    enum Selection {
-        /// PREVIOUS and NEXT: the members in the range.
-        Within,
-        /// ONCE and EVENTUALLY with a window `[a, b]`, `a > 0`: nothing when
-        /// the range lies outside the span, else the band of the witnesses.
-        Band,
-    }
-
     impl Selection {
-        fn select(self, list: &Parked, lo: usize, hi: usize) -> Option<Members> {
-            match self {
-                Selection::Within => list.within(lo, hi),
-                Selection::Band if list.band_rejects(lo, hi) => None,
-                Selection::Band => list.band(Band::Witnesses, lo, hi),
-            }
-        }
-
         /// The release of `[lo, hi]` by `decide`, with the placed members.
         fn release<P: Clone>(
             self,
@@ -533,20 +582,6 @@ mod tests {
             match self.select(list, lo, hi) {
                 Some(m) => flat(list.release(m, decide)),
                 None => Vec::new(),
-            }
-        }
-
-        /// The same release on the frozen parked points.
-        fn frozen<P>(
-            self,
-            list: &mut ParkedPoints,
-            lo: usize,
-            hi: usize,
-            probe: impl FnMut(usize) -> Probe<P>,
-        ) -> Vec<(usize, P)> {
-            match self {
-                Selection::Within => points::release_within(list, lo..hi, probe),
-                Selection::Band => points::release_band(list, lo..hi, probe),
             }
         }
     }

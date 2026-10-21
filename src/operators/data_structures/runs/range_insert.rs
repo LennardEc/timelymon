@@ -21,7 +21,8 @@
 //! lists, and then puts the record into the run list ([`insert_run`]) or
 //! parks the beta; a run of placed betas whose records each extend one run
 //! of the list alone goes in by the records of its first and its last beta
-//! ([`extend_alone`]). SINCE, UNTIL and their negations do so per subscriber,
+//! ([`extend_alone`]), and a run of betas that park alike, or drop, goes in
+//! as one run. SINCE, UNTIL and their negations do so per subscriber,
 //! through a view of the fields of the key that its subscribers share and of
 //! the subscriber's own entry ([`Subscriber`], [`SubscriberKey`]); a beta of
 //! a subscriber without an entry goes in on its own, through the per-point
@@ -35,6 +36,7 @@ use crate::operators::data_structures::runs::fold::{extend_alone, extended, exte
 use crate::operators::data_structures::runs::parked::{Parked, ParkedBound, Probe};
 use crate::operators::data_structures::runs::record::RunRecord;
 use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp};
+use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
 use std::ops::Range;
 
@@ -89,6 +91,40 @@ pub(crate) trait RangeInsert {
     /// re-derives the per-point branch of its first and last beta here.
     #[cfg(any(test, debug_assertions, feature = "checks"))]
     fn check_alike(&mut self, _a: &Alike, _obs: &mut ObservationSequence) {}
+}
+
+/// The last of the parked members from `first` up to `last` up to which
+/// `probe` answers as it answers the member at `first`, inside the piece of
+/// `first` that `ObservationSequence::window_piece_end` gives for `offsets`,
+/// found by a galloping search ([`prefix_end`]); and that answer, without
+/// what placing the members needs, as the decide of [`Parked::release`] and
+/// [`Parked::drop_dead`] answers. For a `probe` that reads the timestamp of a
+/// member's time point and asks the timestamp queries about that timestamp
+/// plus each of `offsets`, and that answers alike on a prefix of each piece.
+pub(crate) fn alike_in_window_piece<P>(
+    first: usize,
+    last: usize,
+    offsets: &[isize],
+    obs: &mut ObservationSequence,
+    mut probe: impl FnMut(usize, &mut ObservationSequence) -> Probe<P>,
+) -> (usize, Probe<()>) {
+    let end = obs.window_piece_end(first, last, offsets);
+    let answer = probe(first, obs).kind();
+    (prefix_end(first, end, |tp| probe(tp, obs).kind() == answer), answer)
+}
+
+/// A decide for [`Parked::release`] and [`Parked::drop_dead`] on a list
+/// without bounds that answers an alike run of members at a time, by
+/// `alike`: `alike(first, last, interval, obs)` gives the last of the
+/// members from `first` up to `last` that probe as the member at `first`
+/// does under the window `interval` and the timestamps `obs` knows, and that
+/// probe.
+pub(crate) fn alike_run_by_run(
+    alike: fn(usize, usize, TimeInterval, &mut ObservationSequence) -> (usize, Probe<()>),
+    interval: TimeInterval,
+    obs: &mut ObservationSequence,
+) -> impl FnMut(Run, &mut ()) -> (usize, Probe<()>) + '_ {
+    move |rest, _| alike(rest.lo, rest.hi, interval, obs)
 }
 
 /// The first time point that `insert_ranges` inserts for `ranges`.
@@ -175,7 +211,7 @@ impl<F: FnMut(usize, &mut ObservationSequence) -> Vec<Range<usize>>> RangeInsert
 
 /// What the per-point insert of a structure with a run list does with a
 /// beta.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Placement<R, B> {
     /// Its record goes into the run list.
     Places(R),
@@ -194,6 +230,19 @@ impl<R> Placement<R, ()> {
             Probe::Placed(p) => Placement::Places(record(p)),
             Probe::Waiting => Placement::Parks(()),
             Probe::Dead => Placement::Drops,
+        }
+    }
+}
+
+impl<R, B: ParkedBound> Placement<R, B> {
+    /// What the beta at `tp`, placed so, does, without its record and with
+    /// its bound in its one written form: the betas of a run that parks or
+    /// drops alike are placed alike.
+    fn kind(&self, tp: usize) -> Placement<(), B> {
+        match self {
+            Placement::Places(_) => Placement::Places(()),
+            Placement::Parks(bound) => Placement::Parks(bound.normal(tp)),
+            Placement::Drops => Placement::Drops,
         }
     }
 }
@@ -258,7 +307,9 @@ pub(crate) trait RecordInsert {
     /// (`ObservationSequence::window_piece_end`) and those about the alpha
     /// runs (`PartialSequence::piece_end`): inside it their records rise with
     /// them, so whether each of them extends one run of the list alone holds
-    /// on a prefix of it. By default `from`: every beta goes in on its own.
+    /// on a prefix of it, and so does whether each parks with the bound of the
+    /// beta at `from`, or drops, as that beta does. By default `from`: every
+    /// beta goes in on its own.
     fn alike_until(&mut self, from: usize, _to: usize, _obs: &mut ObservationSequence) -> usize {
         from
     }
@@ -280,27 +331,33 @@ pub(crate) trait RecordInsert {
 }
 
 /// The per-point insert of a structure with a run list: the beta is placed,
-/// then goes in as placed. Its alike runs are runs of placed betas whose
-/// records each extend one run of the list alone ([`extends_alone`]), inside
-/// the piece that `alike_until` gives; every other beta goes in on its own.
+/// then goes in as placed. Its alike runs, inside the piece that
+/// `alike_until` gives, are runs of placed betas whose records each extend
+/// one run of the list alone ([`extends_alone`]) and runs of betas that park
+/// with one bound, or drop; every other beta goes in on its own.
 impl<K: RecordInsert> RangeInsert for K {
     fn insert_one(&mut self, tp: usize, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
         let p = self.place(tp, obs);
         self.insert_placed(tp, p)
     }
 
-    /// The betas from `from` on extend the run that the record of the beta
-    /// at `from` extends alone for as long as each next record does so on the
-    /// run as the records before it left it ([`extended`]), found by a
-    /// galloping search ([`prefix_end`]) inside the piece that `alike_until`
-    /// gives. A run of one beta goes in on its own.
+    /// Inside the piece that `alike_until` gives, found by a galloping
+    /// search ([`prefix_end`]): the betas from `from` on that park, or drop,
+    /// as the beta at `from` does; or the betas from `from` on that extend
+    /// the run that the record of the beta at `from` extends alone, for as
+    /// long as each next record does so on the run as the records before it
+    /// left it ([`extended`]). A run of one beta goes in on its own.
     fn run_from(&mut self, from: usize, to: usize, obs: &mut ObservationSequence) -> Option<Alike> {
         let end = self.alike_until(from, to, obs);
         if end == from {
             return None;
         }
-        let Placement::Places(first) = self.place(from, obs) else {
-            return None;
+        let placed = self.place(from, obs);
+        let Placement::Places(first) = placed else {
+            let placement = placed.kind(from);
+            let last = prefix_end(from, end, |t| self.place(t, obs).kind(t) == placement);
+            let kind = if matches!(placement, Placement::Parks(_)) { AlikeKind::Park } else { AlikeKind::Drop };
+            return (last > from).then_some(Alike { betas: Run::new(from, last), kind });
         };
         let runs: &[K::Record] = self.runs_mut();
         let (at, branch) = meets(runs, &first).alone()?;
@@ -318,13 +375,13 @@ impl<K: RecordInsert> RangeInsert for K {
         (last > from).then_some(Alike { betas: Run::new(from, last), kind: AlikeKind::Extend { at } })
     }
 
-    /// The fold takes in the first and the last beta, whose records bound
-    /// those of the betas between, and the run takes in the betas by the
-    /// records of the two ([`extend_alone`]).
+    /// The fold takes in the first and the last beta, whose records and
+    /// time points bound those of the betas between. The run of the list
+    /// takes in an Extend run by the records of the two ([`extend_alone`]); a
+    /// run that parks goes into the parked list as one run, with the bound
+    /// its betas share in its one written form; a run that drops leaves
+    /// nothing more.
     fn insert_alike(&mut self, a: Alike, obs: &mut ObservationSequence) -> Vec<Range<usize>> {
-        let AlikeKind::Extend { at } = a.kind else {
-            unreachable!("a structure with a run list finds no {a:?}");
-        };
         let Run { lo, hi } = a.betas;
         let first = self.place(lo, obs);
         self.fold(lo, &first);
@@ -332,12 +389,20 @@ impl<K: RecordInsert> RangeInsert for K {
         if hi > lo {
             self.fold(hi, &last);
         }
-        let (Placement::Places(first), Placement::Places(last)) = (first, last) else {
-            unreachable!("an Extend run {a:?} of betas that do not place");
-        };
-        let runs = self.runs_mut();
-        let (_, branch) = meets(runs, &first).alone().filter(|(met, _)| *met == at).expect("an Extend run meets its run alone");
-        extend_alone::<K::Record, K::Rules>(runs, at, branch, first, last)
+        match (a.kind, first, last) {
+            (AlikeKind::Extend { at }, Placement::Places(first), Placement::Places(last)) => {
+                let runs = self.runs_mut();
+                let (_, branch) =
+                    meets(runs, &first).alone().filter(|(met, _)| *met == at).expect("an Extend run meets its run alone");
+                extend_alone::<K::Record, K::Rules>(runs, at, branch, first, last)
+            }
+            (AlikeKind::Park, Placement::Parks(bound), _) => {
+                self.parked_mut().expect("a structure that parks betas").park(a.betas, bound.normal(lo));
+                Vec::new()
+            }
+            (AlikeKind::Drop, Placement::Drops, _) => Vec::new(),
+            _ => unreachable!("an alike run {a:?} whose betas are not placed as it says"),
+        }
     }
 }
 

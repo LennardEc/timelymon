@@ -1,5 +1,5 @@
-use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint, RangeInsert};
+use crate::operators::data_structures::runs::parked::{Parked, Probe};
+use crate::operators::data_structures::runs::range_insert::{alike_run_by_run, insert_ranges, PerPoint, RangeInsert};
 use crate::operators::data_structures::runs::record::{check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::due_index::Finish;
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
@@ -7,7 +7,7 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
 };
 use crate::operators::due_clean::{finish_by_ts, start_by_ts, ts_bounds};
 use crate::operators::data_structures::observation_sequence::{
-    InfinityIntervals, ObservationSequence,
+    InfinityIntervals, ObservationSequence, SpanShape, TimestampSpan,
 };
 use crate::operators::data_structures::overlap_free_sequences::neighbour_position::NeighbourInsert;
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
@@ -18,7 +18,7 @@ use crate::operators::data_structures::overlap_free_sequences::past_once::varian
     insert_variant_0_inf, update_variant_0_inf,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b::{
-    probe, update_variant_a_b,
+    alike_probes, probe, update_variant_a_b,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_inf::{
     insert_variant_a_inf, update_variant_a_inf,
@@ -410,10 +410,11 @@ impl BetaSatisfactionA {
         probe(tp, self.interval, obs_seq)
     }
 
-    /// Drops the parked betas no timestamp still to come can place.
+    /// Drops the parked betas no timestamp still to come can place, probed
+    /// an alike run at a time (`variant_a_b::alike_probes`).
     fn drop_dead_parked(&mut self, obs_seq: &mut ObservationSequence) {
         let interval = self.interval;
-        self.parked.drop_dead(one_by_one(|tp, _| probe(tp, interval, obs_seq)));
+        self.parked.drop_dead(alike_run_by_run(alike_probes, interval, obs_seq));
     }
 }
 
@@ -424,6 +425,12 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
         obs_seq: &mut ObservationSequence,
     ) -> Vec<Range<usize>> {
         let out = self.insert_one(tp, obs_seq);
+        self.checked(out)
+    }
+
+    /// An alike run of betas at a time (`RangeInsert` for a `RecordInsert`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        let out = insert_ranges(self, ranges, obs_seq);
         self.checked(out)
     }
 
@@ -661,23 +668,43 @@ fn clean_up_0_b(
 /// time point that can carry its lowest timestamp plus a to the last that can
 /// carry its highest plus b, unbounded while it has no upper bound or nothing
 /// is dated past that.
-fn parked_reaches(
+///
+/// The members are read a timestamp span at a time, one pair per span, and a
+/// run overlaps the pair of a span exactly when it overlaps the pair of one
+/// of its members. The members of a span with one timestamp reading reach
+/// from first positions that rise with them up to one last position: the
+/// first member's pair. Those of a span read by number reach from first and
+/// up to last positions that rise with them, and the positions of each
+/// member reach up to right below those of the next or further: the first
+/// member's first position and the last member's last.
+pub(crate) fn parked_reaches(
     parked: &Parked,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Vec<(usize, usize)> {
-    parked
-        .members()
-        .map(|(beta, ())| {
-            let (low_ts, up_ts) = ts_bounds(obs_seq, beta);
-            let first = start_by_ts(obs_seq, low_ts + interval.get_start()).max(beta + 1);
-            let last = match up_ts.map(|ts| finish_by_ts(obs_seq, ts + interval.get_raw_end())) {
-                Some(Finish::At(tp)) => tp,
-                _ => usize::MAX,
-            };
-            (first, last)
-        })
-        .collect()
+    let mut reaches = Vec::new();
+    for run in parked.runs() {
+        let spans: Vec<TimestampSpan> = obs_seq.timestamp_spans(run.betas.lo, run.betas.hi).collect();
+        for TimestampSpan { tps, shape } in spans {
+            reaches.push(match shape {
+                SpanShape::Same => parked_reach(tps.lo, interval, obs_seq),
+                SpanShape::Identity => (parked_reach(tps.lo, interval, obs_seq).0, parked_reach(tps.hi, interval, obs_seq).1),
+            });
+        }
+    }
+    reaches
+}
+
+/// The positions the parked beta at `beta` can still be placed at, `(first,
+/// last)` (`parked_reaches`).
+pub(crate) fn parked_reach(beta: usize, interval: TimeInterval, obs_seq: &mut ObservationSequence) -> (usize, usize) {
+    let (low_ts, up_ts) = ts_bounds(obs_seq, beta);
+    let first = start_by_ts(obs_seq, low_ts + interval.get_start()).max(beta + 1);
+    let last = match up_ts.map(|ts| finish_by_ts(obs_seq, ts + interval.get_raw_end())) {
+        Some(Finish::At(tp)) => tp,
+        _ => usize::MAX,
+    };
+    (first, last)
 }
 
 /// `reaches`: the positions parked betas can still be placed at

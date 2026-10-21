@@ -25,8 +25,12 @@
 //! the random part runs longer scripts on twelve, with clean-ups, and records
 //! whose ranges overlap or do not ascend. The counted steps show that the
 //! scripts take betas in alike runs of every kind the structure has. Fixed
-//! scripts send the same betas twice. The last tests take a range of a
-//! billion time points, and release a billion parked betas, in a few steps.
+//! scripts send the same betas twice, and show where an alike run must end.
+//! The parked betas that the time path releases and the clean-up drops an
+//! alike run at a time, and the parked readers that read a timestamp span at
+//! a time, are checked against reading member by member. The last tests take
+//! a range of a billion time points, and release a billion parked betas, in a
+//! few steps.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -56,20 +60,24 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_sinc
     BetaAlphaSequence0 as SinceWithin, BetaAlphaSequence0Inf as SinceFromZero, OverlapFreePartialSequencesPast as SinceFamily,
 };
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{
-    BetaSatisfaction0 as EventuallyWithin, BetaSatisfaction0Inf as EventuallyFromZero, BetaSatisfactionAInf as EventuallyFrom,
-    NextSatisfactionsGeneral, OverlapFreeSequencesFuture,
+    parked_without_timestamp, BetaSatisfaction0 as EventuallyWithin, BetaSatisfaction0Inf as EventuallyFromZero,
+    BetaSatisfactionA as EventuallyBetween, BetaSatisfactionAInf as EventuallyFrom, NextSatisfactionsGeneral,
+    OverlapFreeSequencesFuture,
 };
+use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_a_b as eventually_a_b;
 use crate::operators::data_structures::overlap_free_sequences::future_next::variant_general as next;
 use crate::operators::data_structures::overlap_free_sequences::neighbour_position::{alike_probes, NeighbourInsert};
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{
-    BetaSatisfaction0, BetaSatisfaction0Inf, OverlapFreeSequencesPast, PrevSatisfactionsGeneral,
+    parked_reach, parked_reaches, BetaSatisfaction0, BetaSatisfaction0Inf, BetaSatisfactionA as OnceBetween,
+    OverlapFreeSequencesPast, PrevSatisfactionsGeneral,
 };
+use crate::operators::data_structures::overlap_free_sequences::past_once::variant_a_b as once_a_b;
 use crate::operators::data_structures::overlap_free_sequences::past_prev::variant_general as prev;
 use crate::operators::data_structures::overlap_free_sequences::types::{FutureSatAInf, NextSat, PrevSatA};
-use crate::operators::data_structures::runs::legacy_parked::points::{self, ParkedPoints};
-use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
+use crate::operators::data_structures::runs::legacy_parked::points::ParkedPoints;
+use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe, Selection};
 use crate::operators::data_structures::runs::range_insert::{
-    emitted_multiset, insert_ranges, Alike, AlikeKind, RangeInsert, SubscriberBetas,
+    alike_run_by_run, emitted_multiset, insert_ranges, Alike, AlikeKind, RangeInsert, SubscriberBetas,
 };
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::future_temporal::future_shared_functionalities::{eventually_message_selector, until_message_selector};
@@ -722,20 +730,43 @@ fn unbounded(a: usize) -> TimeInterval {
 
 // -------------------------------------------------------- PREVIOUS and NEXT
 
-/// The time path of PREVIOUS and NEXT as it took the parked betas one at a
-/// time: the members of `parked` in `relevant`, probed one by one. Their
-/// release is checked against the parked points frozen at the merge
-/// (`legacy_parked::points`), on the same members: the same points placed,
-/// the same ones left parked. Returns the placed points, which the per-point
-/// path inserts one by one.
-fn release_one_by_one(parked: &mut Parked, relevant: Range<usize>, mut probe: impl FnMut(usize) -> Probe<()>) -> Vec<usize> {
+/// The parked points frozen at the merge (`legacy_parked::points`) that hold
+/// the members of `parked` and its span: the members, and the ends of the
+/// span that no member holds, parked and dropped again (a point that leaves
+/// the list leaves its span as it was).
+fn frozen_points(parked: &Parked) -> ParkedPoints {
     let mut frozen = ParkedPoints::new();
     for (tp, ()) in parked.members() {
         frozen.park(tp);
     }
+    let Some((lo, hi)) = parked.span() else {
+        return frozen;
+    };
+    let gone: Vec<usize> = [lo, hi].into_iter().filter(|end| !frozen.as_slice().contains(end)).collect();
+    for end in &gone {
+        frozen.park(*end);
+    }
+    frozen.drop_dead(|tp| if gone.contains(&tp) { Probe::<()>::Dead } else { Probe::Waiting });
+    frozen
+}
+
+/// The time path of PREVIOUS, NEXT and the windows [a,b] of ONCE and
+/// EVENTUALLY as it took the parked betas one at a time: the members of
+/// `parked` that `selection` picks for `relevant`, probed one by one. Their
+/// release is checked against the parked points frozen at the merge, on the
+/// same members and span (`frozen_points`): the same points placed, the same
+/// ones left parked. Returns the placed points, which the per-point path
+/// inserts one by one.
+fn release_one_by_one(
+    parked: &mut Parked,
+    selection: Selection,
+    relevant: Range<usize>,
+    mut probe: impl FnMut(usize) -> Probe<()>,
+) -> Vec<usize> {
+    let mut frozen = frozen_points(parked);
     let frozen_placed: Vec<usize> =
-        points::release_within(&mut frozen, relevant.clone(), &mut probe).into_iter().map(|(tp, ())| tp).collect();
-    let placed: Vec<usize> = match parked.within(relevant.start, relevant.end) {
+        selection.frozen(&mut frozen, relevant.start, relevant.end, &mut probe).into_iter().map(|(tp, ())| tp).collect();
+    let placed: Vec<usize> = match selection.select(parked, relevant.start, relevant.end) {
         Some(m) => parked.release(m, one_by_one(|tp, _| probe(tp))).into_iter().map(|(run, ())| run.betas.lo).collect(),
         None => Vec::new(),
     };
@@ -744,14 +775,12 @@ fn release_one_by_one(parked: &mut Parked, relevant: Range<usize>, mut probe: im
     placed
 }
 
-/// The clean-up of PREVIOUS and NEXT as it dropped the dead parked betas one
-/// at a time, checked against the parked points frozen at the merge on the
-/// same members; the clean-up that follows finds no dead one left.
+/// The clean-up of PREVIOUS, NEXT and the windows [a,b] of ONCE and
+/// EVENTUALLY as it dropped the dead parked betas one at a time, checked
+/// against the parked points frozen at the merge on the same members and
+/// span; the clean-up that follows finds no dead one left.
 fn drop_dead_one_by_one(parked: &mut Parked, mut probe: impl FnMut(usize) -> Probe<()>) {
-    let mut frozen = ParkedPoints::new();
-    for (tp, ()) in parked.members() {
-        frozen.park(tp);
-    }
+    let mut frozen = frozen_points(parked);
     frozen.drop_dead(&mut probe);
     parked.drop_dead(one_by_one(|tp, _| probe(tp)));
     assert!(parked.members().map(|(tp, ())| tp).eq(frozen.as_slice().iter().copied()), "left parked");
@@ -765,10 +794,11 @@ fn one_step_intervals() -> [TimeInterval; 4] {
 /// The same betas twice: in two records, as a range over betas parked
 /// before, and as overlapping ranges in one record, both before their
 /// timestamps arrive or the second after, with or without a clean-up between
-/// the arrivals and the time messages. Every step emits each position as
-/// often as the per-point path does, whose time path releases as the parked
-/// points frozen at the merge did (`release_one_by_one`).
-fn repeated_betas<S: Subject>(name: &str) -> Tally {
+/// the arrivals and the time messages, under each of `intervals`. Every step
+/// emits each position as often as the per-point path does, whose time path
+/// releases as the parked points frozen at the merge did
+/// (`release_one_by_one`).
+fn repeated_betas<S: Subject>(name: &str, intervals: &[TimeInterval]) -> Tally {
     let records = [
         vec![Multiple(2, 6)],
         vec![Multiple(3, 5)],
@@ -785,7 +815,7 @@ fn repeated_betas<S: Subject>(name: &str) -> Tally {
         }
     };
     let mut tally = Tally::default();
-    for interval in one_step_intervals() {
+    for &interval in intervals {
         for lookup in LOOKUPS {
             for first in &records {
                 for second in &records {
@@ -813,10 +843,13 @@ fn repeated_betas<S: Subject>(name: &str) -> Tally {
 
 #[test]
 fn repeated_betas_emit_as_one_by_one() {
+    let windows_a_b = A_B_WINDOWS.map(|(a, b)| bounded(a, b));
     // each family takes more betas than this in Extend runs
     for (name, tally, extended) in [
-        ("PREVIOUS", repeated_betas::<PrevSatisfactionsGeneral>("PREVIOUS"), 1_000),
-        ("NEXT", repeated_betas::<NextSatisfactionsGeneral>("NEXT"), 500),
+        ("PREVIOUS", repeated_betas::<PrevSatisfactionsGeneral>("PREVIOUS", &one_step_intervals()), 1_000),
+        ("NEXT", repeated_betas::<NextSatisfactionsGeneral>("NEXT", &one_step_intervals()), 500),
+        ("ONCE [a,b]", repeated_betas::<OnceBetween>("ONCE", &windows_a_b), 1_000),
+        ("EVENTUALLY [a,b]", repeated_betas::<EventuallyBetween>("EVENTUALLY", &windows_a_b), 1_000),
     ] {
         eprintln!("{name}, betas twice: {tally:?}");
         assert!(tally.emitted > 1_000 && tally.taken.extended > extended && tally.taken.parked > 1_000, "{name}: {tally:?}");
@@ -842,7 +875,7 @@ impl Subject for PrevSatisfactionsGeneral {
             return of(0, self.update(obs, relevant));
         }
         let interval = self.interval;
-        let placed = release_one_by_one(&mut self.parked, relevant, |tp| prev::probe(tp, interval, obs));
+        let placed = release_one_by_one(&mut self.parked, Selection::Within, relevant, |tp| prev::probe(tp, interval, obs));
         of(0, placed.into_iter().flat_map(|tp| self.insert_beta(tp, obs)).collect())
     }
 
@@ -922,7 +955,7 @@ impl Subject for NextSatisfactionsGeneral {
             return of(0, self.update(obs, relevant));
         }
         let interval = self.interval;
-        let placed = release_one_by_one(&mut self.parked, relevant, |tp| next::probe(tp, interval, obs));
+        let placed = release_one_by_one(&mut self.parked, Selection::Within, relevant, |tp| next::probe(tp, interval, obs));
         of(0, placed.into_iter().flat_map(|tp| self.insert_beta(tp, obs)).collect())
     }
 
@@ -1279,6 +1312,395 @@ fn eventually_takes_a_billion_time_points_in_few_steps() {
             let most = if lookup == TimestampLookup::Given { 10 } else { 200 };
             assert!(steps < most, "EVENTUALLY {window} under {lookup:?}: {steps} steps");
         }
+    }
+}
+
+// ------------------------------------- ONCE [a,b] and EVENTUALLY [a,b]
+
+/// The windows [a,b] with a above 0 under test. Under the identities the
+/// betas of EVENTUALLY whose timestamp lies below a are dead, and with
+/// [5,7] some pieces hold more than one of them.
+const A_B_WINDOWS: [(usize, usize); 7] = [(1, 1), (1, 2), (1, 3), (2, 2), (2, 5), (3, 4), (5, 7)];
+
+/// The per-point path takes the runs part of the time message as the
+/// operator does and the parked betas one by one (`release_one_by_one`),
+/// and its clean-up drops the dead ones one by one first.
+impl Subject for OnceBetween {
+    type Family = Past;
+
+    fn fresh(interval: TimeInterval) -> Self {
+        OnceBetween::new(interval)
+    }
+
+    fn driven<T>(&mut self, _subscriber: u8, f: impl FnOnce(&mut dyn RangeInsert) -> T) -> T {
+        f(self)
+    }
+
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool) -> Emitted {
+        let interval = self.interval;
+        let Some(relevant) = once_message_selector(m, interval, obs) else {
+            return Vec::new();
+        };
+        if !reference {
+            return of(0, self.update(obs, relevant));
+        }
+        let mut out = once_a_b::update_runs_a_b(self, interval, obs, &relevant);
+        let placed = release_one_by_one(&mut self.parked, Selection::Band, relevant, |tp| once_a_b::probe(tp, interval, obs).kind());
+        out.extend(placed.into_iter().flat_map(|tp| self.insert_beta(tp, obs)));
+        of(0, out)
+    }
+
+    fn clean(&mut self, frontier: usize, obs: &mut ObservationSequence, reference: bool) -> CleanUp {
+        if reference {
+            let interval = self.interval;
+            drop_dead_one_by_one(&mut self.parked, |tp| once_a_b::probe(tp, interval, obs).kind());
+        }
+        self.clean_below(frontier, obs)
+    }
+
+    fn state(&self) -> String {
+        format!("{self:?}")
+    }
+}
+
+/// As for ONCE [a,b].
+impl Subject for EventuallyBetween {
+    type Family = Future;
+
+    fn fresh(interval: TimeInterval) -> Self {
+        EventuallyBetween::new(interval)
+    }
+
+    fn driven<T>(&mut self, _subscriber: u8, f: impl FnOnce(&mut dyn RangeInsert) -> T) -> T {
+        f(self)
+    }
+
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool) -> Emitted {
+        let interval = self.interval;
+        let Some(relevant) = eventually_message_selector(m, interval, obs) else {
+            return Vec::new();
+        };
+        if !reference {
+            return of(0, self.update(obs, relevant));
+        }
+        let mut out = eventually_a_b::update_runs_a_b(self, interval, obs, &relevant);
+        let placed =
+            release_one_by_one(&mut self.parked, Selection::Band, relevant, |tp| eventually_a_b::probe(tp, interval, obs).kind());
+        out.extend(placed.into_iter().flat_map(|tp| self.insert_beta(tp, obs)));
+        of(0, out)
+    }
+
+    fn clean(&mut self, frontier: usize, obs: &mut ObservationSequence, reference: bool) -> CleanUp {
+        if reference {
+            let interval = self.interval;
+            drop_dead_one_by_one(&mut self.parked, |tp| eventually_a_b::probe(tp, interval, obs).kind());
+        }
+        self.clean_below(frontier, obs)
+    }
+
+    fn state(&self) -> String {
+        format!("{self:?}")
+    }
+}
+
+#[test]
+fn once_a_b_range_inserts_equal_the_per_point_path() {
+    let mut tally = Tally::default();
+    for (a, b) in A_B_WINDOWS {
+        let mut window = exhaustive::<OnceBetween>("ONCE", bounded(a, b), 0..6);
+        window.add(random_scripts::<OnceBetween>("ONCE", bounded(a, b), 0..1500, 12));
+        eprintln!("ONCE [{a},{b}]: {window:?}");
+        tally.add(window);
+    }
+    let Taken { extended, parked, dropped, .. } = tally.taken;
+    assert!(extended > 100_000 && parked > 100_000 && dropped > 10_000, "{tally:?}");
+}
+
+#[test]
+fn eventually_a_b_range_inserts_equal_the_per_point_path() {
+    let mut tally = Tally::default();
+    for (a, b) in A_B_WINDOWS {
+        let mut window = exhaustive::<EventuallyBetween>("EVENTUALLY", bounded(a, b), 0..6);
+        window.add(random_scripts::<EventuallyBetween>("EVENTUALLY", bounded(a, b), 0..1500, 12));
+        eprintln!("EVENTUALLY [{a},{b}]: {window:?}");
+        tally.add(window);
+    }
+    let Taken { extended, parked, dropped, .. } = tally.taken;
+    assert!(extended > 100_000 && parked > 100_000 && dropped > 10_000, "{tally:?}");
+}
+
+/// The scripts that show where an alike run must end: a record whose betas
+/// lie on both sides of a stored run's betas, parked betas placed around a
+/// placed one, a beta that bridges two runs next to a run it reaches (under
+/// the store and the identity within the trace, through the time path),
+/// betas whose window starts fall back to the kept-history edge, and ranges
+/// that bridge three runs and more.
+#[test]
+fn windows_a_b_fixed_scripts() {
+    use Op::{Clean, Data, Name};
+    let d = |ranges: &[(usize, usize)]| {
+        Data(0, ranges.iter().map(|&(lo, hi)| if lo == hi { Single(lo) } else { Multiple(lo, hi) }).collect())
+    };
+    let in_trace_2_5 = vec![
+        d(&[(5, 9)]),
+        d(&[(3, 4)]),
+        d(&[(11, 13)]),
+        Name(6, 8, 6),
+        Name(2, 3, 2),
+        Name(10, 10, 10),
+        Name(11, 13, 11),
+        Name(14, 25, 14),
+    ];
+    let mut store_2_5 = vec![d(&[(1, 4), (7, 12)])];
+    store_2_5.extend(
+        [(8, 12), (11, 18), (0, 0), (7, 12), (2, 3), (1, 1), (3, 6), (4, 7), (5, 9), (6, 11), (9, 13), (10, 16), (12, 19), (13, 22)]
+            .map(|(tp, ts)| Name(tp, tp, ts)),
+    );
+    let store_search = vec![
+        Name(9, 9, 10),
+        Name(7, 7, 7),
+        d(&[(3, 3)]),
+        d(&[(6, 11)]),
+        Name(6, 6, 6),
+        Name(4, 4, 5),
+        Name(1, 1, 2),
+        Name(8, 8, 9),
+        d(&[(0, 2)]),
+    ];
+    let in_trace_3_4 = vec![
+        d(&[(5, 7), (11, 11)]),
+        Name(3, 3, 3),
+        d(&[(2, 4), (8, 10)]),
+        Name(11, 11, 11),
+        Name(10, 11, 10),
+        Name(0, 2, 0),
+        Name(12, 25, 12),
+    ];
+    let bridges = |lo: usize, hi: usize| vec![d(&[(2, 2)]), d(&[(6, 6)]), d(&[(10, 10)]), d(&[(13, 14)]), d(&[(lo, hi)])];
+    let mut scripts = vec![
+        (TimestampLookup::IdentityInTrace, in_trace_2_5),
+        (TimestampLookup::Given, store_2_5),
+        (TimestampLookup::Given, store_search),
+        (TimestampLookup::IdentityInTrace, in_trace_3_4),
+    ];
+    for lookup in [TimestampLookup::Identity, TimestampLookup::IdentityInTrace] {
+        let named = if lookup == TimestampLookup::Identity { vec![] } else { vec![Name(0, 20, 0)] };
+        for clean in 0..5 {
+            let mut edge = named.clone();
+            edge.extend([Clean(clean), d(&[(clean, 12)]), d(&[(0, 18)])]);
+            scripts.push((lookup, edge));
+        }
+        for (lo, hi) in [(0, 18), (1, 12), (3, 9), (0, 30)] {
+            let mut script = named.clone();
+            script.extend(bridges(lo, hi));
+            scripts.push((lookup, script));
+        }
+    }
+    let mut tally = Tally::default();
+    for (a, b) in A_B_WINDOWS {
+        for (lookup, script) in &scripts {
+            tally.add(compare::<OnceBetween>("ONCE", *lookup, bounded(a, b), script));
+            tally.add(compare::<EventuallyBetween>("EVENTUALLY", *lookup, bounded(a, b), script));
+        }
+    }
+    eprintln!("[a,b], fixed scripts: {tally:?}");
+}
+
+/// The probe of a parked ONCE or EVENTUALLY [a,b] beta, and the answer for
+/// the members that probe alike from a first one on (`alike_probes`).
+type ProbesAB = (
+    fn(usize, TimeInterval, &mut ObservationSequence) -> Probe<Range<usize>>,
+    fn(usize, usize, TimeInterval, &mut ObservationSequence) -> (usize, Probe<()>),
+);
+
+/// The answers for parked ONCE and EVENTUALLY [a,b] betas that probe alike
+/// (`alike_probes`), by which the time path releases them and the clean-up
+/// drops the dead ones, under the timestamps of `obs`: every member answered
+/// for probes as the first one does, and dropping the dead members of a
+/// list that holds every time point from 1 to 14 leaves the members that
+/// dropping them one by one leaves, as the parked points frozen at the merge
+/// do (`drop_dead_one_by_one`). Adds the dead members answered for with the
+/// first, beyond the first, to `dead`, by family and lookup.
+fn decides_alike(obs: &mut ObservationSequence, interval: TimeInterval, ctx: &str, dead: &mut BTreeMap<(&str, String), usize>) {
+    let families: [(&str, ProbesAB); 2] =
+        [("ONCE", (once_a_b::probe, once_a_b::alike_probes)), ("EVENTUALLY", (eventually_a_b::probe, eventually_a_b::alike_probes))];
+    for (name, (probe, alike_probes)) in families {
+        let ctx = format!("{name} {interval:?} under {:?}, {ctx}", obs.lookup());
+        for from in 1..=14 {
+            for to in from..=14 {
+                let (end, p) = alike_probes(from, to, interval, obs);
+                assert!(from <= end && end <= to, "[{from}, {to}] to {end}: {ctx}");
+                for tp in from..=end {
+                    assert_eq!(probe(tp, interval, obs).kind(), p, "{tp} in [{from}, {to}] to {end}: {ctx}");
+                }
+                if p == Probe::Dead {
+                    *dead.entry((name, format!("{:?}", obs.lookup()))).or_default() += end - from;
+                }
+            }
+        }
+        let mut by_runs = Parked::new();
+        by_runs.park(Run::new(1, 14), ());
+        let mut one_by_one = by_runs.clone();
+        by_runs.drop_dead(alike_run_by_run(alike_probes, interval, obs));
+        drop_dead_one_by_one(&mut one_by_one, |tp| probe(tp, interval, obs).kind());
+        assert_eq!(by_runs, one_by_one, "the members left: {ctx}");
+    }
+}
+
+/// The answers by which ONCE and EVENTUALLY [a,b] release and drop their
+/// parked betas hold for members that probe alike, and drop the dead ones as
+/// dropping them one by one does (`decides_alike`): under every store
+/// that knows any of the time points 0 to 6, with timestamps that leave gaps
+/// that known neighbours bracket, with and without a clean-up; and after each
+/// step of 300 random histories per lookup on twelve time points, with a
+/// clean-up among them. The store gives dead betas of both families, the
+/// identities those of EVENTUALLY whose timestamp lies below a, also for a
+/// window that starts further up.
+#[test]
+fn dead_betas_drop_as_one_by_one() {
+    let mut dead: BTreeMap<(&str, String), usize> = BTreeMap::new();
+    let stamps: [[usize; 7]; 3] = [[0, 4, 4, 9, 10, 16, 17], [1, 1, 6, 6, 12, 13, 20], [0, 3, 8, 8, 9, 15, 21]];
+    for (a, b) in A_B_WINDOWS.into_iter().chain([(9, 12)]) {
+        let interval = bounded(a, b);
+        for ts in stamps {
+            for known in 0u32..1 << 7 {
+                for clean in [0, 2, 4] {
+                    let mut obs = ObservationSequence::new(TimestampLookup::Given);
+                    for tp in (0..7).filter(|tp| known & (1 << tp) != 0) {
+                        obs.name(&TimeMessage { lo: tp, hi: tp, ts: ts[tp] });
+                    }
+                    if clean > 0 {
+                        obs.clean_up_tp(clean - 1);
+                    }
+                    decides_alike(&mut obs, interval, &format!("timestamps {ts:?}, known {known:#b}, clean-up below {clean}"), &mut dead);
+                }
+            }
+        }
+        for lookup in LOOKUPS {
+            for seed in 0..300u64 {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let mut steps = history(&mut rng, lookup, 12);
+                let at = rng.random_range(0..=steps.len());
+                steps.insert(at, Op::Clean(rng.random_range(0..12)));
+                let mut obs = ObservationSequence::new(lookup);
+                for (step, op) in steps.iter().enumerate() {
+                    match *op {
+                        Op::Name(lo, hi, ts) => obs.name(&TimeMessage { lo, hi, ts }),
+                        Op::Clean(frontier) if frontier > 0 => obs.clean_up_tp(frontier - 1),
+                        _ => {}
+                    }
+                    decides_alike(&mut obs, interval, &format!("step {step} of {steps:?}"), &mut dead);
+                }
+            }
+        }
+    }
+    eprintln!("dead members answered with the first: {dead:?}");
+    for lookup in LOOKUPS {
+        assert!(dead.get(&("EVENTUALLY", format!("{lookup:?}"))).is_some_and(|n| *n > 10_000), "{lookup:?}: {dead:?}");
+    }
+    assert!(dead.get(&("ONCE", format!("{:?}", TimestampLookup::Given))).is_some_and(|n| *n > 10_000), "{dead:?}");
+}
+
+/// The positions parked ONCE [a,b] betas can still be placed at, read a
+/// timestamp span at a time (`parked_reaches`), hold back the same runs as
+/// the positions each member can be placed at: for every run of positions on
+/// a grid, some pair of either list meets it exactly when some pair of the
+/// other does. And the earliest parked EVENTUALLY [a,b] beta without a
+/// timestamp, read a span at a time, is the one a walk over every member
+/// finds. After every step of 400 random scripts per window and lookup.
+#[test]
+fn parked_readers_read_a_span_at_a_time() {
+    let holds = |reaches: &[(usize, usize)], lo: usize, hi: usize| reaches.iter().any(|&(first, last)| first <= hi && lo <= last);
+    let mut checked = 0;
+    for (a, b) in A_B_WINDOWS {
+        let interval = bounded(a, b);
+        for lookup in LOOKUPS {
+            for seed in 0..400u64 {
+                let script = random_script::<OnceBetween>(lookup, seed, 12);
+                let mut once: Instance<OnceBetween> = Instance::new(lookup, interval, Path::Ranges);
+                let mut eventually: Instance<EventuallyBetween> = Instance::new(lookup, interval, Path::Ranges);
+                for op in &script {
+                    once.step(op);
+                    eventually.step(op);
+                    let by_span = parked_reaches(&once.subject.parked, interval, &mut once.obs);
+                    let by_member: Vec<(usize, usize)> =
+                        once.subject.parked.members().map(|(tp, ())| parked_reach(tp, interval, &mut once.obs)).collect();
+                    for lo in 0..20 {
+                        for hi in lo..22 {
+                            assert_eq!(
+                                holds(&by_span, lo, hi),
+                                holds(&by_member, lo, hi),
+                                "ONCE {interval:?} under {lookup:?}, seed {seed}, [{lo}, {hi}]: {by_span:?} against {by_member:?} after {script:?}"
+                            );
+                        }
+                    }
+                    let first_without_timestamp =
+                        eventually.subject.parked.members().map(|(tp, ())| tp).find(|tp| parked_without_timestamp(*tp, &eventually.obs));
+                    assert_eq!(
+                        eventually.subject.first_parked_undated(&mut eventually.obs),
+                        first_without_timestamp,
+                        "EVENTUALLY {interval:?} under {lookup:?}, seed {seed} after {script:?}"
+                    );
+                    checked += usize::from(!once.subject.parked.is_empty()) + usize::from(!eventually.subject.parked.is_empty());
+                }
+            }
+        }
+    }
+    assert!(checked > 10_000, "{checked} states with parked betas");
+}
+
+/// A range of a billion time points goes in in a few steps, below a run far
+/// above it, and a billion parked betas are released at once: under the
+/// identity within the trace, the betas of a range above the trace wait for
+/// their timestamps and park as one run, which a clean-up keeps; the time
+/// message that names them places every one (EVENTUALLY: drops those whose
+/// timestamp lies below a), and they go in as one run. Its positions are
+/// those the per-point path emits for the same script on forty time points,
+/// scaled up.
+#[test]
+fn windows_a_b_take_a_billion_time_points_in_few_steps() {
+    const N: usize = 1_000_000_000;
+    // a run far above, which the range does not reach
+    let prior = [Op::Data(0, vec![Single(2 * N)])];
+    // a range of `n` betas above the trace, a clean-up, and the time message
+    // that names them and the time points their windows reach, `reach` above
+    let released = |n: usize, reach: usize| {
+        [Op::Name(0, 0, 0), Op::Data(0, vec![Multiple(1, n)]), Op::Clean(0), Op::Name(1, n + reach, 1)]
+    };
+    let positions = |out: &Emitted| out.iter().map(|(_, r)| r.end.saturating_sub(r.start)).sum::<usize>();
+    for (a, b) in A_B_WINDOWS {
+        let interval = bounded(a, b);
+        for (name, steps) in [
+            ("ONCE", steps_on_a_billion::<OnceBetween>(interval, &prior)),
+            ("EVENTUALLY", steps_on_a_billion::<EventuallyBetween>(interval, &prior)),
+        ] {
+            for (lookup, steps) in steps {
+                let most = if lookup == TimestampLookup::Given { 10 } else { 200 };
+                assert!(steps < most, "{name} [{a},{b}] under {lookup:?}: {steps} steps");
+            }
+        }
+        // ONCE places every beta, with the positions a to b above it;
+        // EVENTUALLY drops the betas below a and places the others, with the
+        // positions down to 0
+        let lookup = TimestampLookup::IdentityInTrace;
+        let once_emitted = |n: usize| n + b - a;
+        let eventually_emitted = |n: usize| n - a + 1;
+        assert_eq!(compare::<OnceBetween>("ONCE", lookup, interval, &released(40, b)).emitted, once_emitted(40));
+        assert_eq!(compare::<EventuallyBetween>("EVENTUALLY", lookup, interval, &released(40, 0)).emitted, eventually_emitted(40));
+        let mut once: Instance<OnceBetween> = Instance::new(lookup, interval, Path::Ranges);
+        let mut eventually: Instance<EventuallyBetween> = Instance::new(lookup, interval, Path::Ranges);
+        let (once_script, eventually_script) = (released(N, b), released(N, 0));
+        for (once_op, eventually_op) in once_script[..3].iter().zip(&eventually_script[..3]) {
+            assert!(once.step(once_op).is_empty() && eventually.step(eventually_op).is_empty(), "{once_op:?}");
+        }
+        assert_eq!((once.subject.parked.len(), eventually.subject.parked.len()), (N, N));
+        let once_out = once.step(&once_script[3]);
+        let eventually_out = eventually.step(&eventually_script[3]);
+        assert_eq!(positions(&once_out), once_emitted(N), "ONCE [{a},{b}]: {once_out:?}");
+        assert_eq!(positions(&eventually_out), eventually_emitted(N), "EVENTUALLY [{a},{b}]: {eventually_out:?}");
+        let (once_key, eventually_key) = (&once.subject, &eventually.subject);
+        assert!(once_key.parked.is_empty() && eventually_key.parked.is_empty(), "[{a},{b}]");
+        assert_eq!((once_key.satisfactions.len(), eventually_key.satisfactions.len()), (1, 1), "[{a},{b}]");
     }
 }
 

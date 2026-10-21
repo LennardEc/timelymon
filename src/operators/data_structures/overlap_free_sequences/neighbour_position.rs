@@ -15,10 +15,9 @@ use crate::core::run::Run;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::runs::fold::{meets_found, Branch, Meets};
 use crate::operators::data_structures::runs::parked::{Parked, Probe};
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, Alike, AlikeKind, RangeInsert};
+use crate::operators::data_structures::runs::range_insert::{alike_run_by_run, insert_ranges, Alike, AlikeKind, RangeInsert};
 use crate::operators::data_structures::runs::record::RunKey;
 use crate::timeunits::TimeInterval;
-use crate::types::TransmissionRange;
 use std::ops::Range;
 
 /// A key whose beta holds a single position, that of its neighbour.
@@ -65,18 +64,14 @@ pub(crate) trait NeighbourPosition: Sized {
     }
 
     /// The parked betas from the range's start up to its end, both included,
-    /// are released an alike run at a time ([`alike_probes`]), and the placed
-    /// ones go in as the ranges they form, ascending.
+    /// are released an alike run at a time ([`alike_probes`],
+    /// [`Parked::release_ranges`]), and the range insert takes the placed
+    /// ones.
     fn release_within(&mut self, interval: TimeInterval, obs: &mut ObservationSequence, relevant_tp: Range<usize>) -> Vec<Range<usize>> {
         let Some(members) = self.parked_mut().within(relevant_tp.start, relevant_tp.end) else {
             return Vec::new();
         };
-        let placed: Vec<TransmissionRange> = self
-            .parked_mut()
-            .release(members, |rest: Run, _: &mut ()| alike_probes::<Self>(rest.lo, rest.hi, interval, obs))
-            .into_iter()
-            .map(|(placed, ())| placed.betas.into())
-            .collect();
+        let placed = self.parked_mut().release_ranges(members, alike_run_by_run(alike_probes::<Self>, interval, obs));
         insert_ranges(&mut NeighbourInsert(self), &placed, obs)
     }
 
@@ -84,7 +79,7 @@ pub(crate) trait NeighbourPosition: Sized {
     /// ([`alike_probes`]).
     fn drop_dead(&mut self, obs: &mut ObservationSequence) {
         let interval = self.interval();
-        self.parked_mut().drop_dead(|rest: Run, _: &mut ()| alike_probes::<Self>(rest.lo, rest.hi, interval, obs));
+        self.parked_mut().drop_dead(alike_run_by_run(alike_probes::<Self>, interval, obs));
     }
 }
 

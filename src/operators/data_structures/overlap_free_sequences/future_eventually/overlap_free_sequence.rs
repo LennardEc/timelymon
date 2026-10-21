@@ -1,5 +1,5 @@
-use crate::operators::data_structures::runs::parked::{one_by_one, Parked, Probe};
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint, RangeInsert};
+use crate::operators::data_structures::runs::parked::{Parked, Probe};
+use crate::operators::data_structures::runs::range_insert::{alike_run_by_run, insert_ranges, PerPoint, RangeInsert};
 use crate::operators::data_structures::runs::record::{check_runs, CheckedRuns, Stretch};
 use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleaner::{
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
@@ -7,11 +7,11 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
     band_edge, band_rejects, AGENDA_EDGE_UNBOUNDED,
 };
-use crate::operators::data_structures::observation_sequence::{inside_tp, InfinityIntervals, ObservationSequence};
+use crate::operators::data_structures::observation_sequence::{inside_tp, InfinityIntervals, ObservationSequence, TimestampSpan};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::update_variant_0_b;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_inf::insert_variant_0_inf;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_a_b::{
-    probe, update_variant_a_b,
+    alike_probes, probe, update_variant_a_b,
 };
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_a_inf::{
     insert_variant_a_inf, update_variant_a_inf,
@@ -87,7 +87,7 @@ pub trait OverlapFreeSequencesFuture {
     /// around it narrow its timestamp, and an update can then place it,
     /// reading its own bounds and the dates of the positions in its window
     /// (see `eventually_due::ParkedReads`).
-    fn first_parked_undated(&self, _obs_seq: &ObservationSequence) -> Option<usize> {
+    fn first_parked_undated(&self, _obs_seq: &mut ObservationSequence) -> Option<usize> {
         None
     }
     /// The window's end b for a bounded window, `None` for an unbounded one.
@@ -264,10 +264,11 @@ impl BetaSatisfactionA {
         probe(tp, self.interval, obs_seq)
     }
 
-    /// Drops the parked betas no timestamp still to come can place.
+    /// Drops the parked betas no timestamp still to come can place, probed
+    /// an alike run at a time (`variant_a_b::alike_probes`).
     fn drop_dead_parked(&mut self, obs_seq: &mut ObservationSequence) {
         let interval = self.interval;
-        self.parked.drop_dead(one_by_one(|tp, _| probe(tp, interval, obs_seq)));
+        self.parked.drop_dead(alike_run_by_run(alike_probes, interval, obs_seq));
     }
 }
 
@@ -421,6 +422,12 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         self.checked(out)
     }
 
+    /// An alike run of betas at a time (`RangeInsert` for a `RecordInsert`).
+    fn insert_betas(&mut self, ranges: &[TransmissionRange], obs_seq: &mut ObservationSequence) -> Vec<Range<usize>> {
+        let out = insert_ranges(self, ranges, obs_seq);
+        self.checked(out)
+    }
+
     fn update(
         self: &mut Self,
         obs_seq: &mut ObservationSequence,
@@ -470,12 +477,16 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
         self.parked.first().map(|(p, ())| p)
     }
 
-    /// Below the kept history the sequence answers with its first segment, a
-    /// dated one: a beta there counts as dated.
-    fn first_parked_undated(&self, obs_seq: &ObservationSequence) -> Option<usize> {
-        self.parked.members().map(|(tp, ())| tp).find(|tp| match obs_seq.interval_at(*tp) {
-            InfinityIntervals::Literal(..) => false,
-            segment => inside_tp(&segment, *tp),
+    /// The first member without a timestamp (`parked_without_timestamp`).
+    ///
+    /// The members are read a timestamp span at a time: the members of a span
+    /// read their segments alike, or each has its own number as its
+    /// timestamp, so the first member of a span is without a timestamp
+    /// exactly when every member is.
+    fn first_parked_undated(&self, obs_seq: &mut ObservationSequence) -> Option<usize> {
+        self.parked.runs().iter().find_map(|run| {
+            let spans: Vec<TimestampSpan> = obs_seq.timestamp_spans(run.betas.lo, run.betas.hi).collect();
+            spans.into_iter().map(|span| span.tps.lo).find(|tp| parked_without_timestamp(*tp, obs_seq))
         })
     }
 
@@ -505,6 +516,18 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
     fn band_reject(&self, lower: usize, upper: usize) -> bool {
         band_rejects(&self.satisfactions, self.min_tp, self.max_tp, lower, upper)
             && self.parked.band_rejects(lower, upper)
+    }
+}
+
+/// Whether the parked beta at `tp` is without a timestamp: the sequence
+/// knows its time point only as lying inside a segment of time points, not
+/// with a timestamp of its own. Below the kept history the sequence answers
+/// with its first segment, which lies above the time point: a beta there
+/// counts as having a timestamp.
+pub(crate) fn parked_without_timestamp(tp: usize, obs_seq: &ObservationSequence) -> bool {
+    match obs_seq.interval_at(tp) {
+        InfinityIntervals::Literal(..) => false,
+        segment => inside_tp(&segment, tp),
     }
 }
 
