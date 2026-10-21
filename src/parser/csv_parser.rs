@@ -266,16 +266,11 @@ pub struct ScannedTpTs {
 /// columns, so it must agree with the full parser on the tp and ts of every
 /// line the full parser accepts.
 pub fn scan_tp_ts(line: &str) -> Option<ScannedTpTs> {
-    fn fact_prefix(s: &str) -> IResult<&str, (&str, Option<&str>), nom::error::Error<&str>> {
+    fn fact_prefix(s: &str) -> IResult<&str, (usize, Option<usize>), nom::error::Error<&str>> {
         let (remaining, _) = fact_name(s)?;
         tp_ts_fields(remaining)
     }
     if let Ok((_, (tp, ts))) = fact_prefix(line) {
-        let tp = tp.parse::<usize>().ok()?;
-        let ts = match ts {
-            Some(t) => Some(t.parse::<usize>().ok()?),
-            None => None,
-        };
         return Some(ScannedTpTs { tp, ts, fact: true });
     }
     match parse_timestamp_line(line) {
@@ -590,9 +585,10 @@ fn fact_name(s: &str) -> IResult<&str, &str, nom::error::Error<&str>> {
 }
 
 /// `tp=<n>[, ts=<n>]` and the spaces after each part: the time point and
-/// timestamp fields of a fact line, and the whole of a timestamp line. The
-/// numbers as written.
-fn tp_ts_fields(s: &str) -> IResult<&str, (&str, Option<&str>), nom::error::Error<&str>> {
+/// timestamp fields of a fact line, and the whole of a timestamp line. A
+/// number beyond usize makes the line an error, as any field that cannot be
+/// read does.
+fn tp_ts_fields(s: &str) -> IResult<&str, (usize, Option<usize>), nom::error::Error<&str>> {
     let (remaining, _) = tag("tp")(s)?;
     let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = char('=')(remaining)?;
@@ -611,19 +607,27 @@ fn tp_ts_fields(s: &str) -> IResult<&str, (&str, Option<&str>), nom::error::Erro
         Ok((remaining, ts))
     })
     .parse(remaining)?;
-    Ok((remaining, (tp, ts)))
+    // The numbers are converted once both fields are read: inside the `opt`
+    // a timestamp beyond usize would read as no timestamp, and `ts=<n>` would
+    // go on to the arguments.
+    let number = |digits: &str| {
+        digits
+            .parse::<usize>()
+            .map_err(|_| nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::MapRes)))
+    };
+    Ok((remaining, (number(tp)?, ts.map(number).transpose()?)))
 }
 
 /// A timestamp line `tp=<n>, ts=<n>`: a fact line's time point and timestamp
 /// fields with no predicate name before them and nothing after them. The
-/// timestamp is required, and both numbers fit a usize.
+/// timestamp is required.
 fn parse_timestamp_line(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
     let (remaining, _) = step_prefix(s)?;
     let (remaining, (tp, ts)) = tp_ts_fields(remaining)?;
     let (remaining, _) = eof(remaining)?;
-    match (tp.parse::<usize>(), ts.map(str::parse::<usize>)) {
-        (Ok(tp), Some(Ok(ts))) => Ok((remaining, ParserReturn::Timestamp(tp, ts))),
-        _ => Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Digit))),
+    match ts {
+        Some(ts) => Ok((remaining, ParserReturn::Timestamp(tp, ts))),
+        None => Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Digit))),
     }
 }
 
@@ -698,7 +702,6 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
     let (remaining, command) = fact_name(s)?;
     // tp, and ts (optional)
     let (remaining, (tp, ts)) = tp_ts_fields(remaining)?;
-    let ts: Option<usize> = ts.map(|s| s.parse::<usize>().unwrap());
 
     let (remaining, has_args) = opt(char(',')).parse(remaining)?;
 
@@ -716,11 +719,7 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
                 nom::error::ErrorKind::Eof,
             )));
         }
-        let x = ParserReturn::Data(
-            tp.parse::<usize>().unwrap(),
-            ts,
-            build_fact_args(command, args),
-        );
+        let x = ParserReturn::Data(tp, ts, build_fact_args(command, args));
         Ok((remaining, x))
     } else {
         if !remaining.is_empty() {
@@ -729,11 +728,7 @@ fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
                 nom::error::ErrorKind::Eof,
             )));
         }
-        let x = ParserReturn::Data(
-            tp.parse::<usize>().unwrap(),
-            ts,
-            build_fact_args(command, vec![]),
-        );
+        let x = ParserReturn::Data(tp, ts, build_fact_args(command, vec![]));
         Ok((remaining, x))
     }
 }
@@ -1500,6 +1495,8 @@ mod scan_tp_ts_tests {
             "tp=6",
             "tp=6, ts=11, x=1",
             "tp=18446744073709551616, ts=1",
+            "A, tp=1, ts=18446744073709551616",
+            "A, tp=18446744073709551616",
         ];
         for line in lines {
             let full = match parser_extended_wrapper(line) {
@@ -1563,6 +1560,25 @@ mod timestamp_line_tests {
         ] {
             assert!(matches!(parser_extended_wrapper(line), ParserReturn::Error(_)), "`{line}`");
         }
+    }
+
+    /// A fact line whose time point or timestamp is a number beyond usize is
+    /// an error, as a timestamp line with one is, also with arguments after
+    /// it; the largest usize reads.
+    #[test]
+    fn a_fact_line_with_a_number_beyond_usize_is_an_error() {
+        for line in [
+            "A, tp=1, ts=18446744073709551616",
+            "A, tp=18446744073709551616",
+            "A, tp=18446744073709551616, ts=1, x0=1, x1=1",
+            "A, tp=1, ts=99999999999999999999, x0=1, x1=1",
+        ] {
+            assert!(matches!(parser_extended_wrapper(line), ParserReturn::Error(_)), "`{line}`");
+        }
+        assert_eq!(
+            parser_extended_wrapper("A, tp=18446744073709551615, ts=18446744073709551615"),
+            ParserReturn::Data(usize::MAX, Some(usize::MAX), Fact("A".to_string(), vec![]))
+        );
     }
 
     /// Fact lines read as before, also those whose predicate name looks like
