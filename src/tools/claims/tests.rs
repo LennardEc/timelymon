@@ -73,6 +73,9 @@ fn elapsed_only() -> GenConfig {
 fn classifies_facts_and_claims() {
     assert_eq!(classify("edit, tp=5, ts=6, a=1"), Line::Data { tp: 5, ts: 6, pred: "edit" });
     assert_eq!(classify("12'edit, tp=5, ts=6"), Line::Data { tp: 5, ts: 6, pred: "edit" });
+    // the predicate name as the monitor reads it
+    assert_eq!(classify("edit , tp=5, ts=6"), Line::Data { tp: 5, ts: 6, pred: "edit" });
+    assert_eq!(classify("2fa, tp=5, ts=6"), Line::Data { tp: 5, ts: 6, pred: "2fa" });
     assert_eq!(classify("edit, tp=5"), Line::Untimed { tp: 5 });
     // a timestamp line names its time point and timestamp, with no predicate
     assert_eq!(classify("tp=5, ts=6"), Line::Data { tp: 5, ts: 6, pred: "" });

@@ -270,10 +270,11 @@ pub enum Line<'a> {
     Other,
 }
 
-/// Classifies a line with the monitor's own grammar.
+/// Classifies a line with the monitor's own grammar, its predicate name
+/// included.
 pub fn classify(line: &str) -> Line<'_> {
     match scan_tp_ts(line) {
-        Some(ScannedTpTs { tp, ts: Some(ts), fact }) => Line::Data { tp, ts, pred: if fact { predicate(line) } else { "" } },
+        Some(ScannedTpTs { tp, ts: Some(ts), pred }) => Line::Data { tp, ts, pred: pred.unwrap_or("") },
         Some(ScannedTpTs { tp, ts: None, .. }) => Line::Untimed { tp },
         None => match parse_claim_line(line) {
             Ok(Some(c)) => Line::Claim(c),
@@ -281,17 +282,6 @@ pub fn classify(line: &str) -> Line<'_> {
             Err(why) => Line::Refused(why),
         },
     }
-}
-
-fn strip_step_prefix(s: &str) -> &str {
-    match s.find('\'') {
-        Some(i) if i > 0 && s[..i].bytes().all(|b| b.is_ascii_digit()) => s[i + 1..].trim_start(),
-        _ => s,
-    }
-}
-
-fn predicate(line: &str) -> &str {
-    strip_step_prefix(line.split(',').next().unwrap_or("").trim()).trim()
 }
 
 /// The claim on a line, read by the monitor's own line parser: `Ok(None)` for

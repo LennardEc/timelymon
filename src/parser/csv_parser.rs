@@ -248,14 +248,16 @@ pub fn apply_signature_to_fact(
     Ok(())
 }
 
-/// The time point and timestamp of a data line as [`scan_tp_ts`] reads them.
+/// The time point, timestamp and predicate name of a data line as
+/// [`scan_tp_ts`] reads them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScannedTpTs {
+pub struct ScannedTpTs<'a> {
     pub tp: usize,
     pub ts: Option<usize>,
-    /// A fact line (`<name>, tp=..`); false for a timestamp line (`tp=x,
+    /// The predicate name of a fact line (`<name>, tp=..`), as the fact the
+    /// full parser builds is named; `None` for a timestamp line (`tp=x,
     /// ts=y`), which carries no fact.
-    pub fact: bool,
+    pub pred: Option<&'a str>,
 }
 
 /// The `<name>, tp=<n>[, ts=<n>]` prefix of a fact line, or a whole timestamp
@@ -263,18 +265,19 @@ pub struct ScannedTpTs {
 /// for those fields, without building the fact. `None` for watermark and
 /// elapse lines, blank lines and anything the full parser would reject at the
 /// prefix. Used by claim_gen (`tools::claims`) to read a trace's tp/ts
-/// columns, so it must agree with the full parser on the tp and ts of every
-/// line the full parser accepts.
-pub fn scan_tp_ts(line: &str) -> Option<ScannedTpTs> {
-    fn fact_prefix(s: &str) -> IResult<&str, (usize, Option<usize>), nom::error::Error<&str>> {
-        let (remaining, _) = fact_name(s)?;
-        tp_ts_fields(remaining)
+/// columns and predicate names, so it must agree with the full parser on the
+/// tp, ts and name of every line the full parser accepts.
+pub fn scan_tp_ts(line: &str) -> Option<ScannedTpTs<'_>> {
+    fn fact_prefix(s: &str) -> IResult<&str, (&str, (usize, Option<usize>)), nom::error::Error<&str>> {
+        let (remaining, name) = fact_name(s)?;
+        let (remaining, fields) = tp_ts_fields(remaining)?;
+        Ok((remaining, (name, fields)))
     }
-    if let Ok((_, (tp, ts))) = fact_prefix(line) {
-        return Some(ScannedTpTs { tp, ts, fact: true });
+    if let Ok((_, (name, (tp, ts)))) = fact_prefix(line) {
+        return Some(ScannedTpTs { tp, ts, pred: Some(name) });
     }
     match parse_timestamp_line(line) {
-        Ok((_, ParserReturn::Timestamp(tp, ts))) => Some(ScannedTpTs { tp, ts: Some(ts), fact: false }),
+        Ok((_, ParserReturn::Timestamp(tp, ts))) => Some(ScannedTpTs { tp, ts: Some(ts), pred: None }),
         _ => None,
     }
 }
@@ -564,24 +567,25 @@ fn parser_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&st
 }
 
 /// The spaces and the step-counter prefix (`12'`) a fact or timestamp line
-/// may start with.
+/// may start with. Digits are a step counter only when the quote follows
+/// them: in `2fa, tp=0` they belong to the predicate name.
 fn step_prefix(s: &str) -> IResult<&str, (), nom::error::Error<&str>> {
     let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = opt(digit1).parse(remaining)?;
-    let (remaining, _) = opt(tag("'")).parse(remaining)?;
+    let (remaining, _) = opt((digit0, char('\''))).parse(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
     Ok((remaining, ()))
 }
 
 /// A fact line up to its time point: the step-counter prefix, the predicate
-/// name as written and the comma after it, with the spaces around them.
+/// name and the comma after it, with the spaces around them. The name is
+/// everything before the comma but the spaces before it: `A , tp=0` is a
+/// fact of `A`.
 fn fact_name(s: &str) -> IResult<&str, &str, nom::error::Error<&str>> {
     let (remaining, _) = step_prefix(s)?;
     let (remaining, name) = take_until(",")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
     let (remaining, _) = char(',')(remaining)?;
     let (remaining, _) = multispace0(remaining)?;
-    Ok((remaining, name))
+    Ok((remaining, name.trim_end_matches([' ', '\t', '\r', '\n'])))
 }
 
 /// `tp=<n>[, ts=<n>]` and the spaces after each part: the time point and
@@ -1469,11 +1473,12 @@ mod elapsed_tests {
 #[cfg(test)]
 mod scan_tp_ts_tests {
     use super::{parser_extended_wrapper, scan_tp_ts, ParserReturn, ScannedTpTs};
+    use crate::parser::formula_syntax_tree::Formula::Fact;
 
-    /// The scanner must report exactly the tp/ts the full parser reports for
-    /// every line the full parser accepts, fact or timestamp line, and nothing
-    /// for lines it rejects at the prefix (watermarks, elapses, blanks,
-    /// garbage, malformed timestamp lines).
+    /// The scanner must report exactly the tp/ts and predicate name the full
+    /// parser reports for every line the full parser accepts, fact or
+    /// timestamp line, and nothing for lines it rejects at the prefix
+    /// (watermarks, elapses, blanks, garbage, malformed timestamp lines).
     #[test]
     fn scanner_agrees_with_full_parser() {
         let lines = [
@@ -1497,11 +1502,14 @@ mod scan_tp_ts_tests {
             "tp=18446744073709551616, ts=1",
             "A, tp=1, ts=18446744073709551616",
             "A, tp=18446744073709551616",
+            "A , tp=1",
+            "2fa, tp=1",
         ];
         for line in lines {
-            let full = match parser_extended_wrapper(line) {
-                ParserReturn::Data(tp, ts, _) => Some(ScannedTpTs { tp, ts, fact: true }),
-                ParserReturn::Timestamp(tp, ts) => Some(ScannedTpTs { tp, ts: Some(ts), fact: false }),
+            let full = parser_extended_wrapper(line);
+            let full = match &full {
+                ParserReturn::Data(tp, ts, Fact(name, _)) => Some(ScannedTpTs { tp: *tp, ts: *ts, pred: Some(name.as_str()) }),
+                ParserReturn::Timestamp(tp, ts) => Some(ScannedTpTs { tp: *tp, ts: Some(*ts), pred: None }),
                 _ => None,
             };
             assert_eq!(scan_tp_ts(line), full, "line `{line}`");
@@ -1579,6 +1587,26 @@ mod timestamp_line_tests {
             parser_extended_wrapper("A, tp=18446744073709551615, ts=18446744073709551615"),
             ParserReturn::Data(usize::MAX, Some(usize::MAX), Fact("A".to_string(), vec![]))
         );
+    }
+
+    /// A predicate name is read without the spaces around it and without the
+    /// step counter before it; digits are a step counter only when the quote
+    /// follows them, so those of `2fa` belong to the name.
+    #[test]
+    fn a_predicate_name_is_read_without_spaces_and_step_counter() {
+        for (line, name) in [
+            ("A , tp=1", "A"),
+            ("  A\t, tp=1, ts=2, x0=1", "A"),
+            ("12'A, tp=1", "A"),
+            ("12' A , tp=1", "A"),
+            ("2fa, tp=1", "2fa"),
+            ("2fa , tp=1, ts=2", "2fa"),
+        ] {
+            assert!(
+                matches!(parser_extended_wrapper(line), ParserReturn::Data(1, _, Fact(n, _)) if n == name),
+                "`{line}`"
+            );
+        }
     }
 
     /// Fact lines read as before, also those whose predicate name looks like
