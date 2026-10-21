@@ -1,6 +1,7 @@
-//! One measured process: `/usr/bin/time -l -o <file> <monitor> <args>` in its own
-//! process group, its stdin fed as the lane says (`Feed`), its stdout read into
-//! a `VerdictMultiset` while it runs, its stderr in a file, and a deadline after
+//! One measured process: `<meter> <monitor> <args>` (`Meter::command`: `time -l`
+//! on macOS, `perf stat` around GNU time on Linux) in its own process group,
+//! its stdin fed as the lane says (`Feed`), its stdout read into a
+//! `VerdictMultiset` while it runs, its stderr in a file, and a deadline after
 //! which the group gets SIGTERM and, 5 s later, SIGKILL.
 
 use std::ffi::OsString;
@@ -8,18 +9,16 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::lanes::Feed;
-use super::timing::TimeL;
+use super::timing::{Meter, TimeL};
 use crate::tools::deadline::{signal_group, Deadline, Stop, Waited};
 use crate::tools::prefixed::strip_due_prefix;
 use crate::tools::verdicts::{M1Stats, VerdictMultiset};
 
-/// The resource meter every process runs under.
-pub const TIME_BIN: &str = "/usr/bin/time";
 /// The driver's `event-count` response delimiter, matched ASCII
 /// case-insensitively (`response_collection.rs` `contains_delimiter`); TimelyMon
 /// `-l` prints `Event count N` after every input line.
@@ -28,10 +27,6 @@ pub const LOCKSTEP_DELIMITER: &str = "event count";
 const KILL_GRACE: Duration = Duration::from_secs(5);
 /// How often the deadline wait looks at the process.
 const POLL: Duration = Duration::from_millis(50);
-/// `/usr/bin/time`'s note when the measured command died of a signal; it then
-/// exits with 128 + the signal.
-const TIME_ABNORMAL: &str = "command terminated abnormally";
-
 /// What to run and where its files go.
 #[derive(Clone, Debug)]
 pub struct ProcessSpec {
@@ -41,7 +36,7 @@ pub struct ProcessSpec {
     pub input: PathBuf,
     pub feed: Feed,
     pub timeout: Duration,
-    /// `time -l -o` target.
+    /// The meter's output file (`Meter::command`).
     pub time_file: PathBuf,
     /// The process's stderr; removed after a clean run that wrote nothing to it.
     pub stderr_file: PathBuf,
@@ -56,19 +51,19 @@ pub struct FeedReport {
     pub error: Option<String>,
 }
 
-/// How the process ended, as `/usr/bin/time`'s status tells it.
+/// How the process ended, as the meter's status tells it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Termination {
-    /// Exit code of `/usr/bin/time` (the monitor's code, or 128 + its signal).
+    /// Exit code of the meter (the monitor's code, or 128 + its signal).
     pub exit: Option<i32>,
-    /// The signal that ended the monitor (or `/usr/bin/time` itself).
+    /// The signal that ended the monitor (or the meter itself).
     pub signal: Option<i32>,
 }
 
 impl Termination {
-    /// A signal that ended `time` itself, or the monitor's signal from `time`'s
-    /// 128 + N exit with its "command terminated abnormally" note.
-    fn of(status: Option<ExitStatus>, stderr_tail: &str) -> Termination {
+    /// A signal that ended the meter itself, or the monitor's signal from the
+    /// meter's 128 + N exit with its signal note (`Meter::SIGNAL_NOTE`).
+    fn of(status: Option<ExitStatus>, note: &str) -> Termination {
         let Some(status) = status else {
             return Termination::default();
         };
@@ -76,7 +71,7 @@ impl Termination {
             return Termination { exit: None, signal: Some(signal) };
         }
         match status.code() {
-            Some(code) if code > 128 && stderr_tail.contains(TIME_ABNORMAL) => {
+            Some(code) if code > 128 && note.contains(Meter::SIGNAL_NOTE) => {
                 Termination { exit: Some(code), signal: Some(code - 128) }
             }
             exit => Termination { exit, signal: None },
@@ -117,7 +112,7 @@ impl ProcessOutcome {
     pub fn notes(&self) -> String {
         let mut notes: Vec<String> = Vec::new();
         if self.timed_out {
-            // `/usr/bin/time` is in the terminated group, so it usually writes no figures.
+            // The meter is in the terminated group, so it usually writes no figures.
             notes.push("timed out: the process group was terminated".to_string());
         }
         if let Err(e) = &self.time {
@@ -210,8 +205,7 @@ impl ProcessRun {
     /// the spawn for a file feed; a streamed feed's input is opened right after
     /// it (an error then terminates the spawned group).
     pub fn start(spec: &ProcessSpec) -> io::Result<ProcessRun> {
-        let mut cmd = Command::new(TIME_BIN);
-        cmd.arg("-l").arg("-o").arg(&spec.time_file).arg(&spec.binary).args(&spec.args);
+        let mut cmd = Meter::command(&spec.time_file, &spec.binary, &spec.args);
         cmd.process_group(0);
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::from(File::create(&spec.stderr_file)?));
@@ -239,11 +233,15 @@ impl ProcessRun {
     pub fn finish(mut self) -> ProcessOutcome {
         let waited = self.wait_with_deadline();
         let PipeResults { verdicts, feed } = self.pipes.join();
-        let termination = Termination::of(waited.status, &stderr_tail(&self.spec.stderr_file));
+        let mut note = stderr_tail(&self.spec.stderr_file);
+        if let Some(file) = Meter::note_file(&self.spec.time_file) {
+            note.push_str(&std::fs::read_to_string(file).unwrap_or_default());
+        }
+        let termination = Termination::of(waited.status, &note);
         let mut outcome = ProcessOutcome {
             termination,
             timed_out: waited.timed_out,
-            time: TimeL::read(&self.spec.time_file),
+            time: Meter::read(&self.spec.time_file),
             verdicts,
             feed,
             stderr_kept: None,
@@ -275,7 +273,7 @@ fn read_verdicts<R: BufRead>(r: R) -> VerdictsRead {
 }
 
 
-/// The last 4 KiB of the stderr file (where `time` writes its note).
+/// The last 4 KiB of the stderr file (where BSD time writes its note).
 fn stderr_tail(path: &Path) -> String {
     let Ok(mut f) = File::open(path) else {
         return String::new();
@@ -541,7 +539,7 @@ mod tests {
         let t = |exit, signal| Termination { exit, signal };
         assert_eq!(Termination::of(exited(0), ""), t(Some(0), None));
         assert!(Termination::of(exited(0), "").clean());
-        let abnormal = Termination::of(exited(134), "time: command terminated abnormally\n");
+        let abnormal = Termination::of(exited(134), &format!("time: {}\n", Meter::SIGNAL_NOTE));
         assert_eq!(abnormal, t(Some(134), Some(6)));
         assert!(!abnormal.clean());
         assert_eq!(Termination::of(exited(134), ""), t(Some(134), None));

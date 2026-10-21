@@ -563,7 +563,7 @@ impl ReportDir {
         &self.dir
     }
 
-    /// `time/<stem>.time`, the `time -l -o` target of one process.
+    /// `time/<stem>.time`, the meter's output file of one process.
     pub fn time_file(&self, stem: &str) -> PathBuf {
         self.dir.join("time").join(format!("{stem}.time"))
     }
