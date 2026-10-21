@@ -214,7 +214,8 @@ fn schedule_fed(trace: &super::Trace, s: &super::Schedule) -> Fed {
 /// ooo-epoch, ooo-tuple and delay (normal), seeds 0..20, and the cell
 /// `<order>/first/epoch` with file ELAPSED claims filtered out: the delivered
 /// (tp, facts) sequence, the watermark positions and the pre-feed order equal
-/// the historical harness's.
+/// the historical harness's. A fixture with a timestamp line is left out: the
+/// frozen harness predates timestamp lines and cannot read one.
 #[test]
 fn historical_cells_equal_the_frozen_harness() {
     use super::super::cell::{Cell, ClaimMode, TsPlacement};
@@ -222,6 +223,10 @@ fn historical_cells_equal_the_frozen_harness() {
     use super::{Schedule, ScheduleKnobs};
     let knobs = ScheduleKnobs::default();
     for path in tracked_fixtures() {
+        let segments = parse_file_to_segments(path.clone()).unwrap();
+        if segments.iter().any(|s| matches!(s, Segment::Timestamp(..))) {
+            continue;
+        }
         let trace = super::Trace::read(&TraceSource::new(path.clone()), &[]).unwrap().without_elapsed_claims();
         let tp_sorted = trace
             .units()

@@ -454,6 +454,22 @@ pub(crate) fn tracked_fixtures() -> Vec<PathBuf> {
     out
 }
 
+/// `data/OpenBugs/soak_flake_168.csv` without the timestamp line of its tp 37,
+/// written to `path` and read back: tp 37 then has neither facts nor a
+/// timestamp and exists only through its claim, between tp 36 (timestamp 47)
+/// and tp 38 (timestamp 50).
+#[cfg(test)]
+pub(crate) fn soak_without_tp_37_timestamp(path: &Path) -> Trace {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv");
+    let text = std::fs::read_to_string(file).unwrap();
+    let line = "tp=37, ts=49\n";
+    assert_eq!(text.matches(line).count(), 1, "soak_flake_168.csv gives tp 37 its timestamp on one line");
+    std::fs::write(path, text.replace(line, "")).unwrap();
+    let trace = Trace::read(&TraceSource::new(path.to_path_buf()), &[]).unwrap();
+    assert_eq!(trace.point_of_tp(37).map(|p| trace.points()[p].ts), Some(None));
+    trace
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -962,8 +962,8 @@ mod tests {
 
     /// Every point gets its ELAPSED claim, those without a timestamp too: a
     /// point whose fact line carries no `ts=` once its fact is delivered, and
-    /// soak_flake_168's tp 37, which has neither facts nor a timestamp, from
-    /// the start.
+    /// tp 37 of soak_flake_168 without its timestamp line, which then has
+    /// neither facts nor a timestamp, from the start.
     #[test]
     fn points_without_a_timestamp_are_claimed() {
         let path = std::env::temp_dir().join(format!("verify_sched_{}_no_ts.csv", std::process::id()));
@@ -982,8 +982,8 @@ mod tests {
             .collect();
         assert_eq!(shape, ["F0", ">ELAPSED 0<", "F1", ">ELAPSED 1<", "F2", ">ELAPSED 2<"]);
 
-        let soak = fixtures().into_iter().find(|t| t.source().path.ends_with("soak_flake_168.csv")).unwrap();
-        assert_eq!(soak.point_of_tp(37).map(|p| soak.points()[p].ts), Some(None));
+        let soak_path = std::env::temp_dir().join(format!("verify_sched_{}_soak_no_ts.csv", std::process::id()));
+        let soak = crate::tools::verify::trace::soak_without_tp_37_timestamp(&soak_path);
         let knobs = ScheduleKnobs { claim_lag_max: 3, ..ScheduleKnobs::default() };
         for key in ["in-order/first/elapsed", "ooo-tuple/late/both", "reverse/shuffled/islands"] {
             let (s, _) = Schedule::build(&soak, &Cell::parse(key).unwrap(), &knobs, 5, None);

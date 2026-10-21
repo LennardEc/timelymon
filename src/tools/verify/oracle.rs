@@ -918,7 +918,7 @@ pub fn apply_unbounded_translation(monpoly_formula: &str, spec: Option<&str>, bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::verify::trace::TraceSource;
+    use crate::tools::verify::trace::{soak_without_tp_37_timestamp, TraceSource};
     use crate::tools::verdicts::CanonicalVerdict;
     use std::collections::BTreeSet;
 
@@ -1266,8 +1266,7 @@ mod tests {
         let dir = scratch("given");
         let file = dir.join("oracle.txt");
         fs::write(&file, "@0 (time point 0): (1,1)\n").unwrap();
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv");
-        let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
+        let trace = soak_without_tp_37_timestamp(&dir.join("soak.csv"));
         let completions = Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded);
         let err = CertainVerdicts::given(&file, OracleTpBase::Zero, &trace, &completions, false).unwrap_err();
         assert!(err.contains("1 time point(s) without a timestamp (tp 37)") && err.contains("--oracle-file-is-certain"), "{err}");
@@ -1280,17 +1279,24 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// soak_flake_168's tp 37 exists only through its claim: it lies between
-    /// tp 36 (timestamp 47) and tp 38 (timestamp 50), so it has four
-    /// completions.
+    /// soak_flake_168 gives every time point its timestamp, tp 37 by a
+    /// timestamp line, so it has one completion. Without that line, tp 37
+    /// exists only through its claim: it lies between tp 36 (timestamp 47) and
+    /// tp 38 (timestamp 50), so it has four completions.
     #[test]
-    fn soak_flake_168_has_four_completions() {
+    fn soak_flake_168_has_four_completions_without_the_timestamp_of_tp_37() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv");
-        let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
+        let full = Trace::read(&TraceSource::new(path), &[]).unwrap();
+        assert_eq!(full.point_of_tp(37).map(|p| full.points()[p].ts), Some(Some(49)));
+        let one = Completions::of(&full, OracleTpBase::Zero, IntervalHorizon::Unbounded);
+        assert_eq!((one.open_time_points(), one.number()), (vec![], CompletionCount::Finite(1)));
+        let dir = scratch("four");
+        let trace = soak_without_tp_37_timestamp(&dir.join("soak.csv"));
         let completions = Completions::of(&trace, OracleTpBase::Zero, IntervalHorizon::Unbounded);
         assert_eq!((completions.open_time_points(), completions.number()), (vec![37], CompletionCount::Finite(4)));
         let given: Vec<Vec<(usize, usize)>> = completions.map(|c| c.open().to_vec()).collect();
         assert_eq!(given, [[(37, 47)], [(37, 48)], [(37, 49)], [(37, 50)]]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn verdicts(text: &str) -> VerdictMultiset {
@@ -1326,8 +1332,9 @@ mod tests {
     /// `generate` runs VeriMon once per completion, caches each run under
     /// its own key and intersects them. The
     /// stand-in VeriMon prints, at every time point, `(0)` and 1000 plus the
-    /// time point's timestamp, so only soak_flake_168's tp 37 has uncertain
-    /// verdicts, one per timestamp it can take.
+    /// time point's timestamp, so on soak_flake_168 without the timestamp of
+    /// its tp 37 only tp 37 has uncertain verdicts, one per timestamp it can
+    /// take.
     #[test]
     fn generate_runs_every_completion_and_caches_each() {
         let dir = scratch("generate");
@@ -1342,8 +1349,7 @@ mod tests {
         let mut perm = fs::metadata(&verimon).unwrap().permissions();
         std::os::unix::fs::PermissionsExt::set_mode(&mut perm, 0o755);
         fs::set_permissions(&verimon, perm).unwrap();
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/OpenBugs/soak_flake_168.csv");
-        let trace = Trace::read(&TraceSource::new(path), &[]).unwrap();
+        let trace = soak_without_tp_37_timestamp(&dir.join("soak.csv"));
         let sig = PathBuf::from("data/Linear/sig.sig");
         let spec = OracleSpec {
             monpoly_formula: "A(x,y)",

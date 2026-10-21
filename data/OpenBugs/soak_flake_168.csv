@@ -226,4 +226,5 @@ A, tp=24, ts=26, x0=2, x1=0
 B, tp=24, ts=26, x0=1, x1=0
 C, tp=24, ts=26, x0=2, x1=2
 >ELAPSED 24<
+tp=37, ts=49
 >ELAPSED 37<
