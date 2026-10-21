@@ -11,7 +11,7 @@ use crate::operators::future_temporal::until_due::{dedup_window, file_or_lower_a
 use crate::dataflow_constructor::dataflow_constructor::{MonitorReturn, MonitorStream, TimeStream};
 use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
-use crate::types::{OperatorOptions, Valuation, TDataTime, flatten_transmission_ranges, TransmissionRange, get_last};
+use crate::types::{OperatorOptions, Valuation, TDataTime, TransmissionRange, get_last_elem};
 use crate::types::TDataTime::TimePoint;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::Literal;
@@ -19,7 +19,6 @@ use crate::operators::data_structures::observation_sequence::TimeMode::Future;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::init_overlap_free_future_neg_until;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{init_overlap_free_partial_future, OverlapFreePartialSequencesFuture};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::{init_overlap_free_future_eventually, init_overlap_free_future_next, OverlapFreeSequencesFuture};
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
 use crate::operators::operator_templates::future_operators_template::FutureOperatorTemplates;
@@ -1000,21 +999,18 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                // one aggregate insert per beta
-                                let beta = |tp, obs: &mut ObservationSequence| {
-                                    let vals = pseq.insert_beta(&tuple, tp, obs);
-                                    if !vals.is_empty() {
-                                        let val_key =
-                                            reorder_agg_attributes(&tuple, &group_by_indices);
-                                        let cst = tuple[term_index].clone();
-                                        aggreg
-                                            .entry(val_key)
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(cst, vals);
-                                    }
-                                    Vec::new()
-                                };
-                                insert_ranges(&mut PerPoint(beta), &sats, &mut obs_seq);
+                                // One aggregate insert per record: the term goes in
+                                // at every position the record's betas emitted, once
+                                // per emission.
+                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
+                                if !vals.is_empty() {
+                                    let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
+                                    let cst = tuple[term_index].clone();
+                                    aggreg
+                                        .entry(val_key)
+                                        .or_insert(GroupAggregationSeqs::init(agg_f))
+                                        .insert(cst, vals);
+                                }
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), old_u.is_none(), &mut obs_seq);
                                                             // Index maintenance (slot = agenda edge).
                                 if agenda_on {
@@ -2046,11 +2042,6 @@ let owed: Vec<TDataTime>;
 
         // Only bounded [a,b] parks betas whose history the prune keeps.
         let parks = interval.get_start() > 0 && !interval.is_infinite();
-        let truncation_fn = if interval.is_infinite() {
-            get_last
-        } else {
-            flatten_transmission_ranges
-        };
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
@@ -2227,10 +2218,13 @@ let owed: Vec<TDataTime>;
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
                                 let marks = window_marks(beta_sats.as_ref());
-                                let vals = truncation_fn(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| beta_sats.insert_beta(tp, &mut obs_seq))
-                                    .collect::<Vec<Range<usize>>>();
+                                // An unbounded window takes the record by its last
+                                // beta; a bounded one takes every beta of it.
+                                let vals = if interval.is_infinite() {
+                                    beta_sats.insert_beta(get_last_elem(&sats), &mut obs_seq)
+                                } else {
+                                    beta_sats.insert_betas(&sats, &mut obs_seq)
+                                };
                                 // A new key is filed under its first run's window; an
                                 // older beta can arrive after the key was filed and
                                 // lowers it. Finite windows only.

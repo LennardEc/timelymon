@@ -185,22 +185,6 @@ pub fn get_last_elem(vec: &Vec<TransmissionRange>) -> usize {
     }
 }
 
-pub fn get_last(vec: Vec<TransmissionRange>) -> Vec<usize> {
-    match vec.last().unwrap() {
-        Single(b) | Multiple(_, b) => {
-            vec![*b]
-        }
-    }
-}
-
-pub fn get_first(vec: Vec<TransmissionRange>) -> Vec<usize> {
-    match vec.first().unwrap() {
-        Single(b) | Multiple(b, _) => {
-            vec![*b]
-        }
-    }
-}
-
 impl PartialEq for TransmissionRange {
     fn eq(&self, other: &Self) -> bool {
         match self {

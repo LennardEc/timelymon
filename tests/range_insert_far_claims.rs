@@ -13,9 +13,10 @@
 //!
 //! Here so far: PREVIOUS and NEXT; ONCE and EVENTUALLY with an interval
 //! [0,b] and with an interval that has no end; SINCE, UNTIL, NOT SINCE and
-//! NOT UNTIL with an interval that starts at 0; and the alphas of NOT SINCE
-//! and NOT UNTIL. Not yet: the operators that still take their betas one by
-//! one.
+//! NOT UNTIL with an interval that starts at 0; the alphas of NOT SINCE and
+//! NOT UNTIL; and the aggregations over ONCE, SINCE, UNTIL and EVENTUALLY with
+//! an interval [0,b]. Not yet: the operators that still take their betas one
+//! by one.
 
 mod common;
 
@@ -80,6 +81,19 @@ fn range_inserts_take_a_claim_ten_billion_time_points_away_in_constant_memory() 
         ("(NOT A(x0,x0)) UNTIL [0,3] x0 = 1", on("(1)", &[(0, FAR)]), on("(1)", &[(4, FAR)])),
         ("(NOT (ONCE [0,*) A(x0,x1))) SINCE [0,*) B(x0,x1)", on("(1,1)", &[(0, 0)]), on("(1,1)", &[(FAR, FAR)])),
         ("(NOT x0 = 1) UNTIL [1,3] A(x0,x0)", vec![], vec![]),
+        ("c <- CNT x0 ONCE [0,3] x0 = 1", on("(1)", &[(0, FAR)]), on("(1)", &[(4, FAR)])),
+        ("c <- CNT x0 (A(x0,x0) SINCE [0,3] x0 = 1)", on("(1)", &[(0, FAR)]), on("(1)", &[(4, FAR)])),
+        ("c <- CNT x0 (A(x0,x0) UNTIL [0,3] x0 = 1)", on("(1)", &[(0, FAR)]), on("(1)", &[(4, FAR)])),
+        // By group, over betas that hold from their fact on: a record reaches
+        // the aggregation as one range up to the claim. On 124b30c5, where the
+        // aggregations still took a record one beta at a time, the inputs with
+        // the fact at 0 stop these four at the memory limit (ONCE, EVENTUALLY)
+        // or the time limit (SINCE, UNTIL); they pass since the aggregations
+        // take a record whole.
+        ("c <- CNT x0; x1 ONCE [0,3] (ONCE [0,*) A(x0,x1))", on("(1,1)", &[(0, FAR)]), on("(1,1)", &[(FAR, FAR)])),
+        ("c <- CNT x0; x1 ((ONCE [0,*) A(x0,x1)) SINCE [0,3] (ONCE [0,*) B(x0,x1)))", on("(1,1)", &[(0, FAR)]), on("(1,1)", &[(FAR, FAR)])),
+        ("c <- CNT x0; x1 (A(x0,x1) UNTIL [0,3] (ONCE [0,*) B(x0,x1)))", on("(1,1)", &[(0, FAR)]), on("(1,1)", &[(FAR, FAR)])),
+        ("c <- CNT x0; x1 EVENTUALLY [0,3] (ONCE [0,*) A(x0,x1))", on("(1,1)", &[(0, FAR)]), on("(1,1)", &[(FAR - 3, FAR)])),
     ];
     far_claims(cases, &["--tp-eq-ts"]);
 }

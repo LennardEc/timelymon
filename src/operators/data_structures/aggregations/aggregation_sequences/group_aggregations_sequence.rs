@@ -2068,4 +2068,149 @@ mod test {
             }
         }
     }
+
+    /// The aggregations add the term of a record in one insert, at the
+    /// positions that inserting the record's betas whole emitted: every
+    /// position as often as the betas one by one emitted it, maybe in other
+    /// ranges, with empty and reversed ones among them, in an answer that is
+    /// non-empty exactly when one of the betas' answers is. That leaves the
+    /// groups that one insert per beta, of each non-empty answer, leaves.
+    /// Random records into two groups under the six aggregation functions,
+    /// with releases between them that drop the groups they empty, as the
+    /// operators do: after every step both ways keep the same groups, with
+    /// the same aggregates and released sets, and emit the same verdicts.
+    #[test]
+    fn one_aggregate_insert_per_record_equals_one_per_beta() {
+        use crate::building_blocks::fast_hash::FastMap as HashMap;
+        use crate::operators::data_structures::runs::range_insert::emitted_multiset;
+        use crate::parser::formula_syntax_tree::Constant;
+        use rand::rngs::StdRng;
+        use rand::seq::SliceRandom;
+        use rand::{RngExt, SeedableRng};
+        use std::collections::BTreeMap;
+        use std::ops::Range;
+
+        type Groups = BTreeMap<i64, GroupAggregationSeqs>;
+
+        // An aggregation's insert: a non-empty answer files its group.
+        fn insert(groups: &mut Groups, group: i64, agg_f: AggFunc, term: &Constant, vals: Vec<Range<usize>>) {
+            if !vals.is_empty() {
+                groups.entry(group).or_insert(GroupAggregationSeqs::init(agg_f)).insert(term.clone(), vals);
+            }
+        }
+
+        // A range without a position: empty or reversed.
+        fn no_position(rng: &mut StdRng) -> Range<usize> {
+            let at = rng.random_range(0..16);
+            at + rng.random_range(0..3)..at
+        }
+
+        // One beta's answer: nothing, or one or two ranges, most of them with
+        // positions.
+        fn answer(rng: &mut StdRng) -> Vec<Range<usize>> {
+            if rng.random_bool(0.25) {
+                return Vec::new();
+            }
+            (0..rng.random_range(1..=2))
+                .map(|_| {
+                    if rng.random_bool(0.7) {
+                        let lo = rng.random_range(0..16);
+                        lo..lo + rng.random_range(1..=4)
+                    } else {
+                        no_position(rng)
+                    }
+                })
+                .collect()
+        }
+
+        // The answer of the record whose betas answered `answers`: their
+        // positions, as often as they emit them, each layer of that multiset
+        // as its runs cut at random points, the ranges in random order and
+        // ranges without a position among them; non-empty exactly when one of
+        // `answers` is.
+        fn whole(rng: &mut StdRng, answers: &[Vec<Range<usize>>]) -> Vec<Range<usize>> {
+            if answers.iter().all(Vec::is_empty) {
+                return Vec::new();
+            }
+            let mut left = emitted_multiset(&answers.concat());
+            let mut out = Vec::new();
+            while !left.is_empty() {
+                let layer: Vec<usize> = left.keys().copied().collect();
+                let mut lo = layer[0];
+                for w in layer.windows(2) {
+                    if w[1] != w[0] + 1 || rng.random_bool(0.3) {
+                        out.push(lo..w[0] + 1);
+                        lo = w[1];
+                    }
+                }
+                out.push(lo..layer[layer.len() - 1] + 1);
+                left.retain(|_, n| {
+                    *n -= 1;
+                    *n > 0
+                });
+            }
+            out.shuffle(rng);
+            if out.is_empty() || rng.random_bool(0.3) {
+                let at = rng.random_range(0..=out.len());
+                out.insert(at, no_position(rng));
+            }
+            out
+        }
+
+        for agg_f in [
+            AggFunc::Cnt,
+            AggFunc::Sum,
+            AggFunc::Min,
+            AggFunc::Max,
+            AggFunc::Med,
+            AggFunc::Avg,
+        ] {
+            for seed in 0..300 {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let mut per_beta = Groups::new();
+                let mut per_record = Groups::new();
+                for step in 0..30 {
+                    let at = format!("{agg_f:?} seed {seed} step {step}");
+                    let (mut by_beta, mut by_record) = (HashMap::default(), HashMap::default());
+                    match rng.random_range(0..10) {
+                        0..=6 => {
+                            let group = rng.random_range(0..2);
+                            let term = Int(rng.random_range(0..3));
+                            let answers: Vec<Vec<Range<usize>>> =
+                                (0..rng.random_range(1..=4)).map(|_| answer(&mut rng)).collect();
+                            let whole = whole(&mut rng, &answers);
+                            for vals in answers {
+                                insert(&mut per_beta, group, agg_f, &term, vals);
+                            }
+                            insert(&mut per_record, group, agg_f, &term, whole);
+                        }
+                        7 => {
+                            let up_to = rng.random_range(0..18);
+                            for (groups, out) in [(&mut per_beta, &mut by_beta), (&mut per_record, &mut by_record)] {
+                                groups.retain(|g, a| a.release(up_to, vec![Int(*g)], out) == CleanUp::Keep);
+                            }
+                        }
+                        _ => {
+                            let from: usize = rng.random_range(0..18);
+                            let up_to = (from + rng.random_range(0..6)).saturating_sub(1);
+                            for (groups, out) in [(&mut per_beta, &mut by_beta), (&mut per_record, &mut by_record)] {
+                                groups.retain(|g, a| a.release_range(from, up_to, vec![Int(*g)], out) == CleanUp::Keep);
+                            }
+                        }
+                    }
+                    assert_eq!(fmt_results(by_record), fmt_results(by_beta), "{at}: verdicts");
+                    assert_eq!(
+                        per_record.keys().collect::<Vec<_>>(),
+                        per_beta.keys().collect::<Vec<_>>(),
+                        "{at}: groups"
+                    );
+                    for (group, a) in per_beta.iter_mut() {
+                        let b = per_record.get_mut(group).unwrap();
+                        assert_eq!(debug_result(&mut b.sats), debug_result(&mut a.sats), "{at}: aggregates of group {group}");
+                        assert_eq!(b.released, a.released, "{at}: released set of group {group}");
+                    }
+                }
+            }
+        }
+    }
 }

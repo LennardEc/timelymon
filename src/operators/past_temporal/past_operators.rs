@@ -10,8 +10,7 @@ use crate::parser::formula_syntax_tree::{AggFunc, Constant};
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime::TimePoint;
 use crate::types::{
-    flatten_transmission_ranges, get_first, get_first_and_last, get_last_elem, OperatorOptions,
-    TDataTime, TransmissionRange, Valuation,
+    get_first_and_last, get_last_elem, OperatorOptions, TDataTime, TransmissionRange, Valuation,
 };
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
@@ -25,7 +24,6 @@ use crate::operators::data_structures::observation_sequence::{InfinityIntervalsR
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::init_overlap_free_partial_neg_since;
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
-use crate::operators::data_structures::runs::range_insert::{insert_ranges, PerPoint};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
@@ -72,6 +70,23 @@ fn erosion_anchor_ts(obs_seq: &mut ObservationSequence, region_lo: usize) -> Opt
         .checked_sub(1)
         .and_then(|below| resolved_ts(obs_seq, below))
         .or_else(|| resolved_ts(obs_seq, region_lo))
+}
+
+/// A record of ONCE's operand goes into its key's structure: under a bounded
+/// window every beta of it, an alike run at a time where the structure has
+/// range rules (`insert_betas`); under an unbounded window its first beta
+/// alone. Returns the positions emitted.
+fn insert_once_record(
+    beta: &mut dyn OverlapFreeSequencesPast,
+    interval: TimeInterval,
+    sats: &Vec<TransmissionRange>,
+    obs_seq: &mut ObservationSequence,
+) -> Vec<Range<usize>> {
+    if interval.is_infinite() {
+        beta.insert_beta(get_first_and_last(sats).0, obs_seq)
+    } else {
+        beta.insert_betas(sats, obs_seq)
+    }
 }
 
 /// The past temporal operators' owed antichain on a gapped input: one bounded
@@ -1292,21 +1307,18 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                // one aggregate insert per beta
-                                let beta = |tp, obs: &mut ObservationSequence| {
-                                    let vals = pseq.insert_beta(&tuple, tp, obs);
-                                    if !vals.is_empty() {
-                                        let val_key =
-                                            reorder_agg_attributes(&tuple, &group_by_indices);
-                                        let cst = tuple[term_index].clone();
-                                        aggreg
-                                            .entry(val_key)
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(cst, vals);
-                                    }
-                                    Vec::new()
-                                };
-                                insert_ranges(&mut PerPoint(beta), &sats, &mut obs_seq);
+                                // One aggregate insert per record: the term goes in
+                                // at every position the record's betas emitted, once
+                                // per emission.
+                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
+                                if !vals.is_empty() {
+                                    let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
+                                    let cst = tuple[term_index].clone();
+                                    aggreg
+                                        .entry(val_key)
+                                        .or_insert(GroupAggregationSeqs::init(agg_f))
+                                        .insert(cst, vals);
+                                }
                                 // A new key is filed; a beta moves an existing
                                 // key's window down by its own subscriber's items
                                 // alone.
@@ -1744,22 +1756,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                // one aggregate insert per beta
-                                let beta = |tp, obs: &mut ObservationSequence| {
-                                    let vals = pseq.insert_beta(&tuple, tp, obs);
-                                    if !vals.is_empty() {
-                                        let cst = tuple[term_index].clone();
-                                        aggreg
-                                            .entry(reorder_agg_attributes(
-                                                &tuple,
-                                                &group_by_indices,
-                                            ))
-                                            .or_insert(GroupAggregationSeqs::init(agg_f))
-                                            .insert(cst, vals);
-                                    }
-                                    Vec::new()
-                                };
-                                insert_ranges(&mut PerPoint(beta), &sats, &mut obs_seq);
+                                // One aggregate insert per record: the term goes in
+                                // at every position the record's betas emitted, once
+                                // per emission.
+                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
+                                if !vals.is_empty() {
+                                    let cst = tuple[term_index].clone();
+                                    aggreg
+                                        .entry(reorder_agg_attributes(&tuple, &group_by_indices))
+                                        .or_insert(GroupAggregationSeqs::init(agg_f))
+                                        .insert(cst, vals);
+                                }
                                 // A new key is filed; a beta moves an existing
                                 // key's window down by its own subscriber's items
                                 // alone.
@@ -2595,11 +2602,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 let beta = betas.get_mut(&tuple).unwrap();
 
-                                // unify by removing get_last and first
-                                let (insert_tp, _) = get_first_and_last(&sats);
-
                                 beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
-                                let vals = beta.insert_beta(insert_tp, &mut obs_seq);
+                                let vals = insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq);
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple, vals, &mut results);
                                 }
@@ -2695,12 +2699,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // Groups that a time walk inserted into without merging (see insert_unmerged).
         let mut unmerged_groups: Vec<Valuation> = Vec::new();
 
-        let truncation_fn = if interval.is_infinite() {
-            get_first
-        } else {
-            flatten_transmission_ranges
-        };
-
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
 
@@ -2784,10 +2782,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let beta = betas.get_mut(&tuple).unwrap();
                                 beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
                                 let before = once_due::mark(beta.as_ref());
-                                let vals = truncation_fn(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| beta.insert_beta(tp, &mut obs_seq))
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq);
                                 if let Some(due) = due.as_mut() {
                                     if is_new {
                                         due.file(tuple.clone(), beta.as_ref(), &mut obs_seq);
@@ -3012,11 +3007,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // that call DO benefit and keep their agendas (since_agg 6.9x,
         // eventually_agg 1.17x measured).
 
-        let truncation_fn = if interval.is_infinite() {
-            get_first
-        } else {
-            flatten_transmission_ranges
-        };
         // The time input is safe; the data port carries the feedback (the
         // constructor builds this operator only then). Its summary and role
         // follow from where the window starts.
@@ -3115,10 +3105,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 let beta = betas.get_mut(&tuple).unwrap();
                                 beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
                                 let (old_min, old_max, old_n) = beta.min_max_len();
-                                let vals = truncation_fn(sats)
-                                    .into_iter()
-                                    .flat_map(|tp| beta.insert_beta(tp, &mut obs_seq))
-                                    .collect::<Vec<Range<usize>>>();
+                                let vals = insert_once_record(beta.as_mut(), interval, &sats, &mut obs_seq);
 
                                 let (new_min, new_max, new_n) = beta.min_max_len();
                                 state_cleaner
