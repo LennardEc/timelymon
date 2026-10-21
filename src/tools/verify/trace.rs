@@ -76,8 +76,9 @@ impl TraceSource {
     }
 }
 
-/// One time point: its number, its timestamp (from its facts; `None` = the
-/// trace gives it none) and its facts in file order.
+/// One time point: its number, its timestamp (from its fact lines or a
+/// timestamp line; `None` = the trace gives it none) and its facts in file
+/// order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TracePoint {
     pub tp: usize,
@@ -95,9 +96,10 @@ pub struct FactSpan {
 
 /// A delivery unit as `parse_file_to_segments` groups lines: consecutive file
 /// lines of one tp. A WATERMARK line closes the current unit and keeps it even
-/// when it is empty (a carrier); ELAPSED lines do not close units; at the end
-/// of the file the open unit is kept unless no fact followed the last
-/// WATERMARK. A carrier before any fact has no point.
+/// when it is empty (a carrier); a timestamp line closes it and keeps it only
+/// when it holds a fact; ELAPSED lines do not close units; at the end of the
+/// file the open unit is kept unless no fact followed the last WATERMARK or
+/// timestamp line. A carrier before any fact has no point.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unit {
     pub point: Option<u32>,
@@ -129,7 +131,8 @@ pub struct FileClaim {
 
 pub struct Trace {
     /// Sorted by tp. Includes the points that exist only through a file
-    /// ELAPSED claim (no facts, no timestamp).
+    /// ELAPSED claim (no facts, no timestamp) and those that exist only
+    /// through a timestamp line (no facts).
     points: Vec<TracePoint>,
     units: Vec<Unit>,
     claims: Vec<FileClaim>,
@@ -202,7 +205,7 @@ impl Trace {
     /// Reads at most `src.prefix_lines` lines, each parsed by the monitor's own
     /// line parser. The signature is applied per fact; a fact it rejects is an
     /// error (verify inputs must be clean), as is a line that does not parse or
-    /// that the parser refuses, a time point whose facts give two timestamps
+    /// that the parser refuses, a time point whose lines give two timestamps
     /// and timestamps that decrease along tp.
     pub fn read(src: &TraceSource, sig: &[PredSig]) -> Result<Trace, String> {
         let file = File::open(&src.path).map_err(|e| format!("cannot open {}: {e}", src.path.display()))?;
@@ -212,7 +215,9 @@ impl Trace {
         let mut units: Vec<Unit> = Vec::new();
         let mut claims: Vec<FileClaim> = Vec::new();
         let mut open: Option<OpenUnit> = None;
-        let mut last_is_wm = false;
+        // The open unit was closed by a WATERMARK or a timestamp line, and no
+        // fact came after it.
+        let mut closed = false;
         let limit = src.prefix_lines.unwrap_or(usize::MAX);
         for (no, line) in BufReader::new(file).lines().take(limit).enumerate() {
             let raw = line.map_err(|e| format!("{}: {e}", at(no)))?;
@@ -237,7 +242,19 @@ impl Trace {
                         }
                     }
                     table.points[point as usize].facts.push(fact);
-                    last_is_wm = false;
+                    closed = false;
+                }
+                ParserReturn::Timestamp(tp, ts) => {
+                    let point = table.point(tp);
+                    table.set_ts(point, ts).map_err(|e| format!("{}: {e}", at(no)))?;
+                    if let Some(o) = open.as_mut() {
+                        let end = table.len_of(o.point);
+                        if end > o.start {
+                            units.push(Unit { point: Some(o.point), facts: o.start..end });
+                        }
+                        o.start = end;
+                    }
+                    closed = true;
                 }
                 ParserReturn::Watermark(w) => {
                     match open.as_mut() {
@@ -249,7 +266,7 @@ impl Trace {
                         None => units.push(Unit { point: None, facts: 0..0 }),
                     }
                     claims.push(FileClaim { units_before: units.len() as u32, claim: ClaimLine::Watermark(w) });
-                    last_is_wm = true;
+                    closed = true;
                 }
                 ParserReturn::Elapsed(tp) => {
                     table.point(tp);
@@ -264,14 +281,14 @@ impl Trace {
                 }
             }
         }
-        if !last_is_wm {
+        if !closed {
             match open {
                 Some(o) => units.push(Unit { point: Some(o.point), facts: o.start..table.len_of(o.point) }),
                 None => units.push(Unit { point: None, facts: 0..0 }),
             }
         }
         if table.points.is_empty() {
-            return Err(format!("{} has no facts and no ELAPSED claims", src.path.display()));
+            return Err(format!("{} has no facts, timestamp lines or ELAPSED claims", src.path.display()));
         }
 
         // Points in tp order; units follow their points.
@@ -318,20 +335,21 @@ impl Trace {
         self.tp_eq_ts
     }
 
-    /// Under `--tp-eq-ts`, the trace's first and last time point: those of its
-    /// facts. The flag promises timestamp = time point for every time point
-    /// from the lowest to the highest one the input names, so every time point
-    /// in between has its number as timestamp: one without a fact line, one
-    /// only a claim names and one whose fact lines carry no `ts=` included.
-    /// The trace is the same in every cell only when no claim names a time
-    /// point outside the facts' (an ELAPSED, or an advancing WATERMARK w, which
-    /// names w - 1): the cells that feed the file's claims would otherwise
-    /// have a longer trace than the others. `Err` names that claim, or a fact
-    /// line whose timestamp is not its time point, which the flag drops.
+    /// Under `--tp-eq-ts`, the trace's first and last time point: those its
+    /// fact and timestamp lines name, which every cell delivers. The flag
+    /// promises timestamp = time point for every time point from the lowest to
+    /// the highest one the input names, so every time point in between has its
+    /// number as timestamp: one without a line, one only a claim names and one
+    /// whose fact lines carry no `ts=` included. The trace is the same in
+    /// every cell only when no claim names a time point outside those (an
+    /// ELAPSED, or an advancing WATERMARK w, which names w - 1): the cells that
+    /// feed the file's claims would otherwise have a longer trace than the
+    /// others. `Err` names that claim, or a fact or timestamp line whose
+    /// timestamp is not its time point, which the flag drops.
     pub fn tp_eq_ts_domain(&self) -> Result<(usize, usize), String> {
-        let mut facts = self.points.iter().filter(|p| !p.facts.is_empty()).map(|p| p.tp);
-        let first = facts.next().ok_or("the trace has no facts")?;
-        let last = facts.last().unwrap_or(first);
+        let mut named = self.points.iter().filter(|p| !p.facts.is_empty() || p.ts.is_some()).map(|p| p.tp);
+        let first = named.next().ok_or("the trace has no fact or timestamp lines")?;
+        let last = named.last().unwrap_or(first);
         if let Some(p) = self.points.iter().find(|p| p.ts.is_some_and(|ts| ts != p.tp)) {
             return Err(format!("tp {} has timestamp {}", p.tp, p.ts.unwrap()));
         }
@@ -351,7 +369,9 @@ impl Trace {
                     ClaimLine::Elapsed(tp) => format!(">ELAPSED {tp}<"),
                     ClaimLine::Watermark(w) => format!(">WATERMARK {w}<"),
                 };
-                return Err(format!("the file's {spelled} names tp {named}, outside the facts' tps {first}..={last}"));
+                return Err(format!(
+                    "the file's {spelled} names tp {named}, outside the fact and timestamp lines' tps {first}..={last}"
+                ));
             }
         }
         Ok((first, last))
@@ -395,7 +415,7 @@ impl Trace {
     /// exist only through them: what `parse_file_to_segments` sees.
     #[cfg(test)]
     pub(crate) fn without_elapsed_claims(&self) -> Trace {
-        let keep: Vec<bool> = self.points.iter().map(|p| !p.facts.is_empty()).collect();
+        let keep: Vec<bool> = self.points.iter().map(|p| !p.facts.is_empty() || p.ts.is_some()).collect();
         let mut rank = vec![None; self.points.len()];
         let mut next = 0u32;
         for (i, k) in keep.iter().enumerate() {
@@ -404,7 +424,7 @@ impl Trace {
                 next += 1;
             }
         }
-        let points = self.points.iter().filter(|p| !p.facts.is_empty()).cloned().collect();
+        let points = self.points.iter().zip(&keep).filter(|(_, k)| **k).map(|(p, _)| p.clone()).collect();
         let units = self
             .units
             .iter()
@@ -451,40 +471,72 @@ mod tests {
         assert_eq!(first_ts_regression([(0, 0), (3, 2), (5, 2)]), None);
     }
 
-    /// The unit list equals `parse_file_to_segments`' Seg list (tp, fact
-    /// count, carriers), and the WATERMARK positions its Epochs, on every
-    /// tracked fixture.
+    /// The unit list of the file at `path` equals `parse_file_to_segments`'
+    /// Seg list (tp, fact count, carriers), and the WATERMARK positions its
+    /// Epochs; its timestamp segments are the timestamps of the trace's
+    /// points without facts and of those whose fact lines carry none.
+    fn assert_units_match_parse_file_to_segments(path: &Path) {
+        let trace = Trace::read(&TraceSource::new(path.to_path_buf()), &[]).unwrap_or_else(|e| panic!("{e}"));
+        let mut want_units = Vec::new();
+        let mut want_epochs = Vec::new();
+        let mut stamped = Vec::new();
+        for seg in parse_file_to_segments(path.to_path_buf()).unwrap_or_else(|e| panic!("{}: {e}", path.display())) {
+            match seg {
+                Segment::Seg(tp, _, facts) => want_units.push((tp, facts)),
+                Segment::Epoch(w) => want_epochs.push((want_units.len(), w)),
+                Segment::Timestamp(tp, ts) => stamped.push((tp, ts)),
+            }
+        }
+        let got_units: Vec<(usize, Vec<Formula>)> = trace
+            .units()
+            .iter()
+            .map(|u| match u.span() {
+                Some(span) => (trace.point(span.point).tp, trace.facts(&span).to_vec()),
+                None => (u.point.map_or(0, |p| trace.point(p).tp), Vec::new()),
+            })
+            .collect();
+        assert_eq!(got_units, want_units, "{}", path.display());
+        let got_epochs: Vec<(usize, i64)> = trace
+            .file_claims()
+            .iter()
+            .filter_map(|c| match c.claim {
+                ClaimLine::Watermark(w) => Some((c.units_before as usize, w)),
+                ClaimLine::Elapsed(_) => None,
+            })
+            .collect();
+        assert_eq!(got_epochs, want_epochs, "{}", path.display());
+        for (tp, ts) in stamped {
+            let p = &trace.points()[trace.point_of_tp(tp).unwrap()];
+            assert_eq!(p.ts, Some(ts), "{}: tp {tp}", path.display());
+        }
+    }
+
+    /// On every tracked fixture.
     #[test]
     fn units_match_parse_file_to_segments() {
         for path in tracked_fixtures() {
-            let trace = Trace::read(&TraceSource::new(path.clone()), &[]).unwrap_or_else(|e| panic!("{e}"));
-            let mut want_units = Vec::new();
-            let mut want_epochs = Vec::new();
-            for seg in parse_file_to_segments(path.clone()).unwrap_or_else(|e| panic!("{}: {e}", path.display())) {
-                match seg {
-                    Segment::Seg(tp, _, facts) => want_units.push((tp, facts)),
-                    Segment::Epoch(w) => want_epochs.push((want_units.len(), w)),
-                }
-            }
-            let got_units: Vec<(usize, Vec<Formula>)> = trace
-                .units()
-                .iter()
-                .map(|u| match u.span() {
-                    Some(span) => (trace.point(span.point).tp, trace.facts(&span).to_vec()),
-                    None => (u.point.map_or(0, |p| trace.point(p).tp), Vec::new()),
-                })
-                .collect();
-            assert_eq!(got_units, want_units, "{}", path.display());
-            let got_epochs: Vec<(usize, i64)> = trace
-                .file_claims()
-                .iter()
-                .filter_map(|c| match c.claim {
-                    ClaimLine::Watermark(w) => Some((c.units_before as usize, w)),
-                    ClaimLine::Elapsed(_) => None,
-                })
-                .collect();
-            assert_eq!(got_epochs, want_epochs, "{}", path.display());
+            assert_units_match_parse_file_to_segments(&path);
         }
+    }
+
+    /// A timestamp line gives its time point its timestamp, a point of its
+    /// own when no fact names it, and closes the open unit as
+    /// `parse_file_to_segments` closes its segment.
+    #[test]
+    fn timestamp_lines_give_points_their_timestamps() {
+        let p = write_tmp(
+            "stamped.csv",
+            "A, tp=0, ts=0, x0=1\nA, tp=1, x0=1\ntp=1, ts=5\nA, tp=1, x0=2\ntp=2, ts=7\nB, tp=1, x0=3\n\
+             >WATERMARK 3<\ntp=3, ts=9\n>WATERMARK 4<\ntp=4, ts=9\n",
+        );
+        assert_units_match_parse_file_to_segments(&p);
+        let t = Trace::read(&TraceSource::new(p), &[]).unwrap();
+        let pts: Vec<(usize, Option<usize>, usize)> = t.points().iter().map(|p| (p.tp, p.ts, p.facts.len())).collect();
+        assert_eq!(pts, vec![(0, Some(0), 1), (1, Some(5), 3), (2, Some(7), 0), (3, Some(9), 0), (4, Some(9), 0)]);
+        let units: Vec<(Option<u32>, Range<u32>)> = t.units().iter().map(|u| (u.point, u.facts.clone())).collect();
+        assert_eq!(units, vec![(Some(0), 0..1), (Some(1), 0..1), (Some(1), 1..2), (Some(1), 2..3), (Some(1), 3..3)]);
+        let err = Trace::read(&TraceSource::new(write_tmp("stamped_twice.csv", "A, tp=1, ts=1, x0=1\ntp=1, ts=2\n")), &[]);
+        assert!(err.err().unwrap().contains("two timestamps"));
     }
 
     #[test]
@@ -522,19 +574,24 @@ mod tests {
         assert_eq!(domain("shifted.csv", "A, tp=3, ts=4, x0=1\n"), Err("tp 3 has timestamp 4".into()));
         assert_eq!(
             domain("above.csv", "A, tp=3, ts=3, x0=1\n>WATERMARK 6<\n"),
-            Err("the file's >WATERMARK 6< names tp 5, outside the facts' tps 3..=3".into())
+            Err("the file's >WATERMARK 6< names tp 5, outside the fact and timestamp lines' tps 3..=3".into())
         );
         assert_eq!(
             domain("below.csv", ">WATERMARK 3<\nA, tp=3, ts=3, x0=1\n"),
-            Err("the file's >WATERMARK 3< names tp 2, outside the facts' tps 3..=3".into())
+            Err("the file's >WATERMARK 3< names tp 2, outside the fact and timestamp lines' tps 3..=3".into())
         );
         assert_eq!(
             domain("elapsed_below.csv", ">ELAPSED 1<\nA, tp=3, ts=3, x0=1\n"),
-            Err("the file's >ELAPSED 1< names tp 1, outside the facts' tps 3..=3".into())
+            Err("the file's >ELAPSED 1< names tp 1, outside the fact and timestamp lines' tps 3..=3".into())
         );
         let regressing = "A, tp=3, ts=3, x0=1\n>WATERMARK 4<\n>WATERMARK 2<\nA, tp=4, ts=4, x0=1\n";
         assert_eq!(domain("regressing.csv", regressing), Ok((3, 4)), "a WATERMARK that does not advance names nothing");
-        assert_eq!(domain("claims_only.csv", ">ELAPSED 1<\n"), Err("the trace has no facts".into()));
+        assert_eq!(domain("claims_only.csv", ">ELAPSED 1<\n"), Err("the trace has no fact or timestamp lines".into()));
+        // a timestamp line names its time point as a fact line does
+        let stamped = "tp=2, ts=2\nA, tp=3, ts=3, x0=1\ntp=5, ts=5\n>ELAPSED 4<\n";
+        assert_eq!(domain("stamped.csv", stamped), Ok((2, 5)));
+        assert_eq!(domain("stamped_only.csv", "tp=2, ts=2\n"), Ok((2, 2)));
+        assert_eq!(domain("stamped_off.csv", "A, tp=3, ts=3, x0=1\ntp=4, ts=5\n"), Err("tp 4 has timestamp 5".into()));
     }
 
     #[test]

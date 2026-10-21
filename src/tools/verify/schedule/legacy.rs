@@ -181,6 +181,7 @@ fn legacy_fed(inputs: Vec<Segment>) -> Fed {
                     fed.facts.push((tp, vals));
                 }
             }
+            Segment::Timestamp(..) => panic!("the frozen harness predates timestamp lines"),
         }
     }
     fed

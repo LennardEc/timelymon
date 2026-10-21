@@ -75,12 +75,43 @@ pub struct SourceGuard {
     /// --tp-eq-ts: facts are checked for ts = tp, and these many were not.
     tp_eq_ts: bool,
     tp_ts_mismatches: usize,
+    /// The timestamp lines dropped by the rules that drop facts, counted
+    /// apart from the facts: late ones (`dropped_facts`) and, under
+    /// --tp-eq-ts, those whose timestamp is not their tp (`tp_ts_mismatches`).
+    late_timestamp_lines: usize,
+    timestamp_line_mismatches: usize,
     /// tp -> ts for the still-open region (tp >= watermark). Pruned below the
     /// watermark on advance so the map stays bounded to the live window,
     /// mirroring obs_seq's own GC; the finalized prefix is summarized by a
     /// single `committed_max_ts` lower bound.
     open_ts: BTreeMap<usize, usize>,
     committed_max_ts: Option<usize>,
+}
+
+/// The two kinds of input line that name a time point: a fact line, and a
+/// timestamp line (`tp=x, ts=y`), which carries no fact. The guard admits and
+/// drops both by the same rules; its warnings name the kind, and it counts
+/// the dropped timestamp lines apart from the facts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    Fact,
+    Timestamp,
+}
+
+impl LineKind {
+    fn noun(self) -> &'static str {
+        match self {
+            LineKind::Fact => "fact",
+            LineKind::Timestamp => "timestamp line",
+        }
+    }
+
+    fn plural(self) -> &'static str {
+        match self {
+            LineKind::Fact => "facts",
+            LineKind::Timestamp => "timestamp lines",
+        }
+    }
 }
 
 /// Per-kind cap on individual warnings; violations keep being counted and the
@@ -98,6 +129,8 @@ impl SourceGuard {
             ts_violations: 0,
             tp_eq_ts,
             tp_ts_mismatches: 0,
+            late_timestamp_lines: 0,
+            timestamp_line_mismatches: 0,
             open_ts: BTreeMap::new(),
             committed_max_ts: None,
         }
@@ -207,30 +240,40 @@ impl SourceGuard {
         }
     }
 
-    /// A fact at a tp an elapse already settled (its claim's grace was too
-    /// short): late, like a fact below the watermark, so it is counted with
-    /// those. The caller drops it.
-    pub fn reject_elapsed(&mut self, tp: usize) {
-        self.dropped_facts += 1;
-        if self.dropped_facts <= SOURCE_GUARD_WARN_CAP {
-            eprintln!("warning: fact at already-elapsed tp {tp} — dropped");
-            if self.dropped_facts == SOURCE_GUARD_WARN_CAP {
-                eprintln!("warning: further late facts will be counted silently");
+    /// The count of the late lines of `kind`: below the watermark or at an
+    /// elapsed tp.
+    fn late(&mut self, kind: LineKind) -> &mut usize {
+        match kind {
+            LineKind::Fact => &mut self.dropped_facts,
+            LineKind::Timestamp => &mut self.late_timestamp_lines,
+        }
+    }
+
+    /// A line of `kind` at a tp an elapse already settled (its claim's grace
+    /// was too short): late, like one below the watermark, so it is counted
+    /// with those. The caller drops it.
+    pub fn reject_elapsed(&mut self, kind: LineKind, tp: usize) {
+        let late = self.late(kind);
+        *late += 1;
+        if *late <= SOURCE_GUARD_WARN_CAP {
+            eprintln!("warning: {} at already-elapsed tp {tp} — dropped", kind.noun());
+            if *late == SOURCE_GUARD_WARN_CAP {
+                eprintln!("warning: further late {} will be counted silently", kind.plural());
             }
         }
     }
 
-    /// Fact at `tp`: true = safe to feed; false = below the watermark, drop.
-    pub fn admit_fact(&mut self, tp: usize) -> bool {
+    /// A line of `kind` at `tp`: true = safe to feed; false = below the
+    /// watermark, drop.
+    pub fn admit_line(&mut self, kind: LineKind, tp: usize) -> bool {
         if tp < self.watermark {
-            self.dropped_facts += 1;
-            if self.dropped_facts <= SOURCE_GUARD_WARN_CAP {
-                eprintln!(
-                    "warning: fact at tp {tp} arrived below watermark {} — dropped",
-                    self.watermark
-                );
-                if self.dropped_facts == SOURCE_GUARD_WARN_CAP {
-                    eprintln!("warning: further late facts will be counted silently");
+            let watermark = self.watermark;
+            let late = self.late(kind);
+            *late += 1;
+            if *late <= SOURCE_GUARD_WARN_CAP {
+                eprintln!("warning: {} at tp {tp} arrived below watermark {watermark} — dropped", kind.noun());
+                if *late == SOURCE_GUARD_WARN_CAP {
+                    eprintln!("warning: further late {} will be counted silently", kind.plural());
                 }
             }
             false
@@ -239,17 +282,24 @@ impl SourceGuard {
         }
     }
 
-    /// --tp-eq-ts: true = the fact keeps the promise (its timestamp is its tp,
-    /// or it has none). A fact that breaks it is dropped: its tp would get the
-    /// wrong timestamp, so no verdict could be trusted.
-    pub fn admit_tp_eq_ts(&mut self, tp: usize, ts: Option<usize>) -> bool {
+    /// --tp-eq-ts: true = the line of `kind` keeps the promise (its timestamp
+    /// is its tp, or it has none). One that breaks it is dropped: its tp would
+    /// get the wrong timestamp, so no verdict could be trusted.
+    pub fn admit_tp_eq_ts(&mut self, kind: LineKind, tp: usize, ts: Option<usize>) -> bool {
         match ts {
             Some(ts) if self.tp_eq_ts && ts != tp => {
-                self.tp_ts_mismatches += 1;
-                if self.tp_ts_mismatches <= SOURCE_GUARD_WARN_CAP {
-                    eprintln!("warning: fact at tp {tp} has ts {ts}, but --tp-eq-ts promises ts = tp — dropped");
-                    if self.tp_ts_mismatches == SOURCE_GUARD_WARN_CAP {
-                        eprintln!("warning: further facts with ts != tp will be counted silently");
+                let mismatches = match kind {
+                    LineKind::Fact => &mut self.tp_ts_mismatches,
+                    LineKind::Timestamp => &mut self.timestamp_line_mismatches,
+                };
+                *mismatches += 1;
+                if *mismatches <= SOURCE_GUARD_WARN_CAP {
+                    eprintln!(
+                        "warning: {} at tp {tp} has ts {ts}, but --tp-eq-ts promises ts = tp — dropped",
+                        kind.noun()
+                    );
+                    if *mismatches == SOURCE_GUARD_WARN_CAP {
+                        eprintln!("warning: further {} with ts != tp will be counted silently", kind.plural());
                     }
                 }
                 false
@@ -280,9 +330,19 @@ impl SourceGuard {
                 self.ts_violations
             );
         }
+        if self.timestamp_line_mismatches > 0 {
+            eprintln!(
+                "source guard: {} timestamp line(s) with ts != tp dropped (--tp-eq-ts)",
+                self.timestamp_line_mismatches
+            );
+        }
+        if self.late_timestamp_lines > 0 {
+            eprintln!("source guard: {} late timestamp line(s) dropped", self.late_timestamp_lines);
+        }
     }
 
-    /// The counts `report` summarises, as a value.
+    /// The counts `report` summarises for watermarks and facts, as a value
+    /// (the dropped timestamp lines are summarised on stderr only).
     pub fn counters(&self) -> SourceCounters {
         SourceCounters {
             ignored_watermarks: self.ignored_watermarks,
@@ -296,7 +356,7 @@ impl SourceGuard {
 
 #[cfg(test)]
 mod source_guard_tests {
-    use super::SourceGuard;
+    use super::{LineKind, SourceGuard};
 
     #[test]
     fn regressing_watermark_is_ignored_and_state_keeps_max() {
@@ -307,17 +367,17 @@ mod source_guard_tests {
         assert!(g.admit_watermark(8));
         assert_eq!(g.ignored_watermarks, 1);
         // the refused 3 must not have lowered the guard
-        assert!(!g.admit_fact(7));
+        assert!(!g.admit_line(LineKind::Fact, 7));
     }
 
     #[test]
     fn facts_below_watermark_drop_at_or_above_pass() {
         let mut g = SourceGuard::new(false);
-        assert!(g.admit_fact(0), "no watermark yet: everything passes");
+        assert!(g.admit_line(LineKind::Fact, 0), "no watermark yet: everything passes");
         assert!(g.admit_watermark(4));
-        assert!(!g.admit_fact(3), "below the watermark would panic delayed()");
-        assert!(g.admit_fact(4), "equal to the watermark is legal");
-        assert!(g.admit_fact(9));
+        assert!(!g.admit_line(LineKind::Fact, 3), "below the watermark would panic delayed()");
+        assert!(g.admit_line(LineKind::Fact, 4), "equal to the watermark is legal");
+        assert!(g.admit_line(LineKind::Fact, 9));
         assert_eq!(g.dropped_facts, 1);
     }
 
@@ -325,8 +385,8 @@ mod source_guard_tests {
     fn facts_at_elapsed_tps_count_as_late_not_malformed() {
         let mut g = SourceGuard::new(false);
         assert!(g.admit_watermark(2));
-        assert!(!g.admit_fact(1));
-        g.reject_elapsed(7);
+        assert!(!g.admit_line(LineKind::Fact, 1));
+        g.reject_elapsed(LineKind::Fact, 7);
         assert_eq!((g.dropped_facts, g.malformed_facts), (2, 0));
     }
 
@@ -394,20 +454,35 @@ mod source_guard_tests {
     #[test]
     fn tp_eq_ts_drops_facts_whose_ts_is_not_their_tp() {
         let mut g = SourceGuard::new(true);
-        assert!(g.admit_tp_eq_ts(4, Some(4)));
-        assert!(g.admit_tp_eq_ts(5, None), "without a timestamp: the tp is its timestamp");
-        assert!(!g.admit_tp_eq_ts(6, Some(7)));
+        assert!(g.admit_tp_eq_ts(LineKind::Fact, 4, Some(4)));
+        assert!(g.admit_tp_eq_ts(LineKind::Fact, 5, None), "without a timestamp: the tp is its timestamp");
+        assert!(!g.admit_tp_eq_ts(LineKind::Fact, 6, Some(7)));
         assert_eq!(g.tp_ts_mismatches, 1);
         let mut off = SourceGuard::new(false);
-        assert!(off.admit_tp_eq_ts(6, Some(7)), "without the flag nothing is checked");
+        assert!(off.admit_tp_eq_ts(LineKind::Fact, 6, Some(7)), "without the flag nothing is checked");
         assert_eq!(off.tp_ts_mismatches, 0);
+    }
+
+    /// A timestamp line is admitted and dropped by the rules of a fact line,
+    /// and counted apart from the facts: the fact counters stay as they are.
+    #[test]
+    fn timestamp_lines_follow_the_fact_rules_and_are_counted_apart() {
+        let mut g = SourceGuard::new(true);
+        assert!(g.admit_watermark(4));
+        assert!(!g.admit_line(LineKind::Timestamp, 3));
+        assert!(g.admit_line(LineKind::Timestamp, 4));
+        g.reject_elapsed(LineKind::Timestamp, 6);
+        assert!(g.admit_tp_eq_ts(LineKind::Timestamp, 5, Some(5)));
+        assert!(!g.admit_tp_eq_ts(LineKind::Timestamp, 5, Some(6)));
+        assert_eq!((g.late_timestamp_lines, g.timestamp_line_mismatches), (2, 1));
+        assert!(g.counters().is_clean(), "{:?}", g.counters());
     }
 
     #[test]
     fn violations_below_watermark_are_ignored() {
         let mut g = SourceGuard::new(false);
         assert!(g.admit_watermark(5));
-        g.check_ts(3, 999); // tp < watermark: admit_fact already dropped it
+        g.check_ts(3, 999); // tp < watermark: admit_line already dropped it
         assert_eq!(g.ts_violations, 0);
         assert!(g.open_ts.is_empty());
     }

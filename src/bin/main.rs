@@ -149,11 +149,12 @@ pub struct ProgArgs {
     /// The input promises tp = ts: a time point's number is its timestamp and
     /// every timestamp unit is a time point (a feed numbered by the second with
     /// every second populated). The trace then runs from the lowest time point
-    /// that a fact, an ELAPSED claim or a WATERMARK names (WATERMARK w names
-    /// w - 1, the highest it settles) to the highest one named, and every time
-    /// point in between has its number as its timestamp, also one that only a
-    /// claim settles and an empty one that no line names: verdicts there are
-    /// given even where the run without the flag cannot decide them. Time
+    /// that a fact or timestamp line, an ELAPSED claim or a WATERMARK names
+    /// (WATERMARK w names w - 1, the highest it settles) to the highest one
+    /// named, and every time point in between has its number as its
+    /// timestamp, also one that only a claim settles and an empty one that no
+    /// line names: verdicts there are given even where the run without the
+    /// flag cannot decide them. Time
     /// points below the lowest one named are not part of the trace and get no
     /// verdict, except inside a LETPAST definition, whose operators know only
     /// the time points the input named: they can give verdicts below the trace
@@ -168,9 +169,10 @@ pub struct ProgArgs {
     /// verdicts with facts (joined with them, or negated under them); ONCE
     /// otherwise and PREVIOUS know the timestamps
     /// of the time points the input named. A fact without a timestamp gets its
-    /// tp; a fact whose timestamp differs from its tp breaks the promise and is
-    /// dropped, with a warning. An ELAPSED claim itself gives no timestamp. The
-    /// time points that join the trace together go to the operators as one
+    /// tp; a fact or timestamp line whose timestamp differs from its tp breaks
+    /// the promise and is dropped, with a warning. An ELAPSED claim itself
+    /// gives no timestamp. The time points that join the trace together go to
+    /// the operators as one
     /// message, however many they are: a claim ten billion time points away
     /// costs what a near one costs. Not with --merged-connectives
     #[structopt(long = "tp-eq-ts")]
@@ -516,6 +518,12 @@ fn execute_with_latency_markers(
                                     }
                                     event_count += 1;
                                 }
+                                ParserReturn::Timestamp(tp, ts) => {
+                                    if feeder.timestamp_line(tp, ts).gave_ts {
+                                        new_ts = true;
+                                    }
+                                    event_count += 1;
+                                }
                                 ParserReturn::Watermark(wm) => {
                                     // Propagate to RELEASE on this line, not
                                     // the next (see release_drain).
@@ -715,6 +723,18 @@ fn execute_from_stdin(
                         }
                     };
                 }
+                // A fact or timestamp line was given: a work step at once
+                // under -S 1, else after -S such lines.
+                macro_rules! given {
+                    () => {
+                        if options.get_step() == 1 {
+                            step!();
+                        } else {
+                            threshold += 1;
+                            unstepped = true;
+                        }
+                    };
+                }
                 loop {
                     raw.clear();
                     match reader.read_until(b'\n', &mut raw) {
@@ -733,12 +753,11 @@ fn execute_from_stdin(
                         match parser_extended_wrapper(line) {
                             ParserReturn::Data(tp, ts, val) => {
                                 feeder.fact(tp, ts, val);
-                                if options.get_step() == 1 {
-                                    step!();
-                                } else {
-                                    threshold += 1;
-                                    unstepped = true;
-                                }
+                                given!();
+                            }
+                            ParserReturn::Timestamp(tp, ts) => {
+                                feeder.timestamp_line(tp, ts);
+                                given!();
                             }
                             ParserReturn::Watermark(wm) => {
                                 feeder.watermark(wm);
@@ -900,7 +919,7 @@ fn execute_from_file(
                 let mut feeder =
                     InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, Vec::new());
                 for ind in random_indices {
-                    if let Segment::Seg(tp, Some(ts), _) = segments[ind] {
+                    if let Segment::Seg(tp, Some(ts), _) | Segment::Timestamp(tp, ts) = segments[ind] {
                         feeder.prefeed_timestamp(tp, ts);
                     }
                 }
@@ -924,6 +943,12 @@ fn execute_from_file(
                             let n = val.len();
                             if feeder.segment(tp, ts, val).admitted {
                                 threshold += n;
+                            }
+                        }
+                        Segment::Timestamp(tp, ts) => {
+                            // Counts towards -S as one fact line does.
+                            if feeder.timestamp_line(tp, ts).admitted {
+                                threshold += 1;
                             }
                         }
                     }

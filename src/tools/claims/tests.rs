@@ -74,6 +74,9 @@ fn classifies_facts_and_claims() {
     assert_eq!(classify("edit, tp=5, ts=6, a=1"), Line::Data { tp: 5, ts: 6, pred: "edit" });
     assert_eq!(classify("12'edit, tp=5, ts=6"), Line::Data { tp: 5, ts: 6, pred: "edit" });
     assert_eq!(classify("edit, tp=5"), Line::Untimed { tp: 5 });
+    // a timestamp line names its time point and timestamp, with no predicate
+    assert_eq!(classify("tp=5, ts=6"), Line::Data { tp: 5, ts: 6, pred: "" });
+    assert_eq!(classify("12' tp = 5 , ts = 6"), Line::Data { tp: 5, ts: 6, pred: "" });
     for (s, want) in [
         ("watermark 7", ClaimLine::Watermark(7)),
         (">WATERMARK 7<", ClaimLine::Watermark(7)),
@@ -86,7 +89,7 @@ fn classifies_facts_and_claims() {
     for s in ["elapsed 4 @ 9", ">elapsed 4@9<"] {
         assert_eq!(classify(s), Line::Refused(crate::parser::csv_parser::ELAPSED_WITH_TIMESTAMP), "{s}");
     }
-    for s in ["watermarks 5", "watermark", "watermark 5x", "elapsed", "elapsed @ 9", "elapsed 4 @", "", "nothing here"] {
+    for s in ["watermarks 5", "watermark", "watermark 5x", "elapsed", "elapsed @ 9", "elapsed 4 @", "", "nothing here", "tp=5", "tp=5, ts=6, a=1"] {
         assert_eq!(classify(s), Line::Other, "{s}");
     }
 }

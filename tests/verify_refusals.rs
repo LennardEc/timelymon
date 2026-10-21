@@ -42,8 +42,8 @@ fn text(out: &Output) -> String {
 fn tp_eq_ts_refuses_a_trace_the_cells_disagree_on() {
     let formula = "ONCE [0,2] A(x0,x1)";
     for (name, log, why) in [
-        ("watermark", "A, tp=0, ts=0, x0=1, x1=1\n>WATERMARK 4<\n", "the file's >WATERMARK 4< names tp 3, outside the facts' tps 0..=0"),
-        ("elapsed", ">ELAPSED 5<\nA, tp=0, ts=0, x0=1, x1=1\n", "the file's >ELAPSED 5< names tp 5, outside the facts' tps 0..=0"),
+        ("watermark", "A, tp=0, ts=0, x0=1, x1=1\n>WATERMARK 4<\n", "the file's >WATERMARK 4< names tp 3, outside the fact and timestamp lines' tps 0..=0"),
+        ("elapsed", ">ELAPSED 5<\nA, tp=0, ts=0, x0=1, x1=1\n", "the file's >ELAPSED 5< names tp 5, outside the fact and timestamp lines' tps 0..=0"),
         ("shifted", "A, tp=0, ts=0, x0=1, x1=1\nA, tp=1, ts=3, x0=1, x1=1\n", "tp 1 has timestamp 3"),
     ] {
         let (out, reports) = verify(name, log, formula, "in-order", &["--tp-eq-ts", "--oracle", "invariance"]);

@@ -159,7 +159,8 @@ type Fact = (u64, Vec<String>); // (tp, tuple)
 type Dated = (u64, u64); // (tp, ts)
 
 /// The fixture as the monitor reads it, through its own parser: facts of `A`
-/// and `B` (other predicates are skipped), `>ELAPSED tp<` claims and
+/// and `B` (other predicates are skipped), the timestamps its fact and
+/// timestamp lines give, `>ELAPSED tp<` claims and
 /// `>WATERMARK wm<` lines (which settle every tp below `wm`). An elapse gives
 /// no timestamp; a line in the old spelling `>ELAPSED tp @ ts<` stops the
 /// reading, as it stops the monitor, and a line the parser cannot read is
@@ -189,6 +190,7 @@ fn read_fixture(path: &str) -> (Vec<Fact>, Vec<Fact>, Vec<(u64, u64)>, Vec<Dated
                 }
             }
             ParserReturn::Data(..) => {}
+            ParserReturn::Timestamp(tp, ts) => timestamps.push((tp as u64, ts as u64)),
             ParserReturn::Elapsed(tp) => elapsed.push((tp as u64, tp as u64)),
             ParserReturn::Watermark(wm) if wm > 0 => elapsed.push((0, wm as u64 - 1)),
             ParserReturn::Watermark(_) => {}

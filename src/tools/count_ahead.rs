@@ -113,7 +113,7 @@ fn run_and_evaluate_timely(
     let last_is_not_wm = match segments.last() {
         Some(seg) => match seg {
             Epoch(_) => false,
-            Seg(_, _, _) => true,
+            Seg(_, _, _) | Segment::Timestamp(..) => true,
         },
         _ => false,
     };
@@ -160,6 +160,7 @@ fn run_and_evaluate_timely(
                         }
                     }
                 }
+                Segment::Timestamp(tp, ts) => relevant_segs.push(Segment::Timestamp(*tp, *ts)),
             }
         }
 
@@ -209,6 +210,12 @@ fn run_and_evaluate_timely(
                                 .activate()
                                 .session(&cap.delayed(&TimePoint(*tp)))
                                 .give_iterator(val.clone().into_iter());
+                        }
+                        Segment::Timestamp(tp, ts) => {
+                            time_input
+                                .activate()
+                                .session(&time_cap.delayed(&TimePoint(*tp)))
+                                .give(*ts);
                         }
                     }
                 }

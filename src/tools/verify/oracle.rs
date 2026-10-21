@@ -1010,7 +1010,7 @@ mod tests {
         let far = Trace::read(&TraceSource::new(csv.clone()), &[]).unwrap();
         assert_eq!(
             Completions::identity(&far).err(),
-            Some("the file's >WATERMARK 20< names tp 19, outside the facts' tps 10..=10".to_string())
+            Some("the file's >WATERMARK 20< names tp 19, outside the fact and timestamp lines' tps 10..=10".to_string())
         );
         let _ = fs::remove_file(&csv);
         let _ = fs::remove_file(&out);

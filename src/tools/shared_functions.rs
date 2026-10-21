@@ -377,7 +377,7 @@ pub fn infuse_watermarks(file_name: String) {
         for line in BufReader::new(&wf).lines() {
             let resstr = line.unwrap();
             match parser_extended_wrapper(&resstr) {
-                ParserReturn::Data(tp, _, _) => {
+                ParserReturn::Data(tp, _, _) | ParserReturn::Timestamp(tp, _) => {
                     if current_is_set {
                         if tp == current_tp {
                             res.push_str(&format!("{}\n", resstr))

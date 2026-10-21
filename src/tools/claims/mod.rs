@@ -47,7 +47,7 @@ pub use audit::{run_audit, AuditReport};
 pub use engine::{run_generate, Claim, GenConfig, GenReport, GenSink, ViolationRec};
 pub use measure::{run_measure, MeasureReport, Thresholds};
 
-use crate::parser::csv_parser::{parser_extended_wrapper, scan_tp_ts, ParserReturn};
+use crate::parser::csv_parser::{parser_extended_wrapper, scan_tp_ts, ParserReturn, ScannedTpTs};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Lines};
@@ -259,6 +259,8 @@ impl std::fmt::Display for ClaimLine {
 /// One trace line as the claim tools see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Line<'a> {
+    /// A fact line with its timestamp, or a timestamp line (`tp=x, ts=y`),
+    /// whose `pred` is empty: both name time point `tp` with timestamp `ts`.
     Data { tp: usize, ts: usize, pred: &'a str },
     /// A fact without a timestamp; claims need one.
     Untimed { tp: usize },
@@ -271,8 +273,8 @@ pub enum Line<'a> {
 /// Classifies a line with the monitor's own grammar.
 pub fn classify(line: &str) -> Line<'_> {
     match scan_tp_ts(line) {
-        Some((tp, Some(ts))) => Line::Data { tp, ts, pred: predicate(line) },
-        Some((tp, None)) => Line::Untimed { tp },
+        Some(ScannedTpTs { tp, ts: Some(ts), fact }) => Line::Data { tp, ts, pred: if fact { predicate(line) } else { "" } },
+        Some(ScannedTpTs { tp, ts: None, .. }) => Line::Untimed { tp },
         None => match parse_claim_line(line) {
             Ok(Some(c)) => Line::Claim(c),
             Ok(None) => Line::Other,
@@ -300,7 +302,7 @@ pub fn parse_claim_line(line: &str) -> Result<Option<ClaimLine>, &'static str> {
         ParserReturn::Watermark(w) => Ok(Some(ClaimLine::Watermark(w))),
         ParserReturn::Elapsed(tp) => Ok(Some(ClaimLine::Elapsed(tp))),
         ParserReturn::Refused(why) => Err(why),
-        ParserReturn::Data(..) | ParserReturn::Error(_) => Ok(None),
+        ParserReturn::Data(..) | ParserReturn::Timestamp(..) | ParserReturn::Error(_) => Ok(None),
     }
 }
 

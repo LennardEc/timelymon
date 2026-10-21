@@ -20,16 +20,42 @@ use crate::parser::signature_parser::{PredSig, SigType};
 pub enum Segment {
     Epoch(i64),
     Seg(usize, Option<usize>, Vec<Formula>),
+    /// A timestamp line `tp=x, ts=y`: time point `x` with timestamp `y`, no
+    /// fact.
+    Timestamp(usize, usize),
 }
 
-/// The log file at `path` as segments. A line in a spelling the parser refuses
-/// (`>ELAPSED tp @ ts<`) stops the reading: `Err` names the line and why.
+/// How a time point takes its timestamp from its lines: the first `ts=` that
+/// any of them carries, a fact line or a timestamp line, wherever it stands
+/// among them; a later one does not replace it. `kept` is the timestamp the
+/// time point has from the lines before (`None`: none yet), `carried` the
+/// `ts=` of the next line. Returns the timestamp that line gives it: `None`
+/// when the line carries none or the time point has one. The input feeder
+/// takes every time point's timestamp by this rule, line by line on stdin,
+/// and the file reader a segment's.
+pub fn timestamp_given(kept: Option<usize>, carried: Option<usize>) -> Option<usize> {
+    match kept {
+        Some(_) => None,
+        None => carried,
+    }
+}
+
+/// The log file at `path` as segments. Consecutive fact lines of one time
+/// point form one segment, which takes the first `ts=` any of its lines
+/// carries ([`timestamp_given`]), as a time point read from stdin does. A
+/// timestamp line is a segment of its own, where it stands: the facts before
+/// it are handed on first, and the facts after it start a new segment, so it
+/// gives its timestamp also to a time point whose fact lines before it carry
+/// none. A line in a spelling the parser refuses (`>ELAPSED tp @ ts<`) stops
+/// the reading: `Err` names the line and why.
 pub fn parse_file_to_segments(path: PathBuf) -> Result<Vec<Segment>, String> {
     let mut result: Vec<Segment> = Vec::with_capacity(1000);
     let mut current_is_set = false;
     let mut current_tp = 0;
     let mut current_ts: Option<usize> = None;
-    let mut last_is_wm = false;
+    // The current segment was handed on, by a WATERMARK or a timestamp line,
+    // and no fact came after it.
+    let mut handed_on = false;
 
     if let Ok(f) = File::open(path) {
         let mut current_segment = Vec::with_capacity(1000);
@@ -40,6 +66,9 @@ pub fn parse_file_to_segments(path: PathBuf) -> Result<Vec<Segment>, String> {
                 ParserReturn::Data(tp, ts, val) => {
                     if current_is_set {
                         if tp == current_tp {
+                            if let Some(ts) = timestamp_given(current_ts, ts) {
+                                current_ts = Some(ts);
+                            }
                             current_segment.push(val)
                         } else {
                             if !current_segment.is_empty() {
@@ -59,7 +88,18 @@ pub fn parse_file_to_segments(path: PathBuf) -> Result<Vec<Segment>, String> {
                         current_is_set = true;
                         current_segment.push(val)
                     }
-                    last_is_wm = false;
+                    handed_on = false;
+                }
+                ParserReturn::Timestamp(tp, ts) => {
+                    if !current_segment.is_empty() {
+                        result.push(Seg(
+                            current_tp,
+                            current_ts,
+                            std::mem::take(&mut current_segment),
+                        ));
+                    }
+                    result.push(Segment::Timestamp(tp, ts));
+                    handed_on = true;
                 }
                 Watermark(wm) => {
                     result.push(Seg(
@@ -68,7 +108,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Result<Vec<Segment>, String> {
                         std::mem::take(&mut current_segment),
                     ));
                     result.push(Epoch(wm));
-                    last_is_wm = true;
+                    handed_on = true;
                 }
                 ParserReturn::Elapsed(_) => {
                     // Gap-carrying elapses are a STREAMING-protocol form; the
@@ -107,7 +147,7 @@ pub fn parse_file_to_segments(path: PathBuf) -> Result<Vec<Segment>, String> {
             eprintln!("warning: {} unparseable log line(s) in total", bad_lines);
         }
 
-        if !last_is_wm {
+        if !handed_on {
             result.push(Seg(current_tp, current_ts, current_segment));
         }
     }
@@ -208,48 +248,40 @@ pub fn apply_signature_to_fact(
     Ok(())
 }
 
-/// The `<name>, tp=<n>[, ts=<n>]` prefix of a data line, parsed with exactly
-/// the grammar `parse_command_extended` uses for those fields, without building
-/// the fact. `None` for watermark and elapse lines, blank lines and anything
-/// the full parser would reject at the prefix. Used by claim_gen
-/// (`tools::claims`) to read a trace's tp/ts columns, so it must agree with the
-/// full parser on the tp and ts of every line the full parser accepts.
-pub fn scan_tp_ts(line: &str) -> Option<(usize, Option<usize>)> {
-    fn prefix(s: &str) -> IResult<&str, (&str, Option<&str>), nom::error::Error<&str>> {
-        let (remaining, _) = multispace0(s)?;
-        let (remaining, _) = opt(digit1).parse(remaining)?;
-        let (remaining, _) = opt(tag("'")).parse(remaining)?;
-        let (remaining, _) = multispace0(remaining)?;
-        let (remaining, _) = take_until(",")(remaining)?;
-        let (remaining, _) = multispace0(remaining)?;
-        let (remaining, _) = char(',')(remaining)?;
-        let (remaining, _) = multispace0(remaining)?;
-        let (remaining, _) = tag("tp")(remaining)?;
-        let (remaining, _) = multispace0(remaining)?;
-        let (remaining, _) = char('=')(remaining)?;
-        let (remaining, _) = multispace0(remaining)?;
-        let (remaining, tp) = digit1(remaining)?;
-        let (remaining, _) = multispace0(remaining)?;
-        let (remaining, ts) = opt(|s| {
-            let (remaining, _) = char(',')(s)?;
-            let (remaining, _) = multispace0(remaining)?;
-            let (remaining, _) = tag("ts")(remaining)?;
-            let (remaining, _) = multispace0(remaining)?;
-            let (remaining, _) = char('=')(remaining)?;
-            let (remaining, _) = multispace0(remaining)?;
-            let (remaining, ts) = digit1(remaining)?;
-            Ok((remaining, ts))
-        })
-        .parse(remaining)?;
-        Ok((remaining, (tp, ts)))
+/// The time point and timestamp of a data line as [`scan_tp_ts`] reads them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScannedTpTs {
+    pub tp: usize,
+    pub ts: Option<usize>,
+    /// A fact line (`<name>, tp=..`); false for a timestamp line (`tp=x,
+    /// ts=y`), which carries no fact.
+    pub fact: bool,
+}
+
+/// The `<name>, tp=<n>[, ts=<n>]` prefix of a fact line, or a whole timestamp
+/// line `tp=<n>, ts=<n>`, parsed with exactly the grammar of the full parser
+/// for those fields, without building the fact. `None` for watermark and
+/// elapse lines, blank lines and anything the full parser would reject at the
+/// prefix. Used by claim_gen (`tools::claims`) to read a trace's tp/ts
+/// columns, so it must agree with the full parser on the tp and ts of every
+/// line the full parser accepts.
+pub fn scan_tp_ts(line: &str) -> Option<ScannedTpTs> {
+    fn fact_prefix(s: &str) -> IResult<&str, (&str, Option<&str>), nom::error::Error<&str>> {
+        let (remaining, _) = fact_name(s)?;
+        tp_ts_fields(remaining)
     }
-    let (_, (tp, ts)) = prefix(line).ok()?;
-    let tp = tp.parse::<usize>().ok()?;
-    let ts = match ts {
-        Some(t) => Some(t.parse::<usize>().ok()?),
-        None => None,
-    };
-    Some((tp, ts))
+    if let Ok((_, (tp, ts))) = fact_prefix(line) {
+        let tp = tp.parse::<usize>().ok()?;
+        let ts = match ts {
+            Some(t) => Some(t.parse::<usize>().ok()?),
+            None => None,
+        };
+        return Some(ScannedTpTs { tp, ts, fact: true });
+    }
+    match parse_timestamp_line(line) {
+        Ok((_, ParserReturn::Timestamp(tp, ts))) => Some(ScannedTpTs { tp, ts: Some(ts), fact: false }),
+        _ => None,
+    }
 }
 
 pub fn parser_extended_wrapper(line: &str) -> ParserReturn {
@@ -483,6 +515,11 @@ pub fn ntuple(s: &str) -> IResult<&str, Vec<Arg>, nom::error::Error<&str>> {
 #[derive(PartialEq, Debug)]
 pub enum ParserReturn {
     Data(usize, Option<usize>, Formula),
+    /// `tp=x, ts=y`: time point `x` with timestamp `y`, and no fact. It names
+    /// `x` and gives it `y` as a fact line at `x` with `ts=y` does: a time
+    /// point without facts is presented this way, and so is the timestamp of
+    /// one whose fact lines carry none.
+    Timestamp(usize, usize),
     Watermark(i64),
     /// `>ELAPSED tp<`: time point `tp` is COMPLETE, independent of any
     /// prefix. The gap-carrying counterpart of a watermark: a watermark
@@ -525,9 +562,69 @@ fn parser_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&st
         parse_command_extended,
         parse_watermark_extended,
         parse_elapsed_extended,
+        parse_timestamp_line,
         error_extended,
     ))
     .parse(remaining)
+}
+
+/// The spaces and the step-counter prefix (`12'`) a fact or timestamp line
+/// may start with.
+fn step_prefix(s: &str) -> IResult<&str, (), nom::error::Error<&str>> {
+    let (remaining, _) = multispace0(s)?;
+    let (remaining, _) = opt(digit1).parse(remaining)?;
+    let (remaining, _) = opt(tag("'")).parse(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, ()))
+}
+
+/// A fact line up to its time point: the step-counter prefix, the predicate
+/// name as written and the comma after it, with the spaces around them.
+fn fact_name(s: &str) -> IResult<&str, &str, nom::error::Error<&str>> {
+    let (remaining, _) = step_prefix(s)?;
+    let (remaining, name) = take_until(",")(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = char(',')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    Ok((remaining, name))
+}
+
+/// `tp=<n>[, ts=<n>]` and the spaces after each part: the time point and
+/// timestamp fields of a fact line, and the whole of a timestamp line. The
+/// numbers as written.
+fn tp_ts_fields(s: &str) -> IResult<&str, (&str, Option<&str>), nom::error::Error<&str>> {
+    let (remaining, _) = tag("tp")(s)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, _) = char('=')(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, tp) = digit1(remaining)?;
+    let (remaining, _) = multispace0(remaining)?;
+    let (remaining, ts) = opt(|s| {
+        let (remaining, _) = char(',')(s)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, _) = tag("ts")(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, _) = char('=')(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        let (remaining, ts) = digit1(remaining)?;
+        let (remaining, _) = multispace0(remaining)?;
+        Ok((remaining, ts))
+    })
+    .parse(remaining)?;
+    Ok((remaining, (tp, ts)))
+}
+
+/// A timestamp line `tp=<n>, ts=<n>`: a fact line's time point and timestamp
+/// fields with no predicate name before them and nothing after them. The
+/// timestamp is required, and both numbers fit a usize.
+fn parse_timestamp_line(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
+    let (remaining, _) = step_prefix(s)?;
+    let (remaining, (tp, ts)) = tp_ts_fields(remaining)?;
+    let (remaining, _) = eof(remaining)?;
+    match (tp.parse::<usize>(), ts.map(str::parse::<usize>)) {
+        (Ok(tp), Some(Ok(ts))) => Ok((remaining, ParserReturn::Timestamp(tp, ts))),
+        _ => Err(nom::Err::Error(nom::error::Error::new(s, nom::error::ErrorKind::Digit))),
+    }
 }
 
 fn error_extended(input: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
@@ -598,36 +695,9 @@ fn parse_elapsed_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Er
 }
 
 fn parse_command_extended(s: &str) -> IResult<&str, ParserReturn, nom::error::Error<&str>> {
-    let (remaining, _) = multispace0(s)?;
-    let (remaining, _) = opt(digit1).parse(remaining)?;
-    let (remaining, _) = opt(tag("'")).parse(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, command) = take_until(",")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    //tp
-    let (remaining, _) = char(',')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = tag("tp")(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, _) = char('=')(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-    let (remaining, tp) = digit1(remaining)?;
-    let (remaining, _) = multispace0(remaining)?;
-
-    //ts (optional)
-    let (remaining, ts) = opt(|s| {
-        let (remaining, _) = char(',')(s)?;
-        let (remaining, _) = multispace0(remaining)?;
-        let (remaining, _) = tag("ts")(remaining)?;
-        let (remaining, _) = multispace0(remaining)?;
-        let (remaining, _) = char('=')(remaining)?;
-        let (remaining, _) = multispace0(remaining)?;
-        let (remaining, ts) = digit1(remaining)?;
-        let (remaining, _) = multispace0(remaining)?;
-        Ok((remaining, ts))
-    })
-    .parse(remaining)?;
+    let (remaining, command) = fact_name(s)?;
+    // tp, and ts (optional)
+    let (remaining, (tp, ts)) = tp_ts_fields(remaining)?;
     let ts: Option<usize> = ts.map(|s| s.parse::<usize>().unwrap());
 
     let (remaining, has_args) = opt(char(',')).parse(remaining)?;
@@ -1403,11 +1473,12 @@ mod elapsed_tests {
 
 #[cfg(test)]
 mod scan_tp_ts_tests {
-    use super::{parser_extended_wrapper, scan_tp_ts, ParserReturn};
+    use super::{parser_extended_wrapper, scan_tp_ts, ParserReturn, ScannedTpTs};
 
     /// The scanner must report exactly the tp/ts the full parser reports for
-    /// every line the full parser accepts, and nothing for lines it rejects at
-    /// the prefix (watermarks, elapses, blanks, garbage).
+    /// every line the full parser accepts, fact or timestamp line, and nothing
+    /// for lines it rejects at the prefix (watermarks, elapses, blanks,
+    /// garbage, malformed timestamp lines).
     #[test]
     fn scanner_agrees_with_full_parser() {
         let lines = [
@@ -1423,13 +1494,155 @@ mod scan_tp_ts_tests {
             "",
             "garbage line",
             "tp, tp=8, ts=9, y=2",
+            "tp=6, ts=11",
+            " 12'tp = 6 , ts = 11 ",
+            "tp=6, tp=7, ts=12",
+            "tp=6",
+            "tp=6, ts=11, x=1",
+            "tp=18446744073709551616, ts=1",
         ];
         for line in lines {
             let full = match parser_extended_wrapper(line) {
-                ParserReturn::Data(tp, ts, _) => Some((tp, ts)),
+                ParserReturn::Data(tp, ts, _) => Some(ScannedTpTs { tp, ts, fact: true }),
+                ParserReturn::Timestamp(tp, ts) => Some(ScannedTpTs { tp, ts: Some(ts), fact: false }),
                 _ => None,
             };
             assert_eq!(scan_tp_ts(line), full, "line `{line}`");
         }
+    }
+}
+
+#[cfg(test)]
+mod timestamp_line_tests {
+    use super::{parse_file_to_segments, parser_extended_wrapper, timestamp_given, ParserReturn, Segment};
+    use crate::parser::formula_syntax_tree::Arg::Cst;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::parser::formula_syntax_tree::Formula::Fact;
+
+    /// `tp=x, ts=y` without a predicate name is a timestamp line, spelled with
+    /// the spaces and the step-counter prefix a fact line allows.
+    #[test]
+    fn a_timestamp_line_names_its_time_point_and_timestamp() {
+        for (line, tp, ts) in [
+            ("tp=3, ts=7", 3, 7),
+            ("tp=0, ts=0", 0, 0),
+            ("tp=3,ts=7", 3, 7),
+            ("  tp = 3 ,  ts = 7  ", 3, 7),
+            ("\ttp=3,\tts=7\r", 3, 7),
+            ("12'tp=3, ts=7", 3, 7),
+            ("12' tp=3, ts=7", 3, 7),
+            ("tp=18446744073709551615, ts=18446744073709551615", usize::MAX, usize::MAX),
+        ] {
+            assert_eq!(parser_extended_wrapper(line), ParserReturn::Timestamp(tp, ts), "`{line}`");
+        }
+    }
+
+    /// Without its time point or its timestamp, with anything after the
+    /// timestamp (a timestamp line has no arguments), misspelled, or with a
+    /// number beyond usize, the line is no timestamp line, and nothing else
+    /// either.
+    #[test]
+    fn a_malformed_timestamp_line_is_an_error() {
+        for line in [
+            "tp=3",
+            "tp=3,",
+            "ts=7",
+            ", ts=7",
+            "tp=, ts=7",
+            "tp=3, ts=",
+            "tp=3 ts=7",
+            "tp=3, ts=7,",
+            "tp=3, ts=7, x0=1",
+            "tp=3, ts=7 junk",
+            "TP=3, ts=7",
+            "tp=-3, ts=7",
+            "tp=3.5, ts=7",
+            "tp=18446744073709551616, ts=7",
+            "tp=3, ts=18446744073709551616",
+            ">tp=3, ts=7<",
+        ] {
+            assert!(matches!(parser_extended_wrapper(line), ParserReturn::Error(_)), "`{line}`");
+        }
+    }
+
+    /// Fact lines read as before, also those whose predicate name looks like
+    /// a field of a timestamp line: the predicate name is everything before
+    /// the first comma, so a timestamp line with its fields swapped is a fact
+    /// of predicate `ts=7`.
+    #[test]
+    fn fact_lines_stay_fact_lines() {
+        assert_eq!(
+            parser_extended_wrapper("A, tp=3, ts=7, x0=1"),
+            ParserReturn::Data(3, Some(7), Fact("A".to_string(), vec![Cst(Int(1))]))
+        );
+        assert_eq!(parser_extended_wrapper("A, tp=3"), ParserReturn::Data(3, None, Fact("A".to_string(), vec![])));
+        assert!(matches!(parser_extended_wrapper("tp=3, tp=4, ts=5"), ParserReturn::Data(4, Some(5), _)));
+        assert_eq!(parser_extended_wrapper("ts=7, tp=3"), ParserReturn::Data(3, None, Fact("ts=7".to_string(), vec![])));
+    }
+
+    /// The segments `parse_file_to_segments` reads from a log file of
+    /// `text`, spelled `seg <tp> <ts> <facts>`, `ts <tp> <ts>` and `wm <w>`.
+    fn segments_of(name: &str, text: &str) -> Vec<String> {
+        let path = std::env::temp_dir().join(format!("{name}_{}.csv", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        let segments = parse_file_to_segments(path.clone()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        segments
+            .iter()
+            .map(|s| match s {
+                Segment::Seg(tp, ts, facts) => format!("seg {tp} {ts:?} {}", facts.len()),
+                Segment::Timestamp(tp, ts) => format!("ts {tp} {ts}"),
+                Segment::Epoch(w) => format!("wm {w}"),
+            })
+            .collect()
+    }
+
+    /// In a log file a timestamp line is a segment of its own where it
+    /// stands: the facts before it go first, the facts after it start a new
+    /// segment, and a WATERMARK after it leaves the carrier it leaves after a
+    /// WATERMARK.
+    #[test]
+    fn a_log_file_keeps_a_timestamp_line_where_it_stands() {
+        assert_eq!(
+            segments_of(
+                "timestamp_line_segments",
+                "A, tp=0, ts=0, x0=1\nA, tp=1, x0=1\ntp=1, ts=5\nA, tp=1, x0=2\ntp=2, ts=7\n>WATERMARK 3<\ntp=3, ts=9\n",
+            ),
+            [
+                "seg 0 Some(0) 1",
+                "seg 1 None 1",
+                "ts 1 5",
+                "seg 1 None 1",
+                "ts 2 7",
+                "seg 1 None 0",
+                "wm 3",
+                "ts 3 9",
+            ]
+        );
+    }
+
+    /// A time point keeps the first timestamp a line carries for it: a line
+    /// without one gives none, and a later one gives none either.
+    #[test]
+    fn a_time_point_keeps_the_first_timestamp_its_lines_carry() {
+        assert_eq!(timestamp_given(None, None), None);
+        assert_eq!(timestamp_given(None, Some(5)), Some(5));
+        assert_eq!(timestamp_given(Some(5), Some(7)), None);
+        assert_eq!(timestamp_given(Some(5), Some(5)), None);
+        assert_eq!(timestamp_given(Some(5), None), None);
+    }
+
+    /// A segment takes the first `ts=` any of its fact lines carries, not
+    /// only its first line's: the same timestamp its time point takes on
+    /// stdin, line by line.
+    #[test]
+    fn a_segment_takes_the_first_timestamp_any_of_its_lines_carries() {
+        assert_eq!(
+            segments_of(
+                "timestamp_first_of_segment",
+                "A, tp=0, ts=0, x0=1\nA, tp=1, x0=1\nA, tp=1, ts=5, x0=2\nA, tp=1, ts=7, x0=3\nA, tp=2, x0=1\nA, tp=2, x0=2\n",
+            ),
+            ["seg 0 Some(0) 1", "seg 1 Some(5) 3", "seg 2 None 2"]
+        );
     }
 }
