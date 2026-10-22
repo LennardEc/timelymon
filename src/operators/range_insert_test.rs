@@ -60,6 +60,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::anti_part
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{
     NegativeBetaAlphaSequence0A as NotUntilWithin, NegativeBetaAlphaSequence0Inf as NotUntilFromZero,
+    NegativeBetaAlphaSequenceAB as NotUntilBetween, NegativeBetaAlphaSequenceAInf as NotUntilFrom,
     OverlapFreePartialSequencesFuture as NotUntilFamily,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{
@@ -3055,4 +3056,38 @@ fn windows_from_a_take_a_billion_time_points_in_few_steps() {
         assert_eq!(until_sats.parked.len(), a - 1, "UNTIL [{a},{b}]: {:?}", until_sats.parked);
         assert_eq!((since_sats.satisfactions.len(), until_sats.satisfactions.len()), (1, 1), "[{a},{b}]");
     }
+}
+
+// ----------------------------------------------- NOT UNTIL from a above 0
+
+subscriber_subject!(
+    NotUntilBetween,
+    NotUntil,
+    |interval| NotUntilBetween { satisfactions: AntiPartialSequence::empty(), subscribers: FastMap::default(), interval, evidence_low: 0 },
+    |key: &NotUntilBetween| Some(key.interval),
+    |key: &NotUntilBetween| key.evidence_low
+);
+subscriber_subject!(
+    NotUntilFrom,
+    NotUntil,
+    |interval| NotUntilFrom { satisfactions: AntiPartialSequence::empty(), subscribers: FastMap::default(), interval, evidence_low: 0 },
+    |key: &NotUntilFrom| Some(key.interval),
+    |key: &NotUntilFrom| key.evidence_low
+);
+
+/// NOT UNTIL from a above 0 still takes its betas one member at a time. On the
+/// contract scripts, with data before its timestamp and late timestamps, the
+/// per-point path, the range path and the counted driver stay equal after
+/// every step, and no run check fires.
+#[test]
+fn negated_until_from_a_range_inserts_equal_the_per_point_path() {
+    let mut tally = Tally::default();
+    for (window, window_tally) in from_a::<NotUntilBetween, NotUntilFrom>("NOT UNTIL") {
+        eprintln!("{window}: {window_tally:?}");
+        assert!(window_tally.emitted > 0, "{window}: {window_tally:?}");
+        tally.add(window_tally);
+    }
+    // One member at a time: no beta goes in as part of a run.
+    let Taken { on_their_own, extended, parked, .. } = tally.taken;
+    assert!(on_their_own > 3_000_000 && extended == 0 && parked == 0, "{tally:?}");
 }
