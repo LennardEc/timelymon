@@ -1,0 +1,85 @@
+//! A past window's claim on a live stretch reads which time points have
+//! their timestamps off the delivered timestamps, and ends just before the
+//! first time point whose timestamp lies beyond its reach, through the
+//! binary. Before, the claim read off the time frontier which time points
+//! had their timestamps (a live one whose timestamp had arrived counted as
+//! without one, and nothing at or above the time input's open element had
+//! one), and found its end by a search that, in a run of equal timestamps
+//! holding a time point without one, landed now on the run's first time
+//! point and now on its last. From the last, the walk to the next time
+//! point with a timestamp met the time input's open element, the reach
+//! counted as unbounded, the claim was folded into an open element from its
+//! stretch's start, and the capability set clipped that to the open element
+//! it held: the stretch's time points were given up while a late fact there
+//! could still reach them, and a verdict came after the `SETTLED` line that
+//! covered it.
+//!
+//! Both inputs keep the timestamp contract: every claimed time point has its
+//! timestamp before its claim. Every verdict must come once, before the
+//! `SETTLED` line that covers its time point, line by line (`-S 1
+//! --progress`) and in one step (`-S 1000`).
+
+mod common;
+
+use common::check_stepped;
+
+/// From one-worker cell ooo-epoch/late/elapsed of `(ONCE[0,5] A(x0,x1)) OR
+/// B(x0,x1)` on t11_rand, reduced: the late fact at 18 waits for its
+/// timestamp (line 9) while 19 is claimed; 23 and 25 share the timestamp 28
+/// with 24 between them without one, and 31 and 33 have theirs, above the
+/// time input's open element at 26. The claim of the stretch ending at 18
+/// reaches from 19's timestamp, 23, up to 28, and so up to 30. The verdicts
+/// are those at 18 and 19 (timestamps 21 and 23): 20 to 22 have none, and
+/// theirs can lie anywhere from 23 to 28.
+const ONCE_INPUT: &str = "tp=23, ts=28
+tp=25, ts=28
+>ELAPSED 25<
+tp=31, ts=41
+tp=19, ts=23
+>ELAPSED 19<
+A, tp=18, x0=7, x1=8
+tp=33, ts=42
+tp=18, ts=21
+";
+
+#[test]
+fn a_once_claim_reaches_the_first_timestamp_beyond_its_bound() {
+    check_stepped("(ONCE[0,5] A(x0,x1)) OR B(x0,x1)", ONCE_INPUT, &[(18, "(7,8)"), (19, "(7,8)")], &[]);
+}
+
+/// From one-worker cell ooo-epoch/with-facts/islands of `A(x0,x1) SINCE
+/// [0,4] (EVENTUALLY [1,3] B(x0,x1))` on t11_rand, reduced and moved down by
+/// 103: the stretch 0..6 is live while 11, 12 and 14 share the timestamp 150
+/// and 13 has none yet (line 12 gives it), below the time input's open
+/// element at 15; the right operand gives its betas at 2..5 only once B
+/// arrives at 6 (line 18) and 5 has its timestamp (line 21), and the verdict
+/// at 6 rests on the beta at 5. VeriMon gives (7,8) at 2..6 in each of the 6
+/// completions of the timestamps of 3 and 4, which have none.
+const SINCE_INPUT: &str = "tp=9, ts=147
+>ELAPSED 9<
+tp=2, ts=142
+tp=12, ts=150
+tp=14, ts=150
+>ELAPSED 14<
+tp=11, ts=150
+tp=8, ts=147
+>ELAPSED 8<
+tp=7, ts=146
+>ELAPSED 7<
+tp=13, ts=150
+tp=1, ts=141
+tp=10, ts=148
+>ELAPSED 10<
+tp=6, ts=145
+A, tp=6, x0=7, x1=8
+B, tp=6, x0=7, x1=8
+>ELAPSED 6<
+tp=0, ts=140
+tp=5, ts=144
+";
+
+#[test]
+fn a_since_claim_reaches_the_first_timestamp_beyond_its_bound() {
+    let want = [(2, "(7,8)"), (3, "(7,8)"), (4, "(7,8)"), (5, "(7,8)"), (6, "(7,8)")];
+    check_stepped("A(x0,x1) SINCE [0,4] (EVENTUALLY [1,3] B(x0,x1))", SINCE_INPUT, &want, &[]);
+}

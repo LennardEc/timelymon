@@ -1212,6 +1212,59 @@ impl ObservationSequence {
                 }
             })
     }
+
+    /// The first time point at or above `from` that has its timestamp: one
+    /// whose timestamp a time message delivered and the store still holds
+    /// (it has its own `Literal`), under the identities one of the time
+    /// points they answer for. `None` when none has one yet. A time point
+    /// can be settled without a timestamp (an ELAPSED claim or a watermark
+    /// gives none), and live after its timestamp arrived.
+    pub(crate) fn first_resolved_tp(&self, from: usize) -> Option<usize> {
+        match self.lookup {
+            TimestampLookup::Identity => Some(from.max(self.cleaned_below)),
+            TimestampLookup::IdentityInTrace => {
+                let (first, count) = self.trace_view().literals();
+                (count > 0 && from < first + count).then(|| from.max(first))
+            }
+            TimestampLookup::Given => self.known.successor(from).map(|run| run.lo.max(from)),
+        }
+    }
+
+    /// The first time point that has a timestamp above `ts`
+    /// ([`first_resolved_tp`](Self::first_resolved_tp)), `None` when none
+    /// has. Timestamps ascend with the time points, so each time point below
+    /// it has a timestamp of at most `ts` or none yet.
+    pub(crate) fn first_resolved_beyond(&self, ts: usize) -> Option<usize> {
+        let above = ts.checked_add(1)?;
+        if self.lookup != TimestampLookup::Given {
+            // under the identities a time point's timestamp is its number
+            return self.first_resolved_tp(above);
+        }
+        // The first segment that can hold a timestamp above `ts` (the
+        // trailing sentinel always can), then the first `Literal` from there
+        // on: a gap holds no timestamp, and a `Literal` or the sentinel
+        // follows it.
+        let ci = self.chunks.partition_point(|c| ts_max(c.last().expect("chunks are not empty")) <= ts);
+        let mut pos = (ci, self.chunks.get(ci)?.partition_point(|s| ts_max(s) <= ts));
+        while pos.0 < self.chunks.len() {
+            match self.seg(pos) {
+                Literal(tp, _) => return Some(tp),
+                InfInterval(..) => return None,
+                Interval(..) => pos = self.next_pos(pos),
+            }
+        }
+        None
+    }
+}
+
+/// The highest timestamp the time points of a segment can have: a
+/// `Literal`'s own, the upper bound of a gap's, and no bound above the last
+/// known time point.
+fn ts_max(seg: &InfinityIntervals) -> usize {
+    match *seg {
+        Literal(_, ts) | Interval(_, _, _, ts) => ts,
+        InfInterval(..) => usize::MAX,
+    }
 }
 
 /// A (chunk index, offset within chunk) position. Ordered lexicographically,
@@ -1377,12 +1430,6 @@ impl ObservationSequence {
         fn ts_min(seg: &InfinityIntervals) -> usize {
             match *seg {
                 Literal(_, ts) | Interval(_, _, ts, _) | InfInterval(_, ts) => ts,
-            }
-        }
-        fn ts_max(seg: &InfinityIntervals) -> usize {
-            match *seg {
-                Literal(_, ts) | Interval(_, _, _, ts) => ts,
-                InfInterval(..) => usize::MAX,
             }
         }
         // the first segment whose timestamps reach the window (the trailing
@@ -3259,5 +3306,80 @@ mod window_reach_tests {
             }
         }
         assert!(dead > 0);
+    }
+}
+
+#[cfg(test)]
+mod first_resolved_tests {
+    use super::{InfinityIntervals, ObservationSequence, TimeSeq, TimestampLookup};
+    use crate::progress::time_message::TimeMessage;
+
+    /// The timestamp of `tp` when it has one: it holds its own `Literal`, as
+    /// `resolved_ts` reads it.
+    fn timestamp(obs: &ObservationSequence, tp: usize) -> Option<usize> {
+        match obs.interval_at(tp) {
+            InfinityIntervals::Literal(a, ts) if a == tp => Some(ts),
+            _ => None,
+        }
+    }
+
+    /// Both queries against the time points read one by one up to 40: every
+    /// start in 0..=12 and every timestamp in 0..=20.
+    fn check(obs: &ObservationSequence, at: &str) {
+        for from in 0..=12 {
+            let want = (from..=40).find(|t| timestamp(obs, *t).is_some());
+            assert_eq!(obs.first_resolved_tp(from), want, "first_resolved_tp({from}), {at}");
+        }
+        for ts in 0..=20 {
+            let want = (0..=40).find(|t| timestamp(obs, *t).is_some_and(|own| own > ts));
+            assert_eq!(obs.first_resolved_beyond(ts), want, "first_resolved_beyond({ts}), {at}");
+        }
+    }
+
+    /// Whether a time point has its timestamp is read off the delivered
+    /// timestamps, and the first one above a timestamp does not depend on
+    /// where a search lands in a run of equal timestamps: on every subset of
+    /// time points 0..=5 delivered under four patterns with ties (so a run of
+    /// equal timestamps can hold a time point without one), inserted
+    /// ascending and descending, and after a prune below each delivered time
+    /// point; and under both identities, named in pieces and pruned.
+    #[test]
+    fn first_resolved_reads_the_delivered_timestamps() {
+        let patterns: [[usize; 6]; 4] = [[0, 2, 2, 2, 5, 5], [1, 1, 1, 4, 9, 9], [3, 3, 6, 6, 6, 6], [0, 1, 2, 3, 4, 5]];
+        for ts in patterns {
+            for subset in 0u32..64 {
+                let delivered: Vec<usize> = (0..6).filter(|t| subset & (1 << t) != 0).collect();
+                for descending in [false, true] {
+                    let mut obs = ObservationSequence::init();
+                    let mut order = delivered.clone();
+                    if descending {
+                        order.reverse();
+                    }
+                    for &t in &order {
+                        obs.insert(t, ts[t]);
+                    }
+                    let at = format!("ts={ts:?} delivered={delivered:?} descending={descending}");
+                    check(&obs, &at);
+                    for &f in &delivered {
+                        let mut pruned = ObservationSequence::init();
+                        for &t in &order {
+                            pruned.insert(t, ts[t]);
+                        }
+                        pruned.clean_up_tp(f);
+                        check(&pruned, &format!("{at}, pruned below {f}"));
+                    }
+                }
+            }
+        }
+        for lookup in [TimestampLookup::Identity, TimestampLookup::IdentityInTrace] {
+            let mut obs = ObservationSequence::new(lookup);
+            check(&obs, &format!("{lookup:?}, nothing named"));
+            obs.name(&TimeMessage::identity(3, 5));
+            check(&obs, &format!("{lookup:?}, 3..=5 named"));
+            obs.name(&TimeMessage::identity(6, 9));
+            check(&obs, &format!("{lookup:?}, 3..=9 named"));
+            obs.clean_up_tp(6);
+            check(&obs, &format!("{lookup:?}, pruned below 6"));
+        }
     }
 }

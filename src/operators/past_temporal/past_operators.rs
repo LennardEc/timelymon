@@ -60,18 +60,22 @@ pub(crate) fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Optio
     }
 }
 
-/// The date the aggregations' islands-aware release erodes a settled region
-/// `[region_lo, _]` from: the date of the live tp `region_lo - 1` once it is
-/// delivered, otherwise the region's own first date. This is the reach bound
-/// `owed_hulls` gives the island ending at `region_lo - 1` (its own date, else
-/// the first resolved tp above it, which is `region_lo`), so every position the
-/// erosion leaves parked lies inside that island's claim. A region starting at
-/// 0 has no live tp below it; the scalar pass releases it.
+/// The timestamp the aggregations' islands-aware release erodes a settled
+/// region `[region_lo, _]` from: that of the live tp `region_lo - 1` once it
+/// has one, otherwise that of the first tp at or above the region with one
+/// (the region's own first tp can be settled without a timestamp). This is
+/// the reach bound `owed_hulls` gives the island ending at `region_lo - 1`
+/// (its own timestamp, else that of the first resolved tp above it), so every
+/// position the erosion leaves parked lies inside that island's claim. A
+/// region starting at 0 has no live tp below it; the scalar pass releases it.
 fn erosion_anchor_ts(obs_seq: &mut ObservationSequence, region_lo: usize) -> Option<usize> {
-    region_lo
-        .checked_sub(1)
-        .and_then(|below| resolved_ts(obs_seq, below))
-        .or_else(|| resolved_ts(obs_seq, region_lo))
+    let Some(below) = region_lo.checked_sub(1) else {
+        return resolved_ts(obs_seq, 0);
+    };
+    resolved_ts(obs_seq, below).or_else(|| {
+        let u = obs_seq.first_resolved_tp(region_lo)?;
+        resolved_ts(obs_seq, u)
+    })
 }
 
 /// A record of ONCE's operand goes into its key's structure: under a bounded
@@ -112,29 +116,36 @@ fn cut_above(ranges: &mut Vec<TransmissionRange>, ceiling: usize) -> bool {
 /// deadlock-safe data inputs).
 ///
 /// Reach bound: an emission caused by a pending record on island `[a, b]`
-/// (a date arriving there, or a beta arriving there and matching resolved
-/// dates) lands at tps `t >= a` with `ts(t) <= ts(record) + window_end`. By
-/// ts monotonicity the record's ts is at most `ts(b)`. When `b`'s date has
-/// already been delivered (a fact dates its tp on arrival, long before the
-/// tp's claim retires the island) and the island is GUARANTEED, `u = b`;
-/// otherwise `u` is the first RESOLVED date above the island. Either way
-/// every reachable `t` has `ts(t) <= ts(u) + window_end`; the claim ends just
-/// before the first resolved date beyond that bound. For a SINCE the same
-/// bound holds for all three triggers through the witness chain: a
-/// satisfaction at `t` has a beta witness `j <= t` with
+/// (a timestamp arriving there, or a beta arriving there and matching
+/// resolved timestamps) lands at tps `t >= a` with
+/// `ts(t) <= ts(record) + window_end`. By ts monotonicity the record's ts is
+/// at most `ts(b)`. When `b`'s timestamp has already been delivered (a fact
+/// carries its tp's timestamp on arrival, long before the tp's claim retires
+/// the island) and the island is GUARANTEED, `u = b`; otherwise `u` is the
+/// first RESOLVED time point above the island. Either way every reachable
+/// `t` has `ts(t) <= ts(u) + window_end`; the claim ends just before the
+/// first time point whose timestamp lies beyond that bound
+/// (`ObservationSequence::first_resolved_beyond`): every time point below it
+/// has a timestamp within the bound or none yet, which can still be within
+/// it. For a SINCE the same bound holds for all three triggers through the
+/// witness chain: a satisfaction at `t` has a beta witness `j <= t` with
 /// `ts(t) <= ts(j) + window_end` and alphas on all of `(j, t]`, so a trigger
 /// at island tp `k` implies `j <= k` and
-/// `ts(t) <= ts(j) + window_end <= ts(k) + window_end <= ts(u) + window_end`. Both bounds are computed over the resolved
-/// set, which only grows, so claims SHRINK activation over activation and stay
-/// parentable in the capability set.
+/// `ts(t) <= ts(j) + window_end <= ts(k) + window_end <= ts(u) + window_end`.
+/// Both bounds are computed over the resolved set, which only grows, so a
+/// claim SHRINKS activation over activation and stays parentable in the
+/// capability set, as long as each element's claim is published on its own:
+/// merged, the claims of two elements form a span that no single capability
+/// parents once the two elements' capabilities differ.
 ///
-/// "Resolved" means the tp's timestamp was delivered. A fact line carries a
-/// time point's timestamp; an ELAPSED claim or a watermark gives none, so a
-/// time point can be settled without a timestamp. `next_resolved` reads
-/// resolvedness off the time frontier: every tp neither inside a live time
-/// stretch nor at/above the time tail counts as having its timestamp, a
-/// settled one without a timestamp included. Pendency is a TIME-side notion;
-/// a tp with a pending beta but a delivered timestamp is resolved.
+/// "Resolved" means the tp's timestamp was delivered: read off the delivered
+/// timestamps (`ObservationSequence::first_resolved_tp`), not off the time
+/// frontier. A fact line carries a time point's timestamp; an ELAPSED claim
+/// or a watermark gives none, so a time point can be settled without a
+/// timestamp, and a time point can stay live on the time input after its
+/// timestamp arrived. In a closed time domain no time point exists above the
+/// ceiling, so a bounded window's reach that no delivered timestamp bounds
+/// yet ends there.
 ///
 /// The open tail joins the time input and the ports of `tail_frontiers`: the
 /// deadlock-safe ports and, on the LETPAST cycle, a port read negated (the
@@ -165,15 +176,6 @@ fn owed_hulls<'a, 'f: 'a>(
     // owed=[open(0)] against caps={open(1)} dropping every later time-driven
     // emission).
     let out_floor: usize = if interval.get_start() == 0 { 0 } else { 1 };
-    // Date pendency is a TIME-side fact: the resolved-tp walk is guarded by
-    // the time frontier's open floor alone (dates at/above it may never come).
-    // A data input's open floor says nothing about date delivery.
-    let date_tail = time_frontier
-        .iter()
-        .filter_map(|el| el.bounds())
-        .filter(|(_, hi)| *hi == usize::MAX)
-        .map(|(lo, _)| lo)
-        .min();
     // The owed OPEN floor additionally folds in the deadlock-safe data
     // inputs' open elements (`tail_frontiers`, the lhs of a since): their
     // pending region has no reach bound, exactly the pre-hull tail role.
@@ -187,22 +189,6 @@ fn owed_hulls<'a, 'f: 'a>(
         .map(|(lo, _)| lo.max(out_floor))
         .min();
 
-    // Pending-DATE geometry: merged bounded time islands. Used both as claims
-    // and as the skip list of the resolved-tp walk.
-    let mut time_islands: Vec<(usize, usize)> = time_frontier
-        .iter()
-        .filter_map(|el| el.bounds())
-        .filter(|(_, hi)| *hi != usize::MAX)
-        .collect();
-    time_islands.sort_unstable();
-    let mut date_pending: Vec<(usize, usize)> = Vec::new();
-    for (a, b) in time_islands {
-        match date_pending.last_mut() {
-            Some((_, pb)) if a <= pb.saturating_add(1) => *pb = (*pb).max(b),
-            _ => date_pending.push((a, b)),
-        }
-    }
-
     // The TIME DOMAIN CEILING. The tail below folds the tail ports' open
     // elements, and on a LETPAST cycle a tail port that reads the feedback
     // holds this operator's own output raised by the guards on the loop:
@@ -214,22 +200,8 @@ fn owed_hulls<'a, 'f: 'a>(
     // recurrence.
     let ceiling: Option<usize> = time_domain_ceiling(time_frontier, || obs_seq.highest_resolved_tp());
 
-    // First tp at or after `from` with a delivered date: skips pending islands,
-    // fails at the tail (dates there may never come).
-    let next_resolved = |from: usize| -> Option<usize> {
-        let mut t = from;
-        loop {
-            if date_tail.is_some_and(|f| t >= f) {
-                return None;
-            }
-            match date_pending.iter().find(|(a, b)| *a <= t && t <= *b) {
-                Some((_, b)) => t = b + 1,
-                None => return Some(t),
-            }
-        }
-    };
-
-    // One claim per island, tagged by source class. GUARANTEED islands come
+    // One claim per island, one island per bounded frontier element, tagged
+    // by source class. GUARANTEED islands come
     // from the time input and the tail ports: they can only
     // emerge from open elements already inside the floor, so their claims
     // (and unboundable-reach folds into the open floor) always have a
@@ -242,9 +214,11 @@ fn owed_hulls<'a, 'f: 'a>(
     // refinements over the pre-hull design (which covered these inputs by
     // mint-at-arrival alone), so an unparentable one is dropped silently and
     // an unboundable one is skipped, never folded into the floor.
-    let mut islands: Vec<(usize, usize, bool)> = date_pending
+    let mut islands: Vec<(usize, usize, bool)> = time_frontier
         .iter()
-        .map(|&(a, b)| (a, b, true))
+        .filter_map(|el| el.bounds())
+        .filter(|(_, hi)| *hi != usize::MAX)
+        .map(|(a, b)| (a, b, true))
         .collect();
     islands.extend(
         tail_frontiers
@@ -283,45 +257,46 @@ fn owed_hulls<'a, 'f: 'a>(
             if interval.is_infinite() {
                 return None; // an unbounded window reaches forever
             }
-            // An island whose last tp is already dated is bounded by that
-            // date itself. `next_resolved` cannot see it: it reads pendency
-            // off the time frontier, whose island for `b` retires only with
-            // `b`'s claim, while the date arrived with `b`'s first fact. Using
-            // the next resolved tp instead held, e.g., a `NOT ONCE[1,60]`
+            // An island whose last tp already has its timestamp is bounded by
+            // that timestamp itself: it arrived with `b`'s first fact, while
+            // the time input's element for `b` retires only with `b`'s claim.
+            // Using the next resolved tp instead held, e.g., a `NOT ONCE[1,60]`
             // verdict until the claim of the tp just BEFORE its window, a tp
-            // dated outside the window but still waiting for a straggler.
+            // with its timestamp outside the window but still waiting for a
+            // late fact.
             //
             // GUARANTEED islands only. A feedback island can be this
             // operator's own capability reflected through the `By(0)` feedback
-            // edge, and bounded by its own date its claim can be the island
-            // itself, which that capability then parents: the capability holds
-            // itself for ever (observed: a LETPAST whose `ONCE[1,10)` kept
-            // `[1,2]` once the input ended without a final watermark, and the
-            // monitor never exited). Through the next resolved tp a feedback
-            // claim always ends strictly above its island.
-            let own_date = if guaranteed { resolved_ts(obs_seq, b) } else { None };
-            let ts_u = match own_date {
+            // edge, and bounded by its own timestamp its claim can be the
+            // island itself, which that capability then parents: the
+            // capability holds itself for ever (observed: a LETPAST whose
+            // `ONCE[1,10)` kept `[1,2]` once the input ended without a final
+            // watermark, and the monitor never exited). Through the next
+            // resolved tp a feedback claim always ends strictly above its
+            // island.
+            let own_ts = if guaranteed { resolved_ts(obs_seq, b) } else { None };
+            let ts_u = match own_ts {
                 Some(ts_b) => ts_b,
                 None => {
-                    let u = next_resolved(b + 1)?;
-                    // Beyond every delivered date `resolved_ts` fails and the
-                    // reach stays unbounded; conservative, matches the
-                    // pre-hull tail.
+                    // Above every delivered timestamp the reach stays
+                    // unbounded.
+                    let u = obs_seq.first_resolved_tp(b + 1)?;
                     resolved_ts(obs_seq, u)?
                 }
             };
             let bound = ts_u.saturating_add(interval.get_raw_end());
-            let e = match obs_seq.associated_upper_bound_ts(bound) {
-                InfinityIntervalsReturn::Literal(e) => e,
-                _ => return None,
-            };
-            // Resolved dates <= bound form a prefix (ts monotone), so the
-            // first resolved date beyond the bound is the next one after `e`;
-            // the claim ends just before it. `f - 1 >= e >= u >= b`, and
+            // The claim ends just before the first time point whose
+            // timestamp lies beyond the bound: `f - 1 >= u >= b`, and
             // `u > b` for every feedback island.
-            let f = next_resolved(e.saturating_add(1))?;
+            let f = obs_seq.first_resolved_beyond(bound)?;
             Some(f - 1)
         })();
+        // In a closed time domain no time point exists above the ceiling, so
+        // a reach that no delivered timestamp bounds yet ends there.
+        let end = match end {
+            None if guaranteed && !interval.is_infinite() => ceiling,
+            end => end,
+        };
         let a = a.max(out_floor);
         match (end, guaranteed) {
             // An empty claim means the island's whole reach is below the
