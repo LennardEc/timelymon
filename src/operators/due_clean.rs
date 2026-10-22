@@ -1170,8 +1170,8 @@ mod due_clean_tests {
     /// Window ends and starts come from dated time points only. On random
     /// sequences with undated time points (settled by a watermark, facts
     /// without a timestamp, a trailing stretch), dated out of order, each is
-    /// the one read off the dates alone (`start_by_ts` at most that), and with
-    /// a pruned history never narrower; their certificates are dated.
+    /// the one read off the dates alone, and with a pruned history never
+    /// narrower; their certificates are dated.
     #[test]
     fn certificates_are_dated_time_points() {
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
@@ -1218,13 +1218,13 @@ mod due_clean_tests {
             };
             for x in 0..=ts + 3 {
                 assert_eq!(finish_by_ts(&mut obs, x), want_finish(x), "round {round}: finish_by_ts({x}) on {dates:?}");
-                // Never narrower, and certified, but not always exact: the
-                // upper bound stops at an undated time point pinned inside a
-                // run of equal timestamps ([2, 3, 3, 3, 3, _, 3, _, 5]: the
-                // last time point dated at most 3 is 6, it answers 4), and at
-                // a leading one pinned at 0. Such a start only comes early.
+                // Exact: the upper bound of a timestamp is the greatest time
+                // point delivered at or below it, past every time point still
+                // without one ([2, 3, 3, 3, 3, _, 3, _, 5]: the last time
+                // point dated at most 3 is 6, so a window back to 4 starts
+                // at 7).
                 let s = start_by_ts(&mut obs, x);
-                assert!(s <= want_start(x), "round {round}: start_by_ts({x}) = {s} on {dates:?}");
+                assert_eq!(s, want_start(x), "round {round}: start_by_ts({x}) on {dates:?}");
                 assert!(s == 0 || date(s - 1).is_some_and(|t| t < x), "round {round}: {s} - 1 certifies nothing");
             }
             for tp in 0..n + 3 {
