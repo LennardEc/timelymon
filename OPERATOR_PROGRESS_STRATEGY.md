@@ -943,7 +943,7 @@ Measured on pf_straggler, verdict sets identical to `6967861d` in all 40 configu
 The a-shape went from streaming NOTHING to streaming everything but the straggler-anchored keys.
 This is flag-independent: it is the default path, not `--settled-set-antijoin`.
 
-Two review findings were fixed with it. The agenda `key_index` was never rebuilt after GC, alone
+Two review findings were fixed with it. The agenda `key_index` (now the store's `KeyAgenda`) was never rebuilt after GC, alone
 among the five agenda-bearing operators; a stale entry used to be unreachable because the pinned
 floor skipped the sweep, and the islands-aware hot set would have dereferenced it and aborted the
 worker. And the bound now reads the key's LIVE `min_tp` rather than the agenda snapshot, so it no

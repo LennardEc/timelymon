@@ -1696,7 +1696,7 @@ mod test {
 
     // ---- Wave 3 / PO-3: fold-order invariance of the aggregators ----
     //
-    // The expiry agenda visits keys in key_index (edge, key) order rather than
+    // The expiry agenda visits keys in its (slot, key) order rather than
     // hashbrown order, and in the AGG operators many keys fold into ONE
     // GroupAggregationSeqs, so the agenda permutes insert() calls into a shared
     // accumulator. These tests pin exactly which aggregators tolerate that.

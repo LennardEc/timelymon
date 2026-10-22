@@ -1,5 +1,12 @@
 # FINAL DESIGN: expiry agenda ("hot-key index") for `once_finite`
 
+> Since this design, the index is `KeyAgenda` (`src/state/agenda.rs`), which
+> every operator with a time-path agenda keeps with its states in a
+> `KeyedStore` (`src/state/store.rs`). The `key_index` and `hot_scratch` of the
+> code below are gone: the walks read the agenda in place, and
+> `src/state/legacy.rs` keeps one frozen copy of each walk shape as the
+> oracle of the tests.
+
 Repo: `/Users/krq770/CLionProjects/timelymon`. Scope: exactly two production files plus two 6-line accessor hunks and test plumbing. Gate: canonical `(tp, tuple)`-multiset equality with the current implementation, on every mode of every harness.
 
 ## 0. Decision record (judges' base + accepted grafts)
