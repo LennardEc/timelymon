@@ -1,6 +1,8 @@
 use crate::types::FrontierScalar;
+#[cfg(test)]
 use timely::progress::frontier::AntichainRef;
 use crate::types::Intervals;
+#[cfg(test)]
 use crate::types::Intervals::{Interval, Literal};
 use crate::building_blocks::state_cleaner_data_structures::relational_state_cleaner::RelationalStateCleaner;
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
@@ -2448,6 +2450,11 @@ pub fn beta_frontier_to_info(frontier: Option<TDataTime>) -> BetaFrontierInfo<'s
 /// reproduces [`beta_frontier_to_info`] exactly, which the tests below assert.
 /// Over an order whose antichains can hold several incomparable elements, the
 /// same function yields a settled set WITH GAPS and no operator changes.
+///
+/// Replaced by `SettledView::intervals_into`, which every reader of a settled
+/// set in this spelling now uses (the anti-joins, the SETTLED printer, verify),
+/// and frozen as its oracle: it compiles for the tests only.
+#[cfg(test)]
 pub fn settled_set_of(frontier: AntichainRef<'_, TDataTime>) -> Vec<Intervals> {
     // live = the up-set of the antichain, which under the interval order is the
     // UNION of the elements' own ranges: nothing above `Interval(lo, hi)` reaches

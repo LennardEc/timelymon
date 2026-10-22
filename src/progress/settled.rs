@@ -2,8 +2,10 @@
 //!
 //! [`SettledView`] is the one reader that turns input frontiers into a
 //! settled set; [`SettledCut`] answers the bounded queries against it for one
-//! caller's end of stream. Nothing here knows about timestamps: a settled
-//! time point need not have a timestamp (a watermark settles without one).
+//! caller's end of stream. Nothing here knows about timestamps: whether a
+//! live time point already has its timestamp is no fact of the frontiers, and
+//! a settled one has it (a time point gets its timestamp before anything
+//! settles it).
 //!
 //! The live set of an input is the union of its frontier elements' ranges
 //! (reverse containment: nothing above `Interval(lo, hi)` reaches outside

@@ -1159,9 +1159,9 @@ pub fn advance_held_tp(cap: &mut timely::dataflow::operators::Capability<TDataTi
 /// are both `f`. That is a structural equivalence, not a contingent one.
 ///
 /// Replaced by `progress::settled::{SettledView, SettledCut}`, and frozen as
-/// their oracle. No production code reads it any more (the owed sets of the
-/// three LETPAST relational operators were the last); every query but
-/// `from_frontiers` and `settled_regions` compiles for the tests only.
+/// their oracle: no production code reads it, and it compiles for the tests
+/// only.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettledCut {
     /// Bounded live islands, sorted ascending.
@@ -1173,9 +1173,9 @@ pub struct SettledCut {
     eos: usize,
 }
 
+#[cfg(test)]
 impl SettledCut {
     /// The legacy scalar cut: `[0, frontier)` settled, `frontier` and up live.
-    #[cfg(test)]
     pub fn scalar(frontier: usize) -> Self {
         Self { islands: Vec::new(), tail: Some(frontier), eos: frontier }
     }
@@ -1183,7 +1183,6 @@ impl SettledCut {
     /// Read a live antichain. `eos` is the bound once nothing is live at all.
     /// `Top` carries no bounds and covers no time-point, so it contributes
     /// neither an island nor a tail, matching `scalar()`'s fall-through.
-    #[cfg(test)]
     pub fn from_frontier(
         frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
         eos: usize,
@@ -1207,7 +1206,6 @@ impl SettledCut {
     /// first LIVE time-point at or above `from`, so `[from, bound)` is settled
     /// and a reader may consume exactly that window. Equals `from` when `from`
     /// is itself live, which yields an empty window and blocks the record.
-    #[cfg(test)]
     pub fn bound_from(&self, from: usize) -> usize {
         let mut best: Option<usize> = None;
         for (lo, hi) in self.islands.iter() {
@@ -1309,7 +1307,6 @@ impl SettledCut {
     /// Scan ceiling: no record whose evidence starts at or above this can ever
     /// make progress, because the open tail is live all the way up. Records are
     /// visited in ascending order, so a scan may STOP here.
-    #[cfg(test)]
     pub fn ceiling(&self) -> usize {
         self.tail.unwrap_or(self.eos)
     }
@@ -1323,7 +1320,6 @@ impl SettledCut {
     /// time-points BELOW a record and not the record's own position, such as a
     /// witness of `NOT a UNTIL b`, which needs `a` absent only strictly before
     /// it.
-    #[cfg(test)]
     pub fn settled_down_from(&self, x: usize) -> usize {
         if self.tail.is_some_and(|t| t < x) {
             return x;
@@ -1340,7 +1336,6 @@ impl SettledCut {
     /// change again, which is the only thing a PERMANENT skip cursor may rely
     /// on: a record capped at an island can still progress once that island
     /// clears, so a cursor must not advance past the first island.
-    #[cfg(test)]
     pub fn floor(&self) -> usize {
         self.islands
             .iter()
