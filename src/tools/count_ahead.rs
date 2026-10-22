@@ -16,7 +16,7 @@ use timely::dataflow::operators::{Capture, Probe};
 
 use crate::parser::csv_parser::Segment::{Epoch, Seg};
 use crate::parser::csv_parser::{
-    parse_file_to_segments, parse_nested_result, parser_extended_wrapper, ParserReturn, Segment,
+    parse_file_to_segments, parse_nested_result, parser_extended_wrapper, timestamp_given, ParserReturn, Segment,
 };
 use crate::tools::paths::PATH_TO_VERIMON;
 use crate::tools::shared_functions::load_formula;
@@ -140,29 +140,7 @@ fn run_and_evaluate_timely(
 
     for wm in watermarks {
         let pol = policy.clone();
-        let mut counter = 0;
-        let mut relevant_segs: Vec<Segment> = Vec::new();
-        for seg in segments.iter() {
-            match seg {
-                Epoch(w) => {
-                    relevant_segs.push(Epoch(w.clone()));
-                    counter += 1;
-                    if counter == wm {
-                        break;
-                    }
-                }
-                Seg(tp, ts, v) => {
-                    if !v.is_empty() {
-                        relevant_segs.push(Seg(*tp, *ts, v.clone()));
-                        counter += v.len();
-                        if counter == wm {
-                            break;
-                        }
-                    }
-                }
-                Segment::Timestamp(tp, ts) => relevant_segs.push(Segment::Timestamp(*tp, *ts)),
-            }
-        }
+        let relevant_segs = cut_at_line(&segments, wm);
 
         let (send, recv) = std::sync::mpsc::channel();
         let send = std::sync::Arc::new(std::sync::Mutex::new(send));
@@ -264,6 +242,46 @@ fn run_and_evaluate_timely(
     Some(output_results)
 }
 
+/// The segments a run up to line `line` of the file feeds: its fact,
+/// WATERMARK and timestamp lines up to that line, each one line. A time
+/// point gets the first timestamp its lines give and no other, as from the
+/// input feeder ([`timestamp_given`]): a later segment of it comes without
+/// its timestamp, and a later timestamp line of it is left out.
+fn cut_at_line(segments: &[Segment], line: usize) -> Vec<Segment> {
+    let mut timestamps: HashMap<usize, usize> = HashMap::new();
+    let mut first = |tp: usize, ts: Option<usize>| {
+        let ts = timestamp_given(timestamps.get(&tp).copied(), ts)?;
+        timestamps.insert(tp, ts);
+        Some(ts)
+    };
+    let mut counter = 0;
+    let mut cut = Vec::new();
+    for seg in segments {
+        match seg {
+            Epoch(w) => {
+                cut.push(Epoch(*w));
+                counter += 1;
+            }
+            // The empty segment before a WATERMARK is no line of the file.
+            Seg(_, _, v) if v.is_empty() => continue,
+            Seg(tp, ts, v) => {
+                cut.push(Seg(*tp, first(*tp, *ts), v.clone()));
+                counter += v.len();
+            }
+            Segment::Timestamp(tp, ts) => {
+                if let Some(ts) = first(*tp, Some(*ts)) {
+                    cut.push(Segment::Timestamp(*tp, ts));
+                }
+                counter += 1;
+            }
+        }
+        if counter == line {
+            break;
+        }
+    }
+    cut
+}
+
 fn run_monpoly(signature: String, formula: String, data_file: String) -> Option<String> {
     match Command::new(PATH_TO_VERIMON)
         .arg("-sig")
@@ -329,7 +347,37 @@ fn parse_result_line(input: &str) -> IResult<&str, (usize, usize), nom::error::E
 
 #[cfg(test)]
 mod tests {
-    use crate::tools::count_ahead::{count_ahead, evaluate_monpoly, parse_result_line};
+    use crate::parser::csv_parser::{parse_file_to_segments, Segment};
+    use crate::tools::count_ahead::{count_ahead, cut_at_line, evaluate_monpoly, parse_result_line};
+
+    /// The run up to the WATERMARK on line 5 ends at that line, the two
+    /// timestamp lines before it counted as lines. Time point 1 gets the
+    /// timestamp 1 of the first of them only: its fact line comes without its
+    /// own, and the timestamp line after it is left out.
+    #[test]
+    fn a_cut_counts_timestamp_lines_and_gives_the_first_timestamp_only() {
+        let path = std::env::temp_dir().join(format!("count_ahead_cut_{}.csv", std::process::id()));
+        std::fs::write(
+            &path,
+            "A, tp=0, ts=0, x0=1\ntp=1, ts=1\nA, tp=1, ts=5, x0=2\ntp=1, ts=7\n>WATERMARK 2<\nA, tp=2, ts=9, x0=3\nA, tp=2, x0=4\n",
+        )
+        .unwrap();
+        let segments = parse_file_to_segments(path.clone()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let spelled = |line: usize| -> Vec<String> {
+            cut_at_line(&segments, line)
+                .iter()
+                .map(|s| match s {
+                    Segment::Seg(tp, ts, facts) => format!("seg {tp} {ts:?} {}", facts.len()),
+                    Segment::Timestamp(tp, ts) => format!("ts {tp} {ts}"),
+                    Segment::Epoch(w) => format!("wm {w}"),
+                })
+                .collect()
+        };
+        let up_to_watermark = ["seg 0 Some(0) 1", "ts 1 1", "seg 1 None 1", "wm 2"];
+        assert_eq!(spelled(5), up_to_watermark);
+        assert_eq!(spelled(8), [&up_to_watermark[..], &["seg 2 Some(9) 2"]].concat());
+    }
 
     #[test]
     fn t4() {
