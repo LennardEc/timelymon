@@ -300,11 +300,13 @@ pub fn clean_up(
     beta_alpha: &mut BetaAlphaSequenceAInf,
     frontier_tp: usize,
 ) -> CleanUp {
-    // has_gap answers None for a sequence that never held a run: the
-    // operator's capability logic relies on that. At the cut, though, every
-    // alpha up to it has arrived, and with none there is no alpha run a beta
-    // still to come could reach back through: the cut itself is the gap.
-    // Without this, a key that only ever saw betas was never removed.
+    // has_gap answers None for a sequence that never held a run: it cannot
+    // tell one that holds none yet. Read where everything up to it is
+    // settled, as at the cut here and in the operators' release and
+    // capability folds (`settled_gap`), every alpha up to the time point has
+    // arrived, and with none there is no alpha run a beta still to come could
+    // reach back through: the time point itself is the gap. Without this, a
+    // key that only ever saw betas was never removed.
     let gap = beta_alpha
         .satisfactions
         .has_gap(frontier_tp)
