@@ -25,11 +25,7 @@ use crate::progress::trace_domain::TraceDomain;
 use crate::types::{Intervals, TDataTime};
 use timely::progress::frontier::AntichainRef;
 
-/// The end of stream of the erosion cuts: once nothing is live, everything
-/// up to the top of the domain is settled. Each consumer keeps its own end
-/// of stream; the erosions of the future aggregations (`eventually_agg`,
-/// `until_agg`) read a finite one, the end of stream of their rule floors.
-pub const EOS_UNBOUNDED: usize = usize::MAX;
+pub use crate::core::high_water::EOS_UNBOUNDED;
 
 /// What a selection of input frontiers settles: the complement of the union
 /// of their live sets, with no end of stream (the caller's `cut(eos)` adds

@@ -9,7 +9,7 @@ use crate::Expr;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fmt::{self, Display, Formatter};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use timely::progress::timestamp::Refines;
 use timely::progress::{PathSummary, Timestamp};
 use timely::PartialOrder;
@@ -147,6 +147,12 @@ impl TransmissionRange {
         }
     }
 
+    /// The time points the range holds (`time_points`) as a range to walk,
+    /// empty (`1..=0`) when it holds none.
+    pub fn points(&self) -> RangeInclusive<usize> {
+        self.time_points().map_or(1..=0, |r| r.lo..=r.hi)
+    }
+
     fn to_vec(self: Self) -> Vec<usize> {
         self.time_points().map_or_else(Vec::new, |r| (r.lo..=r.hi).collect())
     }
@@ -206,6 +212,34 @@ impl IntoIterator for TransmissionRange {
 
     fn into_iter(self) -> Self::IntoIter {
         Box::new(self.time_points().into_iter().flat_map(|r| r.lo..=r.hi))
+    }
+}
+
+#[cfg(test)]
+mod range_points {
+    use super::flatten_transmission_ranges;
+    use super::TransmissionRange::{self, Multiple, Single};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    const MAX: usize = usize::MAX;
+
+    /// `points` walks the time points `flatten_transmission_ranges` lists,
+    /// for every `Single(t)` and `Multiple(lo, hi)` on 0..=6, reversed ones
+    /// included, and next to `usize::MAX`: `Single(usize::MAX)` holds it,
+    /// and a `Multiple` that ends there holds none in a build without
+    /// overflow checks, while both sides panic in a build with them.
+    #[test]
+    fn points_walk_the_time_points_the_flattening_lists() {
+        let mut ranges: Vec<TransmissionRange> = (0..=6).map(Single).collect();
+        ranges.extend((0..=6).flat_map(|lo| (0..=6).map(move |hi| Multiple(lo, hi))));
+        ranges.extend([Single(MAX), Single(MAX - 1), Multiple(MAX - 2, MAX - 1), Multiple(MAX, 0)]);
+        ranges.extend([Multiple(MAX - 1, MAX), Multiple(MAX, MAX), Multiple(0, MAX)]);
+        for range in ranges {
+            let points = catch_unwind(AssertUnwindSafe(|| range.points().collect::<Vec<usize>>())).ok();
+            let flat = catch_unwind(AssertUnwindSafe(|| flatten_transmission_ranges(vec![range.clone()]))).ok();
+            assert_eq!(points, flat, "{range:?}");
+        }
+        assert_eq!(Single(MAX).points().collect::<Vec<usize>>(), [MAX]);
     }
 }
 
