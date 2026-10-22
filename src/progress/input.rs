@@ -18,7 +18,7 @@ use crate::core::run::Run;
 use super::source_guard::{LineKind, SourceCounters, SourceGuard};
 use super::time_message::TimeMessage;
 use super::trace_domain::TraceDomain;
-use crate::parser::csv_parser::{apply_signature_to_fact, timestamp_given};
+use crate::parser::csv_parser::{apply_signature_to_fact, timestamp_given, Segment};
 use crate::parser::formula_syntax_tree::Formula;
 use crate::parser::signature_parser::PredSig;
 use crate::types::TDataTime;
@@ -195,10 +195,10 @@ impl InputFeeder {
 
     /// The file-mode timestamp warm-up and verify's `first` placement: give
     /// `tp` its timestamp before any fact. The guard is not consulted (no
-    /// `check_ts`), as in the warm-up. The time point must not have elapsed.
-    /// Under `--tp-eq-ts` the timestamp is `tp` itself, whatever `ts` says
-    /// (a sampled record that breaks the promise is dropped when it is fed),
-    /// and `tp` is named.
+    /// `check_ts`), so the caller gives only a timestamp that the feed gives
+    /// `tp` later ([`warm_up_timestamps`]). The time point must not have
+    /// elapsed. Under `--tp-eq-ts` the timestamp is `tp` itself, whatever
+    /// `ts` says, and `tp` is named.
     pub fn prefeed_timestamp(&mut self, tp: usize, ts: usize) {
         let given = match self.trace {
             Some(_) => {
@@ -312,6 +312,38 @@ impl InputFeeder {
     }
 }
 
+/// The timestamps the file-mode warm-up samples from: those the feed of
+/// `segments` gives, by its own admission rules, in file order. A line below
+/// the WATERMARK in force is dropped and gives none (a regressing WATERMARK
+/// is ignored), and so is a line whose timestamp is not its time point under
+/// `--tp-eq-ts`; a segment without facts is not fed. A time point gets the
+/// first timestamp of the lines admitted and no other ([`timestamp_given`]).
+/// So a pre-fed timestamp is one the feed gives its time point later.
+pub fn warm_up_timestamps(segments: &[Segment], tp_eq_ts: bool) -> Vec<(usize, usize)> {
+    let mut watermark = 0usize;
+    let mut given: HashMap<usize, usize> = HashMap::new();
+    let mut timestamps = Vec::new();
+    for segment in segments {
+        let (tp, ts) = match *segment {
+            Segment::Epoch(wm) => {
+                watermark = watermark.max(if wm < 0 { 0 } else { wm as usize });
+                continue;
+            }
+            Segment::Seg(tp, Some(ts), ref facts) if !facts.is_empty() => (tp, ts),
+            Segment::Seg(..) => continue,
+            Segment::Timestamp(tp, ts) => (tp, ts),
+        };
+        if tp < watermark || (tp_eq_ts && ts != tp) {
+            continue;
+        }
+        if let Some(ts) = timestamp_given(given.get(&tp).copied(), Some(ts)) {
+            given.insert(tp, ts);
+            timestamps.push((tp, ts));
+        }
+    }
+    timestamps
+}
+
 /// The bounded release drain after a claim: step until the dataflow is quiet
 /// (two idle steps in a row), at most 64 steps. One step is one hop, and a
 /// momentarily idle scheduler can still have a progress update in flight, so
@@ -333,7 +365,8 @@ pub fn release_drain(worker: &mut Worker) {
 
 #[cfg(test)]
 mod tests {
-    use super::{FactFed, InputFeeder, Timestamps};
+    use super::{warm_up_timestamps, FactFed, InputFeeder, Timestamps};
+    use crate::parser::csv_parser::Segment;
     use crate::progress::TraceDomain;
     use crate::parser::formula_syntax_tree::{Arg, Constant, Formula};
     use crate::parser::signature_parser::{PredSig, SigType};
@@ -637,6 +670,32 @@ mod tests {
         });
         assert_eq!(got.time, vec![(TimePoint(4), vec![9]), (TimePoint(5), vec![1])]);
         assert!(got.counters.is_clean());
+    }
+
+    /// The warm-up samples only the timestamps the feed gives, in file order:
+    /// none of a line below the WATERMARK in force (a regressing one leaves
+    /// it), of a segment without facts or, under `--tp-eq-ts`, of a line
+    /// whose timestamp is not its time point, and of a time point only the
+    /// first.
+    #[test]
+    fn the_warm_up_samples_only_timestamps_the_feed_gives() {
+        let a = || vec![fact("A", &[1, 1])];
+        let segments = [
+            Segment::Seg(0, Some(0), a()),
+            Segment::Timestamp(1, 1),
+            Segment::Timestamp(1, 3),
+            Segment::Seg(2, None, a()),
+            Segment::Seg(2, Some(4), a()),
+            Segment::Seg(5, Some(5), Vec::new()),
+            Segment::Epoch(4),
+            Segment::Timestamp(3, 3),
+            Segment::Epoch(2),
+            Segment::Seg(3, Some(5), a()),
+            Segment::Timestamp(6, 7),
+            Segment::Seg(8, Some(8), a()),
+        ];
+        assert_eq!(warm_up_timestamps(&segments, false), [(0, 0), (1, 1), (2, 4), (6, 7), (8, 8)]);
+        assert_eq!(warm_up_timestamps(&segments, true), [(0, 0), (1, 1), (8, 8)]);
     }
 
     #[test]

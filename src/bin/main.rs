@@ -36,7 +36,7 @@ use ooomonitor::parser::csv_parser::{
     Segment,
 };
 use ooomonitor::parser::signature_parser::parse_signature;
-use ooomonitor::progress::{release_drain, InputFeeder, Timestamps};
+use ooomonitor::progress::{release_drain, warm_up_timestamps, InputFeeder, Timestamps};
 
 #[derive(Debug, StructOpt)]
 #[structopt(
@@ -133,8 +133,9 @@ pub struct ProgArgs {
     batch_delimiter: Option<String>,
 
     /// Number of random tp->ts pairs pre-fed to the dataflow before the
-    /// segment loop in file mode (timestamp warm-up); defaults to 1000,
-    /// capped at the number of segments; 0 disables the warm-up
+    /// segment loop in file mode (timestamp warm-up), drawn from the
+    /// timestamps the file's lines give; defaults to 1000, capped at the
+    /// number of those; 0 disables the warm-up
     #[structopt(short = "t", long)]
     tssamples: Option<usize>,
 
@@ -907,21 +908,20 @@ fn execute_from_file(
                         apply_signature_to_segments(&mut segments, &sig_preds);
                     }
                 }
-                let total_length = segments.len();
-
-                let n = options.get_samples().min(total_length); // Specify the number of random indices you want
-                let random_indices: Vec<usize> = {
+                // The warm-up samples the timestamps the feed below gives,
+                // and no other.
+                let warm_up = warm_up_timestamps(&segments, tp_eq_ts);
+                let n = options.get_samples().min(warm_up.len());
+                let sampled: Vec<(usize, usize)> = {
                     let mut rng = rand::rng();
-                    (0..n).map(|_| rng.random_range(0..total_length)).collect()
+                    (0..n).map(|_| warm_up[rng.random_range(0..warm_up.len())]).collect()
                 };
 
                 // The signature is applied to the segments above.
                 let mut feeder =
                     InputFeeder::new(input, cap, time_input, time_cap, tp_eq_ts, Vec::new());
-                for ind in random_indices {
-                    if let Segment::Seg(tp, Some(ts), _) | Segment::Timestamp(tp, ts) = segments[ind] {
-                        feeder.prefeed_timestamp(tp, ts);
-                    }
+                for (tp, ts) in sampled {
+                    feeder.prefeed_timestamp(tp, ts);
                 }
 
                 for segs in segments {

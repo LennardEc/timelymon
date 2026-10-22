@@ -184,6 +184,23 @@ fn under_tp_eq_ts_a_timestamp_line_names_its_time_point() {
     );
 }
 
+/// The timestamp warm-up of a file pre-feeds only the timestamps the feed
+/// gives: under --tp-eq-ts `tp=6, ts=7` breaks the promise and is dropped,
+/// so it names no time point, and TRUE holds at 0 to 4 in a file with the
+/// default warm-up as on stdin. The warm-up draws at random, so the file
+/// runs ten times.
+#[test]
+fn the_warm_up_names_no_time_point_the_feed_drops() {
+    let input = "A, tp=0, ts=0, x0=1, x1=1\ntp=1, ts=1\nA, tp=2, ts=2, x0=2, x1=2\ntp=4, ts=4\ntp=6, ts=7\n";
+    let want: Vec<String> = (0..=4).map(|tp| format!("@{tp} (time point {tp}): ")).collect();
+    let (code, got, stderr) = run("TRUE", input, false, "1", &["--tp-eq-ts"]);
+    assert_eq!((code, got), (Some(0), want.clone()), "stdin: {stderr}");
+    for _ in 0..10 {
+        let (code, got, stderr) = run("TRUE", input, true, "1", &["--tp-eq-ts"]);
+        assert_eq!((code, got), (Some(0), want.clone()), "file: {stderr}");
+    }
+}
+
 /// A timestamp line at a time point a claim settled is late, as a fact line
 /// there is: dropped with a warning, so the claimed time point keeps the
 /// timestamp it had (here none). Its verdict is the one that holds whatever
