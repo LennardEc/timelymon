@@ -3247,28 +3247,29 @@ mod tests {
     use crate::progress::frontier_domain::antichains;
     use crate::types::TDataTime;
 
-    /// The owed open floor read through the view of the time input and the
-    /// tail ports is the lowest `lo` of an open element among them, raised to
-    /// the output floor, as it was read off the elements: over every pair of a
-    /// time frontier and one tail port of at most two elements on 0..=6 (the
-    /// empty one and `{Top}` included), for both output floors.
+    /// The view of the time input and the tail ports reads what was read off
+    /// their elements: the owed open floor is the lowest `lo` of an open
+    /// element among them, raised to the output floor, and the live
+    /// stretches claimed are their bounded elements, each as often as the
+    /// inputs hold it. Over every pair of a time frontier and one tail port
+    /// of at most two elements on 0..=6 (the empty one and `{Top}` included),
+    /// for both output floors.
     #[test]
-    fn the_open_floor_is_the_lowest_open_element_raised_to_the_output_floor() {
+    fn the_tail_view_reads_the_open_floor_and_the_stretches_off_the_elements() {
         let frontiers = antichains(6, 2);
         let mut hulls = PastHulls::default();
         for time in &frontiers {
             for port in &frontiers {
                 let ports = [port.borrow()];
+                let bounds = || time.iter().chain(port.iter()).filter_map(TDataTime::bounds);
+                let mut want_stretches: Vec<(usize, usize)> = bounds().filter(|(_, hi)| *hi != usize::MAX).collect();
+                want_stretches.sort_unstable();
                 for out_floor in [0, 1] {
-                    let want = time
-                        .iter()
-                        .chain(port.iter())
-                        .filter_map(TDataTime::bounds)
-                        .filter(|(_, hi)| *hi == usize::MAX)
-                        .map(|(lo, _)| lo.max(out_floor))
-                        .min();
+                    let want = bounds().filter(|(_, hi)| *hi == usize::MAX).map(|(lo, _)| lo.max(out_floor)).min();
                     let got = hulls.reread_tail(time.borrow(), ports.iter(), out_floor);
                     assert_eq!(got, want, "{time:?} {port:?}, output floor {out_floor}");
+                    let stretches: Vec<(usize, usize)> = hulls.tail.stretch_elements().map(|r| (r.lo, r.hi)).collect();
+                    assert_eq!(stretches, want_stretches, "{time:?} {port:?}");
                 }
             }
         }
