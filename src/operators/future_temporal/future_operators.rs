@@ -435,6 +435,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 let mut notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
                 let mut cap = Some(capability);
+                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -534,10 +535,23 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
+                    // A notified time is not a prefix boundary: a time point
+                    // below it can still be live, and a gap read above a live
+                    // time point is not final (a beta still to come there
+                    // derives verdicts below it). So the gap is read at the
+                    // last time point below the lowest live one, and the
+                    // advance is clamped to the settled floor in every
+                    // activation. `all` was reread for the due pass above.
+                    let settled = all.floor();
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
                         |time, _| {
-                            if let Some((tp, _)) = time.time().bounds() {
+                            if let Some((notified, _)) = time.time().bounds() {
+                                let tp = match settled {
+                                    Some(0) => return,
+                                    Some(floor) => notified.min(floor - 1),
+                                    None => notified,
+                                };
                                 if let Literal(current_ts) =
                                     obs_seq.associated_interval_ts_exact(tp, tp, Future)
                                 {
@@ -563,7 +577,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                 // A key with a smaller gap can still produce
                                                 // verdicts above it, so only the minimum gap
                                                 // is safe. With no keyed state at all, nothing
-                                                // below the notified tp can be satisfied
+                                                // below the time point read can be satisfied
                                                 // anymore. A later key can report a lower gap,
                                                 // so never move the capability backwards.
                                                 let min_gap = if no_gap {
@@ -572,9 +586,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                     gaps.iter().min().copied().or(Some(tp))
                                                 };
                                                 if let Some(min_gap) = min_gap {
-                                                    if let Some(cap) = cap.as_mut() {
-                                                        crate::types::advance_held_tp(cap, min_gap);
-                                                    }
+                                                    held_advance.notified(min_gap);
                                                 }
                                             }
                                             _ => {}
@@ -584,6 +596,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             }
                         },
                     );
+                    held_advance.apply(cap.as_mut(), settled);
 
                     if all.at_top() {
                         if cap.is_some() {
