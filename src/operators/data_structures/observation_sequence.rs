@@ -1232,8 +1232,8 @@ impl ObservationSequence {
     /// whose timestamp a time message delivered and the store still holds
     /// (it has its own `Literal`), under the identities one of the time
     /// points they answer for. `None` when none has one yet. A time point
-    /// can be settled without a timestamp (an ELAPSED claim or a watermark
-    /// gives none), and live after its timestamp arrived.
+    /// can have its timestamp while it is still live on the time input; a
+    /// settled one has it.
     pub(crate) fn first_resolved_tp(&self, from: usize) -> Option<usize> {
         match self.lookup {
             TimestampLookup::Identity => Some(from.max(self.cleaned_below)),

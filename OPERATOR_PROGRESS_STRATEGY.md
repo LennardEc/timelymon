@@ -800,24 +800,28 @@ verdict sets identical at 605 pairs, flag on and off.
 
 One bounded claim per pending input island `[a, b]`, from BOTH input frontiers. The island's
 emissions land at tps `t >= a` with `ts(t) <= ts(record) + window_end`, and the record's own ts
-is unknown (for a pending DATE it is precisely the thing that has not arrived), but ts
-monotonicity pins it below `ts(u)` where `u` is the first RESOLVED date above the island. The
-claim therefore ends just before the first resolved date whose ts exceeds `ts(u) + window_end`.
+is unknown (for a pending timestamp it is precisely the thing that has not arrived), but ts
+monotonicity pins it below `ts(u)` where `u` is the first RESOLVED time point above the island.
+The claim therefore ends just before the first resolved time point whose ts exceeds
+`ts(u) + window_end` (`ObservationSequence::first_resolved_beyond`).
 Three properties carry the design:
 
 - **Sound**: the bound only uses ts monotonicity of the trace, never a guess at the pending ts.
 - **Monotone**: both `u` and the cut are computed over the resolved set, which only grows, so
   claims SHRINK activation over activation and every claim has a covering parent in the
   capability set. This is the same over-approximation-by-construction rule as GC live sets.
-- **Grounded**: "resolved" means the tp's timestamp was delivered, read off the TIME frontier
-  geometry: not inside a live time stretch, below the tail. When this was written a claim gave
-  its tp a timestamp before retiring its stretch. Since 2026-10-17 a claim gives none and only a
-  fact line carries a timestamp, so a time point can be settled without one, and the reading
-  counts such a tp as resolved although it has no timestamp. Pendency is a TIME-side notion; a
-  tp with a pending beta but a delivered timestamp is resolved.
+- **Grounded**: "resolved" means the tp's timestamp was delivered, read off the delivered
+  timestamps (`ObservationSequence::first_resolved_tp`), not off the time frontier. When this
+  was written the time frontier's geometry stood in for them (not inside a live time stretch,
+  below the tail), but a fact line carries its time point's timestamp, so a time point can have
+  it while it is still live on the time input, at or above the time input's open element too;
+  under the timestamp contract a settled time point has it. Neither `first_resolved_tp` nor
+  `first_resolved_beyond` depends on where a search lands in a run of equal timestamps.
+  Pendency is a TIME-side notion; a tp with a pending beta but a delivered timestamp is
+  resolved.
 
-Islands whose reach cannot be bounded yet (no resolved date above them, no resolved date beyond
-the bound, or an infinite window) fold into the open floor, which is exactly the pre-hull tail.
+Islands whose reach cannot be bounded yet (no resolved time point above them, none beyond the
+bound, or an infinite window) fold into the open floor, which is exactly the pre-hull tail.
 `once_infinite` therefore keeps the old single-tail behaviour by construction: unbounded windows
 genuinely reach forever.
 

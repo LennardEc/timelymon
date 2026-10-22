@@ -1839,8 +1839,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     } else {
                         // Gapped: output t is final once the input is settled at
                         // t - 1 and the time input at t, which gives t its
-                        // timestamp or settles it without one; position 0 is the
-                        // empty PREVIOUS, final as soon as tp 0 exists. So prev's
+                        // timestamp first; position 0 is the empty PREVIOUS,
+                        // final as soon as tp 0 exists. So prev's
                         // settled OUTPUT stretches are the input's shifted up by
                         // one, each without its top while the time point above
                         // the input's stretch is live on the time input. Owed =
