@@ -4,7 +4,7 @@
 //! Without a tail the open owed element is the `eos` fallback (highest
 //! delivered stamp or emitted time-point + 1), which can lie below the open
 //! capability already held. Folding the remaining islands into it let
-//! `downgrade_owed_hulls` clip the fold to that open capability and drop the
+//! `OwedSet::downgrade` clip the fold to that open capability and drop the
 //! bounded capabilities the islands were held under. The operator's later
 //! emission at such an island then went through the waiver: relabelled
 //! upward, its stamp no longer covering its payload, and a consumer behind an

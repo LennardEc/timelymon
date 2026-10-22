@@ -34,6 +34,7 @@ use crate::core::projection::{KeySplit, OutOfRange, Projection};
 use crate::core::run::{Run, RunSet};
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
+use crate::progress::owed::OwedSet;
 use crate::progress::settled::{SettledView, TopRule};
 use crate::progress::time_message::TimeMessage;
 use timely::dataflow::channels::pact::Pipeline;
@@ -126,8 +127,9 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
 }
 
 /// The owed set of an off-cycle two-input relational operator (`anti_join`,
-/// `anti_join_equal_attrs`, `cross_product`): every time-point it may still
-/// emit for, published as the last statement of an activation.
+/// `anti_join_equal_attrs`, `cross_product`), written into `owed`: every
+/// time-point it may still emit for, published as the last statement of an
+/// activation.
 ///
 /// A relational operator has no window, so this is the formal rule
 /// `compl_set (AntiJoin a b) = compl_set a INTER compl_set b` read as live
@@ -143,7 +145,7 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
 /// is folded into it, and `eos` can lie BELOW the open element the capability
 /// set already holds, since it only counts what has been delivered. At the
 /// transition the set is the previous activation's gaps plus
-/// `open(previous tail)`; `downgrade_owed_hulls` clips `open(eos)` to the one
+/// `open(previous tail)`; `OwedSet::downgrade` clips `open(eos)` to the one
 /// held element that covers its top, the open one, and the islands between
 /// `eos` and that element, held until then under their own bounded elements,
 /// lose their claim although an input still holds them. Example (t11_rand,
@@ -164,30 +166,21 @@ pub trait RelationalOperators<'scope, T: Timestamp> {
 /// keeps it whole. With a tail nothing changes: the islands above it are
 /// inside `open(tail)`, which the held open element always hosts, because a
 /// tail never returns once gone and the lowest tail only rises.
-pub(crate) fn relational_owed(data: &SettledView, eos: usize) -> Vec<TDataTime> {
-    if data.drained() {
-        return Vec::new();
+pub(crate) fn relational_owed(data: &SettledView, eos: usize, owed: &mut OwedSet) {
+    let drained = data.drained();
+    let end = owed.set_complement(data.cut(eos).settled_stretches(), None, drained);
+    if drained || data.has_tail() {
+        return;
     }
-    let mut owed: Vec<TDataTime> = Vec::new();
-    let mut cursor = 0usize;
-    for Run { lo, hi } in data.cut(eos).settled_stretches() {
-        if lo > cursor {
-            owed.push(TDataTime::covering(cursor, lo - 1));
-        }
-        cursor = cursor.max(hi.saturating_add(1));
+    for run in data.live_stretches().as_slice().iter().filter(|run| run.lo >= end) {
+        owed.push_guaranteed(TDataTime::covering(run.lo, run.hi));
     }
-    owed.push(TDataTime::open(cursor));
-    if data.has_tail() {
-        return owed;
-    }
-    let above = data.live_stretches().as_slice().iter().filter(|run| run.lo >= cursor);
-    owed.extend(above.map(|run| TDataTime::covering(run.lo, run.hi)));
-    owed
 }
 
 /// The end of an activation of a LETPAST relational operator (the two
-/// anti-joins and the cross product on the loop): its owed set becomes what it
-/// still owes, or empty once it is `finished`.
+/// anti-joins and the cross product on the loop): its owed set `owed` becomes
+/// what it still owes, or empty once it is `finished`, and `caps` is
+/// downgraded to it.
 ///
 /// An emptied set stays empty: the operator then holds no capability to emit
 /// under, so it owes nothing more, whatever `finished` reads later. The
@@ -226,6 +219,7 @@ pub(crate) fn relational_owed(data: &SettledView, eos: usize) -> Vec<TDataTime> 
 /// parked alpha.
 pub(crate) fn downgrade_letpast_relational<'a, P>(
     caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
+    owed: &mut OwedSet,
     settled: impl IntoIterator<Item = Run>,
     parked: P,
     ceiling: Option<usize>,
@@ -233,8 +227,12 @@ pub(crate) fn downgrade_letpast_relational<'a, P>(
 ) where
     P: IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha> + Clone,
 {
-    let owed = if finished || caps.is_empty() { Vec::new() } else { letpast_owed(settled, parked.clone(), ceiling) };
-    crate::types::downgrade_owed_hulls(caps, (owed, Vec::new()));
+    if finished || caps.is_empty() {
+        owed.clear();
+    } else {
+        letpast_owed(settled, parked.clone(), ceiling, owed);
+    }
+    owed.downgrade(caps);
     #[cfg(any(test, debug_assertions, feature = "checks"))]
     {
         let mut held = RunSet::new();
@@ -252,12 +250,15 @@ pub(crate) fn downgrade_letpast_relational<'a, P>(
     }
 }
 
-/// The owed set of [`downgrade_letpast_relational`], before the downgrade.
+/// The owed set of [`downgrade_letpast_relational`], written into `owed`
+/// before the downgrade: the complement of what is declared settled, up to
+/// the time domain's `ceiling` (`OwedSet::set_complement`).
 fn letpast_owed<'a>(
     settled: impl IntoIterator<Item = Run>,
     parked: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
     ceiling: Option<usize>,
-) -> Vec<TDataTime> {
+    owed: &mut OwedSet,
+) {
     let mut declared = RunSet::new();
     declared.extend_sorted(settled);
     // Only a parked time point inside a settled stretch changes anything.
@@ -269,27 +270,7 @@ fn letpast_owed<'a>(
             settled.subtract_into(&held, &mut declared);
         }
     }
-    let mut owed = Vec::new();
-    let mut cursor = 0usize;
-    for run in declared.as_slice() {
-        if run.lo > cursor {
-            // The ceiling only ever shrinks an element, so it stays inside
-            // the one that held it.
-            let end = ceiling.map_or(run.lo - 1, |c| (run.lo - 1).min(c));
-            if cursor <= end {
-                owed.push(TDataTime::covering(cursor, end));
-            }
-        }
-        cursor = cursor.max(run.hi.saturating_add(1));
-    }
-    // At `cursor == ceiling` the open element is still published, so the
-    // operator's own capability comes back as `open(ceiling + 1)` and the
-    // alphas at the last time point keep a capability for one more round.
-    // Leaving it out there loses every verdict at that time point.
-    if ceiling.map_or(true, |c| cursor <= c) {
-        owed.push(TDataTime::open(cursor));
-    }
-    owed
+    owed.set_complement(declared.as_slice().iter().copied(), ceiling, false);
 }
 
 /// Adds to `out` every parked stretch of `alphas` that starts at or below
@@ -686,8 +667,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // carries to the output. Each held capability was a progress
                 // pointstamp, and every activation re-sorted all of them.
                 let mut notifier = StampNotifier::default();
-                // The lhs and rhs frontiers, read once per activation.
+                // The lhs and rhs frontiers, read once per activation, and
+                // what the operator still owes (`relational_owed`).
                 let mut data = SettledView::new();
+                let mut owed = OwedSet::default();
                 // The rhs frontier alone, read once per activation when the
                 // alphas are released against its settled set, and that set
                 // in the `Intervals` spelling the alpha halves read.
@@ -874,8 +857,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // drained the owed set is empty and the capability set
                     // empties itself -- which is what replaces the `cap = None`
                     // latch.
-                    let owed = relational_owed(&data, rel_max_tp.eos());
-                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    relational_owed(&data, rel_max_tp.eos(), &mut owed);
+                    owed.downgrade(&mut caps);
                 }
             },
         );
@@ -914,8 +897,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             move |capability, _| {
                 // See `anti_join`: no capability per request.
                 let mut notificator = StampNotifier::default();
-                // The lhs and rhs frontiers, read once per activation.
+                // The lhs and rhs frontiers, read once per activation, and
+                // what the operator still owes; see `anti_join`.
                 let mut data = SettledView::new();
+                let mut owed = OwedSet::default();
                 // The rhs frontier alone and its settled set; see `anti_join`.
                 let mut beta_view = SettledView::new();
                 let mut beta_settled: Vec<Intervals> = Vec::new();
@@ -1099,8 +1084,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // Owed = complement of the settled INTERSECTION (see
                     // `relational_owed`); last statement, so every emission
                     // above minted from the pre-downgrade set.
-                    let owed = relational_owed(&data, rel_max_tp.eos());
-                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    relational_owed(&data, rel_max_tp.eos(), &mut owed);
+                    owed.downgrade(&mut caps);
                 }
             },
         );
@@ -1141,8 +1126,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut cleaned_up_to = 0usize;
                 let mut cp_max_tp: HighWater<EmittedHighs> = HighWater::default();
-                // The lhs and rhs frontiers, read once per activation.
+                // The lhs and rhs frontiers, read once per activation, and
+                // what the operator still owes (`relational_owed`).
                 let mut data = SettledView::new();
+                let mut owed = OwedSet::default();
                 move |(lhs_input, _lhs_frontier), (rhs_input, _rhs_frontier), output| {
                     lhs_input.for_each_time(|_time, data| {
                         for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
@@ -1263,8 +1250,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // (`compl_set (Join a b) = compl_set a INTER compl_set b`;
                     // a cross product is a join on no shared variables); see
                     // `relational_owed`.
-                    let owed = relational_owed(&data, cp_max_tp.eos());
-                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    relational_owed(&data, cp_max_tp.eos(), &mut owed);
+                    owed.downgrade(&mut caps);
                 }
             },
         );
@@ -1314,8 +1301,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut cp_max_tp: HighWater<EmittedHighs> = HighWater::default();
                 // Highest time-point DELIVERED on the time input.
                 let mut named: HighWater<TimeInput> = HighWater::default();
-                // The lhs and rhs frontiers, read once per activation.
+                // The lhs and rhs frontiers, read once per activation, and
+                // what the operator still owes (`downgrade_letpast_relational`).
                 let mut data = SettledView::new();
+                let mut owed = OwedSet::default();
                 move |(time_input, time_frontier),
                       (lhs_input, _lhs_frontier),
                       (rhs_input, _rhs_frontier),
@@ -1457,6 +1446,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         time_domain_ceiling(time_frontier.frontier(), || named.highest());
                     downgrade_letpast_relational(
                         &mut caps,
+                        &mut owed,
                         data.cut(cp_max_tp.eos()).settled_stretches(),
                         std::iter::empty::<&dyn AntiSatisfactionSequenceAlpha>(),
                         ceiling,
@@ -1511,8 +1501,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     option.get_clean_up_step(),
                 );
                 let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
-                // The lhs and rhs frontiers, read once per activation.
+                // The lhs and rhs frontiers, read once per activation, and
+                // what the operator still owes (`downgrade_letpast_relational`).
                 let mut data = SettledView::new();
+                let mut owed = OwedSet::default();
                 // The rhs frontier alone and its settled set; see `anti_join`.
                 let mut beta_view = SettledView::new();
                 let mut beta_settled: Vec<Intervals> = Vec::new();
@@ -1759,6 +1751,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         time_domain_ceiling(time_frontier.frontier(), || named.highest());
                     downgrade_letpast_relational(
                         &mut caps,
+                        &mut owed,
                         data.cut(rel_max_tp.eos()).settled_stretches(),
                         alpha_stash.values().map(|a| &**a),
                         ceiling,
@@ -1823,8 +1816,10 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
                 // Highest time-point DELIVERED on the time input.
                 let mut named: HighWater<TimeInput> = HighWater::default();
-                // The lhs and rhs frontiers, read once per activation.
+                // The lhs and rhs frontiers, read once per activation, and
+                // what the operator still owes (`downgrade_letpast_relational`).
                 let mut data = SettledView::new();
+                let mut owed = OwedSet::default();
                 // The rhs frontier alone and its settled set; see `anti_join`.
                 let mut beta_view = SettledView::new();
                 let mut beta_settled: Vec<Intervals> = Vec::new();
@@ -2053,6 +2048,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         time_domain_ceiling(time_frontier.frontier(), || named.highest());
                     downgrade_letpast_relational(
                         &mut caps,
+                        &mut owed,
                         data.cut(rel_max_tp.eos()).settled_stretches(),
                         stash.values().map(|(a, _)| &**a),
                         ceiling,
@@ -2759,6 +2755,7 @@ pub(crate) mod legacy {
 mod relational_owed_set {
     use super::legacy;
     use crate::progress::frontier_domain::antichains;
+    use crate::progress::owed::OwedSet;
     use crate::progress::settled::SettledView;
     use crate::types::TDataTime::{self, TimePoint};
     use timely::progress::Antichain;
@@ -2766,7 +2763,9 @@ mod relational_owed_set {
 
     /// The owed set of the two inputs `lhs` and `rhs`.
     fn relational_owed(lhs: &Antichain<TDataTime>, rhs: &Antichain<TDataTime>, eos: usize) -> Vec<TDataTime> {
-        super::relational_owed(&SettledView::read(&[lhs.borrow(), rhs.borrow()]), eos)
+        let mut owed = OwedSet::default();
+        super::relational_owed(&SettledView::read(&[lhs.borrow(), rhs.borrow()]), eos, &mut owed);
+        owed.guaranteed().to_vec()
     }
 
     /// The pre-fix owed set: gaps between the settled regions plus one open
@@ -2904,18 +2903,20 @@ mod relational_owed_set {
     /// included (`try_downgrade` keeps target order): every pair of the 204
     /// antichains of at most two elements on 0..=5, `{Top}` and the empty one
     /// included, at every eos in 0..=7 and at `MAX` (374,544 calls). One view
-    /// is reread throughout.
+    /// is reread and one owed set rebuilt throughout.
     #[test]
     fn the_view_owes_what_the_frozen_reader_owed() {
         let all = antichains(5, 2);
         let mut view = SettledView::new();
+        let mut owed = OwedSet::default();
         let mut calls = 0;
         for lhs in &all {
             for rhs in &all {
                 view.reread([lhs.borrow(), rhs.borrow()]);
                 for eos in (0..=7).chain([MAX]) {
+                    super::relational_owed(&view, eos, &mut owed);
                     assert_eq!(
-                        super::relational_owed(&view, eos),
+                        owed.guaranteed(),
                         legacy::relational_owed(lhs.borrow(), rhs.borrow(), eos),
                         "lhs={lhs:?} rhs={rhs:?} eos={eos}"
                     );
@@ -2939,6 +2940,7 @@ mod relational_owed_set {
             (s % n as u64) as usize
         };
         let mut view = SettledView::new();
+        let mut owed = OwedSet::default();
         for _ in 0..20_000 {
             let mut sides = [Antichain::new(), Antichain::new()];
             for side in sides.iter_mut() {
@@ -2958,8 +2960,9 @@ mod relational_owed_set {
             let [lhs, rhs] = sides;
             view.reread([lhs.borrow(), rhs.borrow()]);
             let eos = [0, 9, 31, MAX - 1, MAX, next(40)][next(6)];
+            super::relational_owed(&view, eos, &mut owed);
             assert_eq!(
-                super::relational_owed(&view, eos),
+                owed.guaranteed(),
                 legacy::relational_owed(lhs.borrow(), rhs.borrow(), eos),
                 "lhs={lhs:?} rhs={rhs:?} eos={eos}"
             );
@@ -2977,6 +2980,7 @@ mod letpast_owed_set {
         init_anti_satisfaction_sequence_alpha, AntiSatisfactionSequenceAlpha,
     };
     use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontierInfo::NoneElapsed;
+    use crate::progress::owed::OwedSet;
     use crate::types::TDataTime::{self, TimePoint};
     use crate::types::TransmissionRange::{self, Multiple, Single};
     use timely::dataflow::operators::CapabilitySet;
@@ -2993,7 +2997,9 @@ mod letpast_owed_set {
     }
 
     fn owed(settled: &[(usize, usize)], alphas: &[Box<dyn AntiSatisfactionSequenceAlpha>], ceiling: Option<usize>) -> Vec<TDataTime> {
-        letpast_owed(settled.iter().map(|&(lo, hi)| Run::new(lo, hi)), alphas.iter().map(|a| &**a), ceiling)
+        let mut set = OwedSet::default();
+        letpast_owed(settled.iter().map(|&(lo, hi)| Run::new(lo, hi)), alphas.iter().map(|a| &**a), ceiling, &mut set);
+        set.guaranteed().to_vec()
     }
 
     /// With nothing parked the set is the gaps between the settled stretches
@@ -3036,16 +3042,17 @@ mod letpast_owed_set {
     ///
     /// An empty capability set cannot hold anything in any build, so what
     /// fails without the rule is the lost-claim report of
-    /// `downgrade_owed_hulls`, a debug assertion: the test runs in debug
+    /// `OwedSet::downgrade`, a debug assertion: the test runs in debug
     /// builds only. The premise, that the set would have owed `open(31)`,
     /// holds in every build.
     #[test]
-    #[cfg_attr(not(debug_assertions), ignore = "what it guards is a debug assertion of downgrade_owed_hulls")]
+    #[cfg_attr(not(debug_assertions), ignore = "what it guards is a debug assertion of OwedSet::downgrade")]
     fn an_emptied_owed_set_stays_empty() {
         assert_eq!(owed(&[(0, 30)], &[], Some(35)), vec![TDataTime::open(31)]);
         let mut caps = CapabilitySet::<TDataTime>::new();
         let nothing_parked = std::iter::empty::<&dyn AntiSatisfactionSequenceAlpha>();
-        downgrade_letpast_relational(&mut caps, [Run::new(0, 30)], nothing_parked, Some(35), false);
+        let mut set = OwedSet::default();
+        downgrade_letpast_relational(&mut caps, &mut set, [Run::new(0, 30)], nothing_parked, Some(35), false);
         assert!(caps.is_empty(), "{caps:?}");
     }
 
