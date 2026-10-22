@@ -1,6 +1,5 @@
 use std::cmp::max;
 use crate::building_blocks::fast_hash::FastMap as HashMap;
-use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::building_blocks::progress_data_structures::frontiered_notificator_with_state::NotificatorWithMemory;
@@ -2948,18 +2947,17 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         // data structures
-        let mut alphas: HashMap<Vec<Constant>, Box<dyn operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        // Expiry agenda: keys with a PENDING subscriber (an unresolved B trigger),
-        // keyed by (slot = earliest pending tp, key). The per-frontier sweep must
-        // resolve exactly the keys the old scan did -- those with
-        // slot().unwrap_or(0) <= frontier -- but a key with NO pending subscriber
-        // (slot None) emits nothing from compute_sats, so it can be left out of
-        // the index and skipped, verdict-neutrally. The slot is over the subscribers,
-        // so it only moves on insert_beta and compute_sats; insert_alpha never
-        // touches the index. Turns the O(all keys) scan into O(hot keys).
-        let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
-        // Keys whose agenda slot moved during a visit (see the agenda loop).
-        let mut moved_slots: Vec<(usize, Vec<Constant>, Option<usize>)> = Vec::new();
+        // Every key's state and the agenda of the sweep below, which files the
+        // keys with a PENDING subscriber (an unresolved beta) at their slot,
+        // the earliest pending time point. The per-frontier sweep must resolve
+        // exactly the keys the old scan did -- those with
+        // slot().unwrap_or(0) <= frontier -- but a key with NO pending
+        // subscriber (slot None) emits nothing from compute_sats, so it can be
+        // left out of the agenda and skipped, verdict-neutrally. The slot is
+        // over the subscribers: a beta's insert can lower it, the clean-up's
+        // drain can move it, and an alpha's insert leaves it where it was.
+        // Turns the O(all keys) scan into O(hot keys).
+        let mut alphas: KeyedStore<Vec<Constant>, Box<dyn operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::OverlapFreePartialSequencesPast>> = KeyedStore::new(true);
         // tp = ts: the identity answers every timestamp; this operator has no
         // per-time-message sweep (it resolves its pending betas at every
         // activation), and its verdicts end at the highest time point any
@@ -3033,7 +3031,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             if !(interval.is_infinite() && interval.get_start() == 0) {
                                 obs_seq.name(&m);
                                 // A window whose end waited for this timestamp.
-                                due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
+                                due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
                             }
                         }
                     });
@@ -3043,24 +3041,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if let Some((tp, _)) = time.time().bounds() {
                             named.name(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let is_new = !alphas.contains_key(&tuple);
-                                if is_new {
-                                    alphas.insert(
-                                        tuple.clone(),
-                                        init_overlap_free_partial_neg_since(interval),
-                                    );
-                                }
-
-                                let pseq = alphas.get_mut(&tuple).unwrap();
-                                let first_alpha = pseq.insert_alphas(&sats, &mut obs_seq);
-                                // A new key is filed. An alpha ends every run
-                                // below it, which is dead once it is settled: the
-                                // key's window ends there at the latest.
-                                if is_new {
-                                    due.file(tuple.clone(), &pseq.due_state(None), &mut obs_seq);
-                                } else if let Some(first) = first_alpha {
-                                    due.alpha_arrived(&tuple, &pseq.due_state(None), first, &mut obs_seq);
-                                }
+                                // An alpha's insert leaves the key's slot where it
+                                // was, so the store refiles nothing here, and a new
+                                // key, with no subscriber, stays out of the agenda.
+                                alphas.upsert(&tuple, || init_overlap_free_partial_neg_since(interval), |pseq, entry| {
+                                    let first_alpha = pseq.insert_alphas(&sats, &mut obs_seq);
+                                    // A new key is filed. An alpha ends every run
+                                    // below it, which is dead once it is settled: the
+                                    // key's window ends there at the latest.
+                                    if entry == Entry::New {
+                                        due.file(tuple.clone(), &pseq.due_state(None), &mut obs_seq);
+                                    } else if let Some(first) = first_alpha {
+                                        due.alpha_arrived(&tuple, &pseq.due_state(None), first, &mut obs_seq);
+                                    }
+                                });
                             }
                         }
                     });
@@ -3081,36 +3075,20 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
-                                let is_new = !alphas.contains_key(&key_assignments);
-                                if is_new {
-                                    alphas.insert(
-                                        key_assignments.clone(),
-                                        init_overlap_free_partial_neg_since(interval),
-                                    );
-                                }
-
-                                let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let old_min = pseq.slot();
-                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
-                                // A new key is filed; a beta moves an existing
-                                // key's window down by its own subscriber's items
-                                // alone.
-                                if is_new {
-                                    due.file(key_assignments.clone(), &pseq.due_state(None), &mut obs_seq);
-                                } else {
-                                    due.lower(&key_assignments, &pseq.due_state(Some(&tuple)), &mut obs_seq);
-                                }
-                                // Keep the agenda in sync: a new subscriber can lower
-                                // the key's earliest pending tp.
-                                let new_min = pseq.slot();
-                                if old_min != new_min {
-                                    if let Some(om) = old_min {
-                                        key_index.remove(&(om, key_assignments.clone()));
+                                // The store keeps the agenda in step: a new
+                                // subscriber can lower the key's earliest pending
+                                // time point, or give a key its first.
+                                let vals = alphas.upsert(&key_assignments, || init_overlap_free_partial_neg_since(interval), |pseq, entry| {
+                                    let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
+                                    // A new key is filed; a beta moves an existing
+                                    // key's window down by its own subscriber's items
+                                    // alone.
+                                    match entry {
+                                        Entry::New => due.file(key_assignments.clone(), &pseq.due_state(None), &mut obs_seq),
+                                        Entry::Existing => due.lower(&key_assignments, &pseq.due_state(Some(&tuple)), &mut obs_seq),
                                     }
-                                    if let Some(nm) = new_min {
-                                        key_index.insert((nm, key_assignments.clone()));
-                                    }
-                                }
+                                    vals
+                                });
                                 if !vals.is_empty() {
                                     ranges_to_result(tuple, vals, &mut results);
                                 }
@@ -3144,26 +3122,19 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     // Resolve only the HOT keys via the agenda instead of
                     // scanning every alpha. Keys with no pending subscriber
-                    // (slot None) are absent from the index and compute_sats
+                    // (slot None) are absent from the agenda and compute_sats
                     // would emit nothing for them, so skipping them is
                     // verdict-neutral. The selection bound is the tail, not the
                     // collapsed floor: a key anchored above a straggler island
                     // can still resolve. Per-record gating happens inside
                     // compute_sats; this is only the O(hot) selection.
                     //
-                    // Most visits leave the key's slot as it was, so the index
-                    // is walked in place and only the keys whose slot moved are
-                    // refiled afterwards.
-                    for (old_min, tuple) in
-                        key_index.range(..(cut.scan_end().saturating_add(1), Vec::new()))
-                    {
-                        let Some(betas) = alphas.get_mut(tuple) else {
-                            // Stale agenda entry: the clean-up dropped the key.
-                            // The visits keep the index in step; drop it rather
-                            // than aborting the worker if it ever is not.
-                            moved_slots.push((*old_min, tuple.clone(), None));
-                            continue;
-                        };
+                    // The walk reads the agenda in place and refiles the keys
+                    // whose slot moved once it has visited every key. A stale
+                    // entry (the clean-up dropped the key) leaves the agenda
+                    // rather than aborting the worker; the visits keep the
+                    // agenda in step, so there should be none.
+                    alphas.walk_through(cut.scan_end(), Stale::Drop, |tuple, betas| {
                         for (tup, vals) in betas.compute_sats(&cut, &mut obs_seq) {
                             if !vals.is_empty() {
                                 if lowers {
@@ -3179,32 +3150,14 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                         // compute_sats does NOT advance the slot (it is the
                         // smallest stored ANCHOR, not a resolution pointer; keys
-                        // leave the agenda only through the clean-up), so this
-                        // normally keeps the same slot; the clean-up's drain CAN
-                        // move it.
-                        let new_min = betas.slot();
-                        if new_min != Some(*old_min) {
-                            moved_slots.push((*old_min, tuple.clone(), new_min));
-                        }
-                    }
-                    for (old_min, tuple, new_min) in moved_slots.drain(..) {
-                        key_index.remove(&(old_min, tuple.clone()));
-                        if let Some(nm) = new_min {
-                            key_index.insert((nm, tuple));
-                        }
-                    }
+                        // leave the agenda only through the clean-up), so a
+                        // visit normally keeps the same slot; the clean-up's
+                        // drain CAN move it.
+                    });
+                    // The agenda files exactly the keys with a pending
+                    // subscriber, each once, at its earliest pending time point.
                     #[cfg(debug_assertions)]
-                    {
-                        // Every agenda entry mirrors a live key whose current
-                        // earliest pending tp equals the entry's slot.
-                        for (slot, k) in key_index.iter() {
-                            debug_assert_eq!(
-                                alphas.get(k).and_then(|a| a.slot()),
-                                Some(*slot),
-                                "neg_since key_index desync"
-                            );
-                        }
-                    }
+                    alphas.check_coherent("neg_since");
 
                     if !results.is_empty() {
                         let lowest_tp =
@@ -3236,11 +3189,12 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // subscribers and parked betas, which moves the key's
                     // earliest pending tp, and a removed key leaves the agenda:
                     // the visits keep the agenda in step per visited key.
-                    // Keys with no pending subscriber stay OUT of the index by
+                    // Keys with no pending subscriber stay OUT of the agenda by
                     // design.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    due.clean(&all, &mut alphas, Some(&mut key_index), &mut obs_seq);
+                    let (states, agenda) = alphas.raw_parts_for_due_clean();
+                    due.clean(&all, states, agenda, &mut obs_seq);
 
                     // Last statement on purpose: every emission above minted
                     // from the pre-downgrade set. None (no floors anywhere)
