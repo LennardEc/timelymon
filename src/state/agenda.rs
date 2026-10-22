@@ -164,6 +164,12 @@ impl<K: AgendaKey> KeyAgenda<K> {
         }
     }
 
+    /// The pairs (slot, key) themselves, for the store's transitional
+    /// hand-over to the clean-up (`KeyedStore::raw_parts_for_due_clean`).
+    pub(super) fn raw_pairs(&mut self) -> &mut BTreeSet<(usize, K)> {
+        &mut self.slots
+    }
+
     /// Visits, in the agenda's order, the keys filed at `lo` or above whose
     /// state does not reject the band `lo..hi`, then refiles those whose slot
     /// moved. A stale key aborts the walk or leaves the agenda, as `stale`
@@ -283,46 +289,10 @@ mod tests {
     use rand::rngs::StdRng;
     use rand::{RngExt, SeedableRng};
 
-    use super::{AgendaKey, AgendaSlot, Banded, KeyAgenda, Stale};
+    use super::{AgendaKey, Banded, KeyAgenda, Stale};
     use crate::building_blocks::fast_hash::FastMap;
     use crate::state::legacy;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    struct Key(u8);
-
-    impl AgendaKey for Key {
-        const LEAST: Self = Key(0);
-    }
-
-    /// A key's state: its slot, whether it rejects the band of the walk
-    /// under test (the rule makes it reject when its slot lies below the
-    /// band), and the slot a visit moves it to.
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    struct Cell {
-        slot: Option<usize>,
-        rejects: bool,
-        next: Option<usize>,
-    }
-
-    impl AgendaSlot for Cell {
-        fn slot(&self) -> Option<usize> {
-            self.slot
-        }
-    }
-
-    impl Banded for Cell {
-        fn band_reject(&self, lo: usize, _hi: usize) -> bool {
-            self.slot < Some(lo) || self.rejects
-        }
-    }
-
-    /// The visit of the tests: records the key and moves it to its next slot.
-    fn visit<'a>(visited: &'a mut Vec<Key>) -> impl FnMut(&Key, &mut Cell) + 'a {
-        move |key, cell| {
-            visited.push(*key);
-            cell.slot = cell.next;
-        }
-    }
+    use crate::state::test_states::{visit, Cell, Key};
 
     /// Where a visit moves a key filed at `slot` under the band from `lo`, by
     /// `rule`: nowhere, out of the agenda, one slot up, below the band, to
@@ -600,6 +570,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "walk_band: the key Key(1) is not filed at 2 or above")]
     fn walk_band_finds_a_key_left_out() {
+        use super::AgendaSlot;
         // The state breaks the rule: its slot lies below the band, and it
         // does not reject the band.
         struct Unruly(Option<usize>);
