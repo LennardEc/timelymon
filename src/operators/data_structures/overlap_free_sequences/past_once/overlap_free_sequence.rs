@@ -11,7 +11,7 @@ use crate::operators::data_structures::observation_sequence::{
 };
 use crate::operators::data_structures::overlap_free_sequences::neighbour_position::NeighbourInsert;
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
-    band_edge, band_rejects, AGENDA_EDGE_UNBOUNDED,
+    band_edge, band_rejects, unbanded,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_b::update_variant_0_b;
 use crate::operators::data_structures::overlap_free_sequences::past_once::variant_0_inf::{
@@ -36,12 +36,18 @@ use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
+use crate::state::agenda::{AgendaSlot, Banded};
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, TransmissionRange};
 use std::hash::Hash;
 use std::ops::Range;
 
-pub trait OverlapFreeSequencesPast {
+/// A key of ONCE and PREVIOUS. Its slot and band (`Banded`) steer
+/// once_finite's agenda: `band_reject(lo, hi)` is the fast reject of the
+/// structure's own `update` over `lo..hi` (the prefix of `run_band`), and a
+/// structure that adds state its `update` reads folds its band into both,
+/// or the agenda leaves out keys it must visit.
+pub trait OverlapFreeSequencesPast: Banded {
     fn insert_beta(
         self: &mut Self,
         tp: usize,
@@ -87,23 +93,9 @@ pub trait OverlapFreeSequencesPast {
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn min_tp(self: &mut Self) -> Option<usize>;
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
-    /// Relevance ceiling in the same tp axis as `update`'s relevant range.
-    /// Contract (PO-3): if `band_reject(l, u)` is false for any `l..u`, then
-    /// `agenda_edge() >= l`. Default keeps non-opted-in implementors in every
-    /// candidate set (exact full-sweep behavior).
-    fn agenda_edge(&self) -> usize {
-        AGENDA_EDGE_UNBOUNDED
-    }
-    /// True ONLY if `update(_, l..u)` is guaranteed to take its immediate
-    /// empty-return path: no mutation, no emission (PO-2). Must be the same
-    /// code as the structure's own `run_band` prefix. Default never
-    /// skips. Any impl that adds a key-state vector MUST fold its band in
-    /// here and in `agenda_edge`, or once_finite's agenda silently
-    /// under-selects.
-    fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
-        false
-    }
 }
+
+unbanded!(PrevSatisfactionsGeneral, BetaSatisfaction0Inf, BetaSatisfactionAInf);
 
 /// Shared constructor body of `init_overlap_free_past_once{,_multi}`: the two
 /// public fns only differ in the trait object the boxes coerce to.
@@ -330,11 +322,15 @@ impl OverlapFreeSequencesPast for BetaSatisfaction0 {
             self.satisfactions.len(),
         )
     }
+}
 
-    fn agenda_edge(&self) -> usize {
-        band_edge(&self.satisfactions, self.min_tp, self.max_tp)
+impl AgendaSlot for BetaSatisfaction0 {
+    fn slot(&self) -> Option<usize> {
+        Some(band_edge(&self.satisfactions, self.min_tp, self.max_tp))
     }
+}
 
+impl Banded for BetaSatisfaction0 {
     fn band_reject(&self, lower: usize, upper: usize) -> bool {
         band_rejects(&self.satisfactions, self.min_tp, self.max_tp, lower, upper)
     }
@@ -501,11 +497,15 @@ impl OverlapFreeSequencesPast for BetaSatisfactionA {
             self.satisfactions.len(),
         )
     }
+}
 
-    fn agenda_edge(&self) -> usize {
-        band_edge(&self.satisfactions, self.min_tp, self.max_tp).max(self.parked.band_edge())
+impl AgendaSlot for BetaSatisfactionA {
+    fn slot(&self) -> Option<usize> {
+        Some(band_edge(&self.satisfactions, self.min_tp, self.max_tp).max(self.parked.band_edge()))
     }
+}
 
+impl Banded for BetaSatisfactionA {
     // Mirrors update_variant_a_b's all-bands-rejected early return: skip only
     // when BOTH the resolved and the parked band reject the range.
     fn band_reject(&self, lower: usize, upper: usize) -> bool {

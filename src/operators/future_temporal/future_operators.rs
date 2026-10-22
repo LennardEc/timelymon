@@ -148,8 +148,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
         // Hot-key index (expiry agenda): exactly the keys of `alphas`,
-        // each in exactly one slot, at slot value == its current
-        // agenda_edge(). tp axis (anchor admission is anchor >= lower).
+        // each in exactly one slot, at its current slot (`AgendaSlot::slot`,
+        // which every key has). tp axis (anchor admission is anchor >= lower).
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
         // Clean-up agenda: every key of `alphas`, filed under its due window.
@@ -212,7 +212,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if alpha.band_reject(lo, hi) {
                                             return;
                                         }
-                                        let old_u = alpha.agenda_edge();
+                                        let old_u = alpha.slot().unwrap();
                                         alpha
                                             .insert_time_message(
                                                 &mut obs_seq,
@@ -223,7 +223,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             .for_each(|(tup, vals)| {
                                                 ranges_to_result(tup, vals, &mut results);
                                             });
-                                        let new_u = alpha.agenda_edge();
+                                        let new_u = alpha.slot().unwrap();
                                         if new_u != old_u {
                                             key_index.remove(&(old_u, tuple.clone()));
                                             key_index.insert((new_u, tuple.clone()));
@@ -262,7 +262,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             .for_each(|(tup, vals)| {
                                                 ranges_to_result(tup, vals, &mut results);
                                             });
-                                        let new_u = alpha.agenda_edge();
+                                        let new_u = alpha.slot().unwrap();
                                         if new_u != slot_u {
                                             key_index.remove(&(slot_u, key.clone()));
                                             key_index.insert((new_u, key.clone()));
@@ -286,7 +286,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     );
                                     None
                                 } else {
-                                    Some(alphas.get(&tuple).unwrap().agenda_edge())
+                                    Some(alphas.get(&tuple).unwrap().slot().unwrap())
                                 };
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
@@ -298,10 +298,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         ranges_to_result(tup, vals, &mut results);
                                     });
                                 file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), old_u.is_none(), first_alpha, arrived, &mut obs_seq);
-                                // Index maintenance (slot = agenda edge): insert_alpha can
+                                // Index maintenance (the key's slot): insert_alpha can
                                 // flip emptiness disjuncts and unpark. Only the
                                 // sweep reads it.
-                                let new_u = alphas.get(&tuple).unwrap().agenda_edge();
+                                let new_u = alphas.get(&tuple).unwrap().slot().unwrap();
                                 match old_u {
                                     _ if !sweeps => {}
                                     None => {
@@ -330,16 +330,16 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     );
                                     None
                                 } else {
-                                    Some(alphas.get(&key_assignments).unwrap().agenda_edge())
+                                    Some(alphas.get(&key_assignments).unwrap().slot().unwrap())
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
                                 let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), old_u.is_none(), &mut obs_seq);
-                                // Index maintenance (slot = agenda edge): insert_beta folds
+                                // Index maintenance (the key's slot): insert_beta folds
                                 // the tp ceiling. Only the sweep reads it.
                                 let new_u =
-                                    alphas.get(&key_assignments).unwrap().agenda_edge();
+                                    alphas.get(&key_assignments).unwrap().slot().unwrap();
                                 match old_u {
                                     _ if !sweeps => {}
                                     None => {
@@ -472,7 +472,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             debug_assert_eq!(key_index.len(), alphas.len(), "I1 size desync");
                             for (tup, alpha) in alphas.iter() {
                                 debug_assert!(
-                                    key_index.contains(&(alpha.agenda_edge(), tup.clone())),
+                                    key_index.contains(&(alpha.slot().unwrap(), tup.clone())),
                                     "I1 slot desync"
                                 );
                             }
@@ -854,7 +854,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if agenda_on && alpha.band_reject(lo, hi) {
                                             return;
                                         }
-                                        let old_u = alpha.agenda_edge();
+                                        let old_u = alpha.slot().unwrap();
                                     alpha
                                         .insert_time_message(
                                             &mut obs_seq,
@@ -874,7 +874,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             }
                                         });
                                         if agenda_on {
-                                            let new_u = alpha.agenda_edge();
+                                            let new_u = alpha.slot().unwrap();
                                             if new_u != old_u {
                                                 key_index.remove(&(old_u, tuple.clone()));
                                                 key_index.insert((new_u, tuple.clone()));
@@ -918,7 +918,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                     .insert(cst, vals);
                                             }
                                         });
-                                        let new_u = alpha.agenda_edge();
+                                        let new_u = alpha.slot().unwrap();
                                         if new_u != slot_u {
                                             key_index.remove(&(slot_u, key.clone()));
                                             key_index.insert((new_u, key.clone()));
@@ -943,7 +943,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         );
                                     None
                                 } else {
-                                    Some(alphas.get(&tuple).unwrap().agenda_edge())
+                                    Some(alphas.get(&tuple).unwrap().slot().unwrap())
                                 };
 
                                 let pseq = alphas.get_mut(&tuple).unwrap();
@@ -963,9 +963,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         }
                                     });
                                 file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), old_u.is_none(), first_alpha, arrived, &mut obs_seq);
-                                                            // Index maintenance (slot = agenda edge).
+                                                            // Index maintenance (the key's slot).
                                 if agenda_on {
-                                    let new_u = alphas.get(&tuple).unwrap().agenda_edge();
+                                    let new_u = alphas.get(&tuple).unwrap().slot().unwrap();
                                     match old_u {
                                         None => {
                                             key_index.insert((new_u, tuple.clone()));
@@ -995,7 +995,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         );
                                     None
                                 } else {
-                                    Some(alphas.get(&key_assignments).unwrap().agenda_edge())
+                                    Some(alphas.get(&key_assignments).unwrap().slot().unwrap())
                                 };
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
@@ -1012,9 +1012,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         .insert(cst, vals);
                                 }
                                 file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), old_u.is_none(), &mut obs_seq);
-                                                            // Index maintenance (slot = agenda edge).
+                                                            // Index maintenance (the key's slot).
                                 if agenda_on {
-                                    let new_u = alphas.get(&key_assignments).unwrap().agenda_edge();
+                                    let new_u = alphas.get(&key_assignments).unwrap().slot().unwrap();
                                     match old_u {
                                         None => {
                                             key_index.insert((new_u, key_assignments.clone()));
@@ -1597,8 +1597,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
         // Hot-key index (expiry agenda): exactly the keys of `betas`,
-        // each in exactly one slot, at slot value == its current
-        // agenda_edge(). tp axis only; non-destructive queries.
+        // each in exactly one slot, at its current slot (`AgendaSlot::slot`,
+        // which every key has). tp axis only; non-destructive queries.
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         let mut hot_scratch: Vec<(usize, Vec<Constant>)> = Vec::new();
 
@@ -1658,7 +1658,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if beta_sats.band_reject(lo, hi) {
                                             return;
                                         }
-                                        let old_u = beta_sats.agenda_edge();
+                                        let old_u = beta_sats.slot().unwrap();
                                         let marks = window_marks(beta_sats.as_ref());
                                         let vals = beta_sats
                                             .update(&mut obs_seq, relevant_range.clone());
@@ -1670,7 +1670,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if parks {
                                             parked.note(tup, beta_sats.as_ref(), &mut obs_seq);
                                         }
-                                        let new_u = beta_sats.agenda_edge();
+                                        let new_u = beta_sats.slot().unwrap();
                                         if new_u != old_u {
                                             key_index.remove(&(old_u, tup.clone()));
                                             key_index.insert((new_u, tup.clone()));
@@ -1711,7 +1711,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if parks {
                                             parked.note(&tup, beta_sats.as_ref(), &mut obs_seq);
                                         }
-                                        let new_u = beta_sats.agenda_edge();
+                                        let new_u = beta_sats.slot().unwrap();
                                         if new_u != slot_u {
                                             key_index.remove(&(slot_u, tup.clone()));
                                             key_index.insert((new_u, tup.clone()));
@@ -1737,7 +1737,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     );
                                     None
                                 } else {
-                                    Some(betas.get(&tuple).unwrap().agenda_edge())
+                                    Some(betas.get(&tuple).unwrap().slot().unwrap())
                                 };
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
@@ -1753,8 +1753,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     parked.note(&tuple, beta_sats.as_ref(), &mut obs_seq);
                                 }
 
-                                // Index maintenance (slot = agenda edge). Only the sweep reads it.
-                                let new_u = beta_sats.agenda_edge();
+                                // Index maintenance (the key's slot). Only the sweep reads it.
+                                let new_u = beta_sats.slot().unwrap();
                                 match old_u {
                                     _ if !sweeps => {}
                                     None => {
@@ -1862,13 +1862,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     #[cfg(debug_assertions)]
                     if sweeps && !caps.is_empty() {
-                        // Activation-end check, slot = agenda edge (owed-gated: the index is
+                        // Activation-end check, each key filed at its slot (owed-gated: the index is
                         // never queried once the owed set empties at EOS; tp = ts
                         // keeps no index).
                         debug_assert_eq!(key_index.len(), betas.len(), "I1 size desync");
                         for (tup, beta) in betas.iter() {
                             debug_assert!(
-                                key_index.contains(&(beta.agenda_edge(), tup.clone())),
+                                key_index.contains(&(beta.slot().unwrap(), tup.clone())),
                                 "I1 slot desync"
                             );
                         }
@@ -2124,7 +2124,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if agenda_on && beta_sats.band_reject(lo, hi) {
                                             return;
                                         }
-                                        let old_u = beta_sats.agenda_edge();
+                                        let old_u = beta_sats.slot().unwrap();
                                         let marks = window_marks(beta_sats.as_ref());
                                         let vals =
                                             beta_sats.update(&mut obs_seq, relevant_range.clone());
@@ -2137,7 +2137,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             if parks {
                                                 parked.note(tup, beta_sats.as_ref(), &mut obs_seq);
                                             }
-                                            let new_u = beta_sats.agenda_edge();
+                                            let new_u = beta_sats.slot().unwrap();
                                             if new_u != old_u {
                                                 key_index.remove(&(old_u, tup.clone()));
                                                 key_index.insert((new_u, tup.clone()));
@@ -2184,7 +2184,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         if parks {
                                             parked.note(&tup, beta_sats.as_ref(), &mut obs_seq);
                                         }
-                                        let new_u = beta_sats.agenda_edge();
+                                        let new_u = beta_sats.slot().unwrap();
                                         if new_u != slot_u {
                                             key_index.remove(&(slot_u, tup.clone()));
                                             key_index.insert((new_u, tup.clone()));
@@ -2216,7 +2216,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     );
                                     None
                                 } else {
-                                    Some(betas.get(&tuple).unwrap().agenda_edge())
+                                    Some(betas.get(&tuple).unwrap().slot().unwrap())
                                 };
 
                                 let beta_sats = betas.get_mut(&tuple).unwrap();
@@ -2241,7 +2241,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
 
                                 if indexed {
-                                    let new_u = beta_sats.agenda_edge();
+                                    let new_u = beta_sats.slot().unwrap();
                                     match old_u {
                                         None => {
                                             key_index.insert((new_u, tuple.clone()));
@@ -2584,8 +2584,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // alpha_tuple -> SatisfactionDs
         let mut alphas: HashMap<Vec<Constant>, Box<dyn crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::OverlapFreePartialSequencesFuture>> = HashMap::with_capacity_and_hasher(8, Default::default());
         // Expiry agenda (dual of neg_since): keys with a PENDING subscriber, keyed
-        // by (min_tp, key). The sweep resolves only min_tp <= frontier; keys with no
-        // pending subscriber (min_tp None) emit nothing and are left out/skipped,
+        // by (slot, key). The sweep resolves only slot <= frontier; keys with no
+        // pending subscriber (slot None) emit nothing and are left out/skipped,
         // verdict-neutrally. Maintained on insert_beta + compute_sats.
         let mut key_index: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
         // Clean-up agenda: every key of `alphas`, filed under its due window.
@@ -2726,7 +2726,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
 
                                 let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let old_min = pseq.min_tp();
+                                let old_min = pseq.slot();
                                 let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                 // A new key is filed under its window; an older beta can
                                 // arrive after a key was filed, and a beta serves the
@@ -2736,7 +2736,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 } else if let Some(window) = pseq.subscriber_window(&tuple, &mut obs_seq) {
                                     due.lower(&key_assignments, window);
                                 }
-                                let new_min = pseq.min_tp();
+                                let new_min = pseq.slot();
                                 if old_min != new_min {
                                     if let Some(om) = old_min {
                                         key_index.remove(&(om, key_assignments.clone()));
@@ -2773,7 +2773,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     {
                         // Hot keys: anchored below the open TAIL rather than
                         // below the collapsed floor, so a key above a straggler
-                        // island is considered at all. Keys with min_tp None emit
+                        // island is considered at all. Keys with slot None emit
                         // nothing and stay out of the index, verdict-neutrally.
                         // Most visits leave the key's slot as it was, so the index
                         // is walked in place and only the keys whose slot moved
@@ -2807,7 +2807,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 let vals = start.admit(&tup, vals, obs_seq.trace_domain());
                                 ranges_to_result(tup, vals, &mut results);
                             }
-                            let new_min = betas.min_tp();
+                            let new_min = betas.slot();
                             if new_min != Some(*old_min) {
                                 moved_slots.push((*old_min, tuple.clone(), new_min));
                             }
@@ -2823,7 +2823,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     {
                         for (slot, k) in key_index.iter() {
                             debug_assert_eq!(
-                                alphas.get_mut(k).and_then(|a| a.min_tp()),
+                                alphas.get(k).and_then(|a| a.slot()),
                                 Some(*slot),
                                 "neg_until key_index desync"
                             );

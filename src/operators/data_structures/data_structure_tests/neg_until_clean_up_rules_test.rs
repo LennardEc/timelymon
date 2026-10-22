@@ -92,9 +92,9 @@ mod neg_until_clean_up_rules_test {
             ds.insert_beta(&vec![Int(7)], 15, &mut obs);
             ds.compute_sats(&SettledView::scalar(21).cut(21), &mut obs);
             assert_eq!(CleanUp::Keep, ds.clean_up(20, Some(10)), "{:?}", interval);
-            assert!(ds.min_tp().is_some() || interval.get_start() == 0, "{:?}", interval);
+            assert!(ds.slot().is_some() || interval.get_start() == 0, "{:?}", interval);
             assert_eq!(CleanUp::CleanUp, ds.clean_up(35, Some(25)), "{:?}", interval);
-            assert_eq!(None, ds.min_tp(), "{:?}", interval);
+            assert_eq!(None, ds.slot(), "{:?}", interval);
         }
     }
 
@@ -107,9 +107,9 @@ mod neg_until_clean_up_rules_test {
         let mut obs = identity_obs(30);
         ds.insert_beta(&vec![Int(7)], 1, &mut obs);
         assert!(ds.compute_sats(&SettledView::scalar(21).cut(21), &mut obs).iter().all(|(_, v)| v.is_empty()));
-        assert_eq!(Some(1), ds.min_tp());
+        assert_eq!(Some(1), ds.slot());
         assert_eq!(CleanUp::CleanUp, ds.clean_up(20, Some(14)));
-        assert_eq!(None, ds.min_tp());
+        assert_eq!(None, ds.slot());
     }
 
     // The emitted verdicts do not depend on clean-up having run: a beta
@@ -172,7 +172,7 @@ mod neg_until_clean_up_rules_test {
                 let d = dead_below(interval, 17, &mut obs);
                 assert_eq!(Some(7), d);
                 assert_eq!(CleanUp::Keep, ds.clean_up(17, d));
-                assert_eq!(Some(21), ds.min_tp());
+                assert_eq!(Some(21), ds.slot());
             }
             for (_, ranges) in ds.compute_sats(&SettledView::scalar(34).cut(34), &mut obs) {
                 emitted.extend(ranges.into_iter().flatten());

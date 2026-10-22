@@ -119,6 +119,7 @@ use crate::operators::temporal_shared_functions::step_selector;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, SettledView};
 use crate::progress::time_message::TimeMessage;
+use crate::state::agenda::Banded;
 use crate::timeunits::{TimeInterval, TS};
 use crate::types::TransmissionRange::{self, Multiple, Single};
 use crate::types::{flatten_transmission_ranges, get_last_elem, Intervals, Valuation};
@@ -181,6 +182,15 @@ trait Subject: Sized {
     }
     /// The state, field by field.
     fn state(&self) -> String;
+    /// The structure as the time path's agenda reads it (`Banded`); `None`
+    /// for NOT SINCE and NOT UNTIL, which the agenda files by their pending
+    /// betas alone.
+    fn banded(&self) -> Option<&dyn Banded>;
+    /// The operator's time path over the band `relevant` at the time message
+    /// `m`, which only a structure that rejects some band needs.
+    fn band_sweep(&mut self, _relevant: Range<usize>, _m: &TimeMessage, _obs: &mut ObservationSequence) -> Emitted {
+        panic!("a structure that rejects a band has no time path over it")
+    }
 }
 
 /// The calls of a family trait that an operator makes on a structure `S`
@@ -241,6 +251,10 @@ trait SubscriberFamily<S> {
     /// The sweep of the time message `m` over a key whose window is
     /// `interval`.
     fn sweep(s: &mut S, interval: TimeInterval, m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted;
+    /// `Subject::banded`.
+    fn banded(s: &S) -> Option<&dyn Banded>;
+    /// `Subject::band_sweep`.
+    fn band_sweep(s: &mut S, relevant: Range<usize>, m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted;
 }
 
 /// The marker `$marker` of the family trait `$family` of keys with
@@ -287,6 +301,14 @@ macro_rules! subscriber_family {
             fn sweep(s: &mut S, interval: TimeInterval, m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
                 $selector(m, interval, obs).map_or_else(Vec::new, |relevant| by_valuation(s.insert_time_message(obs, relevant, m)))
             }
+
+            fn banded(s: &S) -> Option<&dyn Banded> {
+                Some(s)
+            }
+
+            fn band_sweep(s: &mut S, relevant: Range<usize>, m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
+                by_valuation(s.insert_time_message(obs, relevant, m))
+            }
         }
     };
     (@paths $marker:ident, $family:ident, negated) => {
@@ -305,6 +327,14 @@ macro_rules! subscriber_family {
             fn sweep(s: &mut S, _interval: TimeInterval, _m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
                 let settled_below = obs.highest_resolved_tp().map_or(0, |h| h + 1);
                 by_valuation(s.compute_sats(&SettledView::scalar(settled_below).cut(settled_below), obs))
+            }
+
+            fn banded(_s: &S) -> Option<&dyn Banded> {
+                None
+            }
+
+            fn band_sweep(_s: &mut S, _relevant: Range<usize>, _m: &TimeMessage, _obs: &mut ObservationSequence) -> Emitted {
+                panic!("NOT SINCE and NOT UNTIL reject no band")
             }
         }
     };
@@ -468,12 +498,17 @@ impl Tally {
 }
 
 /// Runs `script` on the per-point path, with the ranges whole, and through
-/// the counted driver, and compares them after every step.
+/// the counted driver, and compares them after every step. After every step
+/// each instance also keeps the rule of the time path's agenda
+/// (`band_rule_holds`), and the operator's time path over a band the
+/// instance with the ranges whole rejects changes nothing
+/// (`rejected_bands_change_nothing`).
 fn compare<S: Subject>(name: &str, lookup: TimestampLookup, interval: TimeInterval, script: &[Op]) -> Tally {
     let mut reference: Instance<S> = Instance::new(lookup, interval, Path::PerPoint);
     let mut ranged: Instance<S> = Instance::new(lookup, interval, Path::Ranges);
     let mut counted: Instance<S> = Instance::new(lookup, interval, Path::Counted);
     let mut emitted = 0;
+    let mut last_message = None;
     for (step, op) in script.iter().enumerate() {
         let want = by_subscriber(&reference.step(op));
         let ctx = || format!("{name} {interval:?} under {lookup:?}, step {step} of {script:?}");
@@ -482,8 +517,60 @@ fn compare<S: Subject>(name: &str, lookup: TimestampLookup, interval: TimeInterv
             assert_eq!(instance.subject.state(), reference.subject.state(), "state on {path:?}: {}", ctx());
         }
         emitted += want.values().flat_map(|m| m.values()).sum::<usize>();
+        for (path, instance) in [(Path::PerPoint, &reference), (Path::Ranges, &ranged), (Path::Counted, &counted)] {
+            band_rule_holds(&instance.subject, path, &ctx);
+        }
+        if let Op::Name(lo, hi, ts) = op {
+            last_message = Some(TimeMessage { lo: *lo, hi: *hi, ts: *ts });
+        }
+        if let Some(m) = &last_message {
+            rejected_bands_change_nothing(&mut ranged, m, &ctx);
+        }
     }
     Tally { emitted, taken: counted.taken }
+}
+
+/// The bands `lo..hi` the agenda's rule is checked on: every band on
+/// 0..=20, above every time point the scripts name, and one far above.
+fn bands() -> impl Iterator<Item = (usize, usize)> {
+    const TOP: usize = 20;
+    const FAR: usize = 1 << 40;
+    (0..=TOP).flat_map(|lo| (lo..=TOP).map(move |hi| (lo, hi))).chain([(FAR, FAR)])
+}
+
+/// The rule the time path's agenda relies on (`Banded`): a structure whose
+/// slot lies below a band's start, or that has none, rejects the band.
+fn band_rule_holds<S: Subject>(subject: &S, path: Path, ctx: &dyn Fn() -> String) {
+    let Some(key) = subject.banded() else {
+        return;
+    };
+    let slot = key.slot();
+    for (lo, hi) in bands().filter(|&(lo, _)| slot < Some(lo)) {
+        assert!(key.band_reject(lo, hi), "slot {slot:?} lies below {lo}, yet {lo}..{hi} is not rejected on {path:?}: {}", ctx());
+    }
+}
+
+/// What a rejection promises a walk that skips the key: the operator's time
+/// path over a band the structure rejects, at the last time message, emits
+/// nothing and leaves the structure as it was. Checked on the bands with an
+/// end at, one past, three past or 20 past their start, on 0..=20.
+fn rejected_bands_change_nothing<S: Subject>(instance: &mut Instance<S>, m: &TimeMessage, ctx: &dyn Fn() -> String) {
+    let rejected: Vec<(usize, usize)> = match instance.subject.banded() {
+        Some(key) => (0..=20)
+            .flat_map(|lo| [lo, lo + 1, lo + 3, 20].map(|hi| (lo, hi.max(lo))))
+            .filter(|&(lo, hi)| key.band_reject(lo, hi))
+            .collect(),
+        None => return,
+    };
+    if rejected.is_empty() {
+        return;
+    }
+    let before = instance.subject.state();
+    for (lo, hi) in rejected {
+        let out = instance.subject.band_sweep(lo..hi, m, &mut instance.obs);
+        assert!(out.is_empty(), "{lo}..{hi} is rejected, yet the time path over it emitted {out:?}: {}", ctx());
+    }
+    assert_eq!(instance.subject.state(), before, "a rejected band changed the state: {}", ctx());
 }
 
 /// The time messages of a random history on `0..n`, in the order they
@@ -980,6 +1067,10 @@ impl Subject for PrevSatisfactionsGeneral {
     fn state(&self) -> String {
         format!("{:?} {:?}", self.satisfactions, self.parked)
     }
+
+    fn banded(&self) -> Option<&dyn Banded> {
+        Some(self)
+    }
 }
 
 #[test]
@@ -1059,6 +1150,10 @@ impl Subject for NextSatisfactionsGeneral {
 
     fn state(&self) -> String {
         format!("{:?} {:?}", self.satisfactions, self.parked)
+    }
+
+    fn banded(&self) -> Option<&dyn Banded> {
+        Some(self)
     }
 }
 
@@ -1171,6 +1266,14 @@ impl Subject for BetaSatisfaction0 {
     fn state(&self) -> String {
         format!("{self:?}")
     }
+
+    fn banded(&self) -> Option<&dyn Banded> {
+        Some(self)
+    }
+
+    fn band_sweep(&mut self, relevant: Range<usize>, _m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
+        of(0, self.update(obs, relevant))
+    }
 }
 
 const ONCE_0_B_ENDS: [usize; 4] = [0, 2, 3, 5];
@@ -1219,6 +1322,10 @@ impl Subject for BetaSatisfaction0Inf {
 
     fn state(&self) -> String {
         format!("{self:?}")
+    }
+
+    fn banded(&self) -> Option<&dyn Banded> {
+        Some(self)
     }
 }
 
@@ -1283,6 +1390,14 @@ impl Subject for EventuallyWithin {
     fn state(&self) -> String {
         format!("{self:?}")
     }
+
+    fn banded(&self) -> Option<&dyn Banded> {
+        Some(self)
+    }
+
+    fn band_sweep(&mut self, relevant: Range<usize>, _m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
+        of(0, self.update(obs, relevant))
+    }
 }
 
 const EVENTUALLY_0_B_ENDS: [usize; 4] = [0, 2, 3, 5];
@@ -1340,6 +1455,10 @@ impl Subject for EventuallyFromZero {
     fn state(&self) -> String {
         format!("{self:?}")
     }
+
+    fn banded(&self) -> Option<&dyn Banded> {
+        Some(self)
+    }
 }
 
 /// `eventually_infinite` sweeps every key of a window from a above 0 on every
@@ -1361,6 +1480,10 @@ impl Subject for EventuallyFrom {
 
     fn state(&self) -> String {
         format!("{self:?}")
+    }
+
+    fn banded(&self) -> Option<&dyn Banded> {
+        Some(self)
     }
 }
 
@@ -1451,6 +1574,14 @@ impl Subject for OnceBetween {
     fn state(&self) -> String {
         format!("{self:?}")
     }
+
+    fn banded(&self) -> Option<&dyn Banded> {
+        Some(self)
+    }
+
+    fn band_sweep(&mut self, relevant: Range<usize>, _m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
+        of(0, self.update(obs, relevant))
+    }
 }
 
 /// As for ONCE [a,b].
@@ -1490,6 +1621,14 @@ impl Subject for EventuallyBetween {
 
     fn state(&self) -> String {
         format!("{self:?}")
+    }
+
+    fn banded(&self) -> Option<&dyn Banded> {
+        Some(self)
+    }
+
+    fn band_sweep(&mut self, relevant: Range<usize>, _m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
+        of(0, self.update(obs, relevant))
     }
 }
 
@@ -1840,6 +1979,14 @@ macro_rules! subscriber_subject {
 
             fn state(&self) -> String {
                 format!("{:?} {} {:?}", self.satisfactions, subscribers(&self.subscribers), $fields(self))
+            }
+
+            fn banded(&self) -> Option<&dyn Banded> {
+                $family::banded(self)
+            }
+
+            fn band_sweep(&mut self, relevant: Range<usize>, m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
+                $family::band_sweep(self, relevant, m, obs)
             }
         }
     };

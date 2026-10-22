@@ -22,43 +22,43 @@ pub(crate) trait SweepState {
     fn sweep_state(&mut self) -> Self::State;
 }
 
-/// ONCE: the agenda edge and the satisfactions' extent.
+/// ONCE: the agenda slot and the satisfactions' extent.
 impl SweepState for Box<dyn OverlapFreeSequencesPast> {
-    type State = (usize, (usize, usize, usize));
+    type State = (Option<usize>, (usize, usize, usize));
     fn sweep_state(&mut self) -> Self::State {
-        (self.agenda_edge(), self.min_max_len())
+        (self.slot(), self.min_max_len())
     }
 }
 
-/// EVENTUALLY and NEXT: the agenda edge, the satisfactions' extent, the
+/// EVENTUALLY and NEXT: the agenda slot, the satisfactions' extent, the
 /// earliest beta of the run the clean-up cuts first and the earliest parked
 /// beta (the EVENTUALLY aggregation's sweep refiles a key and notes its
 /// parked betas when these move).
 impl SweepState for Box<dyn OverlapFreeSequencesFuture> {
-    type State = (usize, (usize, usize, usize), Option<usize>, Option<usize>);
+    type State = (Option<usize>, (usize, usize, usize), Option<usize>, Option<usize>);
     fn sweep_state(&mut self) -> Self::State {
-        (self.agenda_edge(), self.min_max_len(), self.first_run_beta(), self.first_parked())
+        (self.slot(), self.min_max_len(), self.first_run_beta(), self.first_parked())
     }
 }
 
-/// SINCE: the agenda edge, the first alpha and every subscriber's extent.
+/// SINCE: the agenda slot, the first alpha and every subscriber's extent.
 impl SweepState for Box<dyn OverlapFreePartialSequencesPast> {
-    type State = (usize, Option<usize>, Vec<(usize, usize, usize)>);
+    type State = (Option<usize>, Option<usize>, Vec<(usize, usize, usize)>);
     fn sweep_state(&mut self) -> Self::State {
         let mut subscribers = self.get_information(None);
         subscribers.sort_unstable();
-        (self.agenda_edge(), self.first_alpha(), subscribers)
+        (self.slot(), self.first_alpha(), subscribers)
     }
 }
 
-/// UNTIL: the agenda edge, the first alpha, the oldest stored time point and
+/// UNTIL: the agenda slot, the first alpha, the oldest stored time point and
 /// every subscriber's extent.
 impl SweepState for Box<dyn OverlapFreePartialSequencesFuture> {
-    type State = (usize, Option<usize>, Option<usize>, Vec<(usize, usize, usize)>);
+    type State = (Option<usize>, Option<usize>, Option<usize>, Vec<(usize, usize, usize)>);
     fn sweep_state(&mut self) -> Self::State {
         let mut subscribers = self.get_information(None);
         subscribers.sort_unstable();
-        (self.agenda_edge(), self.first_alpha(), self.oldest_tp(), subscribers)
+        (self.slot(), self.first_alpha(), self.oldest_tp(), subscribers)
     }
 }
 

@@ -5,7 +5,7 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
-    band_edge, band_rejects, AGENDA_EDGE_UNBOUNDED,
+    band_edge, band_rejects, unbanded,
 };
 use crate::operators::data_structures::observation_sequence::{inside_tp, InfinityIntervals, ObservationSequence, TimestampSpan};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::update_variant_0_b;
@@ -28,11 +28,16 @@ use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
 };
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
+use crate::state::agenda::{AgendaSlot, Banded};
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, TransmissionRange};
 use std::ops::Range;
 
-pub trait OverlapFreeSequencesFuture {
+/// A key of EVENTUALLY and NEXT. Its slot and band (`Banded`) steer the
+/// agendas of eventually_finite and eventually_agg: `band_reject(lo, hi)` is
+/// the fast reject of the structure's own `update` over `lo..hi` (the prefix
+/// of `run_band`), which leaves the parked betas parked too.
+pub trait OverlapFreeSequencesFuture: Banded {
     fn insert_beta(
         self: &mut Self,
         tp: usize,
@@ -96,21 +101,9 @@ pub trait OverlapFreeSequencesFuture {
     }
     fn set_max_tp(self: &mut Self, max_tp: usize);
     fn min_max_len(self: &mut Self) -> (usize, usize, usize);
-    /// Relevance ceiling in the same tp axis as `update`'s relevant range.
-    /// Contract (PO-E3): if `band_reject(l, u)` is false, agenda_edge() >= l.
-    /// Default keeps non-opted-in implementors (next, Inf variants) in every
-    /// candidate set.
-    fn agenda_edge(&self) -> usize {
-        AGENDA_EDGE_UNBOUNDED
-    }
-    /// True ONLY if `update(_, l..u)` is guaranteed to take its immediate
-    /// empty-return path: no mutation, no emission, no parked release
-    /// (PO-E2/E9). Must be the same code as the structure's own run_band
-    /// prefix. Default never skips.
-    fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
-        false
-    }
 }
+
+unbanded!(NextSatisfactionsGeneral, BetaSatisfaction0Inf, BetaSatisfactionAInf);
 
 /// Shared constructor body of `init_overlap_free_future_eventually{,_multi}`:
 /// the two public fns only differ in the trait object the boxes coerce to.
@@ -354,11 +347,15 @@ impl OverlapFreeSequencesFuture for BetaSatisfaction0 {
             self.satisfactions.len(),
         )
     }
+}
 
-    fn agenda_edge(&self) -> usize {
-        band_edge(&self.satisfactions, self.min_tp, self.max_tp)
+impl AgendaSlot for BetaSatisfaction0 {
+    fn slot(&self) -> Option<usize> {
+        Some(band_edge(&self.satisfactions, self.min_tp, self.max_tp))
     }
+}
 
+impl Banded for BetaSatisfaction0 {
     fn band_reject(&self, lower: usize, upper: usize) -> bool {
         band_rejects(&self.satisfactions, self.min_tp, self.max_tp, lower, upper)
     }
@@ -505,11 +502,15 @@ impl OverlapFreeSequencesFuture for BetaSatisfactionA {
             self.satisfactions.len(),
         )
     }
+}
 
-    fn agenda_edge(&self) -> usize {
-        band_edge(&self.satisfactions, self.min_tp, self.max_tp).max(self.parked.band_edge())
+impl AgendaSlot for BetaSatisfactionA {
+    fn slot(&self) -> Option<usize> {
+        Some(band_edge(&self.satisfactions, self.min_tp, self.max_tp).max(self.parked.band_edge()))
     }
+}
 
+impl Banded for BetaSatisfactionA {
     // Mirrors update_variant_a_b's all-bands-rejected early return; the
     // parked conjunct is also the release gate, so a rejected key has
     // provably nothing releasable (PO-E9).

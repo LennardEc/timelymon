@@ -19,8 +19,11 @@ use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::ops::Range;
 use crate::progress::settled::SettledCut;
+use crate::state::agenda::AgendaSlot;
 
-pub trait OverlapFreePartialSequencesPast {
+/// A key of NOT SINCE. Its slot (`AgendaSlot`) is the time point of its
+/// earliest pending beta.
+pub trait OverlapFreePartialSequencesPast: AgendaSlot {
     fn compute_sats(
         self: &mut Self,
         cut: &SettledCut,
@@ -75,7 +78,6 @@ pub trait OverlapFreePartialSequencesPast {
         obs_seq: &mut ObservationSequence,
     ) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
-    fn min_tp(self: &mut Self) -> Option<usize>;
     /// What the key's due window is built from (past_temporal::since_due): its
     /// subscribers' earliest items and its first alpha, or `tuple`'s items
     /// alone (a beta insert changes no other subscriber).
@@ -310,10 +312,6 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0Inf {
         }
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        inner_past_min_tp(&mut self.subscribers)
-    }
-
     fn clean_up_window(
         self: &mut Self,
         frontier_tp: usize,
@@ -384,10 +382,6 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
         }
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        inner_past_min_tp(&mut self.subscribers)
-    }
-
     fn clean_up_window(
         self: &mut Self,
         frontier_tp: usize,
@@ -407,11 +401,25 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequence0A {
     }
 }
 
-fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, PastSats0>) -> Option<usize> {
+fn inner_past_min_tp(subs: &HashMap<Vec<Constant>, PastSats0>) -> Option<usize> {
     subs.iter()
         .filter(|(_, past)| past.min_tp.is_some())
         .map(|(_, past)| past.min_tp.unwrap())
         .min()
+}
+
+// A NOT SINCE key is filed at its earliest pending beta; a key with none
+// emits nothing in the walk and stays out of the agenda.
+impl AgendaSlot for NegativeBetaAlphaSequence0Inf {
+    fn slot(&self) -> Option<usize> {
+        inner_past_min_tp(&self.subscribers)
+    }
+}
+
+impl AgendaSlot for NegativeBetaAlphaSequence0A {
+    fn slot(&self) -> Option<usize> {
+        inner_past_min_tp(&self.subscribers)
+    }
 }
 
 impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
@@ -453,10 +461,6 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAB {
         } else {
             get_info_all_a(&self.subscribers)
         }
-    }
-
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        inner_past_a_min_tp(&mut self.subscribers)
     }
 
     fn clean_up_window(
@@ -519,10 +523,6 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
         }
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        inner_past_a_min_tp(&mut self.subscribers)
-    }
-
     fn clean_up_window(
         self: &mut Self,
         frontier_tp: usize,
@@ -542,11 +542,23 @@ impl OverlapFreePartialSequencesPast for NegativeBetaAlphaSequenceAInf {
     }
 }
 
-fn inner_past_a_min_tp(subs: &mut HashMap<Vec<Constant>, PastSatsA>) -> Option<usize> {
+fn inner_past_a_min_tp(subs: &HashMap<Vec<Constant>, PastSatsA>) -> Option<usize> {
     subs.iter()
         .filter(|(_, past)| past.min_tp.is_some())
         .map(|(_, past)| past.min_tp.unwrap())
         .min()
+}
+
+impl AgendaSlot for NegativeBetaAlphaSequenceAB {
+    fn slot(&self) -> Option<usize> {
+        inner_past_a_min_tp(&self.subscribers)
+    }
+}
+
+impl AgendaSlot for NegativeBetaAlphaSequenceAInf {
+    fn slot(&self) -> Option<usize> {
+        inner_past_a_min_tp(&self.subscribers)
+    }
 }
 
 // Every NOT SINCE key's subscriber runs are well-formed between operations;

@@ -4,6 +4,28 @@ use std::ops::Range;
 /// A band whose bounds are not both resolved can never be skipped by the agenda.
 pub const AGENDA_EDGE_UNBOUNDED: usize = usize::MAX;
 
+/// The slot and the band (`AgendaSlot`, `Banded`) of the structures that keep
+/// no band of their own (PREVIOUS, NEXT and the windows without an end):
+/// filed at the top slot, they reject no band, so every walk visits them.
+macro_rules! unbanded {
+    ($($structure:ty),+ $(,)?) => {
+        $(
+            impl $crate::state::agenda::AgendaSlot for $structure {
+                fn slot(&self) -> Option<usize> {
+                    Some($crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::AGENDA_EDGE_UNBOUNDED)
+                }
+            }
+
+            impl $crate::state::agenda::Banded for $structure {
+                fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
+                    false
+                }
+            }
+        )+
+    };
+}
+pub(crate) use unbanded;
+
 /// The fast reject of `run_band`, factored out so the operator-level agenda
 /// skip predicate (`band_reject`) and the in-structure fast path are the same
 /// code. `true` => `run_band(lower, upper, v, _, min_opt, max_opt)` returns

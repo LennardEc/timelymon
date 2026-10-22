@@ -117,7 +117,7 @@ mod neg_since_clean_up_rules_test {
             ds.insert_alpha(2, &mut obs);
             ds.compute_sats(&SettledView::scalar(16).cut(16), &mut obs);
             assert_eq!(CleanUp::CleanUp, ds.clean_up(15, &mut obs), "{:?}", interval);
-            assert_eq!(None, ds.min_tp(), "{:?}", interval);
+            assert_eq!(None, ds.slot(), "{:?}", interval);
         }
     }
 

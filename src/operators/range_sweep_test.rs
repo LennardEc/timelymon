@@ -149,7 +149,7 @@ sequence_family!(Once, OverlapFreeSequencesPast, init_overlap_free_past_once,
     select: |m, interval, obs| once_message_selector(m, interval, obs),
     compared: |key| {
         let (min, max, _runs) = key.min_max_len();
-        format!("{:?}", (key.agenda_edge(), min, max))
+        format!("{:?}", (key.slot(), min, max))
     });
 // The ONCE aggregation in LETPAST: every window raises it.
 sequence_family!(OnceInLetPast, OverlapFreeSequencesPast, init_overlap_free_past_once,
@@ -160,7 +160,7 @@ sequence_family!(OnceInLetPast, OverlapFreeSequencesPast, init_overlap_free_past
     select: |m, interval, obs| once_message_selector_in_letpast(m, interval, obs),
     compared: |key| {
         let (min, max, _runs) = key.min_max_len();
-        format!("{:?}", (key.agenda_edge(), min, max))
+        format!("{:?}", (key.slot(), min, max))
     });
 sequence_family!(Previous, OverlapFreeSequencesPast, init_overlap_free_past_prev,
     beta: |key, obs, tp, _highest, _interval| key.insert_beta(tp, obs),
@@ -211,7 +211,7 @@ struct Since;
 impl Family for Since {
     type Key = Box<dyn OverlapFreePartialSequencesPast>;
     fn compared(key: &mut Self::Key) -> String {
-        format!("{:?}", (key.agenda_edge(), key.first_alpha(), extents(key.get_information(None))))
+        format!("{:?}", (key.slot(), key.first_alpha(), extents(key.get_information(None))))
     }
     fn new_key(interval: TimeInterval) -> Self::Key {
         init_overlap_free_partial_since(interval)
@@ -244,7 +244,7 @@ struct Until;
 impl Family for Until {
     type Key = Box<dyn OverlapFreePartialSequencesFuture>;
     fn compared(key: &mut Self::Key) -> String {
-        format!("{:?}", (key.agenda_edge(), key.first_alpha(), key.oldest_tp(), extents(key.get_information(None))))
+        format!("{:?}", (key.slot(), key.first_alpha(), key.oldest_tp(), extents(key.get_information(None))))
     }
     fn new_key(interval: TimeInterval) -> Self::Key {
         init_overlap_free_partial_future(interval)

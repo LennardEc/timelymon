@@ -24,9 +24,12 @@ use crate::parser::formula_syntax_tree::Constant;
 use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
+use crate::state::agenda::AgendaSlot;
 use std::ops::Range;
 
-pub trait OverlapFreePartialSequencesFuture {
+/// A key of NOT UNTIL. Its slot (`AgendaSlot`) is the time point of its
+/// earliest pending beta.
+pub trait OverlapFreePartialSequencesFuture: AgendaSlot {
     fn compute_sats(
         self: &mut Self,
         cut: &SettledCut,
@@ -74,7 +77,6 @@ pub trait OverlapFreePartialSequencesFuture {
         frontier_tp: usize,
         dead_below: Option<usize>,
     ) -> CleanUp;
-    fn min_tp(self: &mut Self) -> Option<usize>;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
 
@@ -350,10 +352,6 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0A {
         }
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        inner_past_min_tp(&mut self.subscribers)
-    }
-
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
@@ -382,7 +380,7 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
     }
 
     fn alpha_window(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
-        if self.min_tp().map_or(true, |min| min >= tp) {
+        if self.slot().map_or(true, |min| min >= tp) {
             return None;
         }
         self.key_window(obs_seq)
@@ -451,20 +449,30 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequence0Inf {
         }
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        inner_past_min_tp(&mut self.subscribers)
-    }
-
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
 }
 
-fn inner_past_min_tp(subs: &mut HashMap<Vec<Constant>, FutureSats0>) -> Option<usize> {
+fn inner_past_min_tp(subs: &HashMap<Vec<Constant>, FutureSats0>) -> Option<usize> {
     subs.iter()
         .filter(|(_, past)| past.min_tp.is_some())
         .map(|(_, past)| past.min_tp.unwrap())
         .min()
+}
+
+// A NOT UNTIL key is filed at its earliest pending beta; a key with none
+// emits nothing in the walk and stays out of the agenda.
+impl AgendaSlot for NegativeBetaAlphaSequence0A {
+    fn slot(&self) -> Option<usize> {
+        inner_past_min_tp(&self.subscribers)
+    }
+}
+
+impl AgendaSlot for NegativeBetaAlphaSequence0Inf {
+    fn slot(&self) -> Option<usize> {
+        inner_past_min_tp(&self.subscribers)
+    }
 }
 
 impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
@@ -490,7 +498,7 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
     }
 
     fn alpha_window(self: &mut Self, tp: usize, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
-        if self.min_tp().map_or(true, |min| min >= tp) {
+        if self.slot().map_or(true, |min| min >= tp) {
             return None;
         }
         self.key_window(obs_seq)
@@ -547,10 +555,6 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAInf {
         } else {
             get_info_all_a(&self.subscribers)
         }
-    }
-
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        inner_past_a_min_tp(&mut self.subscribers)
     }
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
@@ -638,20 +642,28 @@ impl OverlapFreePartialSequencesFuture for NegativeBetaAlphaSequenceAB {
         }
     }
 
-    fn min_tp(self: &mut Self) -> Option<usize> {
-        inner_past_a_min_tp(&mut self.subscribers)
-    }
-
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
 }
 
-fn inner_past_a_min_tp(subs: &mut HashMap<Vec<Constant>, FutureSatsA>) -> Option<usize> {
+fn inner_past_a_min_tp(subs: &HashMap<Vec<Constant>, FutureSatsA>) -> Option<usize> {
     subs.iter()
         .filter(|(_, past)| past.min_tp.is_some())
         .map(|(_, past)| past.min_tp.unwrap())
         .min()
+}
+
+impl AgendaSlot for NegativeBetaAlphaSequenceAInf {
+    fn slot(&self) -> Option<usize> {
+        inner_past_a_min_tp(&self.subscribers)
+    }
+}
+
+impl AgendaSlot for NegativeBetaAlphaSequenceAB {
+    fn slot(&self) -> Option<usize> {
+        inner_past_a_min_tp(&self.subscribers)
+    }
 }
 
 pub fn init_overlap_free_future_neg_until(

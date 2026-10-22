@@ -135,12 +135,15 @@ use crate::operators::data_structures::observation_sequence::{
 use crate::operators::data_structures::types::CleanUp;
 use crate::parser::formula_syntax_tree::Constant;
 use crate::progress::settled::{SettledCut, TimedView};
+use crate::state::agenda::AgendaSlot;
 use crate::timeunits::TimeInterval;
 use crate::types::TDataTime;
 use std::collections::BTreeSet;
 
-/// What a due-window visit needs from a key's state.
-pub(crate) trait DueSeq {
+/// What a due-window visit needs from a key's state. A visit that moves the
+/// state's slot (`AgendaSlot`) refiles the key in the operator's time-path
+/// agenda, when the operator keeps one.
+pub(crate) trait DueSeq: AgendaSlot {
     /// Apply the clean-up rule. Every time point from `from` to `high` is
     /// settled under `cut`, which covers the time input. `from` is the start
     /// of the key's due window, computed again from the current state just
@@ -168,8 +171,6 @@ pub(crate) trait DueSeq {
     fn due_window(&mut self, obs_seq: &mut ObservationSequence) -> Option<DueWindow>;
     /// Earliest stored item; it moves when a visit removed something.
     fn oldest(&mut self) -> Option<usize>;
-    /// The key's slot in the operator's time-path index; `None` when not indexed.
-    fn index_slot(&mut self) -> Option<usize>;
     /// The first time point whose date the key's state still reads, apart
     /// from the dates its window's start is computed from; `None` files the
     /// start as computed. A start inside the settled prefix is filed no lower
@@ -672,7 +673,7 @@ impl DueClean {
                 self.key_ids.remove(&key);
                 continue;
             };
-            let old_slot = alpha.index_slot();
+            let old_slot = alpha.slot();
             let verdict = match self.index.window(id) {
                 Some(filed) => match alpha.due_window(obs_seq) {
                     Some(now) if !now.settled_in(&cut) => {
@@ -718,7 +719,7 @@ impl DueClean {
             }
             if let Some(index) = key_index.as_deref_mut() {
                 let alpha = alphas.get_mut(self.index.key(id)).expect("due clean: visited key");
-                let new_slot = alpha.index_slot();
+                let new_slot = alpha.slot();
                 if new_slot != old_slot {
                     let key = self.index.key(id).clone();
                     if let Some(slot) = old_slot {
@@ -787,6 +788,7 @@ mod due_clean_tests {
     use crate::operators::data_structures::types::CleanUp;
     use crate::parser::formula_syntax_tree::Constant::{self, Int};
     use crate::progress::settled::SettledCut;
+    use crate::state::agenda::AgendaSlot;
     use crate::timeunits::{TimeInterval, TS};
     use crate::types::TDataTime;
     use std::collections::BTreeSet;
@@ -853,7 +855,9 @@ mod due_clean_tests {
         fn oldest(&mut self) -> Option<usize> {
             self.tps.first().copied()
         }
-        fn index_slot(&mut self) -> Option<usize> {
+    }
+    impl AgendaSlot for Betas {
+        fn slot(&self) -> Option<usize> {
             None
         }
     }
@@ -1012,7 +1016,9 @@ mod due_clean_tests {
             fn oldest(&mut self) -> Option<usize> {
                 Some(0)
             }
-            fn index_slot(&mut self) -> Option<usize> {
+        }
+        impl AgendaSlot for Living {
+            fn slot(&self) -> Option<usize> {
                 None
             }
         }
@@ -1379,7 +1385,9 @@ mod due_clean_tests {
         fn oldest(&mut self) -> Option<usize> {
             self.runs.first().map(|r| r.lowest)
         }
-        fn index_slot(&mut self) -> Option<usize> {
+    }
+    impl AgendaSlot for Records {
+        fn slot(&self) -> Option<usize> {
             None
         }
     }
@@ -1548,7 +1556,9 @@ mod due_clean_tests {
             fn oldest(&mut self) -> Option<usize> {
                 Some(self.window.start)
             }
-            fn index_slot(&mut self) -> Option<usize> {
+        }
+        impl AgendaSlot for Grown {
+            fn slot(&self) -> Option<usize> {
                 None
             }
         }

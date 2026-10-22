@@ -8,7 +8,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_shar
     since_band_edge, since_band_rejects, PastSats0, PastSatsA, SinceDueState,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
-use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::AGENDA_EDGE_UNBOUNDED;
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::unbanded;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{
     variant_0_b, variant_0_inf, variant_a_b, variant_a_inf,
 };
@@ -18,9 +18,14 @@ use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::progress::time_message::TimeMessage;
+use crate::state::agenda::{AgendaSlot, Banded};
 use std::ops::Range;
 
-pub trait OverlapFreePartialSequencesPast {
+/// A key of SINCE and of its aggregations. Its slot is its relevance
+/// ceiling, in the axis of `insert_time`'s relevant range, and
+/// `band_reject(lo, hi)` (`Banded`) is true only when `insert_time` over
+/// `lo..hi` emits nothing and touches neither the key nor the timestamps.
+pub trait OverlapFreePartialSequencesPast: Banded {
     fn insert_alpha(
         self: &mut Self,
         tps: Vec<TransmissionRange>,
@@ -85,18 +90,6 @@ pub trait OverlapFreePartialSequencesPast {
     ) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn min_tp(self: &mut Self) -> Option<usize>;
-    /// Relevance ceiling in the same axis as insert_time's relevant range.
-    /// Contract (PO-S3): if band_reject(l, u) is false, agenda_edge() >= l.
-    /// Default keeps non-opted-in impls in every candidate set.
-    fn agenda_edge(&self) -> usize {
-        AGENDA_EDGE_UNBOUNDED
-    }
-    /// True ONLY if insert_time(_, l..u, tp) provably returns vec![]
-    /// with zero structure mutation and zero obs_seq access (PO-S2).
-    /// Default never skips.
-    fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
-        false
-    }
     /// What the key's due window is built from (past_temporal::since_due): its
     /// subscribers' earliest items and its first stored alpha, or `tuple`'s
     /// items alone (a beta insert changes no other subscriber).
@@ -308,23 +301,6 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequence0 {
         inner_past_min_tp(&mut self.subscribers)
     }
 
-    fn agenda_edge(&self) -> usize {
-        since_band_edge(
-            self.satisfactions.is_empty(),
-            self.subscribers.is_empty(),
-            self.seq_ceiling,
-        )
-    }
-
-    fn band_reject(&self, lower: usize, _upper: usize) -> bool {
-        since_band_rejects(
-            self.satisfactions.is_empty(),
-            self.subscribers.is_empty(),
-            self.seq_ceiling,
-            lower,
-        )
-    }
-
     fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
         let state = due_state_of(&self.subscribers, tuple, |s| due_state_0(s, run_end_0));
         since_state(&self.satisfactions, state, tuple.is_none(), Some(self.interval.get_raw_end()), true)
@@ -487,23 +463,6 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceA {
         inner_past_a_min_tp(&mut self.subscribers)
     }
 
-    fn agenda_edge(&self) -> usize {
-        since_band_edge(
-            self.satisfactions.is_empty(),
-            self.subscribers.is_empty(),
-            self.seq_ceiling,
-        )
-    }
-
-    fn band_reject(&self, lower: usize, _upper: usize) -> bool {
-        since_band_rejects(
-            self.satisfactions.is_empty(),
-            self.subscribers.is_empty(),
-            self.seq_ceiling,
-            lower,
-        )
-    }
-
     fn due_state(&self, tuple: Option<&Valuation>) -> SinceDueState {
         let state = due_state_of(&self.subscribers, tuple, |s| due_state_a(s, run_end_a));
         since_state(&self.satisfactions, state, tuple.is_none(), Some(self.interval.get_raw_end()), true)
@@ -588,6 +547,50 @@ impl OverlapFreePartialSequencesPast for BetaAlphaSequenceAInf {
         first_position(&self.satisfactions)
     }
 }
+
+impl AgendaSlot for BetaAlphaSequence0 {
+    fn slot(&self) -> Option<usize> {
+        Some(since_band_edge(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.seq_ceiling,
+        ))
+    }
+}
+
+impl Banded for BetaAlphaSequence0 {
+    fn band_reject(&self, lower: usize, _upper: usize) -> bool {
+        since_band_rejects(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.seq_ceiling,
+            lower,
+        )
+    }
+}
+
+impl AgendaSlot for BetaAlphaSequenceA {
+    fn slot(&self) -> Option<usize> {
+        Some(since_band_edge(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.seq_ceiling,
+        ))
+    }
+}
+
+impl Banded for BetaAlphaSequenceA {
+    fn band_reject(&self, lower: usize, _upper: usize) -> bool {
+        since_band_rejects(
+            self.satisfactions.is_empty(),
+            self.subscribers.is_empty(),
+            self.seq_ceiling,
+            lower,
+        )
+    }
+}
+
+unbanded!(BetaAlphaSequence0Inf, BetaAlphaSequenceAInf);
 
 // Every SINCE key's subscriber runs are well-formed between operations; a
 // run's `seq` is the end of its alpha stretch.

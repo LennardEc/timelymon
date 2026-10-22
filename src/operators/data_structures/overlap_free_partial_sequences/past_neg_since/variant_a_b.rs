@@ -156,7 +156,7 @@ pub fn clean_up_a_b(
             subs.min_tp = subs.exact_min_tp();
         }
         // Fold the parked minimum back into min_tp (see drain core comment;
-        // the parked list ascends by tp). Required for the operator's min_tp()
+        // the parked list ascends by tp). Required for the key's slot
         // quick-reject: a parked entry below the alpha frontier must keep
         // min_tp low enough that compute_sats still runs and unparks it.
         if let Some((tp, _)) = subs.parked.first() {

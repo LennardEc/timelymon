@@ -187,9 +187,6 @@ impl DueSeq for dyn OnceSeq {
     fn oldest(&mut self) -> Option<usize> {
         self.min_tp()
     }
-    fn index_slot(&mut self) -> Option<usize> {
-        Some(self.agenda_edge())
-    }
     fn first_read(&mut self) -> Option<usize> {
         first_read(self)
     }

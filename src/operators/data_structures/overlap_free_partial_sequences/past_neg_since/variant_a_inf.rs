@@ -142,7 +142,7 @@ pub fn clean_up_a_inf(
                 subs.min_tp = subs.exact_min_tp();
             }
             // Fold the parked minimum back into min_tp (see drain core comment;
-            // the parked list ascends by tp) — keeps the operator's min_tp()
+            // the parked list ascends by tp) — keeps the key's slot
             // quick-reject sound for parked entries below the alpha frontier.
             if let Some((tp, _)) = subs.parked.first() {
                 subs.min_tp = Some(subs.min_tp.map_or(tp, |m| m.min(tp)));

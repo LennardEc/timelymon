@@ -4,7 +4,7 @@ use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
     until_band_edge, until_band_rejects,
 };
-use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::AGENDA_EDGE_UNBOUNDED;
+use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::unbanded;
 use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::until_due::{
@@ -27,9 +27,15 @@ use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::progress::time_message::TimeMessage;
+use crate::state::agenda::{AgendaSlot, Banded};
 use std::ops::Range;
 
-pub trait OverlapFreePartialSequencesFuture {
+/// A key of UNTIL and of its aggregations. Its slot is its relevance
+/// ceiling, in the time points of `insert_time`'s relevant range, and
+/// `band_reject(lo, hi)` (`Banded`) is true only when `insert_time` over
+/// `lo..hi` emits nothing, touches neither the key nor the timestamps and
+/// leaves the parked betas parked.
+pub trait OverlapFreePartialSequencesFuture: Banded {
     fn insert_alpha(
         self: &mut Self,
         tps: Vec<TransmissionRange>,
@@ -100,18 +106,6 @@ pub trait OverlapFreePartialSequencesFuture {
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
 
-    /// Relevance ceiling in the same tp axis as insert_time's relevant range.
-    /// Contract (PO-U3): if band_reject(l, u) is false, agenda_edge() >= l.
-    /// Default keeps non-opted-in impls (Inf variants) in every candidate set.
-    fn agenda_edge(&self) -> usize {
-        AGENDA_EDGE_UNBOUNDED
-    }
-    /// True ONLY if insert_time(_, l..u, tp) provably returns vec![]
-    /// with zero structure mutation, zero obs_seq access and no parked
-    /// release (PO-U2). Default never skips.
-    fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
-        false
-    }
     /// The due window of the state a visit would remove first (see
     /// `until_due`): the earliest of the windows of each subscriber's first
     /// record (and first parked beta, where the rule drops those) and of the
@@ -394,15 +388,19 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
+}
 
-    fn agenda_edge(&self) -> usize {
-        until_band_edge(
+impl AgendaSlot for BetaAlphaSequence0 {
+    fn slot(&self) -> Option<usize> {
+        Some(until_band_edge(
             self.satisfactions.is_empty(),
             self.subscribers.is_empty(),
             self.tp_ceiling,
-        )
+        ))
     }
+}
 
+impl Banded for BetaAlphaSequence0 {
     fn band_reject(&self, lower: usize, _upper: usize) -> bool {
         until_band_rejects(
             self.satisfactions.is_empty(),
@@ -665,15 +663,19 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
+}
 
-    fn agenda_edge(&self) -> usize {
-        until_band_edge(
+impl AgendaSlot for BetaAlphaSequenceA {
+    fn slot(&self) -> Option<usize> {
+        Some(until_band_edge(
             self.satisfactions.is_empty(),
             self.subscribers.is_empty(),
             self.tp_ceiling,
-        )
+        ))
     }
+}
 
+impl Banded for BetaAlphaSequenceA {
     fn band_reject(&self, lower: usize, _upper: usize) -> bool {
         until_band_rejects(
             self.satisfactions.is_empty(),
@@ -683,6 +685,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         )
     }
 }
+
+unbanded!(BetaAlphaSequence0Inf, BetaAlphaSequenceAInf);
 
 impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
     fn key_window(&self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {

@@ -352,9 +352,6 @@ impl DueSeq for dyn UntilSeq {
     fn oldest(&mut self) -> Option<usize> {
         self.oldest_tp()
     }
-    fn index_slot(&mut self) -> Option<usize> {
-        Some(self.agenda_edge())
-    }
 }
 
 impl DueSeq for dyn NegUntilSeq {
@@ -372,10 +369,6 @@ impl DueSeq for dyn NegUntilSeq {
     }
     fn oldest(&mut self) -> Option<usize> {
         self.oldest_tp()
-    }
-    /// NOT UNTIL indexes the keys with a pending beta by its earliest one.
-    fn index_slot(&mut self) -> Option<usize> {
-        self.min_tp()
     }
 }
 

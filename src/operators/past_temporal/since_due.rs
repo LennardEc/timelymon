@@ -236,9 +236,6 @@ impl DueSeq for dyn SinceSeq {
     fn oldest(&mut self) -> Option<usize> {
         self.min_tp()
     }
-    fn index_slot(&mut self) -> Option<usize> {
-        Some(self.agenda_edge())
-    }
 }
 
 impl DueSeq for dyn NegSinceSeq {
@@ -261,12 +258,9 @@ impl DueSeq for dyn NegSinceSeq {
     fn due_window(&mut self, obs_seq: &mut ObservationSequence) -> Option<DueWindow> {
         window(&self.due_state(None), obs_seq)
     }
+    /// The earliest pending beta, which is the key's slot.
     fn oldest(&mut self) -> Option<usize> {
-        self.min_tp()
-    }
-    /// NOT SINCE indexes the keys with a pending beta by its earliest one.
-    fn index_slot(&mut self) -> Option<usize> {
-        self.min_tp()
+        self.slot()
     }
 }
 

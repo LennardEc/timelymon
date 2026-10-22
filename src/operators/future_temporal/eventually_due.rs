@@ -306,9 +306,6 @@ impl DueSeq for dyn OverlapFreeSequencesFuture {
     fn oldest(&mut self) -> Option<usize> {
         None
     }
-    fn index_slot(&mut self) -> Option<usize> {
-        Some(self.agenda_edge())
-    }
 }
 
 #[cfg(test)]
