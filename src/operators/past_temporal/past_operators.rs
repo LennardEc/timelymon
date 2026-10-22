@@ -1708,7 +1708,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut named = HighWater::<TimeInput>::default();
                 // The time and data frontiers, read once per activation.
                 let mut all = TimedView::new();
-                // The time frontier alone, which the cycle path reads.
+                // The time frontier alone.
                 let mut time_view = SettledView::new();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -1832,21 +1832,29 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             cap = None;
                         }
                     } else {
-                        // Gapped: output t is final once input t-1 is settled and
-                        // t dated, so prev's settled OUTPUT regions are the
-                        // input's shifted up by one. Owed = complement.
+                        // Gapped: output t is final once the input is settled at
+                        // t - 1 and the time input at t, which gives t its
+                        // timestamp or settles it without one; position 0 is the
+                        // empty PREVIOUS, final as soon as tp 0 exists. So prev's
+                        // settled OUTPUT stretches are the input's shifted up by
+                        // one, each without its top while the time point above
+                        // the input's stretch is live on the time input. Owed =
+                        // complement.
                         time_notifier.for_each(&[&time_frontier], |_, _| {});
                         // the eos comes from the time input
                         let owed = if all.drained() {
                             Vec::new()
                         } else {
+                            time_view.reread([time_frontier.frontier()]);
+                            let time = time_view.cut(named.eos());
                             let mut o: Vec<TDataTime> = Vec::new();
                             let mut cursor = 0usize;
                             for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
-                                // output settled [lo+1, hi+1]; position 0 is the
-                                // empty PREVIOUS, final as soon as tp 0 exists.
                                 let olo = if lo == 0 { 0 } else { lo + 1 };
-                                let ohi = hi + 1;
+                                let ohi = if time.is_settled(hi + 1) { hi + 1 } else { hi };
+                                if olo > ohi {
+                                    continue;
+                                }
                                 if olo > cursor {
                                     o.push(TDataTime::covering(cursor, olo - 1));
                                 }

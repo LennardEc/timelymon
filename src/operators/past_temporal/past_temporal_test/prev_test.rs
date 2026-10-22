@@ -716,4 +716,70 @@ mod test {
 
         assert_eq!(expected_res, actual_res);
     }
+
+    /// PREVIOUS off the LETPAST cycle gives up its output at t only once the
+    /// input is settled at t - 1 and the time input at t, which gives t its
+    /// timestamp or settles it without one. Here 0 is settled, with A at 0,
+    /// while 1 is still live on the time input; then 1's timestamp arrives and
+    /// PREVIOUS [0,2] gives its verdict at 1, in a batch whose time covers 1.
+    /// Before, the owed set gave up 1 as soon as 0 was settled, and the
+    /// verdict went out relabelled to 2; above one worker a consumer could
+    /// settle 1 before it arrived.
+    #[test]
+    fn previous_owes_a_time_point_until_the_time_input_settles_it() {
+        use crate::types::TransmissionRange::Single;
+        use std::collections::BTreeSet;
+
+        let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let ((mut data_in, cap_data), (mut time_in, cap_time)) = worker.dataflow::<TDataTime, _, _>(|scope| {
+                let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                let (data_input, data_stream) = scope.new_unordered_input::<TransmissionType>();
+                data_stream
+                    .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &vec![])
+                    .prev(time_stream.broadcast(), &attrs, TimeInterval::new(0, TS::new(2)), default_options())
+                    .1
+                    .capture_into(send);
+                (data_input, time_input)
+            });
+            let mut data = cap_data;
+            let mut clock = cap_time;
+            time_in.activate().session(&clock.delayed(&TimePoint(0))).give(0usize);
+            data_in.activate().session(&data.delayed(&TimePoint(0))).give((vec![Int(1), Int(2)], vec![Single(0)]));
+            // 0 is settled on both inputs; 1 is live on the time input.
+            clock.downgrade(&TDataTime::open(1));
+            data.downgrade(&TDataTime::open(1));
+            for _ in 0..3 {
+                worker.step();
+            }
+            time_in.activate().session(&clock.delayed(&TimePoint(1))).give(1usize);
+            clock.downgrade(&TDataTime::open(2));
+            for _ in 0..3 {
+                worker.step();
+            }
+            drop(data);
+            drop(clock);
+            for _ in 0..3 {
+                worker.step();
+            }
+        })
+        .unwrap();
+
+        let mut got: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        for event in recv {
+            if let Event::Messages(time, data) = event {
+                let (lo, hi) = time.bounds().expect("a batch under Top");
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        assert!(lo <= tp && tp <= hi, "the verdict at {tp} went out under {time:?}");
+                        got.insert((tp, val.clone()));
+                    }
+                }
+            }
+        }
+        assert_eq!(got, BTreeSet::from([(1, vec![Int(1), Int(2)])]), "verdicts of PREVIOUS [0,2]");
+    }
 }
