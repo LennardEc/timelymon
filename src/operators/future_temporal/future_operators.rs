@@ -121,21 +121,6 @@ pub trait FutureOperators<'scope, T: Timestamp> {
     ) -> MonitorReturn<'scope, T>;
 }
 
-/// The future operators' owed antichain on a gapped input: the DUAL of the
-/// past family's `owed_hulls`. A future output at tp `t` depends on input over
-/// `[ts(t)+a, ts(t)+b]`, ABOVE `t`, so the open tail is the TRAILING floor and
-/// per-island claims dilate DOWNWARD.
-///
-/// The downward inversion (`first-carrier(ts - window_end)`) goes through
-/// `safe_cut_off`, NOT a fresh implementation: its guarded core is the
-/// accumulated bug history of exactly this lookup (the tp-vs-ts chained-query
-/// confusion under partially resolved timestamp ties destroyed live parked
-/// state, the fail1..fail4 repros). Attempt one of this conversion hand-rolled
-/// the inversion and was refuted by the OOO watermark differential with
-/// spurious verdicts at both worker counts.
-///
-
-
 impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
     fn until_finite(
         self,
@@ -1009,52 +994,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
-                    // Hoisted out of the per-notification closure: aggreg is
-                    // not mutated inside the loop, and the scan is O(#groups).
-                    let parked_min = aggreg
-                        .values()
-                        .filter_map(|agg| agg.lowest_pending_tp())
-                        .min();
-                    notificator.for_each(
-                        &[&time_frontier, &lhs_frontier, &rhs_frontier],
-                        |time, _| {
-                            if let Some((tp, _)) = time.time().bounds() {
-                                // Domain-correct tp bound via safe_cut_off (see
-                                // until_finite); forward-only downgrade.
-                                if !interval.is_infinite() {
-                                    if let Some(bound) =
-                                        safe_cut_off(tp, interval.get_raw_end(), &mut obs_seq)
-                                    {
-                                        // Unlike until_finite, verdicts here are not
-                                        // emitted where they are computed: they park in
-                                        // `aggreg` until a release round drains them at
-                                        // their own timepoint, and the release block is
-                                        // gated on safe_cut_off resolving at the
-                                        // notifier high (Empty when ts(high) - b has no
-                                        // carrier => release skipped) while this loop
-                                        // resolves per notified tp. Never downgrade past
-                                        // the lowest parked aggregate position, or the
-                                        // later release / EOS release_all emission
-                                        // panics in delayed() (reverse-mode repro on
-                                        // agg_ab_small.csv: cap 4 vs parked tp 1).
-                                        let bound = match parked_min {
-                                            Some(parked_min) => bound.min(parked_min),
-                                            None => bound,
-                                        };
-                                        // On the gapped path the owed set
-                                        // published at the end of the activation
-                                        // is the advance. It passes only what the
-                                        // erosion released, so nothing stays
-                                        // parked outside it; test and checks
-                                        // builds assert that after the downgrade.
-                                        if let Some(cap) = cap.as_mut() {
-                                            crate::types::advance_held_tp(cap, bound);
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                    );
+                    // Drain pending notifications. With a finite window the
+                    // owed set published at the end of the activation is the
+                    // advance: it passes only what the erosion released, so
+                    // nothing stays parked outside it (test and checks builds
+                    // assert that after the downgrade). With an unbounded one
+                    // the release above advances the held capability.
+                    notificator.for_each(&[&time_frontier, &lhs_frontier, &rhs_frontier], |_, _| {});
 
 
                     // The islands pass can produce results in an activation
@@ -1173,7 +1119,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     FrontierNotificator::default();
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                // Forward-only floor high-water mark; see future_owed_hulls.
+                // Forward-only floor high-water mark; see `next_owed`.
                 let mut floor_hwm: usize = 0;
                 // The time and data frontiers, read once per activation, and
                 // what the operator still owes (`next_owed`).
@@ -1909,49 +1855,29 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             == agg.release(bound, tup.clone(), &mut results)
                                     });
 
-                                    if gapped {
-                                        if !results.is_empty() {
-                                            let send_result =
-                                                results.drain().collect::<Vec<(
-                                                    Valuation,
-                                                    Vec<TransmissionRange>,
-                                                )>>(
-                                                );
-                                            for (emit_cap, mut part) in
-                                                crate::types::emit_cover_partitioned(
-                                                    &caps,
-                                                    send_result,
-                                                )
-                                            {
-                                                output
-                                                    .session(&emit_cap)
-                                                    .give_container(&mut part);
-                                            }
-                                        }
-                                        // No `advance_held_tp`: the owed set
-                                        // published at the end of the activation
-                                        // IS the advance, and being derived from
-                                        // the frontiers it also claims BELOW a
-                                        // live island instead of stepping over it.
-                                    } else if let Some(cap) = cap.as_mut() {
-                                        if !results.is_empty() {
-                                            let lowest_tp = results
-                                                .iter()
-                                                .map(|(_, vec)| vec[0].start())
-                                                .min()
-                                                .unwrap();
-                                            let mut send_result =
-                                                results.drain().collect::<Vec<(
-                                                    Valuation,
-                                                    Vec<TransmissionRange>,
-                                                )>>(
-                                                );
+                                    // A finite window is gapped: no
+                                    // `advance_held_tp`, the owed set published
+                                    // at the end of the activation IS the
+                                    // advance, and being derived from the
+                                    // frontiers it also claims BELOW a live
+                                    // island instead of stepping over it.
+                                    if !results.is_empty() {
+                                        let send_result =
+                                            results.drain().collect::<Vec<(
+                                                Valuation,
+                                                Vec<TransmissionRange>,
+                                            )>>(
+                                            );
+                                        for (emit_cap, mut part) in
+                                            crate::types::emit_cover_partitioned(
+                                                &caps,
+                                                send_result,
+                                            )
+                                        {
                                             output
-                                                .session(&crate::types::min_stamp_clamped(cap, lowest_tp))
-                                                .give_container(&mut send_result);
+                                                .session(&emit_cap)
+                                                .give_container(&mut part);
                                         }
-
-                                        crate::types::advance_held_tp(cap, a);
                                     }
                                 }
                             }
@@ -2457,14 +2383,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // Rule floor (same construction as the aggregations):
                         // gap-plus-tail complement of the accumulated
                         // safe_cut_off entitlement over the three-plane cut,
-                        // real eos. Replaces future_owed_hulls' one-plane tail
-                        // walk + floor_hwm for this operator. The per-record
-                        // sweep admits a record when its position is settled on
-                        // the alpha plane; a position inside a three-plane
-                        // settled region is a fortiori alpha-settled, so
-                        // everything the entitlement releases was admitted and
-                        // emitted in this activation or earlier -- the drain is
-                        // synchronous with the promise by the sweep's own gate.
+                        // real eos. The per-record sweep admits a record when
+                        // its position is settled on the alpha plane; a
+                        // position inside a three-plane settled region is a
+                        // fortiori alpha-settled, so everything the entitlement
+                        // releases was admitted and emitted in this activation
+                        // or earlier -- the drain is synchronous with the
+                        // promise by the sweep's own gate.
                         // `all` as the due pass read it; eos fed by the data
                         // inputs only.
                         rule_floor.absorb(all.cut(named.eos()).settled_stretches(), |hi| {
@@ -2516,10 +2441,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 /// NEXT's owed set. An output at time point t reads input at t + 1, so a
 /// pending live stretch element `[p, q]` owes outputs over `[p - 1, q]` and
 /// the open tail shifts down by one. No timestamp arithmetic is involved (the
-/// horizon is one time point whatever the interval), so `future_owed_hulls`'
-/// window inversion does not apply and would only add its failure modes.
-/// The tail is kept forward-only by `floor_hwm`, raised here: the input floor
-/// can still regress under stretch retirement.
+/// horizon is one time point whatever the interval), so the window inversion
+/// of the rule floors (`release_cut_off`) does not apply and would only add
+/// its failure modes. The tail is kept forward-only by `floor_hwm`, raised
+/// here: the input floor can still regress under stretch retirement.
 ///
 /// Read from the raw elements, duplicates dropped, not from the merged live
 /// stretches: `[3, 3]` and `[4, 4]` owe `[2, 3]` and `[3, 4]`, merged they
