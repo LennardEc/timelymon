@@ -355,6 +355,17 @@ impl PartialSequence {
         (val != 0).then(|| val - 1)
     }
 
+    /// `has_gap` read where every time point up to `tp` is settled. A
+    /// sequence that stores no alpha then has its last gap at `tp` itself: no
+    /// alpha of it is still to come up to `tp`, and a run the clean-up dropped
+    /// is closed by holes that were settled when it went, so no beta still to
+    /// come reaches `tp` or below through it. `has_gap` alone answers no gap
+    /// for a sequence that never held an alpha (it cannot tell one that has
+    /// none yet), nor for one whose evidence went with a dropped key.
+    pub(crate) fn settled_gap(&mut self, tp: usize) -> Option<usize> {
+        self.has_gap(tp).or_else(|| self.is_empty().then_some(tp))
+    }
+
     /// The last position at or below `tp` that holds no satisfaction: `tp`
     /// itself outside every run, else the one right below its run; `None`
     /// when that run starts at 0. A position `clean_up` dropped also counts:
@@ -829,6 +840,27 @@ mod test {
         assert_eq!(None, p.cleaned_up_to);
         assert_eq!(None, p.has_gap(3));
         assert_eq!(None, p.has_gap(10));
+    }
+
+    /// Read at a settled time point, a sequence that stores no alpha has its
+    /// gap there, whether it never held one or a clean-up emptied it, also
+    /// inside the discarded stretch, where `has_gap` cannot answer; a stored
+    /// run answers as `has_gap` does, a run from 0 with no gap at all.
+    #[test]
+    fn settled_gap_of_a_sequence_without_an_alpha_is_the_time_point() {
+        let mut never = PartialSequence::empty();
+        assert_eq!(Some(3), never.settled_gap(3));
+        let mut emptied = PartialSequence::empty();
+        emptied.range_insert(Multiple(4, 6));
+        emptied.clean_up(7);
+        assert!(emptied.is_empty());
+        assert_eq!(None, emptied.has_gap(5));
+        assert_eq!(Some(5), emptied.settled_gap(5));
+        assert_eq!(Some(9), emptied.settled_gap(9));
+        let mut stored = PartialSequence::empty();
+        stored.range_insert(Multiple(0, 6));
+        assert_eq!(None, stored.settled_gap(6));
+        assert_eq!(Some(9), stored.settled_gap(9));
     }
 
     /// A due-window clean-up above a live island empties the sequence while a

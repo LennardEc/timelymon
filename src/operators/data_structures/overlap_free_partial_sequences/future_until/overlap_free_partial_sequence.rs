@@ -104,6 +104,9 @@ pub trait OverlapFreePartialSequencesFuture: Banded {
     fn clean_up(self: &mut Self, frontier_tp: usize) -> CleanUp;
     fn get_information(self: &mut Self, keys: Option<Vec<Constant>>) -> Vec<(usize, usize, usize)>;
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize>;
+    /// The last gap at or below `tp` in the alpha runs, read where every time
+    /// point up to `tp` is settled (`PartialSequence::settled_gap`).
+    fn settled_gap(&mut self, tp: usize) -> Option<usize>;
 
     /// The due window of the state a visit would remove first (see
     /// `until_due`): the earliest of the windows of each subscriber's first
@@ -411,6 +414,10 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
     }
+
+    fn settled_gap(&mut self, tp: usize) -> Option<usize> {
+        self.satisfactions.settled_gap(tp)
+    }
 }
 
 impl AgendaSlot for BetaAlphaSequence0 {
@@ -536,6 +543,10 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0Inf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
+    }
+
+    fn settled_gap(&mut self, tp: usize) -> Option<usize> {
+        self.satisfactions.settled_gap(tp)
     }
 }
 
@@ -693,6 +704,10 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
+    }
+
+    fn settled_gap(&mut self, tp: usize) -> Option<usize> {
+        self.satisfactions.settled_gap(tp)
     }
 }
 
@@ -853,6 +868,10 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceAInf {
 
     fn has_gap(self: &mut Self, tp: usize) -> Option<usize> {
         self.satisfactions.has_gap(tp)
+    }
+
+    fn settled_gap(&mut self, tp: usize) -> Option<usize> {
+        self.satisfactions.settled_gap(tp)
     }
 }
 

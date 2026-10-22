@@ -549,7 +549,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
                                         let mut no_gap = false;
                                         alphas.iter_mut().for_each(|(_, pseq)| {
-                                            if let Some(gap) = settled_gap(pseq.as_mut(), tp) {
+                                            if let Some(gap) = pseq.settled_gap(tp) {
                                                 gaps.push(gap)
                                             } else {
                                                 no_gap = true
@@ -892,7 +892,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
                             let mut no_gap = false;
                             alphas.iter_mut().for_each(|(_, pseq)| {
-                                if let Some(gap) = settled_gap(pseq.as_mut(), tp) {
+                                if let Some(gap) = pseq.settled_gap(tp) {
                                     gaps.push(gap)
                                 } else {
                                     no_gap = true
@@ -2580,19 +2580,6 @@ impl DueStates<dyn OverlapFreePartialSequencesFuture> for TakingResolved<'_> {
             keep
         })
     }
-}
-
-/// The last gap at or below `tp` in the alpha runs of an UNTIL key with an
-/// unbounded window, read where every time point up to `tp` is settled. A
-/// key that stores no alpha has its last gap at `tp` itself: no alpha of it
-/// is still to come up to `tp`, and a run the clean-up dropped is closed by
-/// holes that were settled when it went, so no beta still to come reaches
-/// `tp` or below through the key. `has_gap` alone answers no gap for a key
-/// that never held an alpha (it cannot tell one that has none yet), nor for
-/// one the clean-up dropped and a beta brought back, which lost the evidence
-/// of the dropped one.
-fn settled_gap(pseq: &mut dyn OverlapFreePartialSequencesFuture, tp: usize) -> Option<usize> {
-    pseq.has_gap(tp).or_else(|| pseq.first_alpha().is_none().then_some(tp))
 }
 
 /// NEXT's owed set as it read the data and time frontiers itself before
