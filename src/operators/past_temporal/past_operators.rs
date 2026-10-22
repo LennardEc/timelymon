@@ -34,12 +34,12 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 };
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::operators::temporal_shared_functions::{ranges_to_result, step_selector};
+use crate::core::high_water::{AllInputs, HighWater, TimeInput};
 use crate::core::run::Run;
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
 use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
 use crate::progress::time_message::TimeMessage;
-use crate::progress::trace_domain::TraceDomain;
 use crate::state::agenda::Stale;
 use crate::state::store::{Entry, KeyedStore};
 
@@ -1701,7 +1701,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 };
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 // The time points the time messages named.
-                let mut named = TraceDomain::default();
+                let mut named = HighWater::<TimeInput>::default();
                 // The time and data frontiers, read once per activation.
                 let mut all = TimedView::new();
                 // The time frontier alone, which the cycle path reads.
@@ -1838,7 +1838,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         } else {
                             let mut o: Vec<TDataTime> = Vec::new();
                             let mut cursor = 0usize;
-                            for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
+                            for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
                                 // output settled [lo+1, hi+1]; position 0 is the
                                 // empty PREVIOUS, final as soon as tp 0 exists.
                                 let olo = if lo == 0 { 0 } else { lo + 1 };
@@ -2175,7 +2175,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     },
                 );
                 // The time points the time messages named.
-                let mut named = TraceDomain::default();
+                let mut named = HighWater::<TimeInput>::default();
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
@@ -2333,7 +2333,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // The time points the time messages named.
-                let mut named = TraceDomain::default();
+                let mut named = HighWater::<TimeInput>::default();
 
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -2649,7 +2649,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     },
                 );
                 // The time points the time messages named.
-                let mut named = TraceDomain::default();
+                let mut named = HighWater::<TimeInput>::default();
                 // The time and data frontiers, read once per activation.
                 let mut all = TimedView::new();
 
@@ -2925,7 +2925,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // tp = ts: the identity answers every timestamp; this operator has no
         // per-time-message sweep (it resolves its pending betas at every
         // activation), and its verdicts end at the highest time point any
-        // input named (`max_tp`), within the trace.
+        // input named (`named`), within the trace.
         let mut obs_seq: ObservationSequence = ObservationSequence::new(options.lookup());
         // [a,b] and [a,*): resolving a pending beta can move a run's lowest
         // output down, and with it the key's due window.
@@ -2934,7 +2934,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
 
         // The time points any input named: the verdicts end at the highest.
-        let mut named = TraceDomain::default();
+        let mut named = HighWater::<AllInputs>::default();
 
         // The summary of each input and the role of each port, from where the
         // plan puts the LETPAST feedback; see the note on `once_finite`. Off
