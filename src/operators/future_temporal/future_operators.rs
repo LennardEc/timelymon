@@ -567,7 +567,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                                     Vec::with_capacity(alphas.len());
                                                 let mut no_gap = false;
                                                 alphas.iter_mut().for_each(|(_, pseq)| {
-                                                    if let Some(gap) = pseq.has_gap(tp) {
+                                                    if let Some(gap) = settled_gap(pseq.as_mut(), tp) {
                                                         gaps.push(gap)
                                                     } else {
                                                         no_gap = true
@@ -576,8 +576,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                                                 // A key with a smaller gap can still produce
                                                 // verdicts above it, so only the minimum gap
-                                                // is safe. With no keyed state at all, nothing
-                                                // below the time point read can be satisfied
+                                                // is safe. A key that stores no alpha has its
+                                                // last gap at the time point read, which is
+                                                // settled with everything below it
+                                                // (`settled_gap`), and with no keyed state at
+                                                // all, nothing below it can be satisfied
                                                 // anymore. A later key can report a lower gap,
                                                 // so never move the capability backwards.
                                                 let min_gap = if no_gap {

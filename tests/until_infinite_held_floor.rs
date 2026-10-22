@@ -10,13 +10,19 @@
 //! live one, and the move is clamped to the settled floor in every
 //! activation.
 //!
-//! The input keeps the timestamp contract. VeriMon gives (7,8) at 0..6. Every
-//! verdict must come once, before the `SETTLED` line that covers its time
-//! point, line by line (`-S 1 --progress`) and in one step (`-S 1000`).
+//! A key that stores no alpha has its last gap at the time point read, which
+//! is settled with everything below it. Before, such a key read as having no
+//! gap, and while it lived the capability stayed where it was: a key whose
+//! only beta lay far ahead held back every `SETTLED` line below it.
+//!
+//! The inputs keep the timestamp contract. Every verdict must come once,
+//! before the `SETTLED` line that covers its time point, line by line
+//! (`-S 1 --progress`) and in one step (`-S 1000`).
 
 mod common;
 
-use common::check_stepped;
+use common::{capped_with, check_stepped};
+use std::collections::BTreeMap;
 
 /// Alphas at 0..6 with the timestamps 0..6, the beta at 7 before its
 /// timestamp, a watermark that settles 0..6, the timestamps of 8 and 9 and
@@ -40,10 +46,71 @@ tp=7, ts=7
 ";
 
 /// The timestamp of the beta gives the verdicts, in the step of line 14,
-/// before the `SETTLED` lines covering them.
+/// before the `SETTLED` lines covering them. VeriMon gives (7,8) at 0..6.
 #[test]
 fn a_gap_above_a_live_time_point_holds_the_capability() {
     let want: Vec<(usize, &str)> = (0..=6).map(|tp| (tp, "(7,8)")).collect();
     let by: Vec<(usize, &str, usize)> = want.iter().map(|&(tp, valuation)| (tp, valuation, 14)).collect();
     check_stepped("A(x0,x1) UNTIL [1,*) B(x0,x1)", INPUT, &want, &by);
+}
+
+/// A beta at 9 of the key (5,5), which stores no alpha, comes first; then the
+/// alpha and the beta of (7,8) at 0 and 1, and the timestamps of 2..8, each
+/// followed by a watermark that settles it; the last watermark (line 18)
+/// settles 8 and 9.
+const BETA_AHEAD: &str = "B, tp=9, ts=9, x0=5, x1=5
+A, tp=0, ts=0, x0=7, x1=8
+B, tp=1, ts=1, x0=7, x1=8
+>WATERMARK 2<
+tp=2, ts=2
+>WATERMARK 3<
+tp=3, ts=3
+>WATERMARK 4<
+tp=4, ts=4
+>WATERMARK 5<
+tp=5, ts=5
+>WATERMARK 6<
+tp=6, ts=6
+>WATERMARK 7<
+tp=7, ts=7
+>WATERMARK 8<
+tp=8, ts=8
+>WATERMARK 10<
+";
+
+/// The verdict comes with the beta that gives it (line 3), and the `SETTLED`
+/// line of each time point t up to 7 in the step of the watermark that
+/// settles t + 1 (line 2t + 4): the capability moves up to the gap it reads,
+/// the last settled time point. Before, each waited for line 18, where the
+/// beta at 9 settles and its key goes. VeriMon gives (7,8) at 0.
+#[test]
+fn a_key_without_an_alpha_holds_back_no_settled_line() {
+    let policy = "A(x0,x1) UNTIL [1,*) B(x0,x1)";
+    check_stepped(policy, BETA_AHEAD, &[(0, "(7,8)")], &[(0, "(7,8)", 3)]);
+    let (code, stdout, _) = capped_with(policy, BETA_AHEAD, "1", "1", "30", &["--progress"]);
+    assert_eq!(code, Some(0), "{stdout}");
+    let settled = settled_after(&stdout);
+    for tp in 0..=7 {
+        let line = 2 * tp + 4;
+        let read = settled.get(&tp).unwrap_or_else(|| panic!("no SETTLED line covers {tp}: {stdout}"));
+        assert!(*read < line, "SETTLED {tp} after line {read}, not by line {line}: {stdout}");
+    }
+}
+
+/// The number of input lines read before the `SETTLED` line that covers each
+/// time point, in `-S 1 --progress` output.
+fn settled_after(stdout: &str) -> BTreeMap<usize, usize> {
+    let mut read = 0;
+    let mut settled = BTreeMap::new();
+    for line in stdout.lines() {
+        if let Some(n) = line.strip_prefix("#progress ") {
+            read = n.trim().parse().unwrap();
+        } else if let Some(tps) = line.strip_prefix("SETTLED: Time point(s) ") {
+            let (lo, hi) = tps.split_once('-').unwrap_or((tps, tps));
+            for tp in lo.parse::<usize>().unwrap()..=hi.parse().unwrap() {
+                settled.entry(tp).or_insert(read);
+            }
+        }
+    }
+    settled
 }
