@@ -319,8 +319,8 @@ fn newly_settled_ranges(
             .filter_map(|iv| match iv {
                 Intervals::Literal(k) => Some((*k, *k)),
                 // Cap ONLY the unbounded tail (the `Interval(_, MAX)` that
-                // the view spells when the frontier drains at EOS); a real
-                // bounded region keeps its own top.
+                // the view spells when the frontier drains at EOS); a bounded
+                // settled stretch keeps its own top.
                 Intervals::Interval(a, b) => {
                     Some((*a, if *b == usize::MAX { cap } else { *b }))
                 }

@@ -1698,9 +1698,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     // Published as the LAST statement, so every emission above
                     // minted from the pre-downgrade set. With both inputs
-                    // drained the settled stretches cover everything, the
-                    // complement is empty, and the set empties itself -- which
-                    // is what replaces the `cap = None` latch.
+                    // drained, `drained` holds and `downgrade_letpast_relational`
+                    // empties the set -- which is what replaces the
+                    // `cap = None` latch.
                     //
                     // LETPAST twin. The settled stretches are still those of
                     // `data`, BOTH inputs: a position is settled for an
@@ -2452,8 +2452,10 @@ pub fn beta_frontier_to_info(frontier: Option<TDataTime>) -> BetaFrontierInfo<'s
 /// same function yields a settled set WITH GAPS and no operator changes.
 ///
 /// Replaced by `SettledView::intervals_into`, which every reader of a settled
-/// set in this spelling now uses (the anti-joins, the SETTLED printer, verify),
-/// and frozen as its oracle: it compiles for the tests only.
+/// set in this spelling now uses (the anti-joins, the SETTLED printer, verify).
+/// It compiles for the tests only: as the oracle the view is checked against,
+/// and as the helper that builds settled sets for the tests of the parked
+/// releases and of the SETTLED announcer.
 #[cfg(test)]
 pub fn settled_set_of(frontier: AntichainRef<'_, TDataTime>) -> Vec<Intervals> {
     // live = the up-set of the antichain, which under the interval order is the
@@ -3031,8 +3033,16 @@ mod letpast_owed_set {
     /// coming back raised by PREVIOUS before the loop retracted it, which with
     /// nothing published counts as still to come: the test read false and the
     /// set was asked for `open(31)`. An emptied set stays empty.
+    ///
+    /// An empty capability set cannot hold anything in any build, so what
+    /// fails without the rule is the lost-claim report of
+    /// `downgrade_owed_hulls`, a debug assertion: the test runs in debug
+    /// builds only. The premise, that the set would have owed `open(31)`,
+    /// holds in every build.
     #[test]
+    #[cfg_attr(not(debug_assertions), ignore = "what it guards is a debug assertion of downgrade_owed_hulls")]
     fn an_emptied_owed_set_stays_empty() {
+        assert_eq!(owed(&[(0, 30)], &[], Some(35)), vec![TDataTime::open(31)]);
         let mut caps = CapabilitySet::<TDataTime>::new();
         let nothing_parked = std::iter::empty::<&dyn AntiSatisfactionSequenceAlpha>();
         downgrade_letpast_relational(&mut caps, [Run::new(0, 30)], nothing_parked, Some(35), false);

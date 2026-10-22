@@ -36,7 +36,7 @@ pub struct SettledViolation {
 }
 
 /// One worker's output frontier as its capture operator reported it, and the
-/// settled set (the complement of the frontier's live islands) derived from it
+/// settled set (the complement of the frontier's live stretches) derived from it
 /// through the monitor's own reader of a frontier, `view`.
 struct WorkerFrontier {
     frontier: MutableAntichain<TDataTime>,
