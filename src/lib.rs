@@ -14,6 +14,7 @@ pub mod dataflow_constructor;
 pub mod operators;
 pub mod parser;
 pub mod progress;
+pub mod state;
 pub mod timeunits;
 pub mod tools;
 pub mod types;
