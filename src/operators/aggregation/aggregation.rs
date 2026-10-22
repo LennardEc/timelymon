@@ -9,6 +9,7 @@ use timely::progress::frontier::MutableAntichain;
 use timely::progress::Timestamp;
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::{Run, RunSet};
+use crate::progress::output::OutputStage;
 use crate::progress::settled::{SettledDelta, SettledView};
 use crate::progress::time_message::TimeMessage;
 use crate::progress::trace_domain::TraceDomain;
@@ -27,18 +28,15 @@ use crate::types::{OperatorOptions, TDataTime, TransmissionRange, TransmissionTy
 /// see `aggregation_special`.
 const TIME_SEGMENT_BUCKET: usize = 25;
 
-/// The aggregates an aggregation releases, by valuation.
-type Aggregates = HashMap<Valuation, Vec<TransmissionRange>>;
-
 /// What an aggregation keeps of its operand: the contributions so far, from
 /// which it releases the aggregates of settled time points.
 trait AggregationState {
     /// One record of the operand: `tuple` holds at `ranges`.
     fn insert(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>);
 
-    /// Adds the aggregates at the time points `lo..=hi` to `res`; they are
+    /// Stages the aggregates at the time points `lo..=hi` in `res`; they are
     /// not released again.
-    fn release_range(&mut self, lo: usize, hi: usize, res: &mut Aggregates);
+    fn release_range(&mut self, lo: usize, hi: usize, res: &mut OutputStage);
 }
 
 /// A grouped aggregation: one aggregation sequence of the term per group.
@@ -69,7 +67,7 @@ impl AggregationState for Grouped {
         self.groups.entry(group).or_insert_with(|| GroupAggregationSeqs::init(agg_f)).range_insert(term, ranges);
     }
 
-    fn release_range(&mut self, lo: usize, hi: usize, res: &mut Aggregates) {
+    fn release_range(&mut self, lo: usize, hi: usize, res: &mut OutputStage) {
         self.groups.retain(|group, agg| CleanUp::Keep == agg.release_range(lo, hi, group.clone(), res));
     }
 }
@@ -86,7 +84,7 @@ impl AggregationState for Ungrouped {
         self.seqs.insert(tuple[self.term_index].clone(), ranges);
     }
 
-    fn release_range(&mut self, lo: usize, hi: usize, res: &mut Aggregates) {
+    fn release_range(&mut self, lo: usize, hi: usize, res: &mut OutputStage) {
         self.seqs.release_range(lo, hi, res);
     }
 }
@@ -140,7 +138,7 @@ impl HeldTimeMessages {
     fn release(
         &mut self,
         runs: &RunSet,
-        aggregates: Aggregates,
+        aggregates: impl IntoIterator<Item = TransmissionType>,
         mut send: impl FnMut(&Capability<TDataTime>, &mut Vec<TransmissionType>),
     ) {
         let mut batches: BTreeMap<usize, PieceBatch> = BTreeMap::new();
@@ -284,11 +282,11 @@ impl TraceRelease {
         self.view.reread([time.frontier(), data.frontier()]);
         let runs = self.released.take_in_trace(&self.view, &self.trace);
         if !runs.is_empty() {
-            let mut aggregates = Aggregates::default();
+            let mut aggregates = OutputStage::default();
             for &Run { lo, hi } in runs.as_slice() {
                 state.release_range(lo, hi, &mut aggregates);
             }
-            self.held.release(&runs, aggregates, send);
+            self.held.release(&runs, aggregates.drain(), send);
         }
         while self.operand.next(&[data, time]).is_some() {}
     }
@@ -416,7 +414,7 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
                 // window and over-counts on ts ties.
                 while let Some((cap, _)) = notificator.next() {
                     if let TDataTime::TimePoint(tp) = cap.time().clone() {
-                        let mut res = Aggregates::default();
+                        let mut res = OutputStage::default();
                         state.release_range(tp, tp, &mut res);
                         if !res.is_empty() {
                             let mut send_result = res
@@ -516,7 +514,7 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
                 // hazard the clamp existed to prevent.
                 while let Some((cap, _)) = notificator.next() {
                     if let TDataTime::TimePoint(tp) = cap.time().clone() {
-                        let mut res = Aggregates::default();
+                        let mut res = OutputStage::default();
                         state.release_range(tp, tp, &mut res);
                         // Every worker is notified at every time-point, since the
                         // time stream is broadcast, and releases it to evict its

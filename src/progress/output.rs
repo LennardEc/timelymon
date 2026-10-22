@@ -21,8 +21,9 @@ use timely::dataflow::operators::{Capability, CapabilitySet};
 /// leaves a list unsorted, until `coalesce_all`. A push with no range stages
 /// nothing and inserts no key. The map is drained in place and never
 /// rebuilt, so its layout, and with it the order in which a flush sends,
-/// follows from what was staged since the stage was made: an operator keeps
-/// one stage for its lifetime.
+/// follows from what was staged since the stage was made, as a map's did:
+/// an operator keeps its stage as long as it kept its map, for its lifetime
+/// or for one release.
 #[derive(Debug, Default)]
 pub struct OutputStage {
     staged: FastMap<Valuation, Vec<TransmissionRange>>,

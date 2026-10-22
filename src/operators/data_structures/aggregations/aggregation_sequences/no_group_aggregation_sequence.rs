@@ -1,12 +1,11 @@
-use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::fmt::{Debug, Formatter};
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrInterval::{DefaultInfInterval, DefaultInterval, DefaultPoint, Interval, Point};
 use crate::operators::data_structures::aggregations::aggregation_sequences::no_group_aggregation_sequence::AggrIntervalReturn::{RInterval, RPoint};
 use crate::operators::data_structures::aggregations::aggregation_types::{init_aggregation_logic_term};
-use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
-use crate::types::{TransmissionRange, Valuation};
+use crate::progress::output::Stage;
+use crate::types::TransmissionRange;
 use crate::types::TransmissionRange::{Multiple, Single};
 
 #[derive(Clone)]
@@ -205,7 +204,7 @@ impl NoGroupAggregationSeqs {
         self: &mut Self,
         from: usize,
         up_to: usize,
-        res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+        res: &mut impl Stage,
     ) {
         if from > up_to {
             return;
@@ -227,7 +226,7 @@ impl NoGroupAggregationSeqs {
                     continue;
                 }
                 let range = if s == e { Single(s) } else { Multiple(s, e) };
-                transmission_ranges_to_result(vec![value.clone()], vec![range], res);
+                res.push_transmission(vec![value.clone()], vec![range]);
             }
         }
         self.mark_released(from, up_to);
@@ -284,7 +283,7 @@ impl NoGroupAggregationSeqs {
     pub fn release(
         self: &mut Self,
         up_to: usize,
-        res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+        res: &mut impl Stage,
     ) {
         let mut index: Option<usize> = None;
         let mut special_case: Option<SpecialCase> = None;
@@ -377,20 +376,16 @@ impl NoGroupAggregationSeqs {
             for aggr in self.sats.drain(tmp_range) {
                 match aggr {
                     Point(a, mut agg) => {
-                        transmission_ranges_to_result(vec![agg.extract()], vec![Single(a)], res);
+                        res.push_transmission(vec![agg.extract()], vec![Single(a)]);
                     }
                     Interval(a, b, mut agg) => {
-                        transmission_ranges_to_result(
-                            vec![agg.extract()],
-                            vec![Multiple(a, b)],
-                            res,
-                        );
+                        res.push_transmission(vec![agg.extract()], vec![Multiple(a, b)]);
                     }
                     DefaultPoint(a, cst) => {
-                        transmission_ranges_to_result(vec![cst], vec![Single(a)], res);
+                        res.push_transmission(vec![cst], vec![Single(a)]);
                     }
                     DefaultInterval(a, b, cst) => {
-                        transmission_ranges_to_result(vec![cst], vec![Multiple(a, b)], res);
+                        res.push_transmission(vec![cst], vec![Multiple(a, b)]);
                     }
                     _ => {}
                 }
@@ -399,10 +394,10 @@ impl NoGroupAggregationSeqs {
             for aggr in tail {
                 match aggr {
                     RPoint(a, agg) => {
-                        transmission_ranges_to_result(vec![agg], vec![Single(a)], res);
+                        res.push_transmission(vec![agg], vec![Single(a)]);
                     }
                     RInterval(a, b, agg) => {
-                        transmission_ranges_to_result(vec![agg], vec![Multiple(a, b)], res);
+                        res.push_transmission(vec![agg], vec![Multiple(a, b)]);
                     }
                 }
             }

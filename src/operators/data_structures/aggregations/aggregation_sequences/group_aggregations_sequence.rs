@@ -1,4 +1,3 @@
-use crate::building_blocks::fast_hash::FastMap as HashMap;
 use std::fmt::{Debug, Formatter};
 use std::ops::Range;
 use crate::operators::data_structures::aggregations::aggregation::AggregationLogic;
@@ -8,10 +7,10 @@ use crate::operators::data_structures::aggregations::aggregation_types::init_agg
 use crate::operators::data_structures::satisfaction_sequence::shared_functions::ranges_to_transmission_range;
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
-use crate::operators::temporal_shared_functions::transmission_ranges_to_result;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
+use crate::progress::output::Stage;
 use crate::parser::formula_syntax_tree::Constant::Int;
-use crate::types::{TransmissionRange, Valuation};
+use crate::types::TransmissionRange;
 use crate::types::TransmissionRange::{Multiple, Single};
 
 #[derive(Clone)]
@@ -263,7 +262,7 @@ impl GroupAggregationSeqs {
     pub fn release_all(
         self: &mut Self,
         group: Vec<Constant>,
-        res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+        res: &mut impl Stage,
     ) {
         self.merge_pending();
         let mut tmp_group = Vec::with_capacity(group.len() + 1);
@@ -273,11 +272,11 @@ impl GroupAggregationSeqs {
             match aggr {
                 Point(a, agg) => {
                     tmp_group[0] = agg.extract();
-                    transmission_ranges_to_result(tmp_group.clone(), vec![Single(*a)], res);
+                    res.push_transmission(tmp_group.clone(), vec![Single(*a)]);
                 }
                 Interval(a, b, agg) => {
                     tmp_group[0] = agg.extract();
-                    transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(*a, *b)], res);
+                    res.push_transmission(tmp_group.clone(), vec![Multiple(*a, *b)]);
                 }
             }
         }
@@ -303,7 +302,7 @@ impl GroupAggregationSeqs {
         from: usize,
         up_to: usize,
         group: Vec<Constant>,
-        res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+        res: &mut impl Stage,
     ) -> CleanUp {
         self.merge_pending();
         if from > up_to {
@@ -363,11 +362,11 @@ impl GroupAggregationSeqs {
             match aggr {
                 RPoint(a, agg) => {
                     tmp_group[0] = agg;
-                    transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res);
+                    res.push_transmission(tmp_group.clone(), vec![Single(a)]);
                 }
                 RInterval(a, b, agg) => {
                     tmp_group[0] = agg;
-                    transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
+                    res.push_transmission(tmp_group.clone(), vec![Multiple(a, b)]);
                 }
             }
         }
@@ -406,7 +405,7 @@ impl GroupAggregationSeqs {
         self: &mut Self,
         up_to: usize,
         group: Vec<Constant>,
-        res: &mut HashMap<Valuation, Vec<TransmissionRange>>,
+        res: &mut impl Stage,
     ) -> CleanUp {
         self.merge_pending();
         let mut index: Option<usize> = None;
@@ -456,11 +455,11 @@ impl GroupAggregationSeqs {
                 match aggr {
                     Point(a, mut agg) => {
                         tmp_group[0] = agg.extract();
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res);
+                        res.push_transmission(tmp_group.clone(), vec![Single(a)]);
                     }
                     Interval(a, b, mut agg) => {
                         tmp_group[0] = agg.extract();
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
+                        res.push_transmission(tmp_group.clone(), vec![Multiple(a, b)]);
                     }
                 }
             }
@@ -469,11 +468,11 @@ impl GroupAggregationSeqs {
                 match aggr {
                     RPoint(a, agg) => {
                         tmp_group[0] = agg;
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Single(a)], res);
+                        res.push_transmission(tmp_group.clone(), vec![Single(a)]);
                     }
                     RInterval(a, b, agg) => {
                         tmp_group[0] = agg;
-                        transmission_ranges_to_result(tmp_group.clone(), vec![Multiple(a, b)], res);
+                        res.push_transmission(tmp_group.clone(), vec![Multiple(a, b)]);
                     }
                 }
             }
