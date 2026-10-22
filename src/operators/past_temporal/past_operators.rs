@@ -3006,9 +3006,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             named.name(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 // An alpha's insert leaves the key's slot where it
-                                // was, so the store refiles nothing here, and a new
-                                // key, with no subscriber, stays out of the agenda.
-                                alphas.upsert(&tuple, || init_overlap_free_partial_neg_since(interval), |pseq, entry| {
+                                // was, so the store reads no slot and refiles
+                                // nothing here, and a new key, with no subscriber,
+                                // stays out of the agenda.
+                                alphas.upsert_keeping_slot(&tuple, || init_overlap_free_partial_neg_since(interval), |pseq, entry| {
                                     let first_alpha = pseq.insert_alphas(&sats, &mut obs_seq);
                                     // A new key is filed. An alpha ends every run
                                     // below it, which is dead once it is settled: the

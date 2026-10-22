@@ -2326,8 +2326,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 name_record(&mut named, &sats);
                                 // An alpha changes no subscriber, so the key keeps its
-                                // slot (a new key has none and stays out of the agenda).
-                                alphas.upsert(&tuple, || init_overlap_free_future_neg_until(interval), |pseq, entry| {
+                                // slot and the store reads none (a new key has none
+                                // and stays out of the agenda).
+                                alphas.upsert_keeping_slot(&tuple, || init_overlap_free_future_neg_until(interval), |pseq, entry| {
                                     let arrived = pseq.insert_alphas(&sats, &mut obs_seq);
                                     if entry == Entry::New {
                                         due.file(tuple.clone(), pseq.key_window(&mut obs_seq));

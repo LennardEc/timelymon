@@ -5,15 +5,19 @@
 //! The store keeps the agenda in step with the map: every method that hands
 //! out a state to change refiles the key when its slot moved (`upsert`, the
 //! walks, `for_each_mut`, `retain`, `retain_key`), and `retain` and
-//! `retain_key` take the keys they drop out at their slots. The one exception
-//! is `iter_mut`, for a caller that moves no slot.
+//! `retain_key` take the keys they drop out at their slots. The exceptions
+//! are `upsert_keeping_slot`, for a change that cannot move the slot (debug
+//! builds check that it did not), and `iter_mut`, for a caller that moves no
+//! slot. A store reads a key's slot only to keep its agenda: a store without
+//! one reads none.
 //!
 //! The map is the operators' `FastMap`, built with the capacity 8 they built
-//! theirs with, and it changes only by an insert when `upsert` meets a new
-//! key and by `retain` and `retain_key`, which drop keys as the map's own
-//! `retain` and `remove` do. Its order, which the walk over every key,
-//! `for_each_mut` and `retain` follow, is therefore the order the operator's
-//! own map had under the same inserts and removes.
+//! theirs with, and it changes only by an insert when `upsert` or
+//! `upsert_keeping_slot` meets a new key and by `retain` and `retain_key`,
+//! which drop keys as the map's own `retain` and `remove` do. Its order,
+//! which the walk over every key, `for_each_mut` and `retain` follow, is
+//! therefore the order the operator's own map had under the same inserts and
+//! removes.
 //!
 //! Test builds also have `indexed`, whether the store keeps an agenda, and
 //! `remove`, which takes a key out of the map and out of the agenda at its
@@ -76,6 +80,30 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
         let out = f(state, Entry::New);
         if let Some(agenda) = agenda {
             agenda.file(key, state.slot());
+        }
+        out
+    }
+
+    /// `upsert` for a change that cannot move the key's slot: `f` leaves a
+    /// key the store holds at the slot it had and a new key without one (the
+    /// alphas of NOT SINCE and NOT UNTIL, which change no subscriber), so the
+    /// store reads no slot and files nothing. Debug builds of a store with an
+    /// agenda check that the slot did not move. A key the store holds costs
+    /// one hash, a new one two and a clone of the key for the map.
+    pub fn upsert_keeping_slot<R>(&mut self, key: &K, init: impl FnOnce() -> S, f: impl FnOnce(&mut S, Entry) -> R) -> R {
+        let checks = cfg!(debug_assertions) && self.agenda.is_some();
+        if let Some(state) = self.map.get_mut(key) {
+            let from = if checks { state.slot() } else { None };
+            let out = f(state, Entry::Existing);
+            if checks {
+                assert_eq!(state.slot(), from, "an insert that keeps the slot moved the key {key:?}");
+            }
+            return out;
+        }
+        let state = self.map.entry(key.clone()).or_insert_with(init);
+        let out = f(state, Entry::New);
+        if checks {
+            assert_eq!(state.slot(), None, "an insert that keeps the slot gave the new key {key:?} one");
         }
         out
     }
@@ -186,21 +214,25 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
     /// on its state and keeps the key when it returns true, refiled when `f`
     /// moved its slot; otherwise the key leaves the map, and the agenda at the
     /// slot its state had before `f`. `None` when the store does not hold the
-    /// key, else whether it kept it. A kept key costs one hash.
+    /// key, else whether it kept it. A kept key costs one hash; a store
+    /// without an agenda reads no slot.
     pub fn retain_key(&mut self, key: &K, f: impl FnOnce(&mut S) -> bool) -> Option<bool> {
         let KeyedStore { map, agenda } = self;
         let state = map.get_mut(key)?;
+        let Some(agenda) = agenda else {
+            let keep = f(state);
+            if !keep {
+                map.remove(key);
+            }
+            return Some(keep);
+        };
         let from = state.slot();
         let keep = f(state);
         if keep {
-            if let Some(agenda) = agenda {
-                agenda.refile(key, from, state.slot());
-            }
+            agenda.refile(key, from, state.slot());
         } else {
             map.remove(key);
-            if let Some(agenda) = agenda {
-                agenda.remove(key.clone(), from);
-            }
+            agenda.remove(key.clone(), from);
         }
         Some(keep)
     }
@@ -211,8 +243,9 @@ mod tests {
     //! `upsert` against the insert of a record it replaces, `walk_all`
     //! against the walks over every key (`super::super::legacy`), on stores
     //! built by random inserts and removes; the hashes an insert costs; the
-    //! order of `for_each_mut` and `iter_mut`; and `retain` and `retain_key`
-    //! against the map's own `retain`.
+    //! order of `for_each_mut` and `iter_mut`; `retain` and `retain_key`
+    //! against the map's own `retain`; `upsert_keeping_slot` against the
+    //! map's insert; and which calls read a slot.
 
     use std::cell::Cell as Counter;
     use std::collections::BTreeSet;
@@ -223,7 +256,7 @@ mod tests {
 
     use super::{Entry, KeyedStore};
     use crate::building_blocks::fast_hash::FastMap;
-    use crate::state::agenda::{AgendaKey, KeyAgenda, Stale};
+    use crate::state::agenda::{AgendaKey, AgendaSlot, KeyAgenda, Stale};
     use crate::state::legacy;
     use crate::state::test_states::{visit, Cell, Key};
 
@@ -579,6 +612,97 @@ mod tests {
             assert_eq!(store.retain_key(&Counted(1), |_| true), None);
             #[cfg(debug_assertions)]
             store.check_coherent("test");
+        }
+    }
+
+    /// `upsert_keeping_slot` against the map's insert, on 300 random
+    /// histories with and without an agenda, six keys each, some of them not
+    /// held, with a change that keeps the slot: it finds a key new exactly
+    /// when the map does, the store holds the map's states in the map's order
+    /// and the agenda files what it filed (a new key, without a slot, not at
+    /// all). A held key costs one hash, a new one two.
+    #[test]
+    fn upsert_keeping_slot_inserts_as_the_map_does() {
+        let fresh = || Cell { slot: None, rejects: false, next: None };
+        for seed in 0..300 {
+            for indexed in [true, false] {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let ctx = || format!("seed {seed}, indexed {indexed}");
+                let mut twins = Twins::new(indexed);
+                twins.history(&mut rng, 12, 40, &ctx);
+                for _ in 0..6 {
+                    let key = Key(rng.random_range(0..14));
+                    let next = slot(&mut rng);
+                    let entry = twins.store.upsert_keeping_slot(&key, fresh, |cell, entry| {
+                        cell.next = next;
+                        entry
+                    });
+                    assert_eq!(entry == Entry::New, !twins.map.contains_key(&key), "{key:?}: {}", ctx());
+                    twins.map.entry(key).or_insert_with(fresh).next = next;
+                    twins.assert_alike(&ctx);
+                }
+            }
+        }
+        for indexed in [true, false] {
+            let mut store: KeyedStore<Counted, Cell> = KeyedStore::new(indexed);
+            store.upsert(&Counted(9), fresh, |cell, _| cell.slot = Some(0));
+            store.upsert(&Counted(1), fresh, |cell, _| cell.slot = Some(3));
+            assert_eq!(hashes(|| store.upsert_keeping_slot(&Counted(1), fresh, |cell, _| cell.next = Some(4))), 1);
+            assert_eq!(hashes(|| store.upsert_keeping_slot(&Counted(2), fresh, |cell, _| cell.next = Some(4))), 2);
+            #[cfg(debug_assertions)]
+            store.check_coherent("test");
+        }
+    }
+
+    /// Debug builds find an insert that was to keep the slot and moved it.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "an insert that keeps the slot moved the key Key(1)")]
+    fn upsert_keeping_slot_finds_a_moved_slot() {
+        let fresh = || Cell { slot: None, rejects: false, next: None };
+        let mut store: KeyedStore<Key, Cell> = KeyedStore::new(true);
+        store.upsert(&Key(1), fresh, |cell, _| cell.slot = Some(3));
+        store.upsert_keeping_slot(&Key(1), fresh, |cell, _| cell.slot = Some(4));
+    }
+
+    thread_local! {
+        static SLOT_READS: Counter<usize> = const { Counter::new(0) };
+    }
+
+    /// A state that counts how often its slot is read, on this thread.
+    struct Watched(Option<usize>);
+
+    impl AgendaSlot for Watched {
+        fn slot(&self) -> Option<usize> {
+            SLOT_READS.with(|reads| reads.set(reads.get() + 1));
+            self.0
+        }
+    }
+
+    /// The slot reads `f` costs.
+    fn slot_reads(f: impl FnOnce()) -> usize {
+        let before = SLOT_READS.with(Counter::get);
+        f();
+        SLOT_READS.with(Counter::get) - before
+    }
+
+    /// A store reads a slot only for its agenda: `upsert` and `retain_key`
+    /// read the key's slot before and after the change (a dropped key's
+    /// before only) when the store keeps an agenda, and not otherwise;
+    /// `upsert_keeping_slot` reads it only for the check of debug builds.
+    #[test]
+    fn a_slot_is_read_only_for_the_agenda() {
+        let watched = || Watched(None);
+        for indexed in [true, false] {
+            let refile = if indexed { 2 } else { 0 };
+            let check = if indexed && cfg!(debug_assertions) { 2 } else { 0 };
+            let mut store: KeyedStore<Key, Watched> = KeyedStore::new(indexed);
+            store.upsert(&Key(1), watched, |state, _| state.0 = Some(3));
+            assert_eq!(slot_reads(|| store.upsert(&Key(1), watched, |state, _| state.0 = Some(4))), refile, "indexed {indexed}");
+            assert_eq!(slot_reads(|| store.upsert_keeping_slot(&Key(1), watched, |_, _| ())), check, "indexed {indexed}");
+            assert_eq!(slot_reads(|| store.upsert_keeping_slot(&Key(2), watched, |_, _| ())), check / 2, "indexed {indexed}");
+            assert_eq!(slot_reads(|| assert_eq!(store.retain_key(&Key(1), |_| true), Some(true))), refile, "indexed {indexed}");
+            assert_eq!(slot_reads(|| assert_eq!(store.retain_key(&Key(1), |_| false), Some(false))), refile / 2, "indexed {indexed}");
         }
     }
 }
