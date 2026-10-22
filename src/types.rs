@@ -1909,6 +1909,31 @@ pub fn downgrade_owed_hulls(
     caps.downgrade(&target);
 }
 
+/// Test and checks builds: every position an operator still holds parked lies
+/// under one of its capabilities, so the parked verdict can still go out before
+/// the output frontier passes it. `parked` gives each holder (for the message)
+/// with one closed span of parked positions; an aggregation calls this right
+/// after it published its owed set.
+#[cfg(any(test, debug_assertions, feature = "checks"))]
+pub fn check_parked_covered<G: fmt::Debug>(
+    caps: &timely::dataflow::operators::CapabilitySet<TDataTime>,
+    parked: impl IntoIterator<Item = (G, (usize, usize))>,
+) {
+    let mut covers: Vec<(usize, usize)> = caps.iter().filter_map(|c| c.time().bounds()).collect();
+    covers.sort_unstable();
+    for (holder, (lo, hi)) in parked {
+        // The covers are sorted by their low ends, so one pass carries `x`
+        // past every cover that reaches it.
+        let mut x = lo;
+        for &(cl, ch) in &covers {
+            if cl <= x && x <= ch {
+                x = ch.saturating_add(1);
+            }
+        }
+        assert!(x > hi, "the verdict of {holder:?} parked at {x} lies under no capability of the operator: {covers:?}");
+    }
+}
+
 /// Partition a batch by the owed set's elements and mint ONE covering
 /// capability per part: the batch-splitting upgrade of the flip's decision 1,
 /// required once a set holds several islands, because a batch spanning two

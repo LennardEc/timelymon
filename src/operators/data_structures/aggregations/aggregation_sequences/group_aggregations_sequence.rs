@@ -254,6 +254,12 @@ impl GroupAggregationSeqs {
         self.sats.first().map(|aggr| aggr.lower())
     }
 
+    /// The positions still parked, one span per aggregate, ascending.
+    #[cfg(any(test, debug_assertions, feature = "checks"))]
+    pub fn pending_spans(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.sats.iter().map(|aggr| (aggr.lower(), aggr.upper()))
+    }
+
     pub fn release_all(
         self: &mut Self,
         group: Vec<Constant>,

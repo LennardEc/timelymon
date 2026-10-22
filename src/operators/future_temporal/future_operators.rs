@@ -30,7 +30,7 @@ use crate::operators::start_rule::StartRule;
 use crate::operators::temporal_shared_functions::{ranges_to_result, step_selector};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
-use crate::progress::settled::{SettledView, TimedView, TopRule, EOS_UNBOUNDED};
+use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::progress::time_message::TimeMessage;
 use crate::progress::trace_domain::TraceDomain;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
@@ -801,9 +801,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 };
                 // The time points the time messages named.
                 let mut named = TraceDomain::default();
+                // The positions the erosion has released, merged: the owed
+                // set is their complement.
                 let mut released_acc: Vec<(usize, usize)> = Vec::new();
-                // Floor of the last open tail published; see the parked-state
-                // claim at the end of the activation.
                 // Highest position released by the [a,∞) gap-based release; a later key can
                 // report a numerically lower gap, so the bound must never move backwards.
                 let mut agg_released_until: Option<usize> = None;
@@ -1046,12 +1046,22 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // infinite windows (no window top to erode against).
                     //
                     // `all` (time + lhs + rhs) is read once here, for this
-                    // erosion, the due pass and the rule floor below; the
-                    // erosion's cut has no end of stream.
+                    // erosion, the due pass and the rule floor below. The
+                    // erosion's cut ends one past the highest time point a
+                    // time message named, and what it releases is what the
+                    // rule floor below takes out of the owed set: the published
+                    // floor passes a position only in the activation that
+                    // emitted its parked verdicts. A cut without an end of
+                    // stream differs only when no input holds an open element
+                    // (the last facts still on their way to this worker after
+                    // the source ended): its top stretch then runs to the top
+                    // of the domain, where no time point has a timestamp, and
+                    // released nothing while the owed set dropped it.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
+                    let mut eroded: Vec<(usize, usize)> = Vec::new();
                     if !interval.is_infinite() {
-                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(EOS_UNBOUNDED).settled_stretches() {
+                        for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
                             let Some(a) =
                                 release_cut_off(stretch_hi, interval.get_raw_end(), &mut obs_seq)
                             else {
@@ -1067,6 +1077,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             &mut results,
                                         )
                                 });
+                                eroded.push((stretch_lo, a - 1));
                             }
                         }
                     }
@@ -1243,10 +1254,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         };
                                         // On the gapped path the owed set
                                         // published at the end of the activation
-                                        // IS the advance, and it already refuses
-                                        // to step over a live island, so the
-                                        // parked_min clamp above is not needed
-                                        // either.
+                                        // is the advance. It passes only what the
+                                        // erosion released, so nothing stays
+                                        // parked outside it; test and checks
+                                        // builds assert that after the downgrade.
                                         if let Some(cap) = cap.as_mut() {
                                             crate::types::advance_held_tp(cap, bound);
                                         }
@@ -1314,34 +1325,19 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
-                    // Owed hulls as the LAST statement, plus the parked-state
-                    // claim. Identical treatment to eventually_agg; see the
-                    // commentary there for why the previous tail is re-published
-                    // rather than a fresh `open(parked_min)` synthesised.
+                    // The owed set as the LAST statement of the activation.
                     if gapped {
-                        // The drain floor: lowest position still parked after
-                        // every release pass of this activation. Passed as a cap
-                        // so the published floor can never claim completion of a
-                        // position this operator has not actually emitted.
-let owed: Vec<TDataTime>;
+                        let owed: Vec<TDataTime>;
                         let mut best_effort: Vec<TDataTime> = Vec::new();
-                        // Rule floor, same as eventually_agg: gap-plus-tail
-                        // complement of the accumulated entitlement over the
-                        // three-plane cut; the computation above is overwritten
-                        // and dies at the teardown step.
+                        // Rule floor, as in eventually_agg: the gap-plus-tail
+                        // complement of the accumulated entitlement. The
+                        // entitlement grows by exactly the stretches the erosion
+                        // above released in this activation, so the floor
+                        // never passes a position whose verdicts are still
+                        // parked.
                         {
-                            // the eos comes from the time input
                             let rdrained = all.drained();
-                            for Run { lo, hi } in all.cut(named.highest().map_or(0, |m| m + 1)).settled_stretches() {
-                                let Some(a) =
-                                    release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
-                                else {
-                                    continue;
-                                };
-                                if a > lo {
-                                    released_acc.push((lo, a - 1));
-                                }
-                            }
+                            released_acc.append(&mut eroded);
                             released_acc.sort_unstable();
                             let mut merged: Vec<(usize, usize)> = Vec::new();
                             for (lo, hi) in released_acc.drain(..) {
@@ -1370,6 +1366,13 @@ let owed: Vec<TDataTime>;
                             best_effort.clear();
                         }
                         crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
+                        // Test and checks builds: every parked aggregate lies
+                        // under a capability of the operator.
+                        #[cfg(any(test, debug_assertions, feature = "checks"))]
+                        crate::types::check_parked_covered(
+                            &caps,
+                            aggreg.iter().flat_map(|(group, agg)| agg.pending_spans().map(move |span| (group, span))),
+                        );
                     }
                 }
             },
@@ -2291,7 +2294,7 @@ let owed: Vec<TDataTime>;
                     // the due pass and the rule floor below, which run for a
                     // finite window, and the end-of-input test, which runs for
                     // every window. This erosion's cut ends at the time-fed
-                    // eos, the only future erosion that does.
+                    // eos, as the UNTIL aggregation's does.
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if !interval.is_infinite() {
@@ -2549,6 +2552,13 @@ let owed: Vec<TDataTime>;
                             }
                         }
                         crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
+                        // Test and checks builds: every parked aggregate lies
+                        // under a capability of the operator.
+                        #[cfg(any(test, debug_assertions, feature = "checks"))]
+                        crate::types::check_parked_covered(
+                            &caps,
+                            aggreg.iter().flat_map(|(group, agg)| agg.pending_spans().map(move |span| (group, span))),
+                        );
                     }
                     // Test builds: the held verdicts can still go out.
                     start.check_held_covered(caps.iter().chain(cap.iter()).map(|c| c.time()));
