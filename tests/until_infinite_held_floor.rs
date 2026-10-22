@@ -15,6 +15,11 @@
 //! gap, and while it lived the capability stayed where it was: a key whose
 //! only beta lay far ahead held back every `SETTLED` line below it.
 //!
+//! The gaps are read at the highest notified time point, as far as the floor
+//! allows, whenever that read point rises. Before, a notification read below
+//! its own time point was used up, and the `SETTLED` lines above the read
+//! waited for the next notification, or for the end of the input.
+//!
 //! The inputs keep the timestamp contract. Every verdict must come once,
 //! before the `SETTLED` line that covers its time point, line by line
 //! (`-S 1 --progress`) and in one step (`-S 1000`).
@@ -94,6 +99,33 @@ fn a_key_without_an_alpha_holds_back_no_settled_line() {
         let line = 2 * tp + 4;
         let read = settled.get(&tp).unwrap_or_else(|| panic!("no SETTLED line covers {tp}: {stdout}"));
         assert!(*read < line, "SETTLED {tp} after line {read}, not by line {line}: {stdout}");
+    }
+}
+
+/// `INPUT`, then the timestamp of 10 (line 16), which stays live, and an
+/// alpha of another key at 11.
+fn input_with_ten_live() -> String {
+    format!("{INPUT}tp=10, ts=10\nA, tp=11, ts=11, x0=1, x1=1\n")
+}
+
+/// The notifications for 8 and 9 come while 7 is live and are read at 6,
+/// below the alpha run's end; once 7 settles (line 15) the read reaches 9,
+/// whose gap is 9, and the `SETTLED` lines of 7 and 8 come in that step.
+/// Before, they never came: no notification was left above 7. VeriMon gives
+/// (7,8) at 0..6.
+#[test]
+fn a_notification_read_below_its_time_point_is_read_again() {
+    let policy = "A(x0,x1) UNTIL [1,*) B(x0,x1)";
+    let input = input_with_ten_live();
+    let want: Vec<(usize, &str)> = (0..=6).map(|tp| (tp, "(7,8)")).collect();
+    let by: Vec<(usize, &str, usize)> = want.iter().map(|&(tp, valuation)| (tp, valuation, 14)).collect();
+    check_stepped(policy, &input, &want, &by);
+    let (code, stdout, _) = capped_with(policy, &input, "1", "1", "30", &["--progress"]);
+    assert_eq!(code, Some(0), "{stdout}");
+    let settled = settled_after(&stdout);
+    for tp in 7..=8 {
+        let read = settled.get(&tp).unwrap_or_else(|| panic!("no SETTLED line covers {tp}: {stdout}"));
+        assert!(*read < 15, "SETTLED {tp} after line {read}, not by line 15: {stdout}");
     }
 }
 
