@@ -4,13 +4,15 @@
 //!
 //! The store keeps the agenda in step with the map: every method that hands
 //! out a state to change refiles the key when its slot moved (`upsert`, the
-//! walks, `for_each_mut`), and `remove` takes the key out at its slot. The
-//! one exception is `iter_mut`, for a caller that moves no slot.
+//! walks, `for_each_mut`, `retain`), and `remove` and `retain` take the keys
+//! they drop out at their slots. The one exception is `iter_mut`, for a
+//! caller that moves no slot.
 //!
 //! The map is the operators' `FastMap`, built with the capacity 8 they built
 //! theirs with, and it changes only by an insert when `upsert` meets a new
-//! key and by `remove`. Its order, which the walk over every key and
-//! `for_each_mut` follow, is therefore the order the operator's own map had
+//! key, by `remove`, and by `retain`, which drops keys as the map's own
+//! `retain` does. Its order, which the walk over every key, `for_each_mut`
+//! and `retain` follow, is therefore the order the operator's own map had
 //! under the same inserts and removes.
 
 use std::collections::BTreeSet;
@@ -162,14 +164,36 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
             }),
         }
     }
+
+    /// Runs `f` on every key, in the map's order, and keeps the keys for
+    /// which it returns true. The others leave the map, as the map's own
+    /// `retain` drops them, and the agenda at the slot their state had
+    /// before `f`; a kept key whose slot `f` moved is refiled.
+    pub fn retain(&mut self, mut f: impl FnMut(&K, &mut S) -> bool) {
+        let KeyedStore { map, agenda } = self;
+        match agenda {
+            None => map.retain(f),
+            Some(agenda) => map.retain(|key, state| {
+                let from = state.slot();
+                let keep = f(key, state);
+                if keep {
+                    agenda.refile(key, from, state.slot());
+                } else {
+                    agenda.remove(key.clone(), from);
+                }
+                keep
+            }),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     //! `upsert` against the insert of a record it replaces, `walk_all`
     //! against the walks over every key (`super::super::legacy`), on stores
-    //! built by random inserts and removes; the hashes an insert costs; and
-    //! the order of `for_each_mut` and `iter_mut`.
+    //! built by random inserts and removes; the hashes an insert costs; the
+    //! order of `for_each_mut` and `iter_mut`; and `retain` against the
+    //! map's own.
 
     use std::cell::Cell as Counter;
     use std::collections::BTreeSet;
@@ -444,5 +468,44 @@ mod tests {
     fn a_store_without_an_agenda_has_no_walk_over_it() {
         let mut store: KeyedStore<Key, Cell> = KeyedStore::new(false);
         store.walk_band(0, 1, Stale::Abort, |_, _| {});
+    }
+
+    /// `retain` against the map's own, on 300 random histories with and
+    /// without an agenda: a random choice of keys goes and every key moves
+    /// to a random slot. The store's closure sees the keys the map's did, in
+    /// the same order, the store keeps the map's states in the map's order,
+    /// and its agenda files each kept key at its new slot and no dropped
+    /// key.
+    #[test]
+    fn retain_keeps_as_the_map_retain_did() {
+        for seed in 0..300 {
+            for indexed in [true, false] {
+                let mut rng = StdRng::seed_from_u64(seed);
+                let ctx = || format!("seed {seed}, indexed {indexed}");
+                let mut twins = Twins::new(indexed);
+                twins.history(&mut rng, 12, 40, &ctx);
+                twins.prime(&mut rng, 0);
+                let goes: BTreeSet<Key> = twins.map.keys().copied().filter(|_| rng.random_bool(0.4)).collect();
+                let mut ours = Vec::new();
+                twins.store.retain(|key, cell| {
+                    ours.push(*key);
+                    cell.slot = cell.next;
+                    !goes.contains(key)
+                });
+                let mut theirs = Vec::new();
+                twins.map.retain(|key, cell| {
+                    theirs.push(*key);
+                    cell.slot = cell.next;
+                    !goes.contains(key)
+                });
+                assert_eq!(ours, theirs, "keys seen: {}", ctx());
+                twins.pairs = if indexed {
+                    twins.map.iter().filter_map(|(k, c)| Some((c.slot?, *k))).collect()
+                } else {
+                    BTreeSet::new()
+                };
+                twins.assert_alike(&ctx);
+            }
+        }
     }
 }
