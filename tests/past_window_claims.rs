@@ -14,10 +14,10 @@
 //! could still reach them, and a verdict came after the `SETTLED` line that
 //! covered it.
 //!
-//! Both inputs keep the timestamp contract: every claimed time point has its
-//! timestamp before its claim. Every verdict must come once, before the
-//! `SETTLED` line that covers its time point, line by line (`-S 1
-//! --progress`) and in one step (`-S 1000`).
+//! Both inputs keep the timestamp contract: every time point has its
+//! timestamp before it is settled, by its claim or at the end of the input.
+//! Every verdict must come once, before the `SETTLED` line that covers its
+//! time point, line by line (`-S 1 --progress`) and in one step (`-S 1000`).
 
 mod common;
 
@@ -29,8 +29,9 @@ use common::check_stepped;
 /// with 24 between them without one, and 31 and 33 have theirs, above the
 /// time input's open element at 26. The claim of the stretch ending at 18
 /// reaches from 19's timestamp, 23, up to 28, and so up to 30. The verdicts
-/// are those at 18 and 19 (timestamps 21 and 23): 20 to 22 have none, and
-/// theirs can lie anywhere from 23 to 28.
+/// are those at 18 and 19 (timestamps 21 and 23): 20 to 22 get theirs, 27,
+/// and 24 its 28 only at the end, and until then theirs can lie anywhere
+/// from 23 to 28.
 const ONCE_INPUT: &str = "tp=23, ts=28
 tp=25, ts=28
 >ELAPSED 25<
@@ -40,6 +41,10 @@ tp=19, ts=23
 A, tp=18, x0=7, x1=8
 tp=33, ts=42
 tp=18, ts=21
+tp=20, ts=27
+tp=21, ts=27
+tp=22, ts=27
+tp=24, ts=28
 ";
 
 #[test]
@@ -53,8 +58,9 @@ fn a_once_claim_reaches_the_first_timestamp_beyond_its_bound() {
 /// and 13 has none yet (line 12 gives it), below the time input's open
 /// element at 15; the right operand gives its betas at 2..5 only once B
 /// arrives at 6 (line 18) and 5 has its timestamp (line 21), and the verdict
-/// at 6 rests on the beta at 5. VeriMon gives (7,8) at 2..6 in each of the 6
-/// completions of the timestamps of 3 and 4, which have none.
+/// at 6 rests on the beta at 5. 3 and 4 get their timestamps only at the
+/// end, 143 each, one of the 6 completions their neighbours allow; VeriMon
+/// gives (7,8) at 2..6 in each of them.
 const SINCE_INPUT: &str = "tp=9, ts=147
 >ELAPSED 9<
 tp=2, ts=142
@@ -76,6 +82,8 @@ B, tp=6, x0=7, x1=8
 >ELAPSED 6<
 tp=0, ts=140
 tp=5, ts=144
+tp=3, ts=143
+tp=4, ts=143
 ";
 
 #[test]

@@ -3212,8 +3212,9 @@ mod first_resolved_tests {
     /// where a search lands in a run of equal timestamps: on every subset of
     /// time points 0..=5 delivered under four patterns with ties (so a run of
     /// equal timestamps can hold a time point without one), inserted
-    /// ascending and descending, and after a prune below each delivered time
-    /// point; and under both identities, named in pieces and pruned.
+    /// ascending and descending, after a prune below each delivered time
+    /// point and after a prune up to each timestamp; and under both
+    /// identities, named in pieces and pruned both ways.
     #[test]
     fn first_resolved_reads_the_delivered_timestamps() {
         let patterns: [[usize; 6]; 4] = [[0, 2, 2, 2, 5, 5], [1, 1, 1, 4, 9, 9], [3, 3, 6, 6, 6, 6], [0, 1, 2, 3, 4, 5]];
@@ -3231,13 +3232,22 @@ mod first_resolved_tests {
                     }
                     let at = format!("ts={ts:?} delivered={delivered:?} descending={descending}");
                     check(&obs, &at);
-                    for &f in &delivered {
-                        let mut pruned = ObservationSequence::init();
+                    let rebuilt = || {
+                        let mut obs = ObservationSequence::init();
                         for &t in &order {
-                            pruned.insert(t, ts[t]);
+                            obs.insert(t, ts[t]);
                         }
+                        obs
+                    };
+                    for &f in &delivered {
+                        let mut pruned = rebuilt();
                         pruned.clean_up_tp(f);
                         check(&pruned, &format!("{at}, pruned below {f}"));
+                    }
+                    for bound in 0..=10 {
+                        let mut pruned = rebuilt();
+                        pruned.clean_up_ts(bound);
+                        check(&pruned, &format!("{at}, pruned up to timestamp {bound}"));
                     }
                 }
             }
@@ -3251,6 +3261,8 @@ mod first_resolved_tests {
             check(&obs, &format!("{lookup:?}, 3..=9 named"));
             obs.clean_up_tp(6);
             check(&obs, &format!("{lookup:?}, pruned below 6"));
+            obs.clean_up_ts(7);
+            check(&obs, &format!("{lookup:?}, pruned up to timestamp 7"));
         }
     }
 }
