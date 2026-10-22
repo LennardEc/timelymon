@@ -37,9 +37,11 @@ use timely::dataflow::operators::{CapabilitySet, Exchange};
 use timely::progress::operate::FrontierInterest;
 
 use crate::building_blocks::fast_hash::{fast_hash_columns, FastMap as HashMap};
+use crate::core::high_water::min_present;
+use crate::core::projection::{OutOfRange, Projection};
 use crate::dataflow_constructor::dataflow_constructor::{MonitorStream, TimeStream};
 use crate::operators::past_temporal::neg_since_state::{
-    holds, indices_of, min_open, project, prune_key, Dates, KeyState, Window,
+    holds, indices_of, prune_key, Dates, KeyState, Window,
 };
 use crate::operators::support::support_operators::route_broadcast_all;
 use crate::progress::settled::SettledView;
@@ -47,8 +49,8 @@ use crate::progress::time_message::TimeMessage;
 use crate::timeunits::TimeInterval;
 use crate::types::TransmissionRange::Single;
 use crate::types::{
-    downgrade_owed, emit_cover_partitioned, flatten_transmission_ranges, OperatorOptions,
-    TDataTime, TransmissionType, Valuation,
+    downgrade_owed, emit_cover_partitioned, OperatorOptions, TDataTime, TransmissionRange,
+    TransmissionType, Valuation,
 };
 
 /// `B AND ((NOT A) SINCE_I C)`, attributes of C among B's and of A among C's
@@ -98,6 +100,12 @@ pub fn lazy_neg_since_join<'scope>(
             b_stream.exchange(move |(t, _): &TransmissionType| fast_hash_columns(t, &key_in_b)),
         )
     };
+    // The columns the operator reads: C's key off C's tuples, and the key, the
+    // valuation of C and the output off B's.
+    let key_in_beta = Projection::new(key_in_beta, beta_attrs.len(), OutOfRange::Panic);
+    let key_in_b = Projection::new(key_in_b, b_attrs.len(), OutOfRange::Panic);
+    let beta_in_b = Projection::new(beta_in_b, b_attrs.len(), OutOfRange::Panic);
+    let out_in_b = Projection::new(out_in_b, b_attrs.len(), OutOfRange::Panic);
 
     let mut builder = OperatorBuilder::new("Lazy Negative Since Join".to_owned(), time_stream.scope());
     let (output, output_stream) = builder.new_output();
@@ -145,7 +153,7 @@ pub fn lazy_neg_since_join<'scope>(
                 }
                 for (tuple, ranges) in data.drain(..) {
                     let state = keys.entry(tuple.clone()).or_default();
-                    state.alphas.extend(flatten_transmission_ranges(ranges));
+                    state.alphas.extend(ranges.iter().flat_map(TransmissionRange::points));
                     touched.push(tuple);
                     work_since_sweep += 1;
                 }
@@ -156,13 +164,13 @@ pub fn lazy_neg_since_join<'scope>(
                     return;
                 }
                 for (tuple, ranges) in data.drain(..) {
-                    let key = project(&tuple, &key_in_beta);
+                    let key = key_in_beta.gather(&tuple);
                     let state = keys.entry(key.clone()).or_default();
                     state
                         .betas
                         .entry(tuple)
                         .or_default()
-                        .extend(flatten_transmission_ranges(ranges));
+                        .extend(ranges.iter().flat_map(TransmissionRange::points));
                     touched.push(key);
                     work_since_sweep += 1;
                 }
@@ -173,7 +181,7 @@ pub fn lazy_neg_since_join<'scope>(
                     return;
                 }
                 for (tuple, ranges) in data.drain(..) {
-                    for tp in flatten_transmission_ranges(ranges) {
+                    for tp in ranges.iter().flat_map(TransmissionRange::points) {
                         waiting.entry(tp).or_default().push(tuple.clone());
                     }
                 }
@@ -186,9 +194,9 @@ pub fn lazy_neg_since_join<'scope>(
 
             // Time points below `complete` have all of A, B and C (and their
             // timestamps where the window reads them).
-            let mut complete = min_open(min_open(alpha_floor, beta_floor), b_floor);
+            let mut complete = min_present(min_present(alpha_floor, beta_floor), b_floor);
             if window.dated() {
-                complete = min_open(complete, time_floor);
+                complete = min_present(complete, time_floor);
             }
             let ready = match complete {
                 Some(c) => {
@@ -212,11 +220,11 @@ pub fn lazy_neg_since_join<'scope>(
                 let mut verdicts: Vec<TransmissionType> = Vec::new();
                 for tuple in tuples {
                     work_since_sweep += 1;
-                    let Some(state) = keys.get(&project(&tuple, &key_in_b)) else {
+                    let Some(state) = keys.get(&key_in_b.gather(&tuple)) else {
                         continue;
                     };
-                    if holds(state, &project(&tuple, &beta_in_b), i, &window, &dates) {
-                        let out = if out_is_b { tuple } else { project(&tuple, &out_in_b) };
+                    if holds(state, &beta_in_b.gather(&tuple), i, &window, &dates) {
+                        let out = if out_is_b { tuple } else { out_in_b.gather(&tuple) };
                         verdicts.push((out, vec![Single(i)]));
                     }
                 }
@@ -235,7 +243,7 @@ pub fn lazy_neg_since_join<'scope>(
             }
 
             // Questions to come are at time points from the probe floor on.
-            let probe_floor = min_open(b_floor, waiting.keys().next().copied());
+            let probe_floor = min_present(b_floor, waiting.keys().next().copied());
             match probe_floor {
                 Some(floor) => {
                     for key in touched.drain(..) {
@@ -254,7 +262,7 @@ pub fn lazy_neg_since_join<'scope>(
                                 .values()
                                 .flat_map(|s| s.betas.values().filter_map(|tps| tps.first().copied()))
                                 .min();
-                            let bound = min_open(min_open(lowest_beta, beta_floor), Some(floor)).unwrap();
+                            let bound = min_present(min_present(lowest_beta, beta_floor), Some(floor)).unwrap();
                             dates.prune_below(bound);
                         }
                     }

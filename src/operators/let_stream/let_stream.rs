@@ -1,9 +1,8 @@
 use crate::dataflow_constructor::dataflow_constructor::{assign_d_vars, split_fact, MonitorStream};
-use crate::parser::formula_syntax_tree::{Arg, Constant};
+use crate::parser::formula_syntax_tree::Arg;
 use crate::types::{TDataTime, TransmissionType};
 use crate::Expr;
 use std::collections::HashSet;
-use std::iter::zip;
 use crate::operators::operator_templates::general_operators_template::unary_with_notify;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::progress::operate::FrontierInterest;
@@ -55,14 +54,4 @@ impl<'scope> LetBase<'scope, TDataTime> for MonitorStream<'scope, TDataTime> {
 
         (new_attrs, out)
     }
-}
-
-pub fn reorder_attributes(transmission_type: &mut TransmissionType, indices: &Vec<usize>) {
-    let mut keys = vec![Constant::Int(0); indices.len()];
-    for (elem, index) in zip(transmission_type.0.clone(), indices) {
-        keys[*index] = elem.clone();
-    }
-
-    transmission_type.0.clear();
-    transmission_type.0.append(&mut keys);
 }

@@ -397,7 +397,7 @@ fn fit_sig_args(args: Vec<Arg>, sig: Vec<SigType>) -> (Vec<String>, Vec<SigType>
 }
 
 pub fn get_reordered_signature(indices: Vec<usize>, sig: Vec<SigType>) -> Vec<SigType> {
-    // `indices` is the scatter map consumed by `let_stream::reorder_attributes`
+    // `indices` is the scatter map of the let operators' `Projection::scatter_in_place`
     // (alpha column i moves TO position indices[i]). The signature must be
     // scattered identically; gathering `sig[indices[i]]` applies the INVERSE
     // permutation and mistypes every column of any non-involution reordering

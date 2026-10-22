@@ -7,6 +7,7 @@ use timely::dataflow::operators::generic::FrontierNotificator;
 use timely::dataflow::operators::{Capability, Exchange, InputCapability};
 use timely::progress::frontier::MutableAntichain;
 use timely::progress::Timestamp;
+use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::{Run, RunSet};
 use crate::progress::settled::{SettledDelta, SettledView};
 use crate::progress::time_message::TimeMessage;
@@ -44,16 +45,17 @@ trait AggregationState {
 struct Grouped {
     groups: HashMap<Valuation, GroupAggregationSeqs>,
     agg_f: AggFunc,
-    group_by_indices: Vec<usize>,
+    /// A tuple's group: its group-by columns, in the group-by order.
+    group_by: Projection,
     term_index: usize,
 }
 
 impl Grouped {
-    fn new(agg_f: AggFunc, group_by_indices: Vec<usize>, term_index: usize) -> Self {
+    fn new(agg_f: AggFunc, group_by: Projection, term_index: usize) -> Self {
         Grouped {
             groups: HashMap::from_iter([(vec![], GroupAggregationSeqs::init(agg_f))]),
             agg_f,
-            group_by_indices,
+            group_by,
             term_index,
         }
     }
@@ -61,7 +63,7 @@ impl Grouped {
 
 impl AggregationState for Grouped {
     fn insert(&mut self, tuple: Valuation, ranges: Vec<TransmissionRange>) {
-        let group = reorder_agg_attributes(&tuple, &self.group_by_indices);
+        let group = self.group_by.gather(&tuple);
         let term = tuple[self.term_index].clone();
         let agg_f = self.agg_f;
         self.groups.entry(group).or_insert_with(|| GroupAggregationSeqs::init(agg_f)).range_insert(term, ranges);
@@ -363,11 +365,12 @@ impl<'scope> AggregationOperators<'scope, TDataTime> for MonitorStream<'scope, T
     ) -> MonitorReturn<'scope, TDataTime> {
         let group_by_indices = get_group_by_indices(&attrs, &group_by);
         let term_index = get_term_index(&attrs, term).unwrap();
+        let group = Projection::new(group_by_indices.clone(), attrs.len(), OutOfRange::Panic);
 
         let mut new_attrs = split_keys(attrs, &group_by_indices).0;
         new_attrs.insert(0, var);
 
-        let mut state = Grouped::new(agg_f, group_by_indices, term_index);
+        let mut state = Grouped::new(agg_f, group, term_index);
         // Under --tp-eq-ts every worker releases its groups.
         if options.lookup().tp_eq_ts() {
             return (new_attrs, release_by_runs(self, time_stream, "Aggregation", true, state));

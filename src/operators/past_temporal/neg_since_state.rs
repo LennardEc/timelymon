@@ -27,7 +27,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::building_blocks::fast_hash::FastMap as HashMap;
-use crate::parser::formula_syntax_tree::Constant;
+use crate::core::high_water::min_present;
 use crate::types::Valuation;
 
 /// Per key (a valuation of A): the time points of A, and per valuation of C
@@ -198,18 +198,6 @@ pub(crate) fn holds(state: &KeyState, beta: &Valuation, i: usize, window: &Windo
     !(j < i && state.alphas.range(j + 1..=i).next().is_some())
 }
 
-pub(crate) fn min_open(a: Option<usize>, b: Option<usize>) -> Option<usize> {
-    match (a, b) {
-        (Some(x), Some(y)) => Some(x.min(y)),
-        (x, None) => x,
-        (None, y) => y,
-    }
-}
-
-pub(crate) fn project(tuple: &[Constant], idx: &[usize]) -> Valuation {
-    idx.iter().map(|&i| tuple[i].clone()).collect()
-}
-
 pub(crate) fn indices_of(attrs: &[String], within: &[String]) -> Vec<usize> {
     attrs
         .iter()
@@ -266,7 +254,7 @@ pub(crate) fn prune_key(
     }
     // An A at or below every C, present and to come, is in no (j*, i].
     let lowest_beta = state.betas.values().filter_map(|tps| tps.first().copied()).min();
-    match min_open(lowest_beta, beta_floor) {
+    match min_present(lowest_beta, beta_floor) {
         Some(bound) => {
             while let Some(&first) = state.alphas.first() {
                 if first <= bound {
@@ -284,6 +272,7 @@ pub(crate) fn prune_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::formula_syntax_tree::Constant;
 
     struct Rng(u64);
 
@@ -365,7 +354,7 @@ mod tests {
             }
             // the sweep's timestamp pruning, then what arrives afterwards
             let lowest_beta = pruned.betas.values().filter_map(|tps| tps.first().copied()).min();
-            let bound = min_open(min_open(lowest_beta, beta_floor), Some(floor)).unwrap();
+            let bound = min_present(min_present(lowest_beta, beta_floor), Some(floor)).unwrap();
             let mut probe_dates = known.clone();
             probe_dates.prune_below(bound);
             for tp in later_dates {
