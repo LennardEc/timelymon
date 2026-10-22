@@ -1,9 +1,9 @@
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::observation_sequence::TimeMode::Future;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::anti_partial_sequence::AntiIntervals;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_neg_until::overlap_free_anti_partial_sequence::{NegativeBetaAlphaSequence0A};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_functions::{clean_up_neg_future_0, compute_beta_neg_0, negated_beta_0};
+use crate::operators::data_structures::shared_functionalities::{window_start_0_b, WindowStart};
 use crate::operators::data_structures::types::CleanUp;
 use crate::timeunits::TimeInterval;
 use crate::types::Valuation;
@@ -52,32 +52,21 @@ pub fn compute_beta(
     )
 }
 
+/// The new lowest output of the record of the beta at `tp`: the first time
+/// point that the beta's window certainly reaches, by the timestamps known now
+/// (`window_start_0_b`), but not below the start of `extension`, the stretch
+/// without alphas that reaches down from the beta; `None` while the
+/// timestamps leave the window's start open, or no time point with a
+/// timestamp lies in the window.
 fn time_updates(
     tp: usize,
     extension: AntiIntervals,
     interval: TimeInterval,
     obs_seq: &mut ObservationSequence,
 ) -> Option<usize> {
-    let Some((low_ts, up_ts)) = obs_seq.new_associated_interval_tp(tp) else {
-        return None;
-    };
-    let up_low = up_ts.saturating_sub(interval.get_raw_end());
-    // Zero-width escape hatch (mirrors future_until variant_0_b's
-    // insert_alpha_compute_sat and this operator's a_b sibling): when the
-    // beta's timestamp is exact and the window collapses (NegUntil[0,0], or
-    // the subtraction saturated at ts 0), equal-timestamp positions below
-    // the beta are still valid outputs; the query [up_low, up_ts]
-    // degenerates to the exact-ts run. Returning None is only correct while
-    // the timestamp is unresolved (low_ts < up_ts).
-    let valid = (up_low < low_ts) || (up_ts == low_ts);
-    if !valid {
-        return None;
-    }
-    match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
-        InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => {
-            Some(a.max(extension.lower()))
-        }
-        _ => None,
+    match window_start_0_b(obs_seq, interval.get_raw_end(), tp) {
+        WindowStart::At(a) => Some(a.max(extension.lower())),
+        WindowStart::Unresolved | WindowStart::Empty => None,
     }
 }
 
@@ -136,5 +125,21 @@ mod test {
         ]);
         let interval = TimeInterval::new(0, TS::new(7));
         assert_eq!(None, time_updates(2, AntiIntervals::Interval(0, 2), interval, &mut obs));
+    }
+
+    /// On every trace of `legacy::for_each_query`, with stretches without
+    /// alphas from 0, 1 and 3, the query answers as the frozen one did.
+    #[test]
+    fn the_window_start_answers_as_the_frozen_query() {
+        use crate::operators::data_structures::shared_functionalities::legacy::{self, observed};
+        legacy::for_each_query(|named, interval, tp| {
+            for extension in [AntiIntervals::Literal(0), AntiIntervals::Interval(1, 2), AntiIntervals::Literal(3)] {
+                assert_eq!(
+                    time_updates(tp, extension.clone(), interval, &mut observed(named)),
+                    legacy::time_updates(tp, extension.clone(), interval, &mut observed(named)),
+                    "beta at {tp} under {interval:?}, run {extension:?}, named {named:?}"
+                );
+            }
+        });
     }
 }

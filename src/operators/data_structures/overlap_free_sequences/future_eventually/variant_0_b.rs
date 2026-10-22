@@ -1,7 +1,5 @@
 use std::ops::Range;
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::observation_sequence::InfinityIntervalsReturn::{Interval, Literal};
-use crate::operators::data_structures::observation_sequence::TimeMode::Future;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::overlap_free_sequence::BetaSatisfaction0;
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::run_band;
 use crate::operators::data_structures::runs::fold::{fold_grouped, Pending};
@@ -10,7 +8,9 @@ use crate::operators::data_structures::runs::range_insert::{Placement, RecordIns
 use crate::operators::data_structures::runs::record::Band;
 use crate::operators::data_structures::runs::rules::Eventually;
 use crate::operators::data_structures::overlap_free_sequences::types::FutureSat0;
-use crate::operators::data_structures::shared_functionalities::{max_tp, min_tp, window_start_at_most_beta};
+use crate::operators::data_structures::shared_functionalities::{
+    max_tp, min_tp, window_start_0_b, window_start_at_most_beta, WindowStart,
+};
 use crate::timeunits::TimeInterval;
 
 /// Every beta holds a record: its positions run up to the beta from the first
@@ -114,30 +114,19 @@ fn process_time_eventually_0_b(
 }
 
 /// The first time point that the window of the beta at `beta_tp` certainly
-/// reaches, by the timestamps known now; `None` while no timestamp bounds the
-/// beta's timestamp from above, or no time point with a timestamp lies in the
-/// window.
-/// Only time points with a timestamp count, so the answer can lie above the
-/// beta while the beta's own time point has none.
+/// reaches, by the timestamps known now (`window_start_0_b`); the beta itself
+/// while the window's start is not known yet, so the record does not reach
+/// below the beta; `None` while no timestamp bounds the beta's timestamp from
+/// above, or no time point with a timestamp lies in the window.
 fn handle_eventually_time_0_b(
     beta_tp: usize,
     obs_seq: &mut ObservationSequence,
     interval: TimeInterval,
 ) -> Option<usize> {
-    let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(beta_tp)?;
-    let up_low = up_ts.saturating_sub(interval.get_raw_end());
-    // Zero-width escape hatch (mirrors future_until variant_0_b): when the
-    // timestamp is exact and the window collapses (EVENTUALLY[0,0], or the
-    // subtraction saturated at ts 0), equal-timestamp positions below the
-    // beta are still valid outputs; fall through to the exact-ts query.
-    // Some(beta_tp) (no downward extension) is only the right answer while
-    // the timestamp is unresolved (low_ts < up_ts).
-    if up_low >= low_ts && up_ts != low_ts {
-        return Some(beta_tp);
-    }
-    match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
-        Literal(a) | Interval(a, _) => Some(a),
-        InfinityIntervalsReturn::Empty => None,
+    match window_start_0_b(obs_seq, interval.get_raw_end(), beta_tp) {
+        WindowStart::At(a) => Some(a),
+        WindowStart::Unresolved => Some(beta_tp),
+        WindowStart::Empty => None,
     }
 }
 
@@ -176,6 +165,20 @@ mod test {
         ]);
         let interval = TimeInterval::new(0, TS::new(7));
         assert_eq!(Some(2), handle_eventually_time_0_b(2, &mut obs, interval));
+    }
+
+    /// On every trace of `legacy::for_each_query` the query answers as the
+    /// frozen one did.
+    #[test]
+    fn the_window_start_answers_as_the_frozen_query() {
+        use crate::operators::data_structures::shared_functionalities::legacy::{self, observed};
+        legacy::for_each_query(|named, interval, tp| {
+            assert_eq!(
+                handle_eventually_time_0_b(tp, &mut observed(named), interval),
+                legacy::handle_eventually_time_0_b(tp, &mut observed(named), interval),
+                "beta at {tp} under {interval:?}, named {named:?}"
+            );
+        });
     }
 
     /// On 3,000 seeded scripts the runs stay well-formed and every verdict

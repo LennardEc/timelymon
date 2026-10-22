@@ -1,7 +1,6 @@
 use std::ops::Range;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::{overlap_0, update_time_subscribers};
-use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
-use crate::operators::data_structures::observation_sequence::TimeMode::Future;
+use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSats0;
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::select;
 use crate::operators::data_structures::runs::record::Band;
@@ -15,7 +14,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::types::{F
 use crate::operators::data_structures::overlap_free_partial_sequences::shared_logic::insert_alpha_subscribers_generic;
 use crate::operators::data_structures::runs::fold::{fold_extend, Pending};
 use crate::operators::data_structures::runs::rules::Until;
-use crate::operators::data_structures::shared_functionalities::window_start_at_most_beta;
+use crate::operators::data_structures::shared_functionalities::{window_start_0_b, window_start_at_most_beta, WindowStart};
 use crate::operators::data_structures::types::{CleanUp, combined_verdict};
 use crate::operators::data_structures::types::CleanUp::Keep;
 use crate::timeunits::TimeInterval;
@@ -134,31 +133,20 @@ fn insert_alpha_sats_update(
 }
 
 /// The first time point that the window of the beta at `tp` certainly
-/// reaches, by the timestamps known now; `None` while those leave the
-/// window's start open, or no time point with a timestamp lies in the window.
-/// Only time points with a timestamp count, so the answer can lie above the
-/// beta. The alpha and time updates lower a record only below its lowest
-/// output, which lies at or below its earliest beta, so such an answer lowers
-/// nothing there.
+/// reaches, by the timestamps known now (`window_start_0_b`); `None` while
+/// those leave the window's start open, or no time point with a timestamp
+/// lies in the window. Only time points with a timestamp count, so the answer
+/// can lie above the beta. The alpha and time updates lower a record only
+/// below its lowest output, which lies at or below its earliest beta, so such
+/// an answer lowers nothing there.
 fn insert_alpha_compute_sat(
     obs_seq: &mut ObservationSequence,
     interval: TimeInterval,
     tp: usize,
 ) -> Option<usize> {
-    let (low_ts, up_ts) = obs_seq.new_associated_interval_tp(tp)?;
-    let up_low = up_ts.saturating_sub(interval.get_raw_end());
-    // Zero-width escape hatch (mirrors the a_b sibling's `up_ts == low_ts`
-    // arm): when the timestamp is exact and the window collapses (UNTIL[0,0],
-    // or the subtraction saturated at ts 0), equal-timestamp positions below
-    // the beta are still valid outputs — query [up_low, up_ts] degenerates to
-    // the exact-ts run.
-    let valid = (up_low < low_ts) || (up_ts == low_ts);
-    if !valid {
-        return None;
-    }
-    match obs_seq.associated_interval_ts_exact(up_low, up_ts, Future) {
-        InfinityIntervalsReturn::Literal(a) | InfinityIntervalsReturn::Interval(a, _) => Some(a),
-        _ => None,
+    match window_start_0_b(obs_seq, interval.get_raw_end(), tp) {
+        WindowStart::At(a) => Some(a),
+        WindowStart::Unresolved | WindowStart::Empty => None,
     }
 }
 
@@ -265,6 +253,20 @@ mod test {
     use crate::types::TransmissionRange::{Multiple, Single};
     use crate::types::Valuation;
     use std::collections::BTreeMap;
+
+    /// On every trace of `legacy::for_each_query` the query answers as the
+    /// frozen one did.
+    #[test]
+    fn the_window_start_answers_as_the_frozen_query() {
+        use crate::operators::data_structures::shared_functionalities::legacy::{self, observed};
+        legacy::for_each_query(|named, interval, tp| {
+            assert_eq!(
+                super::insert_alpha_compute_sat(&mut observed(named), interval, tp),
+                legacy::insert_alpha_compute_sat(&mut observed(named), interval, tp),
+                "beta at {tp} under {interval:?}, named {named:?}"
+            );
+        });
+    }
 
     /// Betas above alphas whose window start, by the timestamps known when
     /// they arrive, can lie above them: no time point at or below the beta
