@@ -17,20 +17,18 @@ use crate::operators::data_structures::satisfaction_sequence::types::BetaFrontie
     AllElapsed, ElapsedUpTo, NoneElapsed,
 };
 use crate::operators::data_structures::types::CleanUp;
-use crate::operators::non_temporal_shared_functions::split_keys;
 use crate::operators::relational::park_index::{released_ranges, released_upto, ParkIndex};
 use crate::operators::relational::relational_operators::JoinWithSide::{Lhs, Rhs};
 use crate::parser::formula_syntax_tree::Constant;
 use crate::types::TDataTime::{TimePoint, Top};
 use crate::types::TransmissionRange::Single;
-use crate::types::{
-    flatten_transmission_ranges, OperatorOptions, TDataTime, TransmissionRange, Valuation,
-};
+use crate::types::{OperatorOptions, TDataTime, TransmissionRange, Valuation};
 use std::cmp::min;
 use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
 use crate::core::high_water::{EmittedHighs, HighWater, StampLows, TimeInput};
+use crate::core::projection::{KeySplit, OutOfRange, Projection};
 use crate::core::run::{Run, RunSet};
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
@@ -310,6 +308,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         // data structures
         let (new_attrs, lhs_key_indices, rhs_key_indices) =
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        // Each side's tuples split into the shared key and the other columns.
+        let lhs_split = Projection::new(lhs_key_indices.clone(), lhs_attrs.len(), OutOfRange::Skip);
+        let rhs_split = Projection::new(rhs_key_indices, rhs_attrs.len(), OutOfRange::Skip);
         // shared-key -> non-key -> SatisfactionSequence
         let mut lhs_stash: HashMap<Valuation, HashMap<Valuation, Box<dyn SatisfactionSequence>>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
@@ -331,7 +332,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
             move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                 lhs_input.for_each_time(|time, data| {
                     for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
-                        let (key, non_key) = split_keys(lhs_key.clone(), &lhs_key_indices);
+                        let (key, non_key) = lhs_split.split(&lhs_key);
                         let tmp_res = insert_into_nested_stash(
                             key.clone(),
                             non_key.clone(),
@@ -370,7 +371,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                 rhs_input.for_each_time(|time, data| {
                     for (rhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
-                        let (key, non_key) = split_keys(rhs_key.clone(), &rhs_key_indices);
+                        let (key, non_key) = rhs_split.split(&rhs_key);
                         let tmp_res = insert_into_nested_stash(
                             key.clone(),
                             non_key.clone(),
@@ -499,6 +500,8 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
         option: OperatorOptions,
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let rhs_key_indices = common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone()).2;
+        // The right operand's tuples in the left operand's column order.
+        let to_lhs_order = Projection::new(rhs_key_indices, rhs_attrs.len(), OutOfRange::Panic);
         let mut stash: HashMap<Valuation, Box<dyn SatisfactionSequence>> =
             HashMap::with_capacity_and_hasher(8, Default::default());
 
@@ -528,7 +531,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     rhs_input.for_each_time(|time, data| {
                         for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                            let ordered_tuple = reorder_attributes(tuple, &rhs_key_indices);
+                            let ordered_tuple = to_lhs_order.gather(&tuple);
                             let res = insert_into_shallow_stash(
                                 ordered_tuple.clone(),
                                 sats,
@@ -630,6 +633,16 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let (_, lhs_key_indices, rhs_key_indices) =
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        // An alpha's key in the beta stash, which keeps the right operand's
+        // tuples in their own column order: the alpha's key columns, scattered
+        // to their positions there. A gather would read them in the inverse
+        // order, which differs under a cycle of three or more shared
+        // variables, as in `A(x0,x1,x2) AND NOT B(x1,x2,x0)`, and the negation
+        // would miss.
+        let splitter = KeySplit::new(
+            Projection::new(lhs_key_indices, lhs_attrs.len(), OutOfRange::Skip),
+            rhs_key_indices,
+        );
 
         let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> =
             HashMap::default();
@@ -675,20 +688,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
-                let lhs_idx = lhs_key_indices.clone();
-
-                let is_sorted = rhs_key_indices.is_sorted();
-                let rhs_indices = rhs_key_indices.clone();
-                let splitter: Box<dyn Fn(&Valuation, &Vec<usize>) -> Valuation> = if is_sorted {
-                    Box::new(|val: &Valuation, indices: &Vec<usize>| {
-                        split_keys(val.clone(), indices).0
-                    })
-                } else {
-                    Box::new(move |val: &Valuation, indices: &Vec<usize>| {
-                        let k = split_keys(val.clone(), indices).0;
-                        scatter_attributes(k, &rhs_indices)
-                    })
-                };
 
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     // The settled set is the COMPLEMENT of the frontier, so it
@@ -718,7 +717,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                 continue;
                             }
 
-                            let beta_key = splitter(&tuple, &lhs_idx);
+                            let beta_key = splitter.split(&tuple);
                             if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                 let join_res = anti_sats_beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
@@ -784,7 +783,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                 beta_frontier
                             },
                             |alpha_key, _, tmp_res| {
-                                let beta_key = splitter(&alpha_key, &lhs_idx);
+                                let beta_key = splitter.split(&alpha_key);
                                 let join_res =
                                     if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                         anti_sats_beta.anti_join(tmp_res)
@@ -836,7 +835,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                 continue;
                             }
 
-                            let beta_key = splitter(&alpha_key, &lhs_idx);
+                            let beta_key = splitter.split(&alpha_key);
                             let join_res =
                                 if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                     anti_sats_beta.anti_join(tmp_res)
@@ -1129,7 +1128,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 move |(lhs_input, _lhs_frontier), (rhs_input, _rhs_frontier), output| {
                     lhs_input.for_each_time(|_time, data| {
                         for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
-                            for tp in flatten_transmission_ranges(ranges) {
+                            for tp in ranges.iter().flat_map(TransmissionRange::points) {
                                 if lhs_stash
                                     .entry(tp)
                                     .or_insert_with(|| HashSet::default())
@@ -1157,7 +1156,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     rhs_input.for_each_time(|_time, data| {
                         for (rhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
-                            for tp in flatten_transmission_ranges(ranges) {
+                            for tp in ranges.iter().flat_map(TransmissionRange::points) {
                                 if rhs_stash
                                     .entry(tp)
                                     .or_insert_with(|| HashSet::default())
@@ -1313,7 +1312,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
                     lhs_input.for_each_time(|_time, data| {
                         for (lhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
-                            for tp in flatten_transmission_ranges(ranges) {
+                            for tp in ranges.iter().flat_map(TransmissionRange::points) {
                                 if lhs_stash
                                     .entry(tp)
                                     .or_insert_with(|| HashSet::default())
@@ -1341,7 +1340,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     rhs_input.for_each_time(|_time, data| {
                         for (rhs_key, ranges) in data.flat_map(|d| d.drain(..)) {
-                            for tp in flatten_transmission_ranges(ranges) {
+                            for tp in ranges.iter().flat_map(TransmissionRange::points) {
                                 if rhs_stash
                                     .entry(tp)
                                     .or_insert_with(|| HashSet::default())
@@ -1465,6 +1464,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
     ) -> (Vec<String>, MonitorStream<'scope, TDataTime>) {
         let (_, lhs_key_indices, rhs_key_indices) =
             common_bound_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        // See `anti_join`.
+        let splitter = KeySplit::new(
+            Projection::new(lhs_key_indices, lhs_attrs.len(), OutOfRange::Skip),
+            rhs_key_indices,
+        );
 
         let mut alpha_stash: HashMap<Valuation, Box<dyn AntiSatisfactionSequenceAlpha>> =
             HashMap::default();
@@ -1502,20 +1506,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
                 // Highest time-point DELIVERED on the time input.
                 let mut named: HighWater<TimeInput> = HighWater::default();
-                let lhs_idx = lhs_key_indices.clone();
-
-                let is_sorted = rhs_key_indices.is_sorted();
-                let rhs_indices = rhs_key_indices.clone();
-                let splitter: Box<dyn Fn(&Valuation, &Vec<usize>) -> Valuation> = if is_sorted {
-                    Box::new(|val: &Valuation, indices: &Vec<usize>| {
-                        split_keys(val.clone(), indices).0
-                    })
-                } else {
-                    Box::new(move |val: &Valuation, indices: &Vec<usize>| {
-                        let k = split_keys(val.clone(), indices).0;
-                        scatter_attributes(k, &rhs_indices)
-                    })
-                };
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -1559,7 +1549,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                 continue;
                             }
 
-                            let beta_key = splitter(&tuple, &lhs_idx);
+                            let beta_key = splitter.split(&tuple);
                             if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                 let join_res = anti_sats_beta.anti_join(tmp_res);
                                 if !join_res.is_empty() {
@@ -1617,7 +1607,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             if tmp_res.is_empty() {
                                 continue;
                             }
-                            let beta_key = splitter(&alpha_key, &lhs_idx);
+                            let beta_key = splitter.split(&alpha_key);
                             let join_res =
                                 if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                     anti_sats_beta.anti_join(tmp_res)
@@ -1670,7 +1660,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                                 continue;
                             }
 
-                            let beta_key = splitter(&alpha_key, &lhs_idx);
+                            let beta_key = splitter.split(&alpha_key);
                             let join_res =
                                 if let Some(anti_sats_beta) = beta_stash.get_mut(&beta_key) {
                                     anti_sats_beta.anti_join(tmp_res)
@@ -2109,28 +2099,6 @@ pub fn common_bound_variables(
 
 pub fn reorder_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
     indices.iter().map(|i| tuple[*i].clone()).collect()
-}
-
-/// Reconstruct a tuple in the attribute order named by `indices` by SCATTERING:
-/// the value `tuple[m]` is placed at output position `indices[m]`. This is the
-/// inverse of `reorder_attributes`, which GATHERS (`out[m] = tuple[indices[m]]`).
-/// The two coincide only when `indices` is an involution (the identity, or a
-/// product of disjoint transpositions); for a shared-variable permutation that
-/// contains a cycle of length >= 3 they differ. The anti-join stores its RHS
-/// side as a raw RHS-native-order tuple, so the LHS lookup key must be scattered
-/// back into that native order: e.g. `A(x0,x1,x2) AND NOT B(x1,x2,x0)` has RHS
-/// order [2,0,1] (a 3-cycle), where a gather produces the wrong key and the
-/// negation silently misses (the A-tuple is then wrongly emitted as satisfied).
-/// The bounds check keeps a non-permutation `indices` (pathological repeated-var
-/// shapes) from panicking a worker; it degrades to a lookup miss instead.
-pub fn scatter_attributes(tuple: Vec<Constant>, indices: &Vec<usize>) -> Vec<Constant> {
-    let mut out = tuple.clone();
-    for (m, &j) in indices.iter().enumerate() {
-        if j < out.len() {
-            out[j] = tuple[m].clone();
-        }
-    }
-    out
 }
 
 #[derive(PartialEq, Debug)]
