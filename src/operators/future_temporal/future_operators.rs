@@ -2637,3 +2637,57 @@ mod next_owed_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod taking_resolved_tests {
+    use super::{flushing_until_key, TakingResolved};
+    use crate::building_blocks::state_cleaner_data_structures::due_test_support::{frontier, open};
+    use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
+    use crate::operators::due_clean::DueClean;
+    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::state::store::KeyedStore;
+    use crate::timeunits::{TimeInterval, TS};
+    use crate::types::TDataTime;
+    use crate::types::TransmissionRange::Multiple;
+
+    /// UNTIL [2,6] (`until_finite`) and [2,*) (`until_infinite`), the key of
+    /// `until_due`'s `a_parked_beta_is_resolved_once_its_outcome_is_final`: a
+    /// beta at 3 (ts 10) parked because its window's timestamps are unknown;
+    /// the alphas at 1 and 2 arrive, then their timestamps, without an event
+    /// that reaches the key. The due pass whose visit settles what its
+    /// conversion reads hands the verdicts the visit converts to the
+    /// operator, which emits them in that activation, and leaves none for the
+    /// end-of-stream flush.
+    #[test]
+    fn a_due_pass_hands_out_the_verdicts_its_visits_convert() {
+        for interval in [TimeInterval::new(2, TS::new(6)), TimeInterval::new(2, TS::INFINITY)] {
+            let mut due = DueClean::new(interval);
+            let mut keys = KeyedStore::new(true);
+            let mut obs = ObservationSequence::init();
+            let (key, tuple) = (vec![Int(7)], vec![Int(7), Int(0)]);
+            obs.insert(0, 0);
+            obs.insert(3, 10);
+            let window = keys.upsert(&key, || flushing_until_key(interval), |seq, _| {
+                assert!(seq.insert_beta(&tuple, 3, &mut obs).is_empty());
+                let res = seq.insert_alpha(vec![Multiple(1, 2)], &mut obs);
+                assert!(res.iter().all(|(_, v)| v.is_empty()));
+                obs.insert(1, 5);
+                obs.insert(2, 6);
+                obs.insert(4, 20);
+                seq.key_window(&mut obs)
+            });
+            for tp in 0..=4 {
+                due.register_time(&TDataTime::TimePoint(tp));
+            }
+            due.file(key, window);
+            // the hole above the alphas settles too
+            let mut resolved = Vec::new();
+            let f = frontier(&[open(5)]);
+            due.clean_frontiers(&[f.borrow()], &mut TakingResolved { keys: &mut keys, resolved: &mut resolved }, &mut obs);
+            assert_eq!(resolved, vec![(tuple.clone(), vec![1..3])], "{interval:?}");
+            keys.for_each_mut(|_, seq| {
+                assert!(seq.flush_parked(&mut obs).iter().all(|(_, v)| v.is_empty()), "{interval:?}");
+            });
+        }
+    }
+}
