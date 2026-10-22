@@ -30,12 +30,12 @@ use std::cmp::min;
 use std::collections::hash_map::Entry;
 use crate::building_blocks::fast_hash::{FastMap as HashMap, FastSet as HashSet};
 use crate::building_blocks::progress_data_structures::tp_notifier::StampNotifier;
+use crate::core::high_water::{EmittedHighs, HighWater, StampLows, TimeInput};
 use crate::core::run::{Run, RunSet};
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, InputSet, Port};
 use crate::progress::settled::{SettledView, TopRule};
 use crate::progress::time_message::TimeMessage;
-use crate::progress::trace_domain::TraceDomain;
 use timely::dataflow::channels::pact::Pipeline;
 use timely::dataflow::operators::{FrontierNotificator, Operator};
 use timely::progress::Timestamp;
@@ -674,7 +674,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut visits: Vec<(Valuation, usize, usize)> = Vec::new();
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                let mut rel_max_tp: Option<usize> = None;
+                let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
                 let lhs_idx = lhs_key_indices.clone();
 
                 let is_sorted = rhs_key_indices.is_sorted();
@@ -822,7 +822,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     }
 
                     notifier.for_each(&data, |lo| {
-                        rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
+                        rel_max_tp.observe(lo);
                     });
 
                     if data.at_top() {
@@ -860,7 +860,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // drained the owed set is empty and the capability set
                     // empties itself -- which is what replaces the `cap = None`
                     // latch.
-                    let owed = relational_owed(&data, rel_max_tp.map_or(0, |m| m + 1));
+                    let owed = relational_owed(&data, rel_max_tp.eos());
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
@@ -920,7 +920,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // `A(x0,x1) AND NOT phi(x0,x1)` has matching attributes.
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                let mut rel_max_tp: Option<usize> = None;
+                let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
 
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     // The settled set is the COMPLEMENT of the frontier, so it
@@ -1053,7 +1053,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     }
 
                     notificator.for_each(&data, |lo| {
-                        rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
+                        rel_max_tp.observe(lo);
                     });
 
                     if data.at_top() {
@@ -1082,7 +1082,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // Owed = complement of the settled INTERSECTION (see
                     // `relational_owed`); last statement, so every emission
                     // above minted from the pre-downgrade set.
-                    let owed = relational_owed(&data, rel_max_tp.map_or(0, |m| m + 1));
+                    let owed = relational_owed(&data, rel_max_tp.eos());
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
@@ -1123,7 +1123,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut cleaned_up_to = 0usize;
-                let mut cp_max_tp: Option<usize> = None;
+                let mut cp_max_tp: HighWater<EmittedHighs> = HighWater::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
                 move |(lhs_input, _lhs_frontier), (rhs_input, _rhs_frontier), output| {
@@ -1197,7 +1197,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .drain()
                             .map(|(tup, data)| (tup, data))
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        cp_max_tp = Some(cp_max_tp.map_or(highest_tp, |m: usize| m.max(highest_tp)));
+                        cp_max_tp.observe(highest_tp);
                         // PARTITIONED, not a single cover. Once the owed set
                         // below has gaps, a batch spanning [lowest, highest]
                         // can straddle one, and `emit_cover_from_set` would
@@ -1246,7 +1246,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // (`compl_set (Join a b) = compl_set a INTER compl_set b`;
                     // a cross product is a join on no shared variables); see
                     // `relational_owed`.
-                    let owed = relational_owed(&data, cp_max_tp.map_or(0, |m| m + 1));
+                    let owed = relational_owed(&data, cp_max_tp.eos());
                     crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
                 }
             },
@@ -1294,9 +1294,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 let mut cleaned_up_to = 0usize;
-                let mut cp_max_tp: Option<usize> = None;
+                let mut cp_max_tp: HighWater<EmittedHighs> = HighWater::default();
                 // Highest time-point DELIVERED on the time input.
-                let mut named = TraceDomain::default();
+                let mut named: HighWater<TimeInput> = HighWater::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
                 move |(time_input, time_frontier),
@@ -1380,7 +1380,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             .drain()
                             .map(|(tup, data)| (tup, data))
                             .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                        cp_max_tp = Some(cp_max_tp.map_or(highest_tp, |m: usize| m.max(highest_tp)));
+                        cp_max_tp.observe(highest_tp);
                         // PARTITIONED, not a single cover. Once the owed set
                         // below has gaps, a batch spanning [lowest, highest]
                         // can straddle one, and `emit_cover_from_set` would
@@ -1430,7 +1430,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // a cross product is a join on no shared variables).
                     let rc = crate::types::SettledCut::from_frontiers(
                         &[_lhs_frontier.frontier(), _rhs_frontier.frontier()],
-                        cp_max_tp.map_or(0, |m| m + 1),
+                        cp_max_tp.eos(),
                     );
                     data.reread([_lhs_frontier.frontier(), _rhs_frontier.frontier()]);
                     let drained = data.drained();
@@ -1499,9 +1499,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut cycle = CycleInputs::new(CycleOperator::Pointwise, InputSet::DATA, option.cycle_ports());
 
                 let mut caps = timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                let mut rel_max_tp: Option<usize> = None;
+                let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
                 // Highest time-point DELIVERED on the time input.
-                let mut named = TraceDomain::default();
+                let mut named: HighWater<TimeInput> = HighWater::default();
                 let lhs_idx = lhs_key_indices.clone();
 
                 let is_sorted = rhs_key_indices.is_sorted();
@@ -1655,7 +1655,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     notifier.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
                         if let Some((lo, _)) = time.time().bounds() {
-                            rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
+                            rel_max_tp.observe(lo);
                         }
                     });
 
@@ -1696,7 +1696,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // replaces the `cap = None` latch.
                     let rc = crate::types::SettledCut::from_frontiers(
                         &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        rel_max_tp.map_or(0, |m| m + 1),
+                        rel_max_tp.eos(),
                     );
                     // LETPAST twin. The regions are UNCHANGED: a position is
                     // settled for an anti-join only when settled on BOTH
@@ -1815,9 +1815,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 // `A(x0,x1) AND NOT phi(x0,x1)` has matching attributes.
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
-                let mut rel_max_tp: Option<usize> = None;
+                let mut rel_max_tp: HighWater<StampLows> = HighWater::default();
                 // Highest time-point DELIVERED on the time input.
-                let mut named = TraceDomain::default();
+                let mut named: HighWater<TimeInput> = HighWater::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
                 // The deadlock-safe operands and those the plan puts on the cycle.
@@ -1957,7 +1957,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     notificator.for_each(&[&lhs_frontier, &rhs_frontier], |time, _| {
                         if let Some((lo, _)) = time.time().bounds() {
-                            rel_max_tp = Some(rel_max_tp.map_or(lo, |m: usize| m.max(lo)));
+                            rel_max_tp.observe(lo);
                         }
                     });
 
@@ -1989,7 +1989,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // pre-downgrade set.
                     let rc = crate::types::SettledCut::from_frontiers(
                         &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        rel_max_tp.map_or(0, |m| m + 1),
+                        rel_max_tp.eos(),
                     );
                     // LETPAST twin. The regions are UNCHANGED: a position is
                     // settled for an anti-join only when settled on BOTH
