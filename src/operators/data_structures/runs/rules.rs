@@ -11,12 +11,13 @@
 //! - SINCE keeps the farther end of the two alpha stretches and UNTIL the
 //!   swallowed run's start; NOT SINCE and NOT UNTIL keep none;
 //! - the side a family does not fold: a two-ended SINCE run that lowers
-//!   swallows the runs below it that it reaches (whatever lies between is
-//!   that run's, so only the gap is emitted); every other run extends alone;
-//! - the cursor: ONCE by count; SINCE applies the extensions of the runs a
-//!   run swallows to the merged run; NOT SINCE skips them, reports it, and
-//!   its caller computes the merged run's extension anew; the future
-//!   families take every extension in turn;
+//!   swallows the runs below it that it reaches, and a two-ended UNTIL run
+//!   that rises swallows those above it (whatever lies between is that run's,
+//!   so only the gap is emitted); every other run extends alone;
+//! - the cursor: ONCE by count; SINCE and two-ended UNTIL apply the
+//!   extensions of the runs a run swallows to the merged run; NOT SINCE skips
+//!   them, reports it, and its caller computes the merged run's extension
+//!   anew; the other future families take every extension in turn;
 //! - in an insert, the run below the new one: whether it emits up to the
 //!   new run's end even when that adds nothing, and when it lowers to the
 //!   new run's start (a future run that lowers there swallows every run
@@ -207,7 +208,6 @@ fold_rules!(Eventually, ofs::FutureSatA, TakeFirst, Cursor::Step, Order::OtherLa
 fold_rules!(NotSince, ofps::PastSat0, TakeLast, Cursor::ByIndex, Order::OtherFirst);
 fold_rules!(NotSince, ofps::PastSatA, TakeLast, Cursor::ByIndex, Order::OtherFirst);
 fold_rules!(Until, ofps::FutureSat0, EarliestFirstTakeStretch, Cursor::Step, Order::OtherFirst);
-fold_rules!(Until, ofps::FutureSatA, EarliestFirstTakeStretch, Cursor::Step, Order::OtherFirst);
 fold_rules!(NotUntil, ofps::FutureSat0, EarliestFirst, Cursor::Step, Order::OtherFirst);
 fold_rules!(NotUntil, ofps::FutureSatA, EarliestFirst, Cursor::Step, Order::OtherFirst);
 
@@ -245,6 +245,21 @@ impl FoldRules<ofps::PastSatA> for SinceTime {
     fn check_pending(run: &ofps::PastSatA, pending: &Pending) {
         within_stretch(run.seq, run.highest_out, pending);
     }
+}
+
+/// UNTIL with a window from a above 0, in its alpha and time updates: a run
+/// whose extension raises it swallows the runs above it that the raise
+/// reaches, so that no two runs are left whose outputs overlap or touch (a
+/// late timestamp can put a position between two runs into the window of the
+/// lower run's betas alone). The merged run keeps its first witness and the
+/// start of its alpha stretch and takes the last witness of the run it
+/// swallows, as a grouping of the extensions does, and the extensions of the
+/// runs it swallowed then apply to it in turn.
+impl FoldRules<ofps::FutureSatA> for Until {
+    type Absorb = EarliestFirstTakeStretch;
+    type Other = Swallows<TakeLast>;
+    const CURSOR: Cursor = Cursor::Keep;
+    const ORDER: Order = Order::OtherFirst;
 }
 
 macro_rules! group_rules {

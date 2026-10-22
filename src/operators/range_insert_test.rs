@@ -2224,6 +2224,46 @@ fn until_from_a_range_inserts_equal_the_per_point_path() {
     assert!(extended > 40_000 && parked > 200_000 && dropped > 200, "{tally:?}");
 }
 
+/// A late timestamp extends a run of UNTIL [a,b] up to the run above it, and
+/// the two become one run: the random script of seed 770 under the store,
+/// UNTIL [1,1], reduced. The betas at 8 and 9 (timestamps 20 and 21) emitted
+/// 6 and 8 for subscriber 1 before time point 7 had its timestamp; its
+/// timestamp 19 puts position 7 in the window of the beta at 8 alone, whose
+/// outputs [6, 7] then touch the outputs [8, 8] of the beta at 9. Nothing is
+/// settled before its timestamp arrives. On the per-point path, with the
+/// ranges whole and through the counted driver, that step emits position 7
+/// once and leaves one run with outputs [6, 8].
+#[test]
+fn until_a_b_late_timestamp_merges_the_run_it_extends_with_the_run_above() {
+    use Op::{Alpha, Data, Name};
+    let script = [
+        Name(0, 0, 1),
+        Name(1, 1, 8),
+        Alpha(vec![Multiple(6, 8)]),
+        Name(4, 4, 10),
+        Data(1, vec![Multiple(8, 9)]),
+        Name(3, 3, 9),
+        Name(2, 2, 8),
+        Name(5, 5, 17),
+        Name(6, 6, 19),
+        Name(9, 9, 21),
+        Name(8, 8, 20),
+        Name(7, 7, 19),
+    ];
+    let (lookup, interval) = (TimestampLookup::Given, bounded(1, 1));
+    assert_eq!(compare::<UntilBetween>("UNTIL", lookup, interval, &script).emitted, 3);
+    let once_each = |positions: &[usize]| BTreeMap::from([(1, positions.iter().map(|&p| (p, 1)).collect())]);
+    let merged = FutureSatA { prev_tp: 8, current_tp: 9, seq: 6, lowest_out: 6, highest_out: 8 };
+    for path in [Path::PerPoint, Path::Ranges, Path::Counted] {
+        let mut instance: Instance<UntilBetween> = Instance::new(lookup, interval, path);
+        let emitted: Vec<_> = script.iter().map(|op| by_subscriber(&instance.step(op))).collect();
+        assert!(emitted[..10].iter().all(BTreeMap::is_empty), "{path:?}: {emitted:?}");
+        assert_eq!(emitted[10..], [once_each(&[6, 8]), once_each(&[7])], "{path:?}");
+        let runs = &instance.subject.subscribers[&valuation(1)].satisfactions;
+        assert_eq!(format!("{runs:?}"), format!("{:?}", [merged]), "{path:?}");
+    }
+}
+
 // --------------- SINCE and UNTIL from a above 0, one member at a time
 
 /// The time path of SINCE and UNTIL with a window from a above 0 as the

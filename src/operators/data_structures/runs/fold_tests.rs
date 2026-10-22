@@ -32,13 +32,13 @@ use std::fmt::Debug;
 use std::ops::Range;
 
 use super::fold::{
-    extend_alone, extended, extends_alone, fold_extend, fold_grouped, group_extensions, insert_run, meets, meets_with, Alone, Branch, Cursor,
-    FoldRules, GroupRules, InsertRules, Order, Pending,
+    extend_alone, extended, extends_alone, fold_extend, fold_grouped, group_extensions, insert_run, meets, meets_with, reaches, Alone, Branch,
+    Cursor, FoldRules, GroupRules, InsertRules, Order, Pending,
 };
 use super::legacy_fold::{once as old_once, since as old_since, until as old_until};
 use super::range_insert::emitted_multiset;
 use super::record::{neighbours, violation, Direction, RunKey, RunRecord, Stretch};
-use super::rules::{Eventually, NotSince, NotUntil, Once, Since, SinceTime, TakeLastFarthestStretch, Until};
+use super::rules::{EarliestFirstTakeStretch, Eventually, NotSince, NotUntil, Once, Since, SinceTime, TakeLastFarthestStretch, Until};
 use crate::operators::data_structures::overlap_free_partial_sequences::types as ofps;
 use crate::operators::data_structures::overlap_free_sequences::types as ofs;
 
@@ -827,6 +827,124 @@ fn not_since_folds_as_before() {
     });
 }
 
+/// UNTIL's fold rules with a window from a above 0 before a raise swallowed
+/// the runs above it: every run raises alone, and the extensions apply in
+/// turn.
+struct UntilRaisingAlone;
+
+impl FoldRules<ofps::FutureSatA> for UntilRaisingAlone {
+    type Absorb = EarliestFirstTakeStretch;
+    type Other = Alone;
+    const CURSOR: Cursor = Cursor::Step;
+    const ORDER: Order = Order::OtherFirst;
+}
+
+/// Whether some extension raises its run up to the outputs of the run right
+/// above it in `runs`. An extension changes its own run and the runs below
+/// it, never those above, so while no raise has swallowed a run each
+/// extension finds the run above its own as `runs` holds it: these are the
+/// cases in which UNTIL's raise swallows a run.
+fn raises_into_the_run_above<R: RunRecord>(runs: &[R], pending: &[Pending]) -> bool {
+    pending.iter().any(|p| match (p.highest, runs.get(p.index + 1)) {
+        (Some(highest), Some(above)) => reaches(highest, above.lowest_out()),
+        _ => false,
+    })
+}
+
+/// Whether the alpha stretch starts of `runs` ascend along the list, as the
+/// alpha runs give them: a later run's stretch that started lower would hold
+/// the time point right below an earlier run's stretch start, and that
+/// stretch would start lower too.
+fn stretches_ascend(runs: &[ofps::FutureSatA]) -> bool {
+    runs.windows(2).all(|w| w[0].seq <= w[1].seq)
+}
+
+/// UNTIL's fold with a window from a above 0 against its rules before a raise
+/// swallowed the runs above it (`UntilRaisingAlone`, which the frozen loop
+/// equals, see `until_folds_as_before`): the two are equal on every case in
+/// which no extension raises its run up to the run above it, the only cases
+/// the change concerns. On the cases that are well-formed, whose alpha
+/// stretch starts ascend along the list and that grow in order, today's rules
+/// emit no position twice, lose none and leave the list well-formed
+/// (asserted); some of those raise a run into the run above it, where the
+/// rules before left the two runs touching or overlapping.
+fn compare_until_folds(name: &str, domains: &[Domain]) {
+    let (mut all, mut grown, mut grown_alone) = (Tally::default(), Tally::default(), Tally::default());
+    let (mut raised, mut grown_raised) = (0u64, 0u64);
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for d in domains {
+        let vals = values(Sides::Both, d.n + 1);
+        for runs in lists(&records::<ofps::FutureSatA>(d.n), d.runs) {
+            let well_formed = violation(&runs, Stretch::Kept).is_none();
+            for pending in pending_lists(&runs, d.entries, &vals, &all_pendings) {
+                a.clone_from(&runs);
+                b.clone_from(&runs);
+                let got = fold_extend::<_, Until>(&mut a, &pending).emitted;
+                let alone = fold_extend::<_, UntilRaisingAlone>(&mut b, &pending).emitted;
+                let raises = raises_into_the_run_above(&runs, &pending);
+                if raises {
+                    raised += 1;
+                } else {
+                    assert!(
+                        got == alone && same(&a, &b),
+                        "{name}: {runs:?} with {pending:?} raises no run into the run above, yet\n  new {got:?} -> {a:?}\n  alone {alone:?} -> {b:?}"
+                    );
+                }
+                let case = || format!("{runs:?} with {pending:?} emits {got:?} -> {a:?}");
+                let promise = promised(&runs, &pending);
+                all.record(&runs, well_formed, &a, &got, promise, case);
+                if well_formed && stretches_ascend(&runs) && ascending_growth(&runs, &pending) {
+                    grown.record(&runs, well_formed, &a, &got, promise, case);
+                    grown_alone.record(&runs, well_formed, &b, &alone, promise, || format!("{runs:?} with {pending:?} emits {alone:?} -> {b:?}"));
+                    grown_raised += u64::from(raises);
+                }
+            }
+        }
+    }
+    assert!(all.cases > 1000 && grown_raised > 0, "{name}: only {} cases, {grown_raised} of them grown with a raise into the run above", all.cases);
+    all.print(name);
+    grown.print(&format!("{name}, well-formed, stretch starts ascending and growing in order"));
+    grown_alone.print(&format!("{name}, well-formed, stretch starts ascending and growing in order, every run raising alone"));
+    eprintln!("fold_tests {name}: a raise reached the run above in {raised} cases, {grown_raised} of them grown in order");
+    assert_eq!((grown.duplicate, grown.lost, grown.ill_formed), (0, 0, 0), "{name}: {:?}", grown.examples);
+    assert!(grown_alone.ill_formed > 0, "{name}: the runs raising alone left every grown list well-formed");
+}
+
+#[test]
+fn until_raises_swallow_the_runs_above_them() {
+    compare_until_folds("UNTIL [a,*]", TWO_SIDED_OFPS);
+}
+
+/// A time update that raises a two-ended UNTIL run up to the run above it:
+/// the two become one, and only the gap between them is emitted. The runs of
+/// the betas at 8 and 9 have emitted 6 and 8; position 7 joins the run of the
+/// beta at 8, which the raise alone left touching the other. A raise onto a
+/// position the run above has emitted emits nothing again, and the merged run
+/// takes the extension of the run it swallowed, whose raise reaches a third
+/// run, which it swallows in turn.
+#[test]
+fn a_raised_until_run_swallows_the_runs_above_it() {
+    let run = |prev_tp, current_tp, seq, lowest_out, highest_out| ofps::FutureSatA { prev_tp, current_tp, seq, lowest_out, highest_out };
+    let fields = |runs: &[ofps::FutureSatA]| runs.iter().map(|r| r.fields()).collect::<Vec<_>>();
+    let touching = vec![run(8, 8, 6, 6, 6), run(9, 9, 6, 8, 8)];
+    let raise_to_7 = [Pending::both(0, 7, 7)];
+    let (mut merged, mut alone) = (touching.clone(), touching);
+    assert_eq!(fold_extend::<_, Until>(&mut merged, &raise_to_7).emitted, vec![7..8]);
+    assert_eq!(fields(&merged), vec![[8, 9, 6, 6, 8]]);
+    assert_eq!(fold_extend::<_, UntilRaisingAlone>(&mut alone, &raise_to_7).emitted, vec![7..8]);
+    assert_eq!(violation(&alone, Stretch::Kept).as_deref(), Some("runs 0 and 1: outputs [6, 7] and [8, 8] overlap or touch"));
+
+    let mut runs = vec![run(8, 8, 5, 5, 7), run(9, 9, 5, 8, 8)];
+    let out = fold_extend::<_, Until>(&mut runs, &[Pending::both(0, 8, 8)]).emitted;
+    assert!(out.iter().all(|r| r.is_empty()), "re-emitted {out:?}");
+    assert_eq!(fields(&runs), vec![[8, 9, 5, 5, 8]]);
+
+    let mut runs = vec![run(2, 2, 0, 1, 1), run(5, 5, 0, 3, 3), run(9, 9, 0, 6, 7)];
+    let out = fold_extend::<_, Until>(&mut runs, &[Pending::both(0, 1, 2), Pending::both(1, 3, 5)]).emitted;
+    assert_eq!(out, vec![2..3, 4..6]);
+    assert_eq!(fields(&runs), vec![[2, 9, 0, 1, 7]]);
+}
+
 #[test]
 fn until_folds_as_before() {
     compare_folds::<ofps::FutureSat0>("UNTIL [0,*] alpha", ONE_SIDED_OFPS, Sides::Down, &all_pendings, Applies::Extensions, &fold::<_, Until>, &|r, p| {
@@ -835,7 +953,7 @@ fn until_folds_as_before() {
     compare_folds::<ofps::FutureSat0>("UNTIL [0,b] time", ONE_SIDED_OFPS, Sides::Down, &all_pendings, Applies::Extensions, &fold::<_, Until>, &|r, p| {
         plain(old_until::until_time_0_b(r, downs(p)))
     });
-    compare_folds::<ofps::FutureSatA>("UNTIL [a,*]", TWO_SIDED_OFPS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, Until>, &|r, p| {
+    compare_folds::<ofps::FutureSatA>("UNTIL [a,*]", TWO_SIDED_OFPS, Sides::Both, &all_pendings, Applies::Extensions, &fold::<_, UntilRaisingAlone>, &|r, p| {
         plain(old_until::perform_time_updates_a(r, spans(p)))
     });
     compare_folds::<ofps::FutureSatA>("UNTIL [a,*] grouping", TWO_SIDED_OFPS, Sides::Both, &all_pendings, Applies::GroupingOnly, &group::<_, Until>, &|r, p| {
@@ -856,8 +974,9 @@ fn not_until_folds_as_before() {
 
 /// NOT SINCE and NOT UNTIL keep a stretch field that bounds nothing, and
 /// SINCE and UNTIL never read it in a fold: arbitrary values change nothing.
-/// SINCE's frozen loop is compared with the skipping cursor it equals; the
-/// kept extensions go through the same steps.
+/// SINCE's frozen loop is compared with the skipping cursor it equals, and
+/// UNTIL's with the runs raising alone; the kept extensions and the runs a
+/// raise swallows go through the same steps.
 #[test]
 fn folds_ignore_the_stretch_bound() {
     compare_folds_free_stretch::<ofps::PastSat0>("NOT SINCE [0,*]", Domain { n: 4, runs: 3, entries: 3 }, Sides::Up, &all_pendings, &fold::<_, NotSince>, &|r, p| {
@@ -874,7 +993,7 @@ fn folds_ignore_the_stretch_bound() {
     compare_folds_free_stretch::<ofps::FutureSat0>("NOT UNTIL [0,*]", Domain { n: 4, runs: 3, entries: 3 }, Sides::Down, &all_pendings, &fold::<_, NotUntil>, &|r, p| {
         plain(old_until::update_loop_neg_0(r, downs(p)))
     });
-    compare_folds_free_stretch::<ofps::FutureSatA>("UNTIL [a,*]", Domain { n: 3, runs: 3, entries: 3 }, Sides::Both, &all_pendings, &fold::<_, Until>, &|r, p| {
+    compare_folds_free_stretch::<ofps::FutureSatA>("UNTIL [a,*]", Domain { n: 3, runs: 3, entries: 3 }, Sides::Both, &all_pendings, &fold::<_, UntilRaisingAlone>, &|r, p| {
         plain(old_until::perform_time_updates_a(r, spans(p)))
     });
 }

@@ -36,7 +36,7 @@ use super::record::{neighbours, neighbours_with, Direction, RunKey, RunRecord};
 /// Whether positions up to `high` reach a run whose outputs start at `low`:
 /// they overlap it or end right below it.
 #[inline]
-fn reaches(high: usize, low: usize) -> bool {
+pub(super) fn reaches(high: usize, low: usize) -> bool {
     high >= low || high.wrapping_add(1) == low
 }
 
