@@ -1761,7 +1761,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     data_input.for_each_time(|time, data| {
-                        if let Some((_, _)) = time.time().bounds() {
+                        if time.time().bounds().is_some() {
                             state_cleaner.register_time(time.time().clone());
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let vals = betas.upsert(&tuple, || init_overlap_free_past_prev(interval), |pseq, _| {
@@ -1839,12 +1839,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     } else {
                         // Gapped: output t is final once the input is settled at
                         // t - 1 and the time input at t, which gives t its
-                        // timestamp first; position 0 is the empty PREVIOUS,
-                        // final as soon as tp 0 exists. So prev's
-                        // settled OUTPUT stretches are the input's shifted up by
-                        // one, each without its top while the time point above
-                        // the input's stretch is live on the time input. Owed =
-                        // complement.
+                        // timestamp first. Position 0, the empty PREVIOUS, is
+                        // final once the time input and the data input are both
+                        // settled at 0: a settled stretch from 0 keeps its start.
+                        // So prev's settled OUTPUT stretches are the input's
+                        // shifted up by one, each without its top while the time
+                        // point above the input's stretch is live on the time
+                        // input. Owed = complement.
                         time_notifier.for_each(&[&time_frontier], |_, _| {});
                         // the eos comes from the time input
                         time_view.reread([time_frontier.frontier()]);
@@ -1996,7 +1997,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     data_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((_, _)) = time.time().bounds() {
+                        if time.time().bounds().is_some() {
                             // An arrival on a port kept out of the owed set mints
                             // what it can cause for this activation's emissions
                             // (see `CycleInputs::mint`); the downgrade at the end
@@ -2219,7 +2220,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     data_input.for_each_time(|time, data| {
-                        if let Some((_, _)) = time.time().bounds() {
+                        if time.time().bounds().is_some() {
                             // An arrival on a port kept out of the owed set mints
                             // what it can cause for this activation's emissions
                             // (see `CycleInputs::mint`); the downgrade at the end
