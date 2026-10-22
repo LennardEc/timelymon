@@ -8,7 +8,6 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_shar
     since_band_edge, since_band_rejects, PastSats0, PastSatsA, SinceDueState,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::types::{PastSat0, PastSatA};
-use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::unbanded;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::{
     variant_0_b, variant_0_inf, variant_a_b, variant_a_inf,
 };
@@ -18,7 +17,7 @@ use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::progress::time_message::TimeMessage;
-use crate::state::agenda::{AgendaSlot, Banded};
+use crate::state::agenda::{unbanded, AgendaSlot, Banded};
 use std::ops::Range;
 
 /// A key of SINCE and of its aggregations. Its slot is its relevance

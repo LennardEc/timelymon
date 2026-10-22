@@ -4,7 +4,6 @@ use crate::operators::data_structures::runs::record::{CheckedRuns, Stretch};
 use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::{
     until_band_edge, until_band_rejects,
 };
-use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::unbanded;
 use crate::building_blocks::state_cleaner_data_structures::due_index::DueWindow;
 use crate::operators::data_structures::observation_sequence::ObservationSequence;
 use crate::operators::future_temporal::until_due::{
@@ -27,7 +26,7 @@ use crate::timeunits::TimeInterval;
 use crate::types::{TransmissionRange, Valuation};
 use crate::building_blocks::fast_hash::FastMap as HashMap;
 use crate::progress::time_message::TimeMessage;
-use crate::state::agenda::{AgendaSlot, Banded};
+use crate::state::agenda::{unbanded, AgendaSlot, Banded};
 use std::ops::Range;
 
 /// A key of UNTIL and of its aggregations. Its slot is its relevance

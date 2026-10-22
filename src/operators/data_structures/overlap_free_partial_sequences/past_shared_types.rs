@@ -232,8 +232,9 @@ pub fn since_band_rejects(
     alpha_seq_empty || subscribers_empty || lower > seq_ceiling.saturating_add(1)
 }
 
-/// Index slot matching since_band_rejects: an E such that every query with
-/// `lower > E` is rejected. Contract (PO-S3): !reject(l, _) => edge >= l.
+/// The slot that matches `since_band_rejects`: every band that starts above
+/// it is rejected, so a state that does not reject a band is filed at the
+/// band's start or above, where the agenda's walk over the band finds it.
 #[inline]
 pub fn since_band_edge(
     alpha_seq_empty: bool,

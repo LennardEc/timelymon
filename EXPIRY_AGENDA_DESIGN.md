@@ -5,7 +5,8 @@
 > `KeyedStore` (`src/state/store.rs`). The `key_index` and `hot_scratch` of the
 > code below are gone: the walks read the agenda in place, and
 > `src/state/legacy.rs` keeps one frozen copy of each walk shape as the
-> oracle of the tests.
+> oracle of the tests. The code's `AGENDA_EDGE_UNBOUNDED` is `UNBANDED_SLOT`
+> of `src/state/agenda.rs` now.
 
 Repo: `/Users/krq770/CLionProjects/timelymon`. Scope: exactly two production files plus two 6-line accessor hunks and test plumbing. Gate: canonical `(tp, tuple)`-multiset equality with the current implementation, on every mode of every harness.
 

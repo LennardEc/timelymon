@@ -572,7 +572,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     if lo == 0 {
                                         alphas.walk_all(lo, hi, visit);
                                     } else {
-                                        alphas.walk_band(lo, hi, Stale::Abort, visit);
+                                        alphas.walk_band(lo, hi, Stale::Abort, "since_finite", visit);
                                     }
                                 }
                             }
@@ -931,8 +931,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
         let mut obs_seq = ObservationSequence::new(options.lookup());
-        // tp = ts: the per-time-message sweep and the agenda index that steers
-        // it are skipped (see `skipped_sweep`); test builds still run the sweep
+        // tp = ts: the per-time-message sweep and the agenda that steers it
+        // are skipped (see `skipped_sweep`); test builds still run the sweep
         // and check that it would not have changed a key.
         let sweeps = !options.tp_eq_ts();
         let agenda_on = !interval.is_infinite() && sweeps;
@@ -1063,7 +1063,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     if !agenda_on || !reorder_safe || lo == 0 {
                                         alphas.walk_all(lo, hi, visit);
                                     } else {
-                                        alphas.walk_band(lo, hi, Stale::Abort, visit);
+                                        alphas.walk_band(lo, hi, Stale::Abort, "since_agg", visit);
                                     }
                                 }
                             }
@@ -1398,7 +1398,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 if !agenda_on || !reorder_safe || lo == 0 {
                                     alphas.walk_all(lo, hi, visit);
                                 } else {
-                                    alphas.walk_band(lo, hi, Stale::Abort, visit);
+                                    alphas.walk_band(lo, hi, Stale::Abort, "since_agg_let_past", visit);
                                 }
                             }
                             // A window whose end waited for this date.
@@ -1871,7 +1871,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         // tp = ts: a beta's whole window is known when it arrives and is emitted
         // then, so a time event cannot add to any key (no window is incomplete,
         // no beta waits for its timestamp). The per-time-event sweep and the
-        // agenda index that steers it are skipped; the time path keeps the
+        // agenda that steers it are skipped; the time path keeps the
         // clock, the clean-up registration and the owed-hull bookkeeping (the
         // downgrade below reads the frontiers, not the sweep). Test builds
         // still run the sweep and check that it would not have changed a key.
@@ -1982,7 +1982,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 if lo == 0 {
                                     betas.walk_all(lo, hi, visit);
                                 } else {
-                                    betas.walk_band(lo, hi, Stale::Abort, visit);
+                                    betas.walk_band(lo, hi, Stale::Abort, "once_finite", visit);
                                 }
                             }
                         }
@@ -2044,8 +2044,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     }
 
                     // Clean-up at the keys whose due window is settled; the
-                    // agenda index follows each visited key's slot (only the
-                    // sweep reads it).
+                    // agenda follows each visited key's slot (only the sweep
+                    // reads it).
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     due.clean(&all, &mut betas, &mut obs_seq);

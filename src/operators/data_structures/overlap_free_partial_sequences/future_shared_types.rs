@@ -108,8 +108,9 @@ pub fn until_band_rejects(
     alpha_seq_empty || subscribers_empty || lower > tp_ceiling
 }
 
-/// Index slot matching until_band_rejects: an E such that every query with
-/// `lower > E` is rejected. Contract (PO-U3): !reject(l, _) => edge >= l.
+/// The slot that matches `until_band_rejects`: every band that starts above
+/// it is rejected, so a state that does not reject a band is filed at the
+/// band's start or above, where the agenda's walk over the band finds it.
 #[inline]
 pub fn until_band_edge(
     alpha_seq_empty: bool,

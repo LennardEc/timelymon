@@ -419,8 +419,8 @@ mod bounded {
     /// bounds: every script of up to four operations, an operation parking a
     /// time point in 0..=4 (twice is possible) or releasing one of seven
     /// bands with one of three probes that never answer dead, selects,
-    /// skips, places and keeps the same time points, and answers the same
-    /// agenda edge.
+    /// skips, places and keeps the same time points, and gives the same slot
+    /// (`band_edge`).
     #[test]
     fn the_band_selects_as_the_frozen_records_did() {
         #[derive(Clone, Copy, Debug)]

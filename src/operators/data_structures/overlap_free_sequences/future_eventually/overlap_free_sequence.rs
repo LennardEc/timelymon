@@ -5,7 +5,7 @@ use crate::building_blocks::state_cleaner_data_structures::temporal_state_cleane
     CleanUpReport, NoReport, TemporalStateCleanerSpecial,
 };
 use crate::operators::data_structures::overlap_free_sequences::past_once::shared_functionalities::{
-    band_edge, band_rejects, unbanded,
+    band_edge, band_rejects,
 };
 use crate::operators::data_structures::observation_sequence::{inside_tp, InfinityIntervals, ObservationSequence, TimestampSpan};
 use crate::operators::data_structures::overlap_free_sequences::future_eventually::variant_0_b::update_variant_0_b;
@@ -28,7 +28,7 @@ use crate::operators::data_structures::overlap_free_sequences::shared_logic::{
 };
 use crate::operators::data_structures::shared_functionalities::max_tp;
 use crate::operators::data_structures::types::CleanUp;
-use crate::state::agenda::{AgendaSlot, Banded};
+use crate::state::agenda::{unbanded, AgendaSlot, Banded};
 use crate::timeunits::TimeInterval;
 use crate::types::{MultiTemporal, TransmissionRange};
 use std::ops::Range;

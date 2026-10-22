@@ -1,8 +1,8 @@
 //! The walks over the time path's agenda that [`super::agenda`] and
 //! [`super::store`] replace, and the insert of a record that keeps the
-//! agenda in step, frozen as the operators wrote them at 6b9f5caa, over a
-//! generic store. Oracles only: the tests of `agenda` and `store` compare
-//! their walks and `KeyedStore::upsert` with them.
+//! agenda in step, frozen as the operators wrote them before src/state
+//! replaced them, over a generic store. Oracles only: the tests of `agenda`
+//! and `store` compare their walks and `KeyedStore::upsert` with them.
 //!
 //! The eight operators that walked a copy of their agenda (since_finite,
 //! since_agg, since_agg_let_past, once_finite, until_finite, until_agg,

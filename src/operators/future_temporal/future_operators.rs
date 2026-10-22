@@ -218,7 +218,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         // emptiness bails.
                                         alphas.walk_all(lo, hi, visit);
                                     } else {
-                                        alphas.walk_band(lo, hi, Stale::Abort, visit);
+                                        alphas.walk_band(lo, hi, Stale::Abort, "until_finite", visit);
                                     }
                                 }
                             }
@@ -279,7 +279,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     }
 
                     // Clean-up visits only the keys whose due window the settled
-                    // set covers and keeps the agenda index in sync per key.
+                    // set covers, and the store refiles each in the agenda.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
                     if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
@@ -636,8 +636,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
     ) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        // tp = ts: the per-time-message sweep and the agenda index that steers
-        // it are skipped (see `skipped_sweep`); test builds still run the sweep
+        // tp = ts: the per-time-message sweep and the agenda that steers it
+        // are skipped (see `skipped_sweep`); test builds still run the sweep
         // and check that it would not have changed a key.
         let sweeps = !options.tp_eq_ts();
         let agenda_on = !interval.is_infinite() && sweeps;
@@ -762,7 +762,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         // AVG fold in.
                                         alphas.walk_all(lo, hi, visit);
                                     } else {
-                                        alphas.walk_band(lo, hi, Stale::Abort, visit);
+                                        alphas.walk_band(lo, hi, Stale::Abort, "until_agg", visit);
                                     }
                                 }
                             }
@@ -1008,7 +1008,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // every later release query is >= the watermark and the release
                     // sees answers identical to the no-GC baseline.
                     // Clean-up visits only the keys whose due window the settled
-                    // set covers (and keeps the agenda index in sync per key);
+                    // set covers (and the store refiles each in the agenda);
                     // `all` was read before the erosion.
                     if let Some(cut) = due.clean(&all, &mut alphas, &mut obs_seq) {
                         if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
@@ -1379,7 +1379,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         // tp = ts: a beta's whole window [j-b, j-a] is known when it arrives and
         // is emitted then, so a time event cannot add to any key (no window is
         // incomplete; a beta parks only when j < a, and then for good). The
-        // per-time-event sweep and the agenda index that steers it are skipped
+        // per-time-event sweep and the agenda that steers it are skipped
         // (see `skipped_sweep`); the time path keeps the trace domain, the
         // clean-up registration and the rule-floor release (the downgrade below
         // reads the frontiers, not the sweep). Test builds still run the sweep
@@ -1464,7 +1464,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 if lo == 0 {
                                     betas.walk_all(lo, hi, visit);
                                 } else {
-                                    betas.walk_band(lo, hi, Stale::Abort, visit);
+                                    betas.walk_band(lo, hi, Stale::Abort, "eventually_finite", visit);
                                 }
 
                             }
@@ -1518,9 +1518,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     }
 
                     // Clean-up at the keys whose window the settled set covers;
-                    // the agenda index follows each visited key's slot (only the
-                    // sweep reads it). The index carries no ts-derived values, so
-                    // the tp-axis obs_seq truncation cannot orphan it.
+                    // the agenda follows each visited key's slot (only the sweep
+                    // reads it). A slot is a time point, never a timestamp, so
+                    // the truncation of obs_seq by time point cannot orphan it.
                     let ports = [data_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::ALPHA);
                     if let Some(cut) = due.clean(&all, &mut betas, &mut obs_seq) {
@@ -1727,8 +1727,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
         let mut obs_seq = ObservationSequence::new(options.lookup());
-        // tp = ts: the per-time-message sweep and the agenda index that steers
-        // it are skipped (see `skipped_sweep`; test builds still run the sweep
+        // tp = ts: the per-time-message sweep and the agenda that steers it
+        // are skipped (see `skipped_sweep`; test builds still run the sweep
         // and check that it would not have changed a key), and a verdict below
         // the trace's lowest known time point waits before it is aggregated
         // (`StartRule`).
@@ -1740,7 +1740,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
         let agenda_on = !interval.is_infinite();
-        // Only the sweep reads the agenda index.
+        // Only the sweep reads the agenda.
         let indexed = agenda_on && sweeps;
         // Each key's state and, while `indexed`, the agenda of the time path
         // (the mirror of eventually_finite's).
@@ -1858,7 +1858,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         // AVG fold in.
                                         betas.walk_all(lo, hi, visit);
                                     } else {
-                                        betas.walk_band(lo, hi, Stale::Abort, visit);
+                                        betas.walk_band(lo, hi, Stale::Abort, "eventually_agg", visit);
                                     }
                                 }
 
@@ -2398,9 +2398,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // slot moved are refiled afterwards, and a key the store
                     // no longer holds leaves the agenda.
                     alphas.walk_through(cut.scan_end(), Stale::Drop, |_, betas| {
-                        // Take the bound from the key's LIVE minimum, not the
-                        // agenda snapshot: the slot is the sweep's soundness
-                        // input now, not just a selection hint.
+                        // The walk reaches every key with a pending beta at or
+                        // below the scan's end: the store files each key at
+                        // its earliest pending beta as its state has it now.
                         // The CUT goes down: gating is per RECORD inside
                         // compute_sats now (each entry admitted when its own
                         // position is settled), so deferral granularity

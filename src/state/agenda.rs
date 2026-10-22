@@ -75,6 +75,34 @@ impl<T: Banded + ?Sized> Banded for Box<T> {
     }
 }
 
+/// The slot of a state that can reject no band: the top slot, at or above
+/// the start of every band, so every walk over a band visits the key. The
+/// structures that keep no band of their own file there (`unbanded!`), and so
+/// does a state whose band's bounds are not both resolved (`band_edge`).
+pub const UNBANDED_SLOT: usize = usize::MAX;
+
+/// The slot and the band (`AgendaSlot`, `Banded`) of the structures that keep
+/// no band of their own (PREVIOUS, NEXT and the windows without an end):
+/// filed at the top slot, they reject no band, so every walk visits them.
+macro_rules! unbanded {
+    ($($structure:ty),+ $(,)?) => {
+        $(
+            impl $crate::state::agenda::AgendaSlot for $structure {
+                fn slot(&self) -> Option<usize> {
+                    Some($crate::state::agenda::UNBANDED_SLOT)
+                }
+            }
+
+            impl $crate::state::agenda::Banded for $structure {
+                fn band_reject(&self, _lower: usize, _upper: usize) -> bool {
+                    false
+                }
+            }
+        )+
+    };
+}
+pub(crate) use unbanded;
+
 /// What a walk does at a key that the agenda files and the store does not
 /// hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,15 +150,6 @@ impl<K: AgendaKey> KeyAgenda<K> {
         Self::default()
     }
 
-    /// How many keys the agenda files.
-    pub fn len(&self) -> usize {
-        self.slots.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.slots.is_empty()
-    }
-
     /// Files `key`, which the agenda does not file yet, at `slot`; `None`
     /// leaves it out.
     pub fn file(&mut self, key: &K, slot: Option<usize>) {
@@ -174,17 +193,21 @@ impl<K: AgendaKey> KeyAgenda<K> {
     /// state does not reject the band `lo..hi`, then refiles those whose slot
     /// moved. A stale key aborts the walk or leaves the agenda, as `stale`
     /// says. Debug builds first check that every key the band can change is
-    /// among those filed at `lo` or above (`check_superset`).
+    /// among those filed at `lo` or above (`check_superset`), whose message
+    /// `op` names the caller.
     pub fn walk_band<S: Banded>(
         &mut self,
         lo: usize,
         hi: usize,
         store: &mut FastMap<K, S>,
         stale: Stale,
+        op: &str,
         visit: impl FnMut(&K, &mut S),
     ) {
         #[cfg(debug_assertions)]
-        self.check_superset(store, lo, hi, "walk_band");
+        self.check_superset(store, lo, hi, op);
+        #[cfg(not(debug_assertions))]
+        let _ = op;
         self.walk((lo, K::LEAST).., store, stale, |state| state.band_reject(lo, hi), visit);
     }
 
@@ -376,7 +399,7 @@ mod tests {
                             coherent(&new, &store);
                             let mut visits = Vec::new();
                             let mut walked = store.clone();
-                            new.walk_band(lo, hi, &mut walked, Stale::Abort, visit(&mut visits));
+                            new.walk_band(lo, hi, &mut walked, Stale::Abort, "test", visit(&mut visits));
                             assert_eq!(visits, old_visits, "visits: {}", ctx());
                             assert_eq!(new.slots, old_slots, "agenda: {}", ctx());
                             assert_eq!(walked, old_store, "states: {}", ctx());
@@ -516,7 +539,7 @@ mod tests {
                             let mut visits = Vec::new();
                             let mut walked = store.clone();
                             let now = catch_unwind(AssertUnwindSafe(|| {
-                                new.walk_band(lo, hi, &mut walked, Stale::Abort, visit(&mut visits))
+                                new.walk_band(lo, hi, &mut walked, Stale::Abort, "test", visit(&mut visits))
                             }));
                             assert_eq!(now.is_err(), old.is_err(), "panicked: {}", ctx());
                             assert_eq!(now.is_err(), stale_slot >= lo, "panicked: {}", ctx());
@@ -568,7 +591,7 @@ mod tests {
 
     #[cfg(debug_assertions)]
     #[test]
-    #[should_panic(expected = "walk_band: the key Key(1) is not filed at 2 or above")]
+    #[should_panic(expected = "test: the key Key(1) is not filed at 2 or above")]
     fn walk_band_finds_a_key_left_out() {
         use super::AgendaSlot;
         // The state breaks the rule: its slot lies below the band, and it
@@ -588,7 +611,7 @@ mod tests {
         store.insert(Key(1), Unruly(Some(1)));
         let mut new: KeyAgenda<Key> = KeyAgenda::new();
         new.file(&Key(1), Some(1));
-        new.walk_band(2, 4, &mut store, Stale::Abort, |_, _| {});
+        new.walk_band(2, 4, &mut store, Stale::Abort, "test", |_, _| {});
     }
 
     /// The agenda against a model, a set of pairs (slot, key) beside the
@@ -687,7 +710,7 @@ mod tests {
                         }
                         let mut visits = Vec::new();
                         if band {
-                            agenda.walk_band(lo, hi, &mut store, Stale::Drop, visit(&mut visits));
+                            agenda.walk_band(lo, hi, &mut store, Stale::Drop, "test", visit(&mut visits));
                         } else {
                             agenda.walk_through(lo, &mut store, Stale::Drop, visit(&mut visits));
                         }

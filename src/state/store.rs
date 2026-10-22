@@ -4,16 +4,20 @@
 //!
 //! The store keeps the agenda in step with the map: every method that hands
 //! out a state to change refiles the key when its slot moved (`upsert`, the
-//! walks, `for_each_mut`, `retain`, `retain_key`), and `remove`, `retain` and
+//! walks, `for_each_mut`, `retain`, `retain_key`), and `retain` and
 //! `retain_key` take the keys they drop out at their slots. The one exception
 //! is `iter_mut`, for a caller that moves no slot.
 //!
 //! The map is the operators' `FastMap`, built with the capacity 8 they built
 //! theirs with, and it changes only by an insert when `upsert` meets a new
-//! key, by `remove`, and by `retain` and `retain_key`, which drop keys as the
-//! map's own `retain` and `remove` do. Its order, which the walk over every
-//! key, `for_each_mut` and `retain` follow, is therefore the order the
-//! operator's own map had under the same inserts and removes.
+//! key and by `retain` and `retain_key`, which drop keys as the map's own
+//! `retain` and `remove` do. Its order, which the walk over every key,
+//! `for_each_mut` and `retain` follow, is therefore the order the operator's
+//! own map had under the same inserts and removes.
+//!
+//! Test builds also have `indexed`, whether the store keeps an agenda, and
+//! `remove`, which takes a key out of the map and out of the agenda at its
+//! slot; no operator calls either.
 
 use crate::building_blocks::fast_hash::FastMap;
 use crate::state::agenda::{AgendaKey, AgendaSlot, Banded, KeyAgenda, Stale};
@@ -39,6 +43,7 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
     }
 
     /// Whether the store keeps an agenda.
+    #[cfg(test)]
     pub fn indexed(&self) -> bool {
         self.agenda.is_some()
     }
@@ -88,13 +93,14 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
     }
 
     /// The walk over the agenda's keys filed at `lo` or above
-    /// (`KeyAgenda::walk_band`). The store must keep an agenda.
-    pub fn walk_band(&mut self, lo: usize, hi: usize, stale: Stale, visit: impl FnMut(&K, &mut S))
+    /// (`KeyAgenda::walk_band`). The store must keep an agenda. `op` names
+    /// the caller in the message of the check of debug builds.
+    pub fn walk_band(&mut self, lo: usize, hi: usize, stale: Stale, op: &str, visit: impl FnMut(&K, &mut S))
     where
         S: Banded,
     {
         let KeyedStore { map, agenda } = self;
-        agenda.as_mut().expect("a walk over the agenda of a store without one").walk_band(lo, hi, map, stale, visit);
+        agenda.as_mut().expect("a walk over the agenda of a store without one").walk_band(lo, hi, map, stale, op, visit);
     }
 
     /// The walk over the agenda's keys filed at `ceiling` or below
@@ -119,6 +125,7 @@ impl<K: AgendaKey, S: AgendaSlot> KeyedStore<K, S> {
 
     /// Takes `key` and its state out of the store, and out of the agenda at
     /// the state's slot.
+    #[cfg(test)]
     pub fn remove(&mut self, key: K) -> Option<S> {
         let state = self.map.remove(&key)?;
         if let Some(agenda) = &mut self.agenda {
@@ -366,7 +373,7 @@ mod tests {
                         let mut old = Vec::new();
                         legacy::copied_agenda_walk(lo, hi, &mut twins.map, &mut twins.pairs, &mut Vec::new(), visit(&mut old));
                         let mut visits = Vec::new();
-                        twins.store.walk_band(lo, hi, Stale::Abort, visit(&mut visits));
+                        twins.store.walk_band(lo, hi, Stale::Abort, "test", visit(&mut visits));
                         assert_eq!(visits, old, "visits over the agenda from {lo}: {}", ctx());
                         twins.assert_alike(&ctx);
                         let mut old = Vec::new();
@@ -479,7 +486,7 @@ mod tests {
     #[should_panic(expected = "a walk over the agenda of a store without one")]
     fn a_store_without_an_agenda_has_no_walk_over_it() {
         let mut store: KeyedStore<Key, Cell> = KeyedStore::new(false);
-        store.walk_band(0, 1, Stale::Abort, |_, _| {});
+        store.walk_band(0, 1, Stale::Abort, "test", |_, _| {});
     }
 
     /// `retain` against the map's own, on 300 random histories with and
