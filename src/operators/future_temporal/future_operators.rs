@@ -519,9 +519,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // below the lowest live one when that lies lower, once per
                     // activation in which that read point has risen: a
                     // notification read below its own time point is read again
-                    // as the floor rises. The advance is clamped to the
-                    // settled floor in every activation. `all` was reread for
-                    // the due pass above.
+                    // as the floor rises. Every time point up to the read point
+                    // is settled, and a key's gap there (`settled_gap`) reads
+                    // only its alpha runs: a beta reaches a position below its
+                    // own only through them, whatever the timestamps, so the
+                    // read looks up no timestamp. The advance is clamped to
+                    // the settled floor in every activation. `all` was reread
+                    // for the due pass above.
                     let settled = all.floor();
                     notificator.for_each(
                         &[&time_frontier, &lhs_frontier, &rhs_frontier],
@@ -538,45 +542,31 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     };
                     if let Some(tp) = read.filter(|tp| gaps_read.is_none_or(|last| *tp > last)) {
                         gaps_read = Some(tp);
-                        if let Literal(current_ts) =
-                            obs_seq.associated_interval_ts_exact(tp, tp, Future)
-                        {
-                            let upper_bound = interval.get_start();
-                            if upper_bound <= current_ts {
-                                let cut_off = current_ts - upper_bound;
-                                match obs_seq.associated_interval_ts_exact(cut_off, cut_off, Future) {
-                                    Literal(_) | InfinityIntervalsReturn::Interval(_, _) => {
-                                        let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
-                                        let mut no_gap = false;
-                                        alphas.iter_mut().for_each(|(_, pseq)| {
-                                            if let Some(gap) = pseq.settled_gap(tp) {
-                                                gaps.push(gap)
-                                            } else {
-                                                no_gap = true
-                                            }
-                                        });
-
-                                        // A key with a smaller gap can still produce
-                                        // verdicts above it, so only the minimum gap is
-                                        // safe. A key that stores no alpha has its last
-                                        // gap at the time point read, which is settled
-                                        // with everything below it (`settled_gap`), and
-                                        // with no keyed state at all, nothing below it
-                                        // can be satisfied anymore. A later key can
-                                        // report a lower gap, so never move the
-                                        // capability backwards.
-                                        let min_gap = if no_gap {
-                                            None
-                                        } else {
-                                            gaps.iter().min().copied().or(Some(tp))
-                                        };
-                                        if let Some(min_gap) = min_gap {
-                                            held_advance.notified(min_gap);
-                                        }
-                                    }
-                                    _ => {}
-                                };
+                        let mut gaps: Vec<usize> = Vec::with_capacity(alphas.len());
+                        let mut no_gap = false;
+                        alphas.iter_mut().for_each(|(_, pseq)| {
+                            if let Some(gap) = pseq.settled_gap(tp) {
+                                gaps.push(gap)
+                            } else {
+                                no_gap = true
                             }
+                        });
+
+                        // A key with a smaller gap can still produce verdicts
+                        // above it, so only the minimum gap is safe. A key
+                        // that stores no alpha has its last gap at the time
+                        // point read, which is settled with everything below
+                        // it (`settled_gap`), and with no keyed state at all,
+                        // nothing below it can be satisfied anymore. A later
+                        // key can report a lower gap, so never move the
+                        // capability backwards.
+                        let min_gap = if no_gap {
+                            None
+                        } else {
+                            gaps.iter().min().copied().or(Some(tp))
+                        };
+                        if let Some(min_gap) = min_gap {
+                            held_advance.notified(min_gap);
                         }
                     }
                     held_advance.apply(cap.as_mut(), settled);

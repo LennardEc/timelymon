@@ -20,6 +20,11 @@
 //! its own time point was used up, and the `SETTLED` lines above the read
 //! waited for the next notification, or for the end of the input.
 //!
+//! The read looks up no timestamp: every time point up to it is settled, and
+//! a key's gap reads only its alpha runs. Before, the read took the time
+//! point's number for a timestamp and, where no time point carries that
+//! timestamp, read nothing and was used up.
+//!
 //! The inputs keep the timestamp contract. Every verdict must come once,
 //! before the `SETTLED` line that covers its time point, line by line
 //! (`-S 1 --progress`) and in one step (`-S 1000`).
@@ -126,6 +131,40 @@ fn a_notification_read_below_its_time_point_is_read_again() {
     for tp in 7..=8 {
         let read = settled.get(&tp).unwrap_or_else(|| panic!("no SETTLED line covers {tp}: {stdout}"));
         assert!(*read < 15, "SETTLED {tp} after line {read}, not by line 15: {stdout}");
+    }
+}
+
+/// The alpha and the beta of (7,8) at 0 and 1, the timestamps 2 of 2 and 10
+/// of 3, the watermark that settles 0..3 (line 5), and the timestamp of 4,
+/// which stays live. No time point carries the timestamp 3.
+const MIXED: &str = "A, tp=0, ts=0, x0=7, x1=8
+B, tp=1, ts=1, x0=7, x1=8
+tp=2, ts=2
+tp=3, ts=10
+>WATERMARK 4<
+tp=4, ts=20
+";
+
+/// The verdicts come with the beta (line 2), and the `SETTLED` lines of 0..2
+/// in the step of the watermark (line 5): the read at 3, the last settled
+/// time point, gives the key's gap 3. Before, that read found no time point
+/// with the timestamp 3, and the `SETTLED` lines came at the end of the
+/// input. VeriMon gives (7,8) at 0 for [1,*), and at 0 and 1 for [0,*).
+#[test]
+fn the_gap_read_looks_up_no_timestamp() {
+    for (policy, want) in [
+        ("A(x0,x1) UNTIL [1,*) B(x0,x1)", vec![(0, "(7,8)")]),
+        ("A(x0,x1) UNTIL [0,*) B(x0,x1)", vec![(0, "(7,8)"), (1, "(7,8)")]),
+    ] {
+        let by: Vec<(usize, &str, usize)> = want.iter().map(|&(tp, valuation)| (tp, valuation, 2)).collect();
+        check_stepped(policy, MIXED, &want, &by);
+        let (code, stdout, _) = capped_with(policy, MIXED, "1", "1", "30", &["--progress"]);
+        assert_eq!(code, Some(0), "{stdout}");
+        let settled = settled_after(&stdout);
+        for tp in 0..=2 {
+            let read = settled.get(&tp).unwrap_or_else(|| panic!("{policy}: no SETTLED line covers {tp}: {stdout}"));
+            assert!(*read < 5, "{policy}: SETTLED {tp} after line {read}, not by line 5: {stdout}");
+        }
     }
 }
 
