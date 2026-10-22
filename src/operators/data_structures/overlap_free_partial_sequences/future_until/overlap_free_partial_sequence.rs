@@ -147,10 +147,24 @@ fn emptied<S>(alphas: &PartialSequence, subscribers: &HashMap<Vec<Constant>, S>)
     }
 }
 
-/// Bounded windows: drop the alphas from below whose windows `cut` covers.
-fn trim_bounded(alphas: &mut PartialSequence, cut: &SettledCut, b: usize, obs_seq: &mut ObservationSequence) {
-    let first = alphas.satisfactions.first().map(|run| run.minimum_of());
-    if let Some(bound) = first.and_then(|first| bounded_trim(cut, first, b, obs_seq)) {
+/// Bounded windows: drop the alphas from below whose windows `cut` covers,
+/// none from `parked_from` on, the lowest start of a parked beta's alpha
+/// stretch. A trim never drops an alpha that a parked beta's stretch still
+/// starts at: the beta, finding the stretch before it starting above its own
+/// start, would not take it for its own (`unpark_answer`) and would stay
+/// parked when its timestamp arrives.
+fn trim_bounded(alphas: &mut PartialSequence, cut: &SettledCut, b: usize, parked_from: Option<usize>, obs_seq: &mut ObservationSequence) {
+    let Some(first) = alphas.satisfactions.first().map(|run| run.minimum_of()) else {
+        return;
+    };
+    let Some(bound) = bounded_trim(cut, first, b, obs_seq) else {
+        return;
+    };
+    let bound = match parked_from {
+        Some(start) => start.checked_sub(1).map(|below| bound.min(below)),
+        None => Some(bound),
+    };
+    if let Some(bound) = bound.filter(|bound| *bound >= first) {
         alphas.clean_up(bound);
     }
 }
@@ -321,7 +335,8 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequence0 {
         retain_unsettled_0(&mut self.subscribers, |_, first, last| {
             bounded_window(obs_seq, first, last, b).settled_in(cut)
         });
-        trim_bounded(&mut self.satisfactions, cut, b, obs_seq);
+        // a window from 0 parks no beta
+        trim_bounded(&mut self.satisfactions, cut, b, None, obs_seq);
         let out = emptied(&self.satisfactions, &self.subscribers);
         self.checked(out)
     }
@@ -582,7 +597,9 @@ impl OverlapFreePartialSequencesFuture for BetaAlphaSequenceA {
         retain_unsettled_a(&mut self.subscribers, cut, obs_seq, Some(&bounded_window_reads(b)), |_, first, last, obs_seq| {
             bounded_window(obs_seq, first, last, b)
         });
-        trim_bounded(&mut self.satisfactions, cut, b, obs_seq);
+        // the parked betas that stay keep the alphas their stretches start at
+        let parked_from = self.subscribers.values().filter_map(|s| s.parked.min_anchor()).min();
+        trim_bounded(&mut self.satisfactions, cut, b, parked_from, obs_seq);
         let out = if self.resolved.is_empty() {
             emptied(&self.satisfactions, &self.subscribers)
         } else {

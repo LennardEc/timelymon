@@ -5,12 +5,15 @@ mod until_parked_flush_test {
     use crate::operators::data_structures::observation_sequence::{ObservationSequence, TimeSeq};
     use crate::operators::data_structures::overlap_free_partial_sequences::future_shared_types::FutureSatsA;
     use crate::operators::data_structures::overlap_free_partial_sequences::future_until::overlap_free_partial_sequence::{
-        BetaAlphaSequenceAInf, OverlapFreePartialSequencesFuture,
+        init_overlap_free_partial_future, BetaAlphaSequenceAInf, OverlapFreePartialSequencesFuture,
     };
     use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
     use crate::operators::data_structures::overlap_free_partial_sequences::types::FutureSatA;
     use crate::operators::data_structures::runs::parked::{Parked, StretchBound};
-    use crate::parser::formula_syntax_tree::Constant::Int;
+    use crate::operators::future_temporal::future_shared_functionalities::until_message_selector;
+    use crate::parser::formula_syntax_tree::Constant::{self, Int};
+    use crate::progress::settled::SettledView;
+    use crate::progress::time_message::TimeMessage;
     use crate::timeunits::{TimeInterval, TS};
     use crate::types::TransmissionRange;
 
@@ -94,5 +97,37 @@ mod until_parked_flush_test {
         // only the new tp 1 may come out.
         let flushed = ds.flush_parked(&mut obs);
         assert_eq!(flushed, vec![(beta_val, vec![1..2])]);
+    }
+
+    // A due visit keeps the alpha that a parked beta's alpha stretch starts
+    // at. Alphas at 0..5 with the timestamps 0..5; the beta at 6 arrives
+    // before its timestamp and parks, its stretch starting at 0. A visit with
+    // 0..5 settled may drop the alphas that no window reads any more, but
+    // none from 0 on, so the timestamp 6 places the beta in its own step and
+    // leaves the flush nothing: 2..5 under [1,4], 0..5 under [1,*).
+    #[test]
+    fn a_visit_keeps_the_alpha_a_parked_stretch_starts_at() {
+        for (interval, want) in [(TimeInterval::new(1, TS::new(4)), 2..=5), (TimeInterval::new(1, TS::INFINITY), 0..=5)] {
+            let mut until = init_overlap_free_partial_future(interval);
+            until.flushes_parked();
+            let beta_val = vec![Int(1), Int(1)];
+            let mut obs = ObservationSequence::init();
+            for tp in 0..=5 {
+                obs.insert(tp, tp);
+            }
+            let positions = |out: Vec<(Vec<Constant>, Vec<std::ops::Range<usize>>)>| -> Vec<usize> {
+                out.into_iter().flat_map(|(_, ranges)| ranges.into_iter().flatten()).collect()
+            };
+            assert!(positions(until.insert_alpha(vec![TransmissionRange::Multiple(0, 5)], &mut obs)).is_empty());
+            assert!(until.insert_beta(&beta_val, 6, &mut obs).is_empty(), "{interval:?}: the beta at 6 placed before its timestamp");
+            until.clean_settled(&SettledView::scalar(6).cut(6), &mut obs);
+            assert_eq!(until.first_alpha(), Some(0), "{interval:?}: the alpha the parked stretch starts at went");
+            let m = TimeMessage { lo: 6, hi: 6, ts: 6 };
+            obs.insert(6, 6);
+            let relevant = until_message_selector(&m, interval, &mut obs).expect("the timestamp of the beta reaches its key");
+            let placed = until.insert_time_message(&mut obs, relevant, &m);
+            assert_eq!(positions(placed), want.collect::<Vec<_>>(), "{interval:?}");
+            assert!(positions(until.flush_parked(&mut obs)).is_empty(), "{interval:?}: the flush emitted");
+        }
     }
 }

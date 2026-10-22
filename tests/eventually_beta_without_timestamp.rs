@@ -13,81 +13,9 @@
 //! point, and no later than the step of the line whose timestamp places it.
 //! The batch run (`-S 1000`) must give the same set.
 
-use std::collections::BTreeSet;
-use std::io::Write;
-use std::process::{Command, Stdio};
+mod common;
 
-/// (time point, rendered valuation)
-type Verdicts = BTreeSet<(usize, String)>;
-
-/// A run's verdicts, each with the number of input lines read before it was
-/// printed (the last `#progress` value before it; 0 before the first).
-struct Run {
-    verdicts: Verdicts,
-    read_before: Vec<(usize, String, usize)>,
-}
-
-fn time_points(tps: &str) -> std::ops::RangeInclusive<usize> {
-    match tps.split_once('-') {
-        Some((lo, hi)) => lo.parse().unwrap()..=hi.parse().unwrap(),
-        None => tps.parse().unwrap()..=tps.parse().unwrap(),
-    }
-}
-
-fn run(formula: &str, input: &str, step: &str) -> Run {
-    let sig = format!("{}/data/Linear/sig.sig", env!("CARGO_MANIFEST_DIR"));
-    let mut args = vec![formula, "-s", &sig, "-m", "1", "-w", "1", "-S", step];
-    if step == "1" {
-        args.push("--progress");
-    }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_timelymon"))
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("timelymon binary");
-    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{formula} -S {step}: {}", output.status);
-    let mut run = Run { verdicts: Verdicts::new(), read_before: Vec::new() };
-    let mut settled: BTreeSet<usize> = BTreeSet::new();
-    let mut read = 0;
-    for line in String::from_utf8(output.stdout).unwrap().lines() {
-        if let Some(n) = line.strip_prefix("#progress ") {
-            read = n.trim().parse().unwrap();
-            continue;
-        }
-        let Some((valuation, tps)) = line.split_once(": Time point(s) ") else { continue };
-        if valuation == "SETTLED" {
-            settled.extend(time_points(tps));
-            continue;
-        }
-        for tp in time_points(tps) {
-            assert!(!settled.contains(&tp), "{formula}: {valuation} at {tp} after the SETTLED line covering it");
-            assert!(run.verdicts.insert((tp, valuation.to_string())), "{formula}: {valuation} twice at {tp}");
-            run.read_before.push((tp, valuation.to_string(), read));
-        }
-    }
-    run
-}
-
-/// `formula` on `input` gives `want`, and the verdicts in `by` ((tp,
-/// valuation, line)) come no later than the step of that input line.
-fn check(formula: &str, input: &str, want: &[(usize, &str)], by: &[(usize, &str, usize)]) {
-    let want: Verdicts = want.iter().map(|(tp, v)| (*tp, v.to_string())).collect();
-    let stepped = run(formula, input, "1");
-    assert_eq!(stepped.verdicts, want, "{formula} -S 1");
-    for (tp, valuation, line) in by {
-        let (_, _, read) = stepped
-            .read_before
-            .iter()
-            .find(|(t, v, _)| t == tp && v == valuation)
-            .unwrap();
-        assert!(*read < *line, "{formula}: {valuation} at {tp} after line {read}, not by line {line}");
-    }
-    assert_eq!(run(formula, input, "1000").verdicts, want, "{formula} -S 1000");
-}
+use common::check_stepped;
 
 /// B(1,3) at 72 arrives without a timestamp after 71 has one (103); 73's
 /// timestamp (line 7) bounds it to [103, 104]: 70 (102) and 71 lie in its
@@ -105,5 +33,5 @@ A, tp=73, ts=104, x0=2, x1=2
 A, tp=66, ts=96, x0=2, x1=1
 ";
     let want = [(60, "(1,3)"), (70, "(1,3)"), (70, "(3,2)"), (71, "(1,3)"), (72, "(1,3)")];
-    check("EVENTUALLY [0,2] B(x0,x1)", input, &want, &[(70, "(1,3)", 7), (71, "(1,3)", 7)]);
+    check_stepped("EVENTUALLY [0,2] B(x0,x1)", input, &want, &[(70, "(1,3)", 7), (71, "(1,3)", 7)]);
 }

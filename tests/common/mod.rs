@@ -70,6 +70,79 @@ pub fn capped_with(
     (output.status.code(), String::from_utf8(output.stdout).unwrap(), total)
 }
 
+/// Verdicts as (time point, rendered valuation).
+pub type Verdicts = std::collections::BTreeSet<(usize, String)>;
+
+/// A run's verdicts, each with the number of input lines read before it was
+/// printed (the last `#progress` value before it; 0 before the first).
+pub struct Stepped {
+    pub verdicts: Verdicts,
+    pub read_before: Vec<(usize, String, usize)>,
+}
+
+/// The time points of a `-m 1` range, `a` or `a-b`.
+fn time_points(tps: &str) -> std::ops::RangeInclusive<usize> {
+    match tps.split_once('-') {
+        Some((lo, hi)) => lo.parse().unwrap()..=hi.parse().unwrap(),
+        None => tps.parse().unwrap()..=tps.parse().unwrap(),
+    }
+}
+
+/// One run of `formula` over `data/Linear/sig.sig` on `input` from stdin,
+/// one worker, `-m 1 -S step` (with `--progress` at step 1). Every verdict
+/// must come once, before the `SETTLED` line that covers its time point.
+pub fn stepped(formula: &str, input: &str, step: &str) -> Stepped {
+    let sig = format!("{}/data/Linear/sig.sig", env!("CARGO_MANIFEST_DIR"));
+    let mut args = vec![formula, "-s", &sig, "-m", "1", "-w", "1", "-S", step];
+    if step == "1" {
+        args.push("--progress");
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_timelymon"))
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("timelymon binary");
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{formula} -S {step}: {}", output.status);
+    let mut run = Stepped { verdicts: Verdicts::new(), read_before: Vec::new() };
+    let mut settled: std::collections::BTreeSet<usize> = Default::default();
+    let mut read = 0;
+    for line in String::from_utf8(output.stdout).unwrap().lines() {
+        if let Some(n) = line.strip_prefix("#progress ") {
+            read = n.trim().parse().unwrap();
+            continue;
+        }
+        let Some((valuation, tps)) = line.split_once(": Time point(s) ") else { continue };
+        if valuation == "SETTLED" {
+            settled.extend(time_points(tps));
+            continue;
+        }
+        for tp in time_points(tps) {
+            assert!(!settled.contains(&tp), "{formula}: {valuation} at {tp} after the SETTLED line covering it");
+            assert!(run.verdicts.insert((tp, valuation.to_string())), "{formula}: {valuation} twice at {tp}");
+            run.read_before.push((tp, valuation.to_string(), read));
+        }
+    }
+    run
+}
+
+/// `formula` on `input` gives `want`, line by line (`-S 1 --progress`) and
+/// in one step (`-S 1000`), and the verdicts in `by` ((tp, valuation, line))
+/// come no later than the step of that input line.
+pub fn check_stepped(formula: &str, input: &str, want: &[(usize, &str)], by: &[(usize, &str, usize)]) {
+    let want: Verdicts = want.iter().map(|(tp, v)| (*tp, v.to_string())).collect();
+    let lines = stepped(formula, input, "1");
+    assert_eq!(lines.verdicts, want, "{formula} -S 1");
+    for (tp, valuation, line) in by {
+        let (_, _, read) = lines.read_before.iter().find(|(t, v, _)| t == tp && v == valuation).unwrap();
+        assert!(*read < *line, "{formula}: {valuation} at {tp} after line {read}, not by line {line}");
+    }
+    assert_eq!(stepped(formula, input, "1000").verdicts, want, "{formula} -S 1000");
+}
+
 /// The verdicts of `-m 1` output by valuation, as merged ranges: a range of
 /// ten billion time points stays one pair.
 pub fn merged_ranges(stdout: &str) -> std::collections::BTreeMap<String, Vec<(usize, usize)>> {

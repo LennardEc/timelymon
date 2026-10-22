@@ -2544,8 +2544,8 @@ fn cleaned_between(script: &[Op], k: usize) -> Vec<Op> {
 /// last step. The clean-ups after the last step drop the parked betas of
 /// SINCE that no alpha stretch places any more, and resolve UNTIL's; behind
 /// the split, the betas just above the end of the alpha run get their
-/// timestamps after the frontier passed the end, and UNTIL [a,b]'s due visit
-/// converts them and holds their verdicts for the flush.
+/// timestamps after the frontier passed the end, and as UNTIL's due visit
+/// keeps the alphas their stretches start at, their timestamps place them.
 fn per_member_scripts(intervals: &[TimeInterval], prior: &[Op]) -> Vec<(TimeInterval, TimestampLookup, Vec<Op>)> {
     let mut scripts = repeated_scripts(intervals, prior);
     let cleaned_after: Vec<_> = scripts
@@ -2964,27 +2964,28 @@ impl PerMemberTimePath for UntilFrom {
 /// released, dropped or converted on its own, each placed record inserted on
 /// its own), which after every step must have emitted the same positions,
 /// keep the same members parked and hold the same verdicts for the flush.
-/// Its walks take parked members off the lists of all four keys, and UNTIL
-/// [a,b]'s due visits convert members and hold their verdicts; on these
-/// scripts UNTIL [a,*)'s visits hold none. That path mirrors the operator's
-/// paths on purpose and must be kept in step with them. The alphas arrive
-/// before any beta, so the alpha path finds no parked beta to release.
+/// Its walks take parked members off the lists of all four keys, and no key
+/// holds a verdict for the flush: every timestamp arrives with a time
+/// message, and behind the split the betas just above the end of the alpha
+/// run get their verdicts from their timestamps. That path mirrors the
+/// operator's paths on purpose and must be kept in step with them. The
+/// alphas arrive before any beta, so the alpha path finds no parked beta to
+/// release.
 #[test]
 fn repeated_betas_keep_their_copies_as_one_by_one() {
     let windows_a_b = A_B_WINDOWS.map(|(a, b)| bounded(a, b));
     let windows_from_a = FROM_A_STARTS.map(unbounded);
     let prior = [Op::Alpha(vec![Multiple(0, 9)]), Op::Alpha(vec![Multiple(11, 13)])];
-    // the verdicts the path one member at a time holds at least
-    for (name, (tally, per_member), min_held) in [
-        ("SINCE [a,b]", repeated_betas_per_member::<SinceBetween>("SINCE", &windows_a_b, &prior), 0),
-        ("SINCE [a,*)", repeated_betas_per_member::<SinceFrom>("SINCE", &windows_from_a, &prior), 0),
-        ("UNTIL [a,b]", repeated_betas_per_member::<UntilBetween>("UNTIL", &windows_a_b, &prior), 100),
-        ("UNTIL [a,*)", repeated_betas_per_member::<UntilFrom>("UNTIL", &windows_from_a, &prior), 0),
+    for (name, (tally, per_member)) in [
+        ("SINCE [a,b]", repeated_betas_per_member::<SinceBetween>("SINCE", &windows_a_b, &prior)),
+        ("SINCE [a,*)", repeated_betas_per_member::<SinceFrom>("SINCE", &windows_from_a, &prior)),
+        ("UNTIL [a,b]", repeated_betas_per_member::<UntilBetween>("UNTIL", &windows_a_b, &prior)),
+        ("UNTIL [a,*)", repeated_betas_per_member::<UntilFrom>("UNTIL", &windows_from_a, &prior)),
     ] {
         eprintln!("{name}, betas twice: {tally:?}, one member at a time: {per_member:?}");
         assert!(tally.emitted > 1_000 && tally.taken.extended > 100 && tally.taken.parked > 1_000, "{name}: {tally:?}");
         let PerMember { emitted, held, walked } = per_member;
-        assert!(emitted > tally.emitted && walked > 100 && held >= min_held, "{name}: one member at a time {per_member:?}, {tally:?}");
+        assert!(emitted > tally.emitted && walked > 100 && held == 0, "{name}: one member at a time {per_member:?}, {tally:?}");
     }
 }
 
