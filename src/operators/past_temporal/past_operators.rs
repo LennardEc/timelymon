@@ -45,14 +45,10 @@ use crate::progress::time_message::TimeMessage;
 use crate::state::agenda::Stale;
 use crate::state::store::{Entry, KeyedStore};
 
-/// The owed hull of a bounded input island under a past window: everything in
-/// `[a, last_tp_with_ts <= ts(b) + window_end]` is undetermined by it (the
-/// EROSION of the composition rule, computed in the timestamp domain through
-/// obs_seq). Unknown dating or an unbounded window degrades to the open island.
-/// Probe the resolved timestamp of `tp`: Some(ts) iff the date record for
-/// `tp` has been delivered (an exact `Literal` segment). The tp-indexed
-/// queries are unusable here: their bin location falls back to the last
-/// segment for unknown tps and returns another tp's timestamp.
+/// The resolved timestamp of `tp`: Some(ts) iff the timestamp of `tp` has
+/// been delivered (an exact `Literal` segment). The tp-indexed queries are
+/// unusable here: their bin location falls back to the last segment for
+/// unknown tps and returns another tp's timestamp.
 pub(crate) fn resolved_ts(obs_seq: &mut ObservationSequence, tp: usize) -> Option<usize> {
     use crate::operators::data_structures::observation_sequence::InfinityIntervals;
     match obs_seq.interval_at(tp) {
@@ -1032,7 +1028,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 let mut hulls = PastHulls::default();
                 let mut owed = OwedSet::default();
 
-                let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
                       (rhs_input, rhs_frontier),
@@ -1245,16 +1240,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // visited key's agenda entry at its slot.
                     due.clean(&all, &mut alphas, &mut obs_seq);
 
-                    notificator.for_each(
-                        &[&time_frontier, &lhs_frontier, &rhs_frontier],
-                        |time, _| {
-                            if let Some((tp, _)) = time.time().bounds() {
-                                held_advance.notified(tp);
-                            }
-                        },
-                    );
-                    // The notification-driven scalar advance is replaced by the
-                    // owed-hull downgrade below.
+                    // Drained for the pointstamps it holds; what the operator may
+                    // still emit is the owed set published below.
+                    notificator.for_each(&[&time_frontier, &lhs_frontier, &rhs_frontier], |_, _| {});
 
                     // Publish the owed HULLS. ALL THREE inputs join the open tail:
                     // this operator parks no arrival mints, and the old comment
@@ -1698,7 +1686,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             "Prev",
             cycle.summary(Input::Data(Port::Alpha)),
             |capability, _| {
-                let mut notifier = NotificatorWithMemory::init();
                 let mut time_notifier: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
                 let mut state_cleaner = TemporalStateCleanerSpecial::init(
@@ -1735,7 +1722,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         state_cleaner.register_time(time.time().clone());
                         if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
                             named.name_range(m.lo, m.hi);
-                            notifier.register_time_points(m.lo, m.hi);
                             time_notifier.notify_at(time.delayed(&TimePoint(m.hi), 0));
                             obs_seq.name(&m);
 
@@ -1775,9 +1761,8 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     data_input.for_each_time(|time, data| {
-                        if let Some((tp, _)) = time.time().bounds() {
+                        if let Some((_, _)) = time.time().bounds() {
                             state_cleaner.register_time(time.time().clone());
-                            notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let vals = betas.upsert(&tuple, || init_overlap_free_past_prev(interval), |pseq, _| {
                                     let (old_min, old_max, old_n) = pseq.min_max_len();
@@ -1939,7 +1924,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             "Once finite",
             cycle.summary(Input::Data(Port::Alpha)),
             move |capability, _info| {
-                let mut notifier = NotificatorWithMemory::init();
                 // Clean-up through due windows (see once_due).
                 let mut due = OnceDue::new(interval);
                 let mut all = TimedView::new();
@@ -1965,8 +1949,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     time_input.for_each_time(|time, data| {
                         due.register_time(time.time());
                         if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
-                            notifier.register_time_points(m.lo, m.hi);
-
                             obs_seq.name(&m);
                             // A timestamp can make window ends known (tp = ts
                             // knows them all from the start).
@@ -2014,7 +1996,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                     data_input.for_each_time(|time, data| {
                         due.register_time(time.time());
-                        if let Some((tp, _)) = time.time().bounds() {
+                        if let Some((_, _)) = time.time().bounds() {
                             // An arrival on a port kept out of the owed set mints
                             // what it can cause for this activation's emissions
                             // (see `CycleInputs::mint`); the downgrade at the end
@@ -2022,7 +2004,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             if let Some(cap) = cycle.mint(Port::Alpha, &time) {
                                 caps.insert(cap);
                             }
-                            notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 // The store files a new key at its slot, and refiles
                                 // an existing one whose slot the insert moved.
@@ -2196,7 +2177,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
             "Once infinite",
             cycle.summary(Input::Data(Port::Alpha)),
             move |capability, _info| {
-                let mut notifier = NotificatorWithMemory::init();
                 // The owed capability set, hulls form: downgraded as the LAST
                 // statement of every activation to the owed set of `PastHulls`
                 // (bounded per-stretch claims plus the open tail over the time
@@ -2220,8 +2200,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
                         if let Some(m) = TimeMessage::read(time.time(), data.flat_map(|d| d.drain(..))) {
-                            notifier.register_time_points(m.lo, m.hi);
-
                             named.name_range(m.lo, m.hi);
                             // The timestamps are needed unconditionally now: the
                             // owed-hull dilation translates island bounds through
@@ -2241,7 +2219,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     });
 
                     data_input.for_each_time(|time, data| {
-                        if let Some((tp, _)) = time.time().bounds() {
+                        if let Some((_, _)) = time.time().bounds() {
                             // An arrival on a port kept out of the owed set mints
                             // what it can cause for this activation's emissions
                             // (see `CycleInputs::mint`); the downgrade at the end
@@ -2249,7 +2227,6 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                             if let Some(cap) = cycle.mint(Port::Alpha, &time) {
                                 caps.insert(cap);
                             }
-                            notifier.register_time_point(tp);
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let vals = betas.upsert(&tuple, || init_overlap_free_past_once(interval), |beta, _| {
                                     beta.set_max_tp(max(named.highest().unwrap_or(0), get_last_elem(&sats)));
