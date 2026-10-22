@@ -216,21 +216,16 @@ pub fn update_time_sats_a_skeleton<Sats, Sat>(
 ) -> Vec<Range<usize>> {
     // Bail when the caller found no alpha interval at/after (past) or
     // at/before (future) the arriving tp (get_suffix/get_prefix == None).
-    // For PARKED betas this skip is complete -- not just an optimization --
-    // under the feeder contract that a tp's timestamp reaches time_input
-    // at-or-before the tp's first data tuple (verify.rs run_once feeds ts
-    // with the first-arriving tuple per tp; bin/main.rs feeds ts directly
-    // before each segment; operators drain time_input before lhs/rhs).
-    // Every output candidate of a parked beta lies inside its contiguous
-    // alpha reach, so all timestamps needed to decide its window are exact
-    // by the time the LAST key event (beta insert or alpha insert) is
-    // processed, and that event's own scan unparks and emits. A time event
-    // beyond the key's alpha region only carries bounds about tps outside
-    // the output range and can never be the sole completer (adjudicated
-    // NOT-A-BUG with differential fuzz + adversarial replays, 2026-07-15).
-    // If a feeder ever delivers timestamps decoupled from (after) first
-    // data, revisit this bail AND the resolved a>0 parked selector in
-    // relevant_range_since_a_b, which excludes the beta's own tp.
+    // The timestamp contract: a time point's data may arrive before its
+    // timestamp, and its timestamp arrives before the time point is
+    // settled. A run or a parked beta decides a position from the
+    // timestamps of the position, inside an alpha stretch, and of a beta
+    // that reaches it through the stretch, right after it (future) or right
+    // before it (past); the time messages for those time points find an
+    // alpha interval and do not bail. A message this skips can only narrow
+    // the bounds of such timestamps while they are unknown, so whatever it
+    // would decide is decided once they arrive, before their time points
+    // are settled.
     let Some(new_interval) = new_interval_op else {
         return Vec::new();
     };
