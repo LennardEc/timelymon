@@ -686,6 +686,11 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut notifier = StampNotifier::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
+                // The rhs frontier alone, read once per activation when the
+                // alphas are released against its settled set, and that set
+                // in the `Intervals` spelling the alpha halves read.
+                let mut beta_view = SettledView::new();
+                let mut beta_settled: Vec<Intervals> = Vec::new();
                 // The keys with parked alphas by their parked intervals, so an
                 // advance of the beta side visits only the keys it releases
                 // (see ParkIndex); `ranges`, `taken` and `visits` are scratch.
@@ -700,13 +705,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
-                    let settled_set: Vec<Intervals> = if set_release {
-                        settled_set_of(rhs_frontier.frontier())
-                    } else {
-                        Vec::new()
-                    };
+                    if set_release {
+                        beta_view.reread([rhs_frontier.frontier()]);
+                        beta_view.intervals_into(&mut beta_settled);
+                    }
+                    let settled_set = beta_settled.as_slice();
                     let tmp_beta_frontier = if set_release {
-                        BetaFrontierInfo::Elapsed(&settled_set)
+                        BetaFrontierInfo::Elapsed(settled_set)
                     } else {
                         beta_frontier_to_info(rhs_frontier.frontier().scalar())
                     };
@@ -766,7 +771,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     let beta_advanced = advance_beta(
                         set_release,
-                        &settled_set,
+                        settled_set,
                         &mut prev_settled,
                         &mut beta_frontier,
                         rhs_frontier.frontier().scalar(),
@@ -786,7 +791,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             &mut alpha_stash,
                             |alpha| alpha,
                             if set_release {
-                                BetaFrontierInfo::Elapsed(&settled_set)
+                                BetaFrontierInfo::Elapsed(settled_set)
                             } else {
                                 beta_frontier
                             },
@@ -835,7 +840,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     if data.at_top() {
                         for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                             let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
-                                BetaFrontierInfo::Elapsed(&settled_set)
+                                BetaFrontierInfo::Elapsed(settled_set)
                             } else {
                                 beta_frontier
                             });
@@ -909,6 +914,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut notificator = StampNotifier::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
+                // The rhs frontier alone and its settled set; see `anti_join`.
+                let mut beta_view = SettledView::new();
+                let mut beta_settled: Vec<Intervals> = Vec::new();
                 let mut lhs_state_cleaner = RelationalStateCleaner::init(
                     option.get_relational_clean_up(),
                     option.get_clean_up_step(),
@@ -932,13 +940,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 move |(lhs_input, lhs_frontier), (rhs_input, rhs_frontier), output| {
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
-                    let settled_set: Vec<Intervals> = if set_release {
-                        settled_set_of(rhs_frontier.frontier())
-                    } else {
-                        Vec::new()
-                    };
+                    if set_release {
+                        beta_view.reread([rhs_frontier.frontier()]);
+                        beta_view.intervals_into(&mut beta_settled);
+                    }
+                    let settled_set = beta_settled.as_slice();
                     let tmp_beta_frontier = if set_release {
-                        BetaFrontierInfo::Elapsed(&settled_set)
+                        BetaFrontierInfo::Elapsed(settled_set)
                     } else {
                         beta_frontier_to_info(rhs_frontier.frontier().scalar())
                     };
@@ -999,7 +1007,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     let beta_advanced = advance_beta(
                         set_release,
-                        &settled_set,
+                        settled_set,
                         &mut prev_settled,
                         &mut beta_frontier,
                         rhs_frontier.frontier().scalar(),
@@ -1019,7 +1027,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                             &mut stash,
                             |(alpha, _)| alpha,
                             if set_release {
-                                BetaFrontierInfo::Elapsed(&settled_set)
+                                BetaFrontierInfo::Elapsed(settled_set)
                             } else {
                                 beta_frontier
                             },
@@ -1066,7 +1074,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     if data.at_top() {
                         for (alpha_key, (alpha, beta)) in stash.iter_mut() {
                             let tmp_res = alpha.unpark_stashed_alphas(if set_release {
-                                BetaFrontierInfo::Elapsed(&settled_set)
+                                BetaFrontierInfo::Elapsed(settled_set)
                             } else {
                                 beta_frontier
                             });
@@ -1503,6 +1511,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut notifier: FrontierNotificator<TDataTime> = FrontierNotificator::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
+                // The rhs frontier alone and its settled set; see `anti_join`.
+                let mut beta_view = SettledView::new();
+                let mut beta_settled: Vec<Intervals> = Vec::new();
                 // The deadlock-safe operands and those the plan puts on the cycle.
                 let mut cycle = CycleInputs::new(CycleOperator::Pointwise, InputSet::DATA, option.cycle_ports());
 
@@ -1528,13 +1539,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
-                    let settled_set: Vec<Intervals> = if set_release {
-                        settled_set_of(rhs_frontier.frontier())
-                    } else {
-                        Vec::new()
-                    };
+                    if set_release {
+                        beta_view.reread([rhs_frontier.frontier()]);
+                        beta_view.intervals_into(&mut beta_settled);
+                    }
+                    let settled_set = beta_settled.as_slice();
                     let tmp_beta_frontier = if set_release {
-                        BetaFrontierInfo::Elapsed(&settled_set)
+                        BetaFrontierInfo::Elapsed(settled_set)
                     } else {
                         beta_frontier_to_info(rhs_frontier.frontier().scalar())
                     };
@@ -1593,9 +1604,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
                     let beta_advanced = if set_release {
-                        let changed = settled_set != prev_settled;
+                        let changed = settled_set != prev_settled.as_slice();
                         if changed {
-                            prev_settled = settled_set.clone();
+                            prev_settled = settled_set.to_vec();
                         }
                         changed
                     } else {
@@ -1604,7 +1615,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     if beta_advanced {
                         for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                             let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
-                                BetaFrontierInfo::Elapsed(&settled_set)
+                                BetaFrontierInfo::Elapsed(settled_set)
                             } else {
                                 beta_frontier
                             });
@@ -1656,7 +1667,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     if data.at_top() {
                         for (alpha_key, anti_sats_alpha) in alpha_stash.iter_mut() {
                             let tmp_res = anti_sats_alpha.unpark_stashed_alphas(if set_release {
-                                BetaFrontierInfo::Elapsed(&settled_set)
+                                BetaFrontierInfo::Elapsed(settled_set)
                             } else {
                                 beta_frontier
                             });
@@ -1812,6 +1823,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                 let mut named: HighWater<TimeInput> = HighWater::default();
                 // The lhs and rhs frontiers, read once per activation.
                 let mut data = SettledView::new();
+                // The rhs frontier alone and its settled set; see `anti_join`.
+                let mut beta_view = SettledView::new();
+                let mut beta_settled: Vec<Intervals> = Vec::new();
                 // The deadlock-safe operands and those the plan puts on the cycle.
                 let mut cycle = CycleInputs::new(CycleOperator::Pointwise, InputSet::DATA, option.cycle_ports());
 
@@ -1832,13 +1846,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     });
                     // The settled set is the COMPLEMENT of the frontier, so it
                     // carries the gaps that `scalar()` throws away.
-                    let settled_set: Vec<Intervals> = if set_release {
-                        settled_set_of(rhs_frontier.frontier())
-                    } else {
-                        Vec::new()
-                    };
+                    if set_release {
+                        beta_view.reread([rhs_frontier.frontier()]);
+                        beta_view.intervals_into(&mut beta_settled);
+                    }
+                    let settled_set = beta_settled.as_slice();
                     let tmp_beta_frontier = if set_release {
-                        BetaFrontierInfo::Elapsed(&settled_set)
+                        BetaFrontierInfo::Elapsed(settled_set)
                     } else {
                         beta_frontier_to_info(rhs_frontier.frontier().scalar())
                     };
@@ -1894,9 +1908,9 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     data.reread([lhs_frontier.frontier(), rhs_frontier.frontier()]);
 
                     let beta_advanced = if set_release {
-                        let changed = settled_set != prev_settled;
+                        let changed = settled_set != prev_settled.as_slice();
                         if changed {
-                            prev_settled = settled_set.clone();
+                            prev_settled = settled_set.to_vec();
                         }
                         changed
                     } else {
@@ -1905,7 +1919,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     if beta_advanced {
                         for (alpha_key, (alpha, beta)) in stash.iter_mut() {
                             let tmp_res = alpha.unpark_stashed_alphas(if set_release {
-                                BetaFrontierInfo::Elapsed(&settled_set)
+                                BetaFrontierInfo::Elapsed(settled_set)
                             } else {
                                 beta_frontier
                             });
@@ -1956,7 +1970,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     if data.at_top() {
                         for (alpha_key, (alpha, beta)) in stash.iter_mut() {
                             let tmp_res = alpha.unpark_stashed_alphas(if set_release {
-                                BetaFrontierInfo::Elapsed(&settled_set)
+                                BetaFrontierInfo::Elapsed(settled_set)
                             } else {
                                 beta_frontier
                             });
@@ -2415,7 +2429,8 @@ pub fn beta_frontier_to_info(frontier: Option<TDataTime>) -> BetaFrontierInfo<'s
         Some(TimePoint(tp)) => ElapsedUpTo(tp - 1),
         // Conservative: an island starting at `lo` settles everything below it,
         // and whatever gaps lie above are simply not claimed here. Callers that
-        // want the gaps use `settled_set_of`.
+        // want the gaps read them from a view of the frontier
+        // (`SettledView::intervals_into`).
         Some(TDataTime::Interval(0, _)) => NoneElapsed,
         Some(TDataTime::Interval(lo, _)) => ElapsedUpTo(lo - 1),
         Some(Top) => AllElapsed,

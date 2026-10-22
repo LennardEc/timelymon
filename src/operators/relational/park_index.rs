@@ -123,7 +123,8 @@ pub(crate) fn released_upto(beta_frontier: BetaFrontierInfo) -> Option<Option<us
 }
 
 /// The ranges of parked positions a change of the settled set from `prev` to
-/// `now` (both from `settled_set_of`) can release: for each stretch that
+/// `now` (both the negated side's settled set as its view spells it,
+/// `SettledView::intervals_into`) can release: for each stretch that
 /// `prev` leaves unsettled and `now` settles part of, from the stretch's first
 /// time point to the last one `now` settles in it.
 ///
