@@ -17,7 +17,7 @@ use timely::progress::frontier::AntichainRef;
 use timely::progress::Timestamp;
 
 use crate::operators;
-use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index, reorder_agg_attributes};
+use crate::operators::aggregation::aggregation::{get_group_by_indices, get_term_index};
 use crate::operators::data_structures::aggregations::aggregation_sequences::group_aggregations_sequence::GroupAggregationSeqs;
 use crate::operators::data_structures::observation_sequence::{InfinityIntervalsReturn, ObservationSequence, TimeSeq};
 use crate::operators::data_structures::overlap_free_partial_sequences::past_since::overlap_free_partial_sequence::{init_overlap_free_partial_since, OverlapFreePartialSequencesPast};
@@ -25,7 +25,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_
 use crate::operators::data_structures::overlap_free_sequences::past_once::overlap_free_sequence::{init_overlap_free_past_once, init_overlap_free_past_prev, OverlapFreeSequencesPast};
 use crate::operators::data_structures::types::CleanUp;
 use crate::operators::data_structures::types::CleanUp::Keep;
-use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys, split_keys_values};
+use crate::operators::non_temporal_shared_functions::{get_common_variables, split_keys};
 use crate::operators::operator_templates::past_operators_template::PastOperatorsTemplate;
 use crate::operators::past_temporal::once_due::{self, OnceDue};
 use crate::operators::past_temporal::since_due::{moved_down, SinceDue};
@@ -35,6 +35,7 @@ use crate::operators::past_temporal::past_shared_functionalities::{
 use crate::operators::skipped_sweep::check_skipped_sweep;
 use crate::operators::temporal_shared_functions::{ranges_to_result, step_selector};
 use crate::core::high_water::{AllInputs, HighWater, TimeInput};
+use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::cycle::{published_floor, CycleInputs, CycleOperator};
 use crate::progress::frontiers::{time_domain_ceiling, Frontiers, Input, InputSet, Port};
@@ -477,6 +478,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         options: OperatorOptions,
     ) -> MonitorReturn<'scope, TDataTime> {
         let rhs_index_location = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone()).1;
+        // The key of a right tuple: its columns at those positions, in their
+        // order; a position past the tuple is left out.
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
 
         // tp = ts: the per-time-message sweep and the agenda that steers it
         // are skipped (see `skipped_sweep`); test builds still run the sweep
@@ -619,8 +623,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 caps.insert(cap);
                             }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let key_assignments =
-                                    split_keys_values(tuple.clone(), &rhs_index_location);
+                                let key_assignments = rhs_key.gather(&tuple);
                                 // The store files a new key, and refiles one whose
                                 // slot the insert moved (insert_betas folds the
                                 // ceiling: a new seq, parked entries).
@@ -715,6 +718,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     ) -> MonitorReturn<'scope, TDataTime> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        // The key of a right tuple: its columns at those positions, in their
+        // order; a position past the tuple is left out.
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
 
         // data structures
         // alpha_tuple -> SatisfactionDs. A window without an end rejects no
@@ -839,8 +845,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 caps.insert(cap);
                             }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let key_assignments =
-                                    split_keys_values(tuple.clone(), &rhs_index_location);
+                                let key_assignments = rhs_key.gather(&tuple);
                                 let vals = alphas.upsert(&key_assignments, || init_overlap_free_partial_since(interval), |pseq, entry| {
                                     let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                     // A new key is filed; a beta moves an existing
@@ -929,6 +934,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        // The key of a right tuple: its columns at those positions, in their
+        // order; a position past the tuple is left out.
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
 
         let mut obs_seq = ObservationSequence::new(options.lookup());
         // tp = ts: the per-time-message sweep and the agenda that steers it
@@ -980,6 +988,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
+        // The group of a tuple: its group-by columns, in the order of
+        // `group_by`; a position past the tuple panics.
+        let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
 
         let output_stream = self.past_ternary_frontier(
             rhs_stream,
@@ -1044,8 +1055,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                                 if lowers {
                                                     due.lower(tuple, &alpha.due_state(Some(&tup)), &mut obs_seq);
                                                 }
-                                                let val_key =
-                                                    reorder_agg_attributes(&tup, &group_by_indices);
+                                                let val_key = group_key.gather(&tup);
                                                 let cst = tup[term_index].clone();
                                                 aggreg
                                                     .entry(val_key)
@@ -1087,8 +1097,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             if lowers && entry == Entry::Existing {
                                                 due.lower(&tuple, &pseq.due_state(Some(&tup)), &mut obs_seq);
                                             }
-                                            let val_key =
-                                                reorder_agg_attributes(&tup, &group_by_indices);
+                                            let val_key = group_key.gather(&tup);
                                             // term_index indexes an RHS-shaped tuple (it is computed
                                             // against rhs_attrs), and the group key on the line above
                                             // already comes from `tup`. `tuple` here is the raw LHS
@@ -1121,8 +1130,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp + off_set), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let key_assignments =
-                                    split_keys_values(tuple.clone(), &rhs_index_location);
+                                let key_assignments = rhs_key.gather(&tuple);
                                 // The store files a new key, and refiles one whose
                                 // slot the insert moved (insert_betas folds the
                                 // ceiling), while `agenda_on`.
@@ -1132,7 +1140,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     // per emission.
                                     let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
                                     if !vals.is_empty() {
-                                        let val_key = reorder_agg_attributes(&tuple, &group_by_indices);
+                                        let val_key = group_key.gather(&tuple);
                                         let cst = tuple[term_index].clone();
                                         aggreg
                                             .entry(val_key)
@@ -1289,6 +1297,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
         group_by: Vec<String>,
     ) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        // The key of a right tuple: its columns at those positions, in their
+        // order; a position past the tuple is left out.
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
 
         let mut obs_seq = ObservationSequence::new(options.lookup().in_trace());
         let agenda_on = !interval.is_infinite();
@@ -1312,6 +1323,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut new_attrs = split_keys(rhs_attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
+        // The group of a tuple: its group-by columns, in the order of
+        // `group_by`; a position past the tuple panics.
+        let group_key = Projection::new(group_by_indices, rhs_attrs.len(), OutOfRange::Panic);
 
         // The deadlock-safe inputs and those on the cycle, the summary of each
         // input and the role of each port: either operand can read the
@@ -1383,10 +1397,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             }
                                             let cst = tup[term_index].clone();
                                             aggreg
-                                                .entry(reorder_agg_attributes(
-                                                    &tup,
-                                                    &group_by_indices,
-                                                ))
+                                                .entry(group_key.gather(&tup))
                                                 .or_insert(GroupAggregationSeqs::init(agg_f))
                                                 .insert(cst, vals);
                                         }
@@ -1434,10 +1445,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                             // lists coincide, which is every pre-existing fixture.
                                             let cst = tup[term_index].clone();
                                             aggreg
-                                                .entry(reorder_agg_attributes(
-                                                    &tup,
-                                                    &group_by_indices,
-                                                ))
+                                                .entry(group_key.gather(&tup))
                                                 .or_insert(GroupAggregationSeqs::init(agg_f))
                                                 .insert(cst, vals);
                                         }
@@ -1467,8 +1475,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 caps.insert(cap);
                             }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let key_assignments =
-                                    split_keys_values(tuple.clone(), &rhs_index_location);
+                                let key_assignments = rhs_key.gather(&tuple);
                                 // The store files a new key, and refiles one whose
                                 // slot the insert moved, while `agenda_on`.
                                 alphas.upsert(&key_assignments, || init_overlap_free_partial_since(interval), |pseq, entry| {
@@ -1479,7 +1486,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     if !vals.is_empty() {
                                         let cst = tuple[term_index].clone();
                                         aggreg
-                                            .entry(reorder_agg_attributes(&tuple, &group_by_indices))
+                                            .entry(group_key.gather(&tuple))
                                             .or_insert(GroupAggregationSeqs::init(agg_f))
                                             .insert(cst, vals);
                                     }
@@ -2312,6 +2319,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
+        // The group of a tuple: its group-by columns, in the order of
+        // `group_by`; a position past the tuple panics.
+        let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
 
         let output_stream = self.binary_frontier(
             time_stream,
@@ -2354,7 +2364,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                         due.touched(tuple, before, beta.as_ref(), &mut obs_seq);
                                     }
                                     if !vals.is_empty() {
-                                        let group = reorder_agg_attributes(tuple, &group_by_indices);
+                                        let group = group_key.gather(tuple);
                                         let seqs = aggreg
                                             .entry(group.clone())
                                             .or_insert(GroupAggregationSeqs::init(agg_f));
@@ -2398,7 +2408,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 if !vals.is_empty() {
                                     aggreg
-                                        .entry(reorder_agg_attributes(&tuple, &group_by_indices))
+                                        .entry(group_key.gather(&tuple))
                                         .or_insert(GroupAggregationSeqs::init(agg_f))
                                         .insert(tuple[term_index].clone(), vals);
                                 }
@@ -2622,6 +2632,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         let mut new_attrs = split_keys(attrs.clone(), &group_by_indices).0;
         new_attrs.insert(0, result_var);
+        // The group of a tuple: its group-by columns, in the order of
+        // `group_by`; a position past the tuple panics.
+        let group_key = Projection::new(group_by_indices, attrs.len(), OutOfRange::Panic);
 
         let output_stream = self.past_binary_frontier(
             time_stream,
@@ -2677,7 +2690,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                     );
                                     if !vals.is_empty() {
                                         aggreg
-                                            .entry(reorder_agg_attributes(tuple, &group_by_indices))
+                                            .entry(group_key.gather(tuple))
                                             .or_insert(GroupAggregationSeqs::init(agg_f))
                                             .insert(tuple[term_index].clone(), vals);
                                     }
@@ -2712,7 +2725,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
                                 if !vals.is_empty() {
                                     aggreg
-                                        .entry(reorder_agg_attributes(&tuple, &group_by_indices))
+                                        .entry(group_key.gather(&tuple))
                                         .or_insert(GroupAggregationSeqs::init(agg_f))
                                         .insert(tuple[term_index].clone(), vals);
                                 }
@@ -2909,6 +2922,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
     ) -> MonitorReturn<'scope, TDataTime> {
         // get the common subset and the location of the key variables in the rhs
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
+        // The key of a right tuple: its columns at those positions, in their
+        // order; a position past the tuple is left out.
+        let rhs_key = Projection::new(rhs_index_location, rhs_attrs.len(), OutOfRange::Skip);
 
         // data structures
         // Every key's state and the agenda of the sweep below, which files the
@@ -3038,8 +3054,7 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                                 caps.insert(cap);
                             }
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let key_assignments =
-                                    split_keys_values(tuple.clone(), &rhs_index_location);
+                                let key_assignments = rhs_key.gather(&tuple);
                                 // The store keeps the agenda in step: a new
                                 // subscriber can lower the key's earliest pending
                                 // time point, or give a key its first.
