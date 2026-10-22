@@ -31,6 +31,7 @@ use crate::core::high_water::{DataInputs, HighWater, TimeInput};
 use crate::core::projection::{OutOfRange, Projection};
 use crate::core::run::Run;
 use crate::progress::frontiers::{Frontiers, InputSet};
+use crate::progress::owed::{OwedSet, RuleFloor};
 use crate::progress::settled::{SettledView, TimedView, TopRule};
 use crate::progress::time_message::TimeMessage;
 use crate::parser::formula_syntax_tree::{AggFunc, Constant};
@@ -181,7 +182,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // The time points the time messages named.
                 let mut named = HighWater::<TimeInput>::default();
-                let mut released_acc: Vec<(usize, usize)> = Vec::new();
+                // What the release has freed, and as the owed set its
+                // complement.
+                let mut rule_floor = RuleFloor::default();
 
                 move |(time_input, time_frontier),
                       (lhs_input, lhs_frontier),
@@ -335,46 +338,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // a position with anything left to emit; the EOS
                     // flush of parked betas runs before this downgrade in the same
                     // activation, under the previous promise, same as the aggregations.
-                    {
-                        // `all` as the due pass read it; the eos comes from the time input.
-                        let rdrained = all.drained();
-                        for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
-                            let Some(a) =
-                                release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
-                            else {
-                                continue;
-                            };
-                            if a > lo {
-                                released_acc.push((lo, a - 1));
-                            }
-                        }
-                        released_acc.sort_unstable();
-                        let mut merged: Vec<(usize, usize)> = Vec::new();
-                        for (lo, hi) in released_acc.drain(..) {
-                            match merged.last_mut() {
-                                Some((_, mh)) if lo <= mh.saturating_add(1) => {
-                                    *mh = (*mh).max(hi)
-                                }
-                                _ => merged.push((lo, hi)),
-                            }
-                        }
-                        released_acc = merged;
-                        let owed = if rdrained {
-                            Vec::new()
-                        } else {
-                            let mut o: Vec<TDataTime> = Vec::new();
-                            let mut cursor = 0usize;
-                            for (lo, hi) in released_acc.iter().copied() {
-                                if lo > cursor {
-                                    o.push(TDataTime::covering(cursor, lo - 1));
-                                }
-                                cursor = cursor.max(hi.saturating_add(1));
-                            }
-                            o.push(TDataTime::open(cursor));
-                            o
-                        };
-                        crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
-                    }
+                    // `all` as the due pass read it; the eos comes from the time input.
+                    rule_floor.absorb(all.cut(named.eos()).settled_stretches(), |hi| {
+                        release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                    });
+                    rule_floor.owed(all.drained()).downgrade(&mut caps);
 
                     #[cfg(debug_assertions)]
                     {
@@ -719,9 +687,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 };
                 // The time points the time messages named.
                 let mut named = HighWater::<TimeInput>::default();
-                // The positions the erosion has released, merged: the owed
-                // set is their complement.
-                let mut released_acc: Vec<(usize, usize)> = Vec::new();
+                // The positions the erosion has released, and as the owed set
+                // their complement.
+                let mut rule_floor = RuleFloor::default();
                 // Highest position released by the [a,∞) gap-based release; a later key can
                 // report a numerically lower gap, so the bound must never move backwards.
                 let mut agg_released_until: Option<usize> = None;
@@ -879,7 +847,6 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // released nothing while the owed set dropped it.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    let mut eroded: Vec<(usize, usize)> = Vec::new();
                     if !interval.is_infinite() {
                         for Run { lo: stretch_lo, hi: stretch_hi } in all.cut(named.eos()).settled_stretches() {
                             let Some(a) =
@@ -897,7 +864,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             &mut results,
                                         )
                                 });
-                                eroded.push((stretch_lo, a - 1));
+                                rule_floor.release(Run::new(stretch_lo, a - 1));
                             }
                         }
                     }
@@ -1149,45 +1116,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     // The owed set as the LAST statement of the activation.
                     if gapped {
-                        let owed: Vec<TDataTime>;
-                        let mut best_effort: Vec<TDataTime> = Vec::new();
                         // Rule floor, as in eventually_agg: the gap-plus-tail
                         // complement of the accumulated entitlement. The
                         // entitlement grows by exactly the stretches the erosion
                         // above released in this activation, so the floor
                         // never passes a position whose verdicts are still
                         // parked.
-                        {
-                            let rdrained = all.drained();
-                            released_acc.append(&mut eroded);
-                            released_acc.sort_unstable();
-                            let mut merged: Vec<(usize, usize)> = Vec::new();
-                            for (lo, hi) in released_acc.drain(..) {
-                                match merged.last_mut() {
-                                    Some((_, mh)) if lo <= mh.saturating_add(1) => {
-                                        *mh = (*mh).max(hi)
-                                    }
-                                    _ => merged.push((lo, hi)),
-                                }
-                            }
-                            released_acc = merged;
-                            owed = if rdrained {
-                                Vec::new()
-                            } else {
-                                let mut o: Vec<TDataTime> = Vec::new();
-                                let mut cursor = 0usize;
-                                for (lo, hi) in released_acc.iter().copied() {
-                                    if lo > cursor {
-                                        o.push(TDataTime::covering(cursor, lo - 1));
-                                    }
-                                    cursor = cursor.max(hi.saturating_add(1));
-                                }
-                                o.push(TDataTime::open(cursor));
-                                o
-                            };
-                            best_effort.clear();
-                        }
-                        crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
+                        rule_floor.owed(all.drained()).downgrade(&mut caps);
                         // Test and checks builds: every parked aggregate lies
                         // under a capability of the operator.
                         #[cfg(any(test, debug_assertions, feature = "checks"))]
@@ -1240,8 +1175,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // Forward-only floor high-water mark; see future_owed_hulls.
                 let mut floor_hwm: usize = 0;
-                // The time and data frontiers, read once per activation.
+                // The time and data frontiers, read once per activation, and
+                // what the operator still owes (`next_owed`).
                 let mut all = TimedView::new();
+                let mut owed = OwedSet::default();
 
                 let mut held_advance = crate::types::HeldCapabilityAdvance::default();
                 move |(data_input, data_frontier), (time_input, time_frontier), output| {
@@ -1384,8 +1321,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     // The owed set of a one-step operator (`next_owed`), read
                     // from `all` as the cleaner and the prune above read it.
-                    let owed = next_owed(&all, &mut floor_hwm);
-                    crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
+                    next_owed(&all, &mut floor_hwm, &mut owed);
+                    owed.downgrade(&mut caps);
                     // Test builds: the held verdicts can still go out.
                     start.check_held_covered(caps.iter().map(|c| c.time()));
                 }
@@ -1444,7 +1381,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // The time points the time messages named.
                 let mut named = HighWater::<TimeInput>::default();
-                let mut released_acc: Vec<(usize, usize)> = Vec::new();
+                // What the release has freed, and as the owed set its
+                // complement.
+                let mut rule_floor = RuleFloor::default();
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -1569,46 +1508,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // drain-synchrony is trivial: everything computed is emitted
                     // in the same activation, so the entitlement never releases
                     // a position with anything left to emit.
-                    {
-                        // `all` as the due pass read it; the eos comes from the time input.
-                        let rdrained = all.drained();
-                        for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
-                            let Some(a) =
-                                release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
-                            else {
-                                continue;
-                            };
-                            if a > lo {
-                                released_acc.push((lo, a - 1));
-                            }
-                        }
-                        released_acc.sort_unstable();
-                        let mut merged: Vec<(usize, usize)> = Vec::new();
-                        for (lo, hi) in released_acc.drain(..) {
-                            match merged.last_mut() {
-                                Some((_, mh)) if lo <= mh.saturating_add(1) => {
-                                    *mh = (*mh).max(hi)
-                                }
-                                _ => merged.push((lo, hi)),
-                            }
-                        }
-                        released_acc = merged;
-                        let owed = if rdrained {
-                            Vec::new()
-                        } else {
-                            let mut o: Vec<TDataTime> = Vec::new();
-                            let mut cursor = 0usize;
-                            for (lo, hi) in released_acc.iter().copied() {
-                                if lo > cursor {
-                                    o.push(TDataTime::covering(cursor, lo - 1));
-                                }
-                                cursor = cursor.max(hi.saturating_add(1));
-                            }
-                            o.push(TDataTime::open(cursor));
-                            o
-                        };
-                        crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
-                    }
+                    // `all` as the due pass read it; the eos comes from the time input.
+                    rule_floor.absorb(all.cut(named.eos()).settled_stretches(), |hi| {
+                        release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                    });
+                    rule_floor.owed(all.drained()).downgrade(&mut caps);
 
                     // Activation-end tripwire: the agenda files every key at its
                     // slot, also once the owed set empties at the end of the
@@ -1825,7 +1729,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 // Monotone accumulated entitlement (rule floor): spans once
                 // released may never be re-claimed, so the complement is
                 // computed against this union, never from scratch.
-                let mut released_acc: Vec<(usize, usize)> = Vec::new();
+                let mut rule_floor = RuleFloor::default();
 
                 move |(time_input, time_frontier), (data_input, data_frontier), output| {
                     time_input.for_each_time(|time, data| {
@@ -2144,61 +2048,25 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // drained the hulls are empty and the set empties itself,
                     // which is what replaces `cap = None`.
                     if gapped {
-                        let owed: Vec<TDataTime>;
-                        let mut best_effort: Vec<TDataTime> = Vec::new();
                         // DEFAULT since the gate-verified flip: the rule floor
                         // (gap-plus-tail complement of accumulated entitlement)
                         // replaces the one-plane walk + drain cap computed
                         // above, which are left in place until the teardown
                         // step and are overwritten here.
-                        {
-                            // `all` as the erosion read it (`gapped` is a finite
-                            // window); the eos comes from the time input.
-                            let rdrained = all.drained();
-                            for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
-                                let Some(a) =
-                                    release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
-                                else {
-                                    continue;
-                                };
-                                if a > lo {
-                                    released_acc.push((lo, a - 1));
-                                }
-                            }
-                            released_acc.sort_unstable();
-                            let mut merged: Vec<(usize, usize)> = Vec::new();
-                            for (lo, hi) in released_acc.drain(..) {
-                                match merged.last_mut() {
-                                    Some((_, mh)) if lo <= mh.saturating_add(1) => {
-                                        *mh = (*mh).max(hi)
-                                    }
-                                    _ => merged.push((lo, hi)),
-                                }
-                            }
-                            released_acc = merged;
-                            // Complement with NO ceiling-bounded piece: gaps
-                            // between accumulated released spans, then ONE open
-                            // tail at the release's end. A ceiling-bounded
-                            // piece merges across the previous antichain's
-                            // partition boundary every activation and is
-                            // unparentable under the single-parent rule; this
-                            // shape shrinks inside its parents by construction.
-                            owed = if rdrained {
-                                Vec::new()
-                            } else {
-                                let mut o: Vec<TDataTime> = Vec::new();
-                                let mut cursor = 0usize;
-                                for (lo, hi) in released_acc.iter().copied() {
-                                    if lo > cursor {
-                                        o.push(TDataTime::covering(cursor, lo - 1));
-                                    }
-                                    cursor = cursor.max(hi.saturating_add(1));
-                                }
-                                o.push(TDataTime::open(cursor));
-                                o
-                            };
-                            best_effort.clear();
-                        }
+                        // `all` as the erosion read it (`gapped` is a finite
+                        // window); the eos comes from the time input.
+                        rule_floor.absorb(all.cut(named.eos()).settled_stretches(), |hi| {
+                            release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                        });
+                        // Complement with NO ceiling-bounded piece: gaps
+                        // between accumulated released spans, then ONE open
+                        // tail at the release's end. A ceiling-bounded
+                        // piece merges across the previous antichain's
+                        // partition boundary every activation and is
+                        // unparentable under the single-parent rule; this
+                        // shape shrinks inside its parents by construction.
+                        // Computed once: the probe reads the set it downgrades to.
+                        let owed = rule_floor.owed(all.drained());
                         // Invariant probe on the published floor: nothing may
                         // remain parked below it.
                         if crate::core::diag::diag().park_probe {
@@ -2207,6 +2075,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 .filter_map(|agg| agg.lowest_pending_tp())
                                 .min();
                             let floor = owed
+                                .guaranteed()
                                 .iter()
                                 .filter_map(|e| e.bounds())
                                 .map(|(lo, _)| lo)
@@ -2214,12 +2083,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             if let (Some(pk), Some(f)) = (parked, floor) {
                                 if pk < f {
                                     eprintln!(
-                                        "[PARK-VIOLATION] parked_min={pk} < published_floor={f} owed={owed:?}"
+                                        "[PARK-VIOLATION] parked_min={pk} < published_floor={f} owed={:?}",
+                                        owed.guaranteed()
                                     );
                                 }
                             }
                         }
-                        crate::types::downgrade_owed_hulls(&mut caps, (owed, best_effort));
+                        owed.downgrade(&mut caps);
                         // Test and checks builds: every parked aggregate lies
                         // under a capability of the operator.
                         #[cfg(any(test, debug_assertions, feature = "checks"))]
@@ -2329,7 +2199,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         Some(capability),
                     )
                 };
-                let mut released_acc: Vec<(usize, usize)> = Vec::new();
+                // Bounded windows: what the release has freed, and as the
+                // owed set its complement.
+                let mut rule_floor = RuleFloor::default();
                 let mut clean_up_notificator: FrontierNotificator<TDataTime> =
                     FrontierNotificator::default();
 
@@ -2593,47 +2465,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // everything the entitlement releases was admitted and
                         // emitted in this activation or earlier -- the drain is
                         // synchronous with the promise by the sweep's own gate.
-                        {
-                            // `all` as the due pass read it; eos fed by the data
-                            // inputs only.
-                            let rdrained = all.drained();
-                            for Run { lo, hi } in all.cut(named.eos()).settled_stretches() {
-                                let Some(a) =
-                                    release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
-                                else {
-                                    continue;
-                                };
-                                if a > lo {
-                                    released_acc.push((lo, a - 1));
-                                }
-                            }
-                            released_acc.sort_unstable();
-                            let mut merged: Vec<(usize, usize)> = Vec::new();
-                            for (lo, hi) in released_acc.drain(..) {
-                                match merged.last_mut() {
-                                    Some((_, mh)) if lo <= mh.saturating_add(1) => {
-                                        *mh = (*mh).max(hi)
-                                    }
-                                    _ => merged.push((lo, hi)),
-                                }
-                            }
-                            released_acc = merged;
-                            let owed = if rdrained {
-                                Vec::new()
-                            } else {
-                                let mut o: Vec<TDataTime> = Vec::new();
-                                let mut cursor = 0usize;
-                                for (lo, hi) in released_acc.iter().copied() {
-                                    if lo > cursor {
-                                        o.push(TDataTime::covering(cursor, lo - 1));
-                                    }
-                                    cursor = cursor.max(hi.saturating_add(1));
-                                }
-                                o.push(TDataTime::open(cursor));
-                                o
-                            };
-                            crate::types::downgrade_owed_hulls(&mut caps, (owed, Vec::new()));
-                        }
+                        // `all` as the due pass read it; eos fed by the data
+                        // inputs only.
+                        rule_floor.absorb(all.cut(named.eos()).settled_stretches(), |hi| {
+                            release_cut_off(hi, interval.get_raw_end(), &mut obs_seq)
+                        });
+                        rule_floor.owed(all.drained()).downgrade(&mut caps);
                     } else {
                         held_advance.apply(cap.as_mut(), settled);
 
@@ -2686,13 +2523,13 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 ///
 /// Read from the raw elements, duplicates dropped, not from the merged live
 /// stretches: `[3, 3]` and `[4, 4]` owe `[2, 3]` and `[3, 4]`, merged they
-/// would owe `[2, 4]`.
-fn next_owed(all: &SettledView, floor_hwm: &mut usize) -> Vec<TDataTime> {
+/// would owe `[2, 4]`. Written into `owed`, which it empties first.
+fn next_owed(all: &SettledView, floor_hwm: &mut usize, owed: &mut OwedSet) {
     let open_floor = all.tail().map(|t| {
         *floor_hwm = t.saturating_sub(1).max(*floor_hwm);
         *floor_hwm
     });
-    let mut owed: Vec<TDataTime> = Vec::new();
+    owed.clear();
     let mut previous: Option<&Run> = None;
     for element in all.stretch_elements() {
         // sorted, so equal elements are adjacent
@@ -2711,11 +2548,12 @@ fn next_owed(all: &SettledView, floor_hwm: &mut usize) -> Vec<TDataTime> {
             continue;
         }
         if lo <= element.hi {
-            owed.push(TDataTime::covering(lo, element.hi));
+            owed.push_guaranteed(TDataTime::covering(lo, element.hi));
         }
     }
-    owed.extend(open_floor.map(TDataTime::open));
-    owed
+    if let Some(floor) = open_floor {
+        owed.push_guaranteed(TDataTime::open(floor));
+    }
 }
 
 /// The time points of a record of NOT UNTIL's operands join `named`. Its
@@ -2835,16 +2673,18 @@ mod next_owed_tests {
     use super::{legacy, next_owed};
     use crate::progress::frontier_domain::antichains;
     use crate::progress::frontiers::{Frontiers, InputSet};
+    use crate::progress::owed::OwedSet;
     use crate::progress::settled::TimedView;
 
     /// The owed set read from the view is the frozen one, element for
     /// element and in order, with the same high-water mark after, over every
     /// pair of data and time frontiers of at most two elements on 0..=6 and
-    /// every mark in 0..8.
+    /// every mark in 0..8. One owed set is reused throughout.
     #[test]
     fn next_owed_is_the_frozen_owed_set() {
         let all_frontiers = antichains(6, 2);
         let mut all = TimedView::new();
+        let mut owed = OwedSet::default();
         for data in &all_frontiers {
             for time in &all_frontiers {
                 let ports = [data.borrow()];
@@ -2852,7 +2692,8 @@ mod next_owed_tests {
                 for hwm in 0..8 {
                     let (mut old_hwm, mut new_hwm) = (hwm, hwm);
                     let want = legacy::next_owed(data.borrow(), time.borrow(), &mut old_hwm);
-                    assert_eq!(next_owed(&all, &mut new_hwm), want, "data {data:?}, time {time:?}, hwm {hwm}");
+                    next_owed(&all, &mut new_hwm, &mut owed);
+                    assert_eq!(owed.guaranteed(), want, "data {data:?}, time {time:?}, hwm {hwm}");
                     assert_eq!(new_hwm, old_hwm);
                 }
             }
