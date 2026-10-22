@@ -13,34 +13,38 @@
 //! the key has subscribers, sends records of alphas where it reads alphas,
 //! and cleans up, under each way of looking timestamps up: the store
 //! (timestamps that do not decrease along the time points, with ties and
-//! jumps, time points never named, messages out of order), the identity with
-//! a kept-history edge, and the identity within a trace named a range at a
-//! time. After every step each instance must hold the reference's state,
-//! field by field, and the step must have emitted the reference's multiset of
+//! jumps, messages out of order), the identity with a kept-history edge, and
+//! the identity within a trace named a range at a time. The scripts that the
+//! tests generate keep the timestamp contract (`contract_breach`): records
+//! and time messages come in any order, a record before the timestamps of
+//! its time points too, and neither a clean-up nor the activation pass of NOT
+//! SINCE and NOT UNTIL settles a time point before its timestamp arrives.
+//! After every step each instance must hold the reference's state, field by
+//! field, and the step must have emitted the reference's multiset of
 //! positions for every subscriber; a clean-up that finishes the key finishes
 //! it in all three. SINCE and UNTIL with a window from a above 0 sweep and
 //! clean up on all three instances as the operator does (their walks are
 //! checked against the walks frozen at the merge, member by member, in
-//! `overlap_free_partial_sequences::parked_tests`), and their exhaustive and
-//! random scripts send a record only at time points named before it
-//! (`named_first`); the betas that the fixed scripts send twice, and the
-//! billion betas, may arrive before their time points are named. The scripts
-//! that send the same betas twice also run, with clean-ups between and after
-//! their time messages, on the time path, the SINCE clean-up and UNTIL's due
-//! visit as these took the parked betas one member at a time
-//! (`PerMemberTimePath`), which mirrors the operator's paths in this file.
+//! `overlap_free_partial_sequences::parked_tests`). The scripts that send the
+//! same betas twice also run, with clean-ups between and after their time
+//! messages, on the time path, the SINCE clean-up and UNTIL's due visit as
+//! these took the parked betas one member at a time (`PerMemberTimePath`),
+//! which mirrors the operator's paths in this file.
 //!
 //! The exhaustive part puts every range and every pair of disjoint ranges on
-//! eight time points between any two time messages of a set of histories;
-//! the random part runs longer scripts on twelve, with clean-ups, and records
-//! whose ranges overlap or do not ascend. The counted steps show that the
-//! scripts take betas in alike runs of every kind the structure has. Fixed
-//! scripts send the same betas twice, and show where an alike run must end.
-//! The parked betas that the time path releases and the clean-up drops an
-//! alike run at a time, and the parked readers that read a timestamp span at
-//! a time, are checked against reading member by member. The last tests take
-//! a range of a billion time points, and release a billion parked betas, in a
-//! few steps.
+//! eight time points between any two time messages of a set of histories,
+//! which leave some time points without a timestamp: each such script is the
+//! start of an input. The random part runs longer scripts on twelve, whose
+//! histories give a timestamp to every time point their records reach, with
+//! clean-ups, a last one that settles every time point, and records whose
+//! ranges overlap or do not ascend (`random_script`). The counted steps show
+//! that the scripts take betas in alike runs of every kind the structure
+//! has. Fixed scripts send the same betas twice, and show where an alike run
+//! must end. The parked betas that the time path releases and the clean-up
+//! drops an alike run at a time, and the parked readers that read a
+//! timestamp span at a time, are checked against reading member by member.
+//! The last tests take a range of a billion time points, and release a
+//! billion parked betas, in a few steps.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -159,9 +163,6 @@ trait Subject: Sized {
     /// nothing more: the scripts send it no alpha and no beta below the
     /// frontier of an earlier clean-up.
     const ALPHAS: bool = false;
-    /// Whether the generated scripts send a record only at time points
-    /// named before it ([`named_first`]).
-    const NAMED_FIRST: bool = false;
     fn fresh(interval: TimeInterval) -> Self;
     /// Runs `f` on the betas of `subscriber` as the range-insert driver
     /// takes them.
@@ -173,8 +174,9 @@ trait Subject: Sized {
     }
     /// The sweep of a time message, as the operator runs it; `reference` for
     /// the instance that takes the per-point path, where the two sweeps
-    /// differ.
-    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool) -> Emitted;
+    /// differ. A sweep that settles time points settles none at or above
+    /// `settle_below`, the lowest time point whose timestamp has not arrived.
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool, settle_below: usize) -> Emitted;
     /// The clean-up below `frontier`, as the operator runs it; `reference`
     /// as for `sweep`.
     fn clean(&mut self, frontier: usize, obs: &mut ObservationSequence, _reference: bool) -> CleanUp {
@@ -249,8 +251,8 @@ trait SubscriberFamily<S> {
     /// A record of alphas; `reference` for the instance on the per-point path.
     fn alphas(s: &mut S, ranges: &[TransmissionRange], obs: &mut ObservationSequence, reference: bool) -> Emitted;
     /// The sweep of the time message `m` over a key whose window is
-    /// `interval`.
-    fn sweep(s: &mut S, interval: TimeInterval, m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted;
+    /// `interval`; `settle_below` as for `Subject::sweep`.
+    fn sweep(s: &mut S, interval: TimeInterval, m: &TimeMessage, obs: &mut ObservationSequence, settle_below: usize) -> Emitted;
     /// `Subject::banded`.
     fn banded(s: &S) -> Option<&dyn Banded>;
     /// `Subject::band_sweep`.
@@ -264,7 +266,9 @@ trait SubscriberFamily<S> {
 /// alphas or betas a message's timestamps reach (`$selector`); NOT SINCE and
 /// NOT UNTIL (`negated`) take one alpha at a time on the per-point path, and
 /// a message runs their activation pass at the cut above the highest time
-/// point with a timestamp.
+/// point with a timestamp, or lower, at the lowest time point whose
+/// timestamp has not arrived: the pass settles no time point before its
+/// timestamp.
 macro_rules! subscriber_family {
     ($marker:ident, $family:ident, |$s:ident, $frontier:ident, $obs:ident| $clean:expr, $($kind:tt)+) => {
         struct $marker;
@@ -298,7 +302,7 @@ macro_rules! subscriber_family {
                 by_valuation(s.insert_alpha(ranges.to_vec(), obs))
             }
 
-            fn sweep(s: &mut S, interval: TimeInterval, m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
+            fn sweep(s: &mut S, interval: TimeInterval, m: &TimeMessage, obs: &mut ObservationSequence, _settle_below: usize) -> Emitted {
                 $selector(m, interval, obs).map_or_else(Vec::new, |relevant| by_valuation(s.insert_time_message(obs, relevant, m)))
             }
 
@@ -324,8 +328,8 @@ macro_rules! subscriber_family {
                 Vec::new()
             }
 
-            fn sweep(s: &mut S, _interval: TimeInterval, _m: &TimeMessage, obs: &mut ObservationSequence) -> Emitted {
-                let settled_below = obs.highest_resolved_tp().map_or(0, |h| h + 1);
+            fn sweep(s: &mut S, _interval: TimeInterval, _m: &TimeMessage, obs: &mut ObservationSequence, settle_below: usize) -> Emitted {
+                let settled_below = obs.highest_resolved_tp().map_or(0, |h| h + 1).min(settle_below);
                 by_valuation(s.compute_sats(&SettledView::scalar(settled_below).cut(settled_below), obs))
             }
 
@@ -394,10 +398,57 @@ enum Path {
     Counted,
 }
 
+/// The time points whose timestamps the time messages of a script have
+/// brought under a lookup: under the store the time points they named, under
+/// the identity within the trace the trace, from the lowest time point named
+/// to the highest, and under the identity every time point.
+struct Arrived {
+    lookup: TimestampLookup,
+    named: RunSet,
+}
+
+impl Arrived {
+    fn new(lookup: TimestampLookup) -> Self {
+        Arrived { lookup, named: RunSet::new() }
+    }
+
+    /// The timestamps that the time messages among `ops` bring.
+    fn after(lookup: TimestampLookup, ops: &[Op]) -> Self {
+        let mut arrived = Arrived::new(lookup);
+        for op in ops {
+            if let Op::Name(lo, hi, _) = op {
+                arrived.name(*lo, *hi);
+            }
+        }
+        arrived
+    }
+
+    /// The time message for `lo..=hi` arrives.
+    fn name(&mut self, lo: usize, hi: usize) {
+        self.named.insert(Run::new(lo, hi));
+    }
+
+    /// The lowest time point whose timestamp has not arrived: nothing at or
+    /// above it may be settled. Under the identity within the trace it is 0
+    /// until the trace reaches 0, then the end of the trace plus one.
+    fn first_missing(&self) -> usize {
+        match self.lookup {
+            TimestampLookup::Given => self.named.first_absent_from(0),
+            TimestampLookup::Identity => usize::MAX,
+            TimestampLookup::IdentityInTrace => match (self.named.as_slice().first(), self.named.as_slice().last()) {
+                (Some(first), Some(last)) if first.lo == 0 => last.hi + 1,
+                _ => 0,
+            },
+        }
+    }
+}
+
 /// One instance of a structure under test.
 struct Instance<S> {
     subject: S,
     obs: ObservationSequence,
+    /// The timestamps the script's time messages have brought so far.
+    arrived: Arrived,
     interval: TimeInterval,
     path: Path,
     /// How the driver took the records' betas (`Path::Counted`).
@@ -407,7 +458,13 @@ struct Instance<S> {
 impl<S: Subject> Instance<S> {
     fn new(lookup: TimestampLookup, interval: TimeInterval, path: Path) -> Self {
         let obs = ObservationSequence::new(lookup);
-        Instance { subject: S::fresh(interval), obs, interval, path, taken: Taken::default() }
+        Instance { subject: S::fresh(interval), obs, arrived: Arrived::new(lookup), interval, path, taken: Taken::default() }
+    }
+
+    /// The time message `m` arrives: its time points have their timestamps.
+    fn name(&mut self, m: &TimeMessage) {
+        self.obs.name(m);
+        self.arrived.name(m.lo, m.hi);
     }
 
     /// One step of a script, on the instance's path.
@@ -415,8 +472,8 @@ impl<S: Subject> Instance<S> {
         match op {
             Op::Name(lo, hi, ts) => {
                 let m = TimeMessage { lo: *lo, hi: *hi, ts: *ts };
-                self.obs.name(&m);
-                self.subject.sweep(&m, &mut self.obs, self.path == Path::PerPoint)
+                self.name(&m);
+                self.subject.sweep(&m, &mut self.obs, self.path == Path::PerPoint, self.arrived.first_missing())
             }
             Op::Raise(tp) => {
                 S::Family::set_max_tp(&mut self.subject, *tp);
@@ -482,16 +539,18 @@ impl Taken {
     }
 }
 
-/// What the scripts of a test did: the positions they emitted, and how the
-/// driver took their betas.
+/// What the scripts of a test did: how many ran, the positions they emitted,
+/// and how the driver took their betas.
 #[derive(Debug, Default)]
 struct Tally {
+    scripts: usize,
     emitted: usize,
     taken: Taken,
 }
 
 impl Tally {
     fn add(&mut self, other: Tally) {
+        self.scripts += other.scripts;
         self.emitted += other.emitted;
         self.taken.add(other.taken);
     }
@@ -527,7 +586,7 @@ fn compare<S: Subject>(name: &str, lookup: TimestampLookup, interval: TimeInterv
             rejected_bands_change_nothing(&mut ranged, m, &ctx);
         }
     }
-    Tally { emitted, taken: counted.taken }
+    Tally { scripts: 1, emitted, taken: counted.taken }
 }
 
 /// The bands `lo..hi` the agenda's rule is checked on: every band on
@@ -573,22 +632,37 @@ fn rejected_bands_change_nothing<S: Subject>(instance: &mut Instance<S>, m: &Tim
     assert_eq!(instance.subject.state(), before, "a rejected band changed the state: {}", ctx());
 }
 
+/// Which time points a random history names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Naming {
+    /// Some: the store leaves about a quarter of them unnamed, and the trace
+    /// may stop growing before it covers them.
+    Some,
+    /// Every time point that the records of a script reach (`reach`): the
+    /// store names each, and the trace grows until it covers them.
+    Every,
+}
+
 /// The time messages of a random history on `0..n`, in the order they
 /// arrive. The store: one time point per message, timestamps that do not
 /// decrease along the time points, with ties and jumps, some time points
-/// never named, neighbours swapped. The identity: ranges named anywhere. The
-/// identity within the trace: a trace grown by ranges below and above where
-/// it started.
-fn history(rng: &mut StdRng, lookup: TimestampLookup, n: usize) -> Vec<Op> {
+/// never named, neighbours swapped. The identity: ranges named anywhere,
+/// every timestamp known from the start. The identity within the trace: a
+/// trace grown by ranges below and above where it started. With
+/// `Naming::Every` the store names, and the trace covers, every time point
+/// of `0..reach(n)`, and the identity's history stays on `0..n`.
+fn history(rng: &mut StdRng, lookup: TimestampLookup, n: usize, naming: Naming) -> Vec<Op> {
+    let every = naming == Naming::Every;
+    let end = if every { reach(n) } else { n };
     let mut out = Vec::new();
     match lookup {
         TimestampLookup::Given => {
             let mut ts = rng.random_range(0..3);
-            for tp in 0..n {
+            for tp in 0..end {
                 if tp > 0 {
                     ts += [0, 0, 1, 1, 2, 3, 7][rng.random_range(0..7)];
                 }
-                if rng.random_bool(0.75) {
+                if every || rng.random_bool(0.75) {
                     out.push(Op::Name(tp, tp, ts));
                 }
             }
@@ -610,19 +684,21 @@ fn history(rng: &mut StdRng, lookup: TimestampLookup, n: usize) -> Vec<Op> {
             let start = rng.random_range(0..n / 2);
             let (mut lo, mut hi) = (start, start + rng.random_range(0..3));
             out.push(Op::Name(lo, hi, lo));
-            while hi + 1 < n || lo > 0 {
-                if lo > 0 && rng.random_bool(0.3) {
+            while hi + 1 < end || lo > 0 {
+                // a trace that covers every time point grows below once it
+                // reaches the top
+                if lo > 0 && (rng.random_bool(0.3) || (every && hi + 1 >= end)) {
                     let to = lo - 1;
                     lo = to.saturating_sub(rng.random_range(0..3));
                     out.push(Op::Name(lo, to, lo));
-                } else if hi + 1 < n {
+                } else if hi + 1 < end {
                     let from = hi + 1;
-                    hi = (from + rng.random_range(0..4)).min(n - 1);
+                    hi = (from + rng.random_range(0..4)).min(end - 1);
                     out.push(Op::Name(from, hi, from));
                 } else {
                     break;
                 }
-                if rng.random_bool(0.25) {
+                if !every && rng.random_bool(0.25) {
                     break;
                 }
             }
@@ -631,13 +707,19 @@ fn history(rng: &mut StdRng, lookup: TimestampLookup, n: usize) -> Vec<Op> {
     out
 }
 
-/// A record's ranges on `0..n + 3` (above the time points named, too): one
-/// range, or two in any order, overlapping now and then (betas that come
-/// twice); single time points now and then.
+/// The end of the time points that the records of a script on `n` time
+/// points reach, which lie above the time points of its history too.
+fn reach(n: usize) -> usize {
+    n + 3
+}
+
+/// A record's ranges on `0..reach(n)`: one range, or two in any order,
+/// overlapping now and then (betas that come twice); single time points now
+/// and then.
 fn record(rng: &mut StdRng, n: usize) -> Vec<TransmissionRange> {
     let range = |rng: &mut StdRng| {
-        let lo = rng.random_range(0..n + 3);
-        let hi = lo + rng.random_range(0..n + 3 - lo);
+        let lo = rng.random_range(0..reach(n));
+        let hi = lo + rng.random_range(0..reach(n) - lo);
         if lo == hi && rng.random_bool(0.5) {
             Single(lo)
         } else {
@@ -662,13 +744,20 @@ fn at_or_above(ranges: &[TransmissionRange], floor: usize) -> Vec<TransmissionRa
         .collect()
 }
 
-/// A random script: the history's messages with records of betas (of a
-/// random subscriber) and of alphas, raises and clean-ups between them, and
-/// twenty more steps after the history ends.
+/// A random script under the timestamp contract: the messages of a history
+/// that gives a timestamp to every time point the records reach
+/// (`Naming::Every`), with records of betas (of a random subscriber) and of
+/// alphas, raises and clean-ups between them, twenty more steps after the
+/// history ends, and a last clean-up that settles every time point. Records
+/// come anywhere, before the timestamps of their time points too; a
+/// clean-up's frontier is capped at the lowest time point whose timestamp
+/// has not arrived. The script is checked against the contract
+/// (`contract_breach`).
 fn random_script<S: Subject>(lookup: TimestampLookup, seed: u64, n: usize) -> Vec<Op> {
     let mut rng = StdRng::seed_from_u64(seed ^ (n as u64) << 32);
-    let mut messages = history(&mut rng, lookup, n).into_iter();
+    let mut messages = history(&mut rng, lookup, n, Naming::Every).into_iter();
     let mut script = Vec::new();
+    let mut arrived = Arrived::new(lookup);
     // the highest time point named so far, which the operator raises a key to
     let mut named = 0;
     // for a key that reads alphas, the highest frontier of a clean-up so far
@@ -678,8 +767,9 @@ fn random_script<S: Subject>(lookup: TimestampLookup, seed: u64, n: usize) -> Ve
         match rng.random_range(0..10) {
             0..=3 => match messages.next() {
                 Some(m) => {
-                    if let Op::Name(_, hi, _) = m {
+                    if let Op::Name(lo, hi, _) = m {
                         named = named.max(hi);
+                        arrived.name(lo, hi);
                     }
                     script.push(m);
                 }
@@ -695,7 +785,7 @@ fn random_script<S: Subject>(lookup: TimestampLookup, seed: u64, n: usize) -> Ve
                 script.push(Op::Data(subscriber, at_or_above(&ranges, floor)));
             }
             _ => {
-                let frontier = rng.random_range(0..n + 1);
+                let frontier = rng.random_range(0..n + 1).min(arrived.first_missing());
                 if S::ALPHAS {
                     floor = floor.max(frontier);
                 }
@@ -706,6 +796,10 @@ fn random_script<S: Subject>(lookup: TimestampLookup, seed: u64, n: usize) -> Ve
             ended += 1;
         }
     }
+    script.push(Op::Clean(reach(n)));
+    if let Some(breach) = contract_breach(lookup, S::ALPHAS, &script, Input::Whole) {
+        panic!("the script of seed {seed} under {lookup:?} breaks the contract, {breach}: {script:?}");
+    }
     script
 }
 
@@ -714,56 +808,72 @@ fn random_scripts<S: Subject>(name: &str, interval: TimeInterval, seeds: Range<u
     let mut tally = Tally::default();
     for lookup in LOOKUPS {
         for seed in seeds.clone() {
-            tally.add(compare::<S>(name, lookup, interval, &named_first::<S>(lookup, random_script::<S>(lookup, seed, n))));
+            tally.add(compare::<S>(name, lookup, interval, &random_script::<S>(lookup, seed, n)));
         }
     }
     tally
 }
 
-/// For a structure whose scripts send a record only at time points named
-/// before it (`Subject::NAMED_FIRST`), `script` with every record cut to
-/// those time points: under the store the time points of the time messages
-/// so far, under the identity within the trace the trace so far; the
-/// identity gives every time point its number. SINCE and UNTIL with a window
-/// from a above 0 sweep a time message on the rule that a time point's
-/// timestamp arrives before any record at it (`update_time_sats_a_skeleton`).
-fn named_first<S: Subject>(lookup: TimestampLookup, script: Vec<Op>) -> Vec<Op> {
-    if !S::NAMED_FIRST || lookup == TimestampLookup::Identity {
-        return script;
-    }
-    let mut named = RunSet::new();
-    let cut = |ranges: &[TransmissionRange], named: &RunSet| -> Vec<TransmissionRange> {
-        let known = |tp: usize| match lookup {
-            TimestampLookup::Given => named.contains(tp),
-            _ => named.as_slice().first().is_some_and(|first| first.lo <= tp) && named.as_slice().last().is_some_and(|last| tp <= last.hi),
-        };
-        let mut out: Vec<Run> = Vec::new();
-        for tp in ranges.iter().filter_map(TransmissionRange::time_points).flat_map(|r| r.lo..=r.hi).filter(|tp| known(*tp)) {
-            match out.last_mut() {
-                Some(last) if last.hi + 1 == tp => last.hi = tp,
-                _ => out.push(Run::point(tp)),
+/// How much of an input a script holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Input {
+    /// All of it: every time point the script uses gets its timestamp.
+    Whole,
+    /// Its start: the timestamps of time points it uses may arrive later.
+    Start,
+}
+
+/// The first breach of the timestamp contract in `script` under `lookup`, if
+/// any: a clean-up that settles a time point whose timestamp has not arrived
+/// (the trace starts at time point 0); for a key that reads alphas
+/// (`alphas`), a record below the frontier of an earlier clean-up (the alpha
+/// floor); and for a whole input, a time point at or below one the script
+/// uses (a record, a raise, the last time point a clean-up settles) that
+/// never gets its timestamp.
+fn contract_breach(lookup: TimestampLookup, alphas: bool, script: &[Op], input: Input) -> Option<String> {
+    let mut arrived = Arrived::new(lookup);
+    let mut floor = 0;
+    // the highest time point the script uses so far
+    let mut used = None;
+    for (step, op) in script.iter().enumerate() {
+        match op {
+            Op::Name(lo, hi, _) => arrived.name(*lo, *hi),
+            Op::Raise(tp) => used = used.max(Some(*tp)),
+            Op::Data(_, ranges) | Op::Alpha(ranges) => {
+                for run in ranges.iter().filter_map(TransmissionRange::time_points) {
+                    if alphas && run.lo < floor {
+                        return Some(format!("step {step} sends a record at {} below the frontier {floor} of a clean-up", run.lo));
+                    }
+                    used = used.max(Some(run.hi));
+                }
+            }
+            Op::Clean(frontier) => {
+                let missing = arrived.first_missing();
+                if *frontier > missing {
+                    return Some(format!("step {step} settles time point {missing} before its timestamp"));
+                }
+                used = used.max(frontier.checked_sub(1));
+                if alphas {
+                    floor = floor.max(*frontier);
+                }
             }
         }
-        out.into_iter().map(TransmissionRange::from).collect()
-    };
-    script
-        .into_iter()
-        .map(|op| match op {
-            Op::Name(lo, hi, ts) => {
-                named.insert(Run::new(lo, hi));
-                Op::Name(lo, hi, ts)
-            }
-            Op::Data(subscriber, ranges) => Op::Data(subscriber, cut(&ranges, &named)),
-            Op::Alpha(ranges) => Op::Alpha(cut(&ranges, &named)),
-            other => other,
-        })
-        .collect()
+    }
+    match used {
+        Some(tp) if input == Input::Whole && arrived.first_missing() <= tp => {
+            Some(format!("time point {} never gets its timestamp", arrived.first_missing()))
+        }
+        _ => None,
+    }
 }
 
 /// Every range and every pair of disjoint ranges on `0..8`, arriving after
 /// each prefix of the messages of a few histories, after prior betas, alphas
 /// and betas of the other subscriber where the structure has them, and now
-/// and then a clean-up.
+/// and then a clean-up, whose frontier is capped at the lowest time point
+/// whose timestamp has not arrived. The histories leave some time points
+/// without a timestamp: each script is the start of an input that keeps the
+/// timestamp contract (`contract_breach`).
 fn exhaustive<S: Subject>(name: &str, interval: TimeInterval, histories: Range<u64>) -> Tally {
     const N: usize = 8;
     let mut records: Vec<Vec<TransmissionRange>> = Vec::new();
@@ -782,7 +892,7 @@ fn exhaustive<S: Subject>(name: &str, interval: TimeInterval, histories: Range<u
     for lookup in LOOKUPS {
         for seed in histories.clone() {
             let mut rng = StdRng::seed_from_u64(seed);
-            let messages = history(&mut rng, lookup, N);
+            let messages = history(&mut rng, lookup, N, Naming::Some);
             let mut prior: Vec<Op> = (0..rng.random_range(0..3)).map(|_| Op::Data(0, record(&mut rng, N))).collect();
             if S::ALPHAS {
                 prior.extend((0..rng.random_range(0..3)).map(|_| Op::Alpha(record(&mut rng, N))));
@@ -791,15 +901,19 @@ fn exhaustive<S: Subject>(name: &str, interval: TimeInterval, histories: Range<u
                 prior.push(Op::Data(S::SUBSCRIBERS - 1, record(&mut rng, N)));
             }
             let clean = rng.random_bool(0.3).then(|| rng.random_range(0..N));
-            let floor = clean.filter(|_| S::ALPHAS).unwrap_or(0);
             for cut in 0..=messages.len() {
+                let clean = clean.map(|frontier| frontier.min(Arrived::after(lookup, &messages[..cut]).first_missing()));
+                let floor = clean.filter(|_| S::ALPHAS).unwrap_or(0);
                 for record in &records {
                     let mut script: Vec<Op> = prior.clone();
                     script.extend(messages[..cut].iter().cloned());
                     script.extend(clean.map(Op::Clean));
                     script.push(Op::Data(0, at_or_above(record, floor)));
                     script.extend(messages[cut..].iter().cloned());
-                    tally.add(compare::<S>(name, lookup, interval, &named_first::<S>(lookup, script)));
+                    if let Some(breach) = contract_breach(lookup, S::ALPHAS, &script, Input::Start) {
+                        panic!("{name} {interval:?} under {lookup:?}: the script breaks the contract, {breach}: {script:?}");
+                    }
+                    tally.add(compare::<S>(name, lookup, interval, &script));
                 }
             }
         }
@@ -1046,7 +1160,7 @@ impl Subject for PrevSatisfactionsGeneral {
         f(&mut NeighbourInsert(self))
     }
 
-    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool) -> Emitted {
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool, _settle_below: usize) -> Emitted {
         let relevant = step_selector(m);
         if !reference {
             return of(0, self.update(obs, relevant));
@@ -1130,7 +1244,7 @@ impl Subject for NextSatisfactionsGeneral {
         f(&mut NeighbourInsert(self))
     }
 
-    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool) -> Emitted {
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool, _settle_below: usize) -> Emitted {
         let relevant = step_selector(m);
         if !reference {
             return of(0, self.update(obs, relevant));
@@ -1182,7 +1296,7 @@ fn next_probe_answers_alike_inside_a_span() {
         for lookup in LOOKUPS {
             for seed in 0..300u64 {
                 let mut rng = StdRng::seed_from_u64(seed);
-                let mut steps = history(&mut rng, lookup, 12);
+                let mut steps = history(&mut rng, lookup, 12, Naming::Some);
                 let at = rng.random_range(0..=steps.len());
                 steps.insert(at, Op::Clean(rng.random_range(0..12)));
                 let mut obs = ObservationSequence::new(lookup);
@@ -1256,7 +1370,7 @@ impl Subject for BetaSatisfaction0 {
         f(self)
     }
 
-    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool) -> Emitted {
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool, _settle_below: usize) -> Emitted {
         match once_message_selector(m, self.interval, obs) {
             Some(relevant) => of(0, self.update(obs, relevant)),
             None => Vec::new(),
@@ -1313,7 +1427,7 @@ impl Subject for BetaSatisfaction0Inf {
         f(self)
     }
 
-    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool) -> Emitted {
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool, _settle_below: usize) -> Emitted {
         match once_message_selector(m, unbounded(0), obs) {
             Some(relevant) => of(0, self.update(obs, relevant)),
             None => Vec::new(),
@@ -1380,7 +1494,7 @@ impl Subject for EventuallyWithin {
         f(self)
     }
 
-    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool) -> Emitted {
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool, _settle_below: usize) -> Emitted {
         match eventually_message_selector(m, self.interval, obs) {
             Some(relevant) => of(0, self.update(obs, relevant)),
             None => Vec::new(),
@@ -1448,7 +1562,7 @@ impl Subject for EventuallyFromZero {
         f(self)
     }
 
-    fn sweep(&mut self, _m: &TimeMessage, _obs: &mut ObservationSequence, _reference: bool) -> Emitted {
+    fn sweep(&mut self, _m: &TimeMessage, _obs: &mut ObservationSequence, _reference: bool, _settle_below: usize) -> Emitted {
         Vec::new()
     }
 
@@ -1474,7 +1588,7 @@ impl Subject for EventuallyFrom {
         f(self)
     }
 
-    fn sweep(&mut self, _m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool) -> Emitted {
+    fn sweep(&mut self, _m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool, _settle_below: usize) -> Emitted {
         of(0, self.update(obs, 0..0))
     }
 
@@ -1549,7 +1663,7 @@ impl Subject for OnceBetween {
         f(self)
     }
 
-    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool) -> Emitted {
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool, _settle_below: usize) -> Emitted {
         let interval = self.interval;
         let Some(relevant) = once_message_selector(m, interval, obs) else {
             return Vec::new();
@@ -1596,7 +1710,7 @@ impl Subject for EventuallyBetween {
         f(self)
     }
 
-    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool) -> Emitted {
+    fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, reference: bool, _settle_below: usize) -> Emitted {
         let interval = self.interval;
         let Some(relevant) = eventually_message_selector(m, interval, obs) else {
             return Vec::new();
@@ -1808,7 +1922,7 @@ fn dead_betas_drop_as_one_by_one() {
         for lookup in LOOKUPS {
             for seed in 0..300u64 {
                 let mut rng = StdRng::seed_from_u64(seed);
-                let mut steps = history(&mut rng, lookup, 12);
+                let mut steps = history(&mut rng, lookup, 12, Naming::Some);
                 let at = rng.random_range(0..=steps.len());
                 steps.insert(at, Op::Clean(rng.random_range(0..12)));
                 let mut obs = ObservationSequence::new(lookup);
@@ -1944,19 +2058,14 @@ fn subscribers<E: std::fmt::Debug>(subscribers: &FastMap<Valuation, E>) -> Strin
 /// A key with subscribers under test, which the operator drives through
 /// `$family`: two subscribers, records of alphas; `$fresh` builds the key,
 /// `$sweeps` gives the window of a key that the operator sweeps on a time
-/// message (none for SINCE and UNTIL [0,*), whose sweeps do nothing),
-/// `$fields` lists its fields besides its alphas and its subscribers, and
-/// `$named_first` (false when left out) is `Subject::NAMED_FIRST`.
+/// message (none for SINCE and UNTIL [0,*), whose sweeps do nothing), and
+/// `$fields` lists its fields besides its alphas and its subscribers.
 macro_rules! subscriber_subject {
     ($structure:ident, $family:ident, $fresh:expr, $sweeps:expr, $fields:expr) => {
-        subscriber_subject!($structure, $family, $fresh, $sweeps, $fields, false);
-    };
-    ($structure:ident, $family:ident, $fresh:expr, $sweeps:expr, $fields:expr, $named_first:expr) => {
         impl Subject for $structure {
             type Family = $family;
             const SUBSCRIBERS: u8 = 2;
             const ALPHAS: bool = true;
-            const NAMED_FIRST: bool = $named_first;
 
             fn fresh(interval: TimeInterval) -> Self {
                 $fresh(interval)
@@ -1970,9 +2079,9 @@ macro_rules! subscriber_subject {
                 $family::alphas(self, ranges, obs, reference)
             }
 
-            fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool) -> Emitted {
+            fn sweep(&mut self, m: &TimeMessage, obs: &mut ObservationSequence, _reference: bool, settle_below: usize) -> Emitted {
                 match $sweeps(&*self) {
-                    Some(interval) => $family::sweep(self, interval, m, obs),
+                    Some(interval) => $family::sweep(self, interval, m, obs, settle_below),
                     None => Vec::new(),
                 }
             }
@@ -2132,16 +2241,14 @@ subscriber_subject!(
     Since,
     |interval| SinceBetween { satisfactions: PartialSequence::empty(), subscribers: FastMap::default(), interval, seq_ceiling: 0 },
     |key: &SinceBetween| Some(key.interval),
-    |key: &SinceBetween| key.seq_ceiling,
-    true
+    |key: &SinceBetween| key.seq_ceiling
 );
 subscriber_subject!(
     SinceFrom,
     Since,
     |interval| SinceFrom { satisfactions: PartialSequence::empty(), subscribers: FastMap::default(), interval },
     |key: &SinceFrom| Some(key.interval),
-    |_: &SinceFrom| (),
-    true
+    |_: &SinceFrom| ()
 );
 // The due visits convert the parked betas whose outcome is final, as under
 // an operator that flushes at the end of the stream.
@@ -2157,8 +2264,7 @@ subscriber_subject!(
         flushes: true
     },
     |key: &UntilBetween| Some(key.interval),
-    |key: &UntilBetween| (key.tp_ceiling, key.resolved.clone()),
-    true
+    |key: &UntilBetween| (key.tp_ceiling, key.resolved.clone())
 );
 subscriber_subject!(
     UntilFrom,
@@ -2171,8 +2277,7 @@ subscriber_subject!(
         flushes: true
     },
     |key: &UntilFrom| Some(key.interval),
-    |key: &UntilFrom| key.resolved.clone(),
-    true
+    |key: &UntilFrom| key.resolved.clone()
 );
 
 /// The windows [a,*) with a above 0 under test.
@@ -2346,7 +2451,7 @@ fn per_member_step<S: PerMemberTimePath>(instance: &mut Instance<S>, op: &Op) ->
     match op {
         Op::Name(lo, hi, ts) => {
             let m = TimeMessage { lo: *lo, hi: *hi, ts: *ts };
-            instance.obs.name(&m);
+            instance.name(&m);
             (per_member_message(&mut instance.subject, &m, &mut instance.obs), 0)
         }
         Op::Clean(frontier) => {
