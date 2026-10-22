@@ -1159,9 +1159,9 @@ pub fn advance_held_tp(cap: &mut timely::dataflow::operators::Capability<TDataTi
 /// are both `f`. That is a structural equivalence, not a contingent one.
 ///
 /// Replaced by `progress::settled::{SettledView, SettledCut}`, and frozen as
-/// their oracle. Its only production readers left are the owed sets of the
-/// three LETPAST relational operators (`from_frontiers` and
-/// `settled_regions`); every other query compiles for the tests only.
+/// their oracle. No production code reads it any more (the owed sets of the
+/// three LETPAST relational operators were the last); every query but
+/// `from_frontiers` and `settled_regions` compiles for the tests only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettledCut {
     /// Bounded live islands, sorted ascending.

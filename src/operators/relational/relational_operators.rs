@@ -195,7 +195,8 @@ pub(crate) fn relational_owed(data: &SettledView, eos: usize) -> Vec<TDataTime> 
 /// something else still to come.
 ///
 /// It owes every time point that is not settled on both inputs (`settled`
-/// lists the settled stretches below the inputs' tail, ascending) and every
+/// gives the settled stretches below the inputs' tail, ascending and maximal:
+/// the view of both inputs cut at the operator's end of stream) and every
 /// time point at which it still holds a parked alpha (`parked`, the alpha
 /// halves of an anti-join; a cross product parks nothing). Never declare
 /// settled what is still parked: a parked alpha is emitted when the negated
@@ -223,7 +224,7 @@ pub(crate) fn relational_owed(data: &SettledView, eos: usize) -> Vec<TDataTime> 
 /// parked alpha.
 pub(crate) fn downgrade_letpast_relational<'a, P>(
     caps: &mut timely::dataflow::operators::CapabilitySet<TDataTime>,
-    settled: &[(usize, usize)],
+    settled: impl IntoIterator<Item = Run>,
     parked: P,
     ceiling: Option<usize>,
     finished: bool,
@@ -251,12 +252,12 @@ pub(crate) fn downgrade_letpast_relational<'a, P>(
 
 /// The owed set of [`downgrade_letpast_relational`], before the downgrade.
 fn letpast_owed<'a>(
-    settled: &[(usize, usize)],
+    settled: impl IntoIterator<Item = Run>,
     parked: impl IntoIterator<Item = &'a dyn AntiSatisfactionSequenceAlpha>,
     ceiling: Option<usize>,
 ) -> Vec<TDataTime> {
     let mut declared = RunSet::new();
-    declared.extend_sorted(settled.iter().map(|&(lo, hi)| Run::new(lo, hi)));
+    declared.extend_sorted(settled);
     // Only a parked time point inside a settled stretch changes anything.
     if let Some(top) = declared.end().checked_sub(1) {
         let mut held = RunSet::new();
@@ -1434,10 +1435,6 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // inputs, the same rule as the anti-joins
                     // (`compl_set (Join a b) = compl_set a INTER compl_set b`;
                     // a cross product is a join on no shared variables).
-                    let rc = crate::types::SettledCut::from_frontiers(
-                        &[_lhs_frontier.frontier(), _rhs_frontier.frontier()],
-                        cp_max_tp.eos(),
-                    );
                     data.reread([_lhs_frontier.frontier(), _rhs_frontier.frontier()]);
                     let drained = data.drained();
                     // Inside a LETPAST cycle a feedback input never drains --
@@ -1450,7 +1447,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         time_domain_ceiling(time_frontier.frontier(), || named.highest());
                     downgrade_letpast_relational(
                         &mut caps,
-                        &rc.settled_regions(),
+                        data.cut(cp_max_tp.eos()).settled_stretches(),
                         std::iter::empty::<&dyn AntiSatisfactionSequenceAlpha>(),
                         ceiling,
                         drained,
@@ -1688,18 +1685,16 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
 
                     // Published as the LAST statement, so every emission above
                     // minted from the pre-downgrade set. With both inputs
-                    // drained the regions cover everything, the complement is
-                    // empty, and the set empties itself -- which is what
-                    // replaces the `cap = None` latch.
-                    let rc = crate::types::SettledCut::from_frontiers(
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        rel_max_tp.eos(),
-                    );
-                    // LETPAST twin. The regions are UNCHANGED: a position is
-                    // settled for an anti-join only when settled on BOTH
-                    // inputs, so dropping the feedback input from the cut
-                    // enlarges the settled set and over-claims (measured: one
-                    // verdict lost against the oracle).
+                    // drained the settled stretches cover everything, the
+                    // complement is empty, and the set empties itself -- which
+                    // is what replaces the `cap = None` latch.
+                    //
+                    // LETPAST twin. The settled stretches are still those of
+                    // `data`, BOTH inputs: a position is settled for an
+                    // anti-join only when settled on both, so dropping the
+                    // feedback input from the view enlarges the settled set
+                    // and over-claims (measured: one verdict lost against the
+                    // oracle).
                     //
                     // What is added is an honest end-of-input signal. An
                     // off-cycle operand is non-circular: once it drains no
@@ -1751,7 +1746,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         time_domain_ceiling(time_frontier.frontier(), || named.highest());
                     downgrade_letpast_relational(
                         &mut caps,
-                        &rc.settled_regions(),
+                        data.cut(rel_max_tp.eos()).settled_stretches(),
                         alpha_stash.values().map(|a| &**a),
                         ceiling,
                         drained || quiescent,
@@ -1984,15 +1979,13 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                     // Owed = complement of the settled INTERSECTION; last
                     // statement, so every emission above minted from the
                     // pre-downgrade set.
-                    let rc = crate::types::SettledCut::from_frontiers(
-                        &[lhs_frontier.frontier(), rhs_frontier.frontier()],
-                        rel_max_tp.eos(),
-                    );
-                    // LETPAST twin. The regions are UNCHANGED: a position is
-                    // settled for an anti-join only when settled on BOTH
-                    // inputs, so dropping the feedback input from the cut
-                    // enlarges the settled set and over-claims (measured: one
-                    // verdict lost against the oracle).
+                    //
+                    // LETPAST twin. The settled stretches are still those of
+                    // `data`, BOTH inputs: a position is settled for an
+                    // anti-join only when settled on both, so dropping the
+                    // feedback input from the view enlarges the settled set
+                    // and over-claims (measured: one verdict lost against the
+                    // oracle).
                     //
                     // What is added is an honest end-of-input signal. An
                     // off-cycle operand is non-circular: once it drains no
@@ -2044,7 +2037,7 @@ impl<'scope> RelationalOperators<'scope, TDataTime> for MonitorStream<'scope, TD
                         time_domain_ceiling(time_frontier.frontier(), || named.highest());
                     downgrade_letpast_relational(
                         &mut caps,
-                        &rc.settled_regions(),
+                        data.cut(rel_max_tp.eos()).settled_stretches(),
                         stash.values().map(|(a, _)| &**a),
                         ceiling,
                         drained || quiescent,
@@ -2955,6 +2948,7 @@ mod letpast_owed_set {
     //! The owed set of the LETPAST relational operators: what is not settled
     //! on both inputs, and every time point at which an alpha is still parked.
     use super::{downgrade_letpast_relational, letpast_owed};
+    use crate::core::run::Run;
     use crate::operators::data_structures::satisfaction_sequence::anti_satisfaction_sequence::{
         init_anti_satisfaction_sequence_alpha, AntiSatisfactionSequenceAlpha,
     };
@@ -2975,7 +2969,7 @@ mod letpast_owed_set {
     }
 
     fn owed(settled: &[(usize, usize)], alphas: &[Box<dyn AntiSatisfactionSequenceAlpha>], ceiling: Option<usize>) -> Vec<TDataTime> {
-        letpast_owed(settled, alphas.iter().map(|a| &**a), ceiling)
+        letpast_owed(settled.iter().map(|&(lo, hi)| Run::new(lo, hi)), alphas.iter().map(|a| &**a), ceiling)
     }
 
     /// With nothing parked the set is the gaps between the settled stretches
@@ -3019,7 +3013,7 @@ mod letpast_owed_set {
     fn an_emptied_owed_set_stays_empty() {
         let mut caps = CapabilitySet::<TDataTime>::new();
         let nothing_parked = std::iter::empty::<&dyn AntiSatisfactionSequenceAlpha>();
-        downgrade_letpast_relational(&mut caps, &[(0, 30)], nothing_parked, Some(35), false);
+        downgrade_letpast_relational(&mut caps, [Run::new(0, 30)], nothing_parked, Some(35), false);
         assert!(caps.is_empty(), "{caps:?}");
     }
 
