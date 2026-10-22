@@ -704,6 +704,21 @@ impl Iterator for TimestampSpans<'_> {
 trait SegmentView {
     fn len(&self) -> usize;
     fn seg(&self, gi: usize) -> InfinityIntervals;
+
+    /// The number of leading segments that satisfy `pred`, which holds on a
+    /// prefix of them (as `slice::partition_point`).
+    fn partition_point(&self, pred: impl Fn(&InfinityIntervals) -> bool) -> usize {
+        let (mut lo, mut hi) = (0, self.len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if pred(&self.seg(mid)) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
 }
 
 /// `IdentityInTrace` in closed form: the segments of the store fed
@@ -1267,6 +1282,15 @@ fn ts_max(seg: &InfinityIntervals) -> usize {
     }
 }
 
+/// The lowest timestamp the time points of a segment can have: a
+/// `Literal`'s own, and the lower bound of a gap's or of the time points
+/// above the last known one.
+fn ts_min(seg: &InfinityIntervals) -> usize {
+    match *seg {
+        Literal(_, ts) | Interval(_, _, ts, _) | InfInterval(_, ts) => ts,
+    }
+}
+
 /// A (chunk index, offset within chunk) position. Ordered lexicographically,
 /// which coincides with the global segment order because chunks are non-empty.
 type Pos = (usize, usize);
@@ -1426,11 +1450,6 @@ impl ObservationSequence {
             // under both identities every timestamp from the kept history up
             // is some time point's, now or once the trace reaches it
             return false;
-        }
-        fn ts_min(seg: &InfinityIntervals) -> usize {
-            match *seg {
-                Literal(_, ts) | Interval(_, _, ts, _) | InfInterval(_, ts) => ts,
-            }
         }
         // the first segment whose timestamps reach the window (the trailing
         // sentinel always does), and the one before it
@@ -1869,116 +1888,25 @@ fn lower_bound_on(view: &impl SegmentView, ts: usize) -> InfinityIntervalsReturn
     }
 }
 
-/// `associated_upper_bound_ts` on `view`.
+/// `associated_upper_bound_ts` on `view`: the greatest time point with a
+/// delivered timestamp at most `ts`, whatever time points without one lie
+/// among those that share its timestamp. The lowest timestamp a segment's
+/// time points can have rises along the segments, so the segments that can
+/// hold `ts` or less are a prefix; the answer is the last `Literal` in it,
+/// and every `Literal` after it has a timestamp above `ts`. Advancing from
+/// the binary search's landing instead stopped at the first gap inside a run
+/// of equal timestamps, and a landing on that gap read the run below it
+/// only: the answer fell short of the run's last time point, and UNTIL
+/// [a,*) gave a beta a window that ended too early and dropped its verdict.
 fn upper_bound_on(view: &impl SegmentView, ts: usize) -> InfinityIntervalsReturn {
-    let ind = find_index_ts_g(view, ts).unwrap_or(0);
-    match view.seg(ind) {
-        Literal(a, b) => {
-            if ts >= b {
-                // Exact hit: the binary search may land on any Literal of a
-                // run of equal timestamps; the upper bound is the greatest
-                // resolved tp with ts(tp) <= ts, so advance over the run.
-                let mut best = a;
-                let mut i = ind + 1;
-                while i < view.len() {
-                    if let Literal(a2, b2) = view.seg(i) {
-                        if b2 <= ts {
-                            best = a2;
-                            i += 1;
-                            continue;
-                        }
-                    }
-                    break;
-                }
-                InfinityIntervalsReturn::Literal(best)
-            } else if ind > 0 {
-                // `ts` absent from the trace (tie/jump hole): the insertion
-                // point is the first Literal above `ts`; fall back to the
-                // predecessor, mirroring the Interval/InfInterval arms.
-                if let Literal(a2, b2) = view.seg(ind - 1) {
-                    if ts >= b2 {
-                        InfinityIntervalsReturn::Literal(a2)
-                    } else {
-                        Empty
-                    }
-                } else {
-                    Empty
-                }
-            } else {
-                Empty
-            }
-        }
-        Interval(_, _, low_ts, up_ts) => {
-            if ts == low_ts {
-                let mut bound_tp: Option<usize> = None;
-                for i in (0..ind + 1).rev() {
-                    let tmp = view.seg(i);
-                    if compare_ts(&tmp, ts) == 0 {
-                        if let Literal(a, _) = tmp {
-                            bound_tp = Some(a);
-                            break;
-                        }
-                    } else {
-                        break;
-                    }
-                }
-
-                if let Some(b_tp) = bound_tp {
-                    InfinityIntervalsReturn::Literal(b_tp)
-                } else {
-                    Empty
-                }
-            } else if ts == up_ts {
-                // The gap ends at a run of tps dated `ts`: the bound is the
-                // LAST of them, as in the Literal arm, not the first.
-                let mut bound_tp: Option<usize> = None;
-                for i in ind + 1..view.len() {
-                    if compare_ts(&view.seg(i), ts) == 0 {
-                        if let Literal(a, _) = view.seg(i) {
-                            bound_tp = Some(a);
-                        }
-                    } else {
-                        break;
-                    }
-                }
-
-                if let Some(b_tp) = bound_tp {
-                    InfinityIntervalsReturn::Literal(b_tp)
-                } else {
-                    Empty
-                }
-            } else {
-                if ind == 0 {
-                    Empty
-                } else {
-                    if let Literal(a, b) = view.seg(ind - 1) {
-                        if ts >= b {
-                            InfinityIntervalsReturn::Literal(a)
-                        } else {
-                            Empty
-                        }
-                    } else {
-                        Empty
-                    }
-                }
-            }
-        }
-        InfInterval(_, _) => {
-            if ind == 0 {
-                Empty
-            } else {
-                if let Literal(a, b) = view.seg(ind - 1) {
-                    if ts >= b {
-                        InfinityIntervalsReturn::Literal(a)
-                    } else {
-                        Empty
-                    }
-                } else {
-                    Empty
-                }
-            }
-        }
-    }
+    let end = view.partition_point(|seg| ts_min(seg) <= ts);
+    (0..end)
+        .rev()
+        .find_map(|gi| match view.seg(gi) {
+            Literal(tp, _) => Some(InfinityIntervalsReturn::Literal(tp)),
+            _ => None,
+        })
+        .unwrap_or(Empty)
 }
 
 impl TimeSeq for ObservationSequence {
@@ -2643,110 +2571,16 @@ pub(crate) mod flat_oracle {
         }
 
         fn associated_upper_bound_ts(&mut self, ts: usize) -> InfinityIntervalsReturn {
-            let ind = find_index_ts(&self.observations, ts).unwrap_or(0);
-            return match self.observations[ind] {
-                Literal(a, b) => {
-                    if ts >= b {
-                        // Exact hit: advance over a run of equal timestamps to the
-                        // greatest resolved tp with ts(tp) <= ts (mirrors chunked impl).
-                        let mut best = a;
-                        let mut i = ind + 1;
-                        while i < self.observations.len() {
-                            if let Literal(a2, b2) = self.observations[i] {
-                                if b2 <= ts {
-                                    best = a2;
-                                    i += 1;
-                                    continue;
-                                }
-                            }
-                            break;
-                        }
-                        InfinityIntervalsReturn::Literal(best)
-                    } else if ind > 0 {
-                        // ts-hole: fall back to the predecessor Literal (mirrors chunked impl).
-                        if let Literal(a2, b2) = self.observations[ind - 1] {
-                            if ts >= b2 {
-                                InfinityIntervalsReturn::Literal(a2)
-                            } else {
-                                Empty
-                            }
-                        } else {
-                            Empty
-                        }
-                    } else {
-                        Empty
-                    }
-                }
-                Interval(_, _, low_ts, up_ts) => {
-                    if ts == low_ts {
-                        let mut bound_tp: Option<usize> = None;
-                        for i in (0..ind + 1).rev() {
-                            let tmp = self.observations[i];
-                            if compare_ts(&tmp, ts) == 0 {
-                                if let Literal(a, _) = tmp {
-                                    bound_tp = Some(a);
-                                    break;
-                                }
-                            } else {
-                                break;
-                            }
-                        }
-
-                        if let Some(b_tp) = bound_tp {
-                            InfinityIntervalsReturn::Literal(b_tp)
-                        } else {
-                            Empty
-                        }
-                    } else if ts == up_ts {
-                        // The last tp of the run dated `ts` (mirrors chunked impl).
-                        let mut bound_tp: Option<usize> = None;
-                        for i in ind + 1..self.observations.len() {
-                            if compare_ts(&self.observations[i], ts) == 0 {
-                                if let Literal(a, _) = self.observations[i] {
-                                    bound_tp = Some(a);
-                                }
-                            } else {
-                                break;
-                            }
-                        }
-
-                        if let Some(b_tp) = bound_tp {
-                            InfinityIntervalsReturn::Literal(b_tp)
-                        } else {
-                            Empty
-                        }
-                    } else {
-                        if ind == 0 {
-                            Empty
-                        } else {
-                            if let Literal(a, b) = self.observations[ind - 1] {
-                                if ts >= b {
-                                    InfinityIntervalsReturn::Literal(a)
-                                } else {
-                                    Empty
-                                }
-                            } else {
-                                Empty
-                            }
-                        }
-                    }
-                }
-                InfInterval(_, _) => {
-                    if ind == 0 {
-                        Empty
-                    } else {
-                        if let Literal(a, b) = self.observations[ind - 1] {
-                            if ts >= b {
-                                InfinityIntervalsReturn::Literal(a)
-                            } else {
-                                Empty
-                            }
-                        } else {
-                            Empty
-                        }
-                    }
-                }
-            };
+            // The rule read off every segment, not the chunked store's search:
+            // the greatest time point with a delivered timestamp at most `ts`.
+            self.observations
+                .iter()
+                .filter_map(|seg| match *seg {
+                    Literal(tp, t) if t <= ts => Some(InfinityIntervalsReturn::Literal(tp)),
+                    _ => None,
+                })
+                .last()
+                .unwrap_or(Empty)
         }
 
         fn range_query(&mut self, low: usize, up: usize) -> Vec<InfinityIntervals> {
@@ -2961,6 +2795,43 @@ mod chunked_differential_tests {
         flat.insert(0, 0);
         assert_eq!(chunked.associated_upper_bound_ts(6), InfinityIntervalsReturn::Literal(10));
         assert_eq!(flat.associated_upper_bound_ts(6), InfinityIntervalsReturn::Literal(10));
+    }
+
+    /// A run of equal timestamps with a time point inside it whose timestamp
+    /// is not delivered yet (233, 235 and 236 at 317 with 234 held, as on
+    /// data/OpenBugs/t11_rand.csv at two workers): the upper-bound time point
+    /// of 317 is the greatest time point with a delivered timestamp at most
+    /// 317, the run's last, 236, wherever the binary search lands in the run,
+    /// and it stays 236 once 234's timestamp arrives. Under both landings
+    /// below it was 233: advancing from 233 stopped at 234, and the gap at 234
+    /// read the run below it only. UNTIL [2,*) then gave a beta at 237 the
+    /// window [0, 233] and dropped its verdict.
+    #[test]
+    fn upper_bound_is_the_last_delivered_time_point_of_an_equal_timestamp_run() {
+        let run = [(233, 317), (235, 317), (236, 317)];
+        // the timestamps delivered below the run, and the segment the binary
+        // search for 317 lands on
+        let landings = [
+            (vec![], Interval(234, 234, 317, 317)),
+            (vec![(230, 300), (231, 310), (232, 316)], Literal(233, 317)),
+        ];
+        for (below, landing) in landings {
+            let mut chunked = ObservationSequence::init();
+            let mut flat = FlatObs::init();
+            for (tp, ts) in below.into_iter().chain(run) {
+                chunked.insert(tp, ts);
+                flat.insert(tp, ts);
+            }
+            let at = find_index_ts(&flat.observations, 317).expect("the run holds 317");
+            assert_eq!(flat.observations[at], landing);
+            let last = InfinityIntervalsReturn::Literal(236);
+            assert_eq!(chunked.associated_upper_bound_ts(317), last, "landing on {landing:?}");
+            assert_eq!(flat.associated_upper_bound_ts(317), last, "landing on {landing:?}");
+            chunked.insert(234, 317);
+            flat.insert(234, 317);
+            assert_eq!(chunked.associated_upper_bound_ts(317), last, "234 delivered");
+            assert_eq!(flat.associated_upper_bound_ts(317), last, "234 delivered");
+        }
     }
 
     #[test]
