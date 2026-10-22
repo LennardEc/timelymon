@@ -2119,4 +2119,77 @@ mod test {
         }
         assert_eq!(got, expected, "verdicts of ONCE [1,3] by arithmetic over a trace ending at {last}");
     }
+
+    /// A window starting at 0 off the LETPAST cycle owes what its operand
+    /// port still holds: the port joins the owed open tail, so a beta that
+    /// arrives there goes out under a capability covering the time points it
+    /// reaches. Here the time input has named and settled 0..=9 while the
+    /// operand still holds every time point from 2 up, as a lagging operator
+    /// upstream does (a future window waiting for its lookahead, an anti-join
+    /// waiting for its negated side), and then gives its beta at 2: ONCE [0,3]
+    /// gives verdicts at 2..=5, each in a batch whose time covers its own time
+    /// point. Before, the port was left out of the owed tail and an arrival
+    /// there minted only its own time point, so the verdicts at 3..=5 went
+    /// out relabelled to the open capability at 10; above one worker a
+    /// consumer could settle 3..=5 before that batch arrived.
+    #[test]
+    fn a_window_from_zero_owes_what_its_operand_port_holds() {
+        use crate::types::TransmissionRange::Single;
+        use crate::types::TransmissionType;
+        use std::collections::BTreeSet;
+
+        let attrs: Vec<String> = vec!["x0".into(), "x1".into()];
+        let (send, recv) = std::sync::mpsc::channel();
+        let send = std::sync::Arc::new(std::sync::Mutex::new(send));
+        timely::execute(timely::Config::process(1), move |worker| {
+            let send = send.lock().unwrap().clone();
+            let ((mut data_in, cap_data), (mut time_in, cap_time)) = worker.dataflow::<TDataTime, _, _>(|scope| {
+                let (time_input, time_stream) = scope.new_unordered_input::<usize>();
+                let (data_input, data_stream) = scope.new_unordered_input::<TransmissionType>();
+                data_stream
+                    .distribute(LHS, Temporal, DistributeOperatorType::Other, &attrs, &vec![])
+                    .once_finite(time_stream.broadcast(), &attrs, TimeInterval::new(0, TS::new(3)), default_options())
+                    .1
+                    .capture_into(send);
+                (data_input, time_input)
+            });
+            // The operand holds every time point from 2 up.
+            let operand = cap_data.delayed(&TDataTime::open(2));
+            drop(cap_data);
+            let mut clock = cap_time;
+            for tp in 0..10 {
+                time_in.activate().session(&clock.delayed(&TimePoint(tp))).give(tp);
+                clock.downgrade(&TDataTime::open(tp + 1));
+                worker.step();
+            }
+            for _ in 0..3 {
+                worker.step();
+            }
+            data_in.activate().session(&operand.delayed(&TimePoint(2))).give((vec![Int(2), Int(0)], vec![Single(2)]));
+            for _ in 0..3 {
+                worker.step();
+            }
+            drop(operand);
+            drop(clock);
+            for _ in 0..3 {
+                worker.step();
+            }
+        })
+        .unwrap();
+
+        let mut got: BTreeSet<(usize, Vec<Constant>)> = BTreeSet::new();
+        for event in recv {
+            if let Event::Messages(time, data) = event {
+                let (lo, hi) = time.bounds().expect("a batch under Top");
+                for (val, tps) in data {
+                    for tp in flatten_transmission_ranges(tps) {
+                        assert!(lo <= tp && tp <= hi, "the verdict at {tp} went out under {time:?}");
+                        got.insert((tp, val.clone()));
+                    }
+                }
+            }
+        }
+        let expected: BTreeSet<(usize, Vec<Constant>)> = (2..=5).map(|tp| (tp, vec![Int(2), Int(0)])).collect();
+        assert_eq!(got, expected, "verdicts of ONCE [0,3] over the late beta");
+    }
 }

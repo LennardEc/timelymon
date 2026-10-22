@@ -671,10 +671,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // waiting on the loop's own output deadlocks the loop. Their
                     // bounded elements are still claimed, and their
                     // same-activation emissions are covered by the arrival
-                    // mints. Off the cycle, with a window starting at 1 or
-                    // later, every input joins the open tail, so the owed set
-                    // covers each arrival and no mint is needed: that is what
-                    // makes the `Never` summary safe.
+                    // mints. Off the cycle every input joins the open tail, so
+                    // the owed set covers each arrival and no mint is needed:
+                    // that is what makes the `Never` summary of a window
+                    // starting at 1 or later safe.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
                         owed_hulls(
@@ -889,10 +889,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // waiting on the loop's own output deadlocks the loop. Their
                     // bounded elements are still claimed, and their
                     // same-activation emissions are covered by the arrival
-                    // mints. Off the cycle, with a window starting at 1 or
-                    // later, every input joins the open tail, so the owed set
-                    // covers each arrival and no mint is needed: that is what
-                    // makes the `Never` summary safe.
+                    // mints. Off the cycle every input joins the open tail, so
+                    // the owed set covers each arrival and no mint is needed:
+                    // that is what makes the `Never` summary of a window
+                    // starting at 1 or later safe.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
                         owed_hulls(
@@ -2076,10 +2076,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // the owed set does not cover (`CycleInputs`): on the
                     // LETPAST cycle a tail waiting on the loop's own output
                     // deadlocks the loop. Its arrivals are covered by the
-                    // mints in the data input block. Off the cycle, with a
-                    // window starting at 1 or later, the data port joins the
-                    // tail, so the owed set covers every arrival and no mint is
-                    // needed: that is what makes the `Never` summary safe.
+                    // mints in the data input block. Off the cycle the data
+                    // port joins the tail, so the owed set covers every arrival
+                    // and no mint is needed: that is what makes the `Never`
+                    // summary of a window starting at 1 or later safe.
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
                         owed_hulls(
@@ -2271,10 +2271,10 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // the owed set does not cover (`CycleInputs`): on the
                     // LETPAST cycle a tail waiting on the loop's own output
                     // deadlocks the loop. Its arrivals are covered by the
-                    // mints in the data input block. Off the cycle, with a
-                    // window starting at 1 or later, the data port joins the
-                    // tail, so the owed set covers every arrival and no mint is
-                    // needed: that is what makes the `Never` summary safe.
+                    // mints in the data input block. Off the cycle the data
+                    // port joins the tail, so the owed set covers every arrival
+                    // and no mint is needed: that is what makes the `Never`
+                    // summary of a window starting at 1 or later safe.
                     let ports = [data_frontier.frontier()];
                     crate::types::downgrade_owed_hulls(
                         &mut caps,
@@ -2972,9 +2972,9 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
 
         // The summary of each input and the role of each port, from where the
         // plan puts the LETPAST feedback; see the note on `once_finite`. Off
-        // the cycle, with a window starting at 1 or later, every input joins
-        // the owed open tail, which covers each arrival and makes the `Never`
-        // summary safe. On it, a right operand that reads the feedback is kept
+        // the cycle every input joins the owed open tail, which covers each
+        // arrival and makes the `Never` summary of a window starting at 1 or
+        // later safe. On it, a right operand that reads the feedback is kept
         // out of the tail, since a tail waiting on the loop's own output is a
         // deadlock (the owed floor becomes the minimum of the time input, the
         // left operand and this operator's own output raised by `By(1)`, and
@@ -3196,11 +3196,11 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                     // Last statement on purpose: every emission above minted
                     // from the pre-downgrade set. None (no floors anywhere)
                     // empties the set and closes the output frontier.
-                    // Publish the owed HULLS. Off the cycle, with a window
-                    // starting at 1 or later, NO input is left out of the open
-                    // tail: this operator then parks no arrival mints, and its
-                    // immediate beta emissions are covered precisely BY keeping
-                    // the rhs floor in the tail. Every input therefore
+                    // Publish the owed HULLS. Off the cycle NO input is left
+                    // out of the open tail: this operator then parks no arrival
+                    // mints, and its immediate beta emissions are covered
+                    // precisely BY keeping the rhs floor in the tail. Every
+                    // input therefore
                     // contributes guaranteed claims, and with no live stretch
                     // anywhere this is exactly the three-input settled floor. A
                     // port the owed set does not cover (`CycleInputs`)
