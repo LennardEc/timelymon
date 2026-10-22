@@ -3041,12 +3041,15 @@ mod letpast_owed_set {
     /// set was asked for `open(31)`. An emptied set stays empty.
     ///
     /// An empty capability set cannot hold anything in any build, so what
-    /// fails without the rule is the lost-claim report of
-    /// `OwedSet::downgrade`, a debug assertion: the test runs in debug
-    /// builds only. The premise, that the set would have owed `open(31)`,
-    /// holds in every build.
+    /// fails without the rule is the lost-claim check of
+    /// `OwedSet::downgrade`, which debug and checks builds run: the test runs
+    /// in those builds only. The premise, that the set would have owed
+    /// `open(31)`, holds in every build.
     #[test]
-    #[cfg_attr(not(debug_assertions), ignore = "what it guards is a debug assertion of OwedSet::downgrade")]
+    #[cfg_attr(
+        not(any(debug_assertions, feature = "checks")),
+        ignore = "what it guards is the lost-claim check of debug and checks builds in OwedSet::downgrade"
+    )]
     fn an_emptied_owed_set_stays_empty() {
         assert_eq!(owed(&[(0, 30)], &[], Some(35)), vec![TDataTime::open(31)]);
         let mut caps = CapabilitySet::<TDataTime>::new();

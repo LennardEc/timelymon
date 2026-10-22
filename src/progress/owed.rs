@@ -20,10 +20,10 @@ use timely::order::PartialOrder;
 ///
 /// Guaranteed elements are clipped to what the set can still hold
 /// (`types::clip_to_held`), never dropped silently: one with nothing left to
-/// clip to is a lost claim, which debug builds report ("owed element .. has
-/// no covering parent"). Best-effort elements (claims on a port whose
-/// arrivals mint a capability of their own) are kept only where a held
-/// capability parents them. The buffers are reused, so an operator that
+/// clip to is a lost claim, which debug and checks builds refuse ("owed
+/// element .. has no covering parent"). Best-effort elements (claims on a
+/// port whose arrivals mint a capability of their own) are kept only where a
+/// held capability parents them. The buffers are reused, so an operator that
 /// keeps its set allocates nothing once warm.
 #[derive(Clone, Debug, Default)]
 pub struct OwedSet {
@@ -107,21 +107,24 @@ impl OwedSet {
     }
 
     /// Downgrades `caps` to the set ([`target`](Self::target)) and empties
-    /// the set. Debug builds report a guaranteed element with nothing left to
-    /// clip to.
+    /// the set. Debug and checks builds panic on a guaranteed element with
+    /// nothing left to clip to; release builds leave it out.
     pub fn downgrade(&mut self, caps: &mut CapabilitySet<TDataTime>) {
         let mut current = std::mem::take(&mut self.current);
         current.clear();
         current.extend(caps.iter().map(|c| c.time().clone()));
         let (_, lost) = self.target(&current);
         // A GUARANTEED element with nothing left to clip to is a LOST claim:
-        // any output later computed inside it becomes unmintable. Loud in
-        // debug so holes surface.
-        debug_assert!(
-            lost == 0,
-            "owed element {:?} has no covering parent in caps {current:?}",
-            self.guaranteed.iter().find(|el| clip_to_held(&current, el).is_none()).unwrap()
-        );
+        // any output later computed inside it becomes unmintable. Debug and
+        // checks builds refuse it, so that holes surface wherever the checks
+        // build runs.
+        if cfg!(any(debug_assertions, feature = "checks")) {
+            assert!(
+                lost == 0,
+                "owed element {:?} has no covering parent in caps {current:?}: a lost claim, which debug and checks builds refuse",
+                self.guaranteed.iter().find(|el| clip_to_held(&current, el).is_none()).unwrap()
+            );
+        }
         caps.downgrade(&self.target);
         self.current = current;
         self.clear();
@@ -683,11 +686,16 @@ mod tests {
     }
 
     /// A guaranteed element that nothing held can host is a lost claim,
-    /// which the downgrade reports in debug builds.
+    /// which the downgrade refuses in debug and checks builds.
     #[test]
-    #[cfg_attr(not(debug_assertions), ignore = "what it checks is a debug assertion of OwedSet::downgrade")]
-    #[should_panic(expected = "owed element Interval(3, 18446744073709551615) has no covering parent in caps []")]
-    fn a_lost_claim_is_reported_in_debug_builds() {
+    #[cfg_attr(
+        not(any(debug_assertions, feature = "checks")),
+        ignore = "what it checks is the lost-claim check of debug and checks builds in OwedSet::downgrade"
+    )]
+    #[should_panic(
+        expected = "owed element Interval(3, 18446744073709551615) has no covering parent in caps []: a lost claim"
+    )]
+    fn a_lost_claim_is_refused_in_debug_and_checks_builds() {
         let mut owed = OwedSet::default();
         owed.push_guaranteed(TDataTime::open(3));
         owed.downgrade(&mut CapabilitySet::new());
