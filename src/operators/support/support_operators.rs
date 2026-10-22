@@ -11,8 +11,7 @@ use timely::progress::Timestamp;
 use crate::operators::aggregation::aggregation::get_group_by_indices;
 use crate::operators::non_temporal_shared_functions::find_common_bound_variables;
 use crate::operators::operator_templates::general_operators_template::{unary_sink, unary_with_notify};
-use crate::operators::relational::relational_operators::settled_set_of;
-use crate::progress::settled::SettledDelta;
+use crate::progress::settled::{SettledDelta, SettledView};
 use crate::types::Intervals;
 use timely::progress::operate::FrontierInterest;
 
@@ -184,6 +183,10 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                     // no obs_seq, no time stream.
                     let mut announced = SettledDelta::new();
                     let mut max_tp: usize = 0;
+                    // The output frontier and its settled set, read once per
+                    // activation.
+                    let mut view = SettledView::new();
+                    let mut settled: Vec<Intervals> = Vec::new();
                     move |(data_input, data_frontier)| {
                         let mut tmp_res = Vec::with_capacity(4);
                         data_input.for_each_time(|_time, data| {
@@ -200,6 +203,8 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                         });
                         progress_lines(
                             data_frontier.frontier(),
+                            &mut view,
+                            &mut settled,
                             &mut announced,
                             &mut max_tp,
                             &mut tmp_res,
@@ -216,6 +221,9 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                 let mut res = Vec::with_capacity(batch_size);
                 let mut announced = SettledDelta::new();
                 let mut max_tp: usize = 0;
+                // See the `-m 1` sink.
+                let mut view = SettledView::new();
+                let mut settled: Vec<Intervals> = Vec::new();
 
                 unary_sink(self.clone(), Pipeline, "Stdout Batch", move |_| {
                     move |(data_input, data_frontier)| {
@@ -230,6 +238,8 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
                         });
                         progress_lines(
                             data_frontier.frontier(),
+                            &mut view,
+                            &mut settled,
                             &mut announced,
                             &mut max_tp,
                             &mut res,
@@ -251,18 +261,22 @@ impl<'scope> SupportOperators<'scope, TDataTime> for MonitorStream<'scope, TData
 
 /// Emit the OUTPUT frontier's newly-settled ranges as `SETTLED: Time point(s)
 /// lo-hi`, appended to `out`. The frontier is pure time-points, so the settled
-/// set (its complement via `settled_set_of`) needs nothing else -- no obs_seq,
-/// no time stream. `max_tp` is refreshed from the frontier's own bounds so the
-/// unbounded `Interval(_, MAX)` that `settled_set_of` returns for a tail-less
-/// frontier (i.e. at end of stream) is capped at the last real time-point.
+/// set (its complement, which `view` rereads and spells into `settled`) needs
+/// nothing else -- no obs_seq, no time stream. `max_tp` is refreshed from the
+/// frontier's own bounds so the unbounded `Interval(_, MAX)` that the view
+/// spells for a tail-less frontier (i.e. at end of stream) is capped at the
+/// last real time-point.
 fn progress_lines(
     frontier: timely::progress::frontier::AntichainRef<'_, TDataTime>,
+    view: &mut SettledView,
+    settled: &mut Vec<Intervals>,
     announced: &mut SettledDelta,
     max_tp: &mut usize,
     out: &mut Vec<String>,
 ) {
-    let settled = settled_set_of(frontier);
-    newly_settled_ranges(&settled, announced, max_tp, |Run { lo, hi }| {
+    view.reread([frontier]);
+    view.intervals_into(settled);
+    newly_settled_ranges(settled, announced, max_tp, |Run { lo, hi }| {
         out.push(if lo == hi {
             format!("SETTLED: Time point(s) {lo}")
         } else {
@@ -271,8 +285,9 @@ fn progress_lines(
     });
 }
 
-/// Current settled set (from `settled_set_of`, in time-points) minus everything
-/// already announced, capped at `max_tp`, handed to `emit` in ascending order.
+/// Current settled set (`SettledView::intervals_into`, in time-points) minus
+/// everything already announced, capped at `max_tp`, handed to `emit` in
+/// ascending order.
 /// Monotone: the announced union only grows, so nothing is emitted twice --
 /// except `usize::MAX`, which is emitted again, as a run of its own after the
 /// others, on every call whose capped set still holds it once it was
@@ -304,8 +319,8 @@ fn newly_settled_ranges(
             .filter_map(|iv| match iv {
                 Intervals::Literal(k) => Some((*k, *k)),
                 // Cap ONLY the unbounded tail (the `Interval(_, MAX)` that
-                // `settled_set_of` returns when the frontier drains at EOS);
-                // a real bounded region keeps its own top.
+                // the view spells when the frontier drains at EOS); a real
+                // bounded region keeps its own top.
                 Intervals::Interval(a, b) => {
                     Some((*a, if *b == usize::MAX { cap } else { *b }))
                 }
