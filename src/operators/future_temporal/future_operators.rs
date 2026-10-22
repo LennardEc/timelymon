@@ -401,8 +401,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
     ) -> MonitorReturn<'scope, TDataTime> {
         let (_, rhs_index_location) = get_common_variables(lhs_attrs.clone(), rhs_attrs.clone());
 
-        let mut alphas: HashMap<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Each key's state. The time path keeps no agenda: no state of a
+        // window without an end rejects a band.
+        let mut alphas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreePartialSequencesFuture>> =
+            KeyedStore::new(false);
         // Clean-up agenda: every key of `alphas`, filed under its due window
         // (in time points; a key whose state keeps living waits twice as long).
         let mut due = DueClean::new(interval);
@@ -441,7 +443,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             notificator.notify_at(time.delayed(&TimePoint(m.hi), 0));
                             obs_seq.name(&m);
                             // The timestamp can make the end of a window known.
-                            due.dated(m.ts_hi(), &mut alphas, &mut obs_seq);
+                            due.dated(m.ts_hi(), alphas.raw_parts_for_due_clean().0, &mut obs_seq);
 
                             if interval.get_start() != 0 && (sweeps || cfg!(test)) {
                                 if let Some(relevant_range) = until_message_selector(&m, interval, &mut obs_seq) {
@@ -451,7 +453,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             alpha.insert_time_message(&mut obs_seq, relevant_range.clone(), &m)
                                         });
                                     } else {
-                                        alphas.values_mut().for_each(|alpha| {
+                                        alphas.for_each_mut(|_, alpha| {
                                             alpha
                                                 .insert_time_message(
                                                     &mut obs_seq,
@@ -474,23 +476,16 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         if let Some((tp, _)) = time.time().bounds() {
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                let is_new = !alphas.contains_key(&tuple);
-                                if is_new {
-                                    alphas.insert(
-                                        tuple.clone(),
-                                        flushing_until_key(interval),
-                                    );
-                                }
-
-                                let pseq = alphas.get_mut(&tuple).unwrap();
-                                let first_alpha = pseq.first_alpha();
-                                let arrived = sats.iter().map(|r| r.start()).min();
-                                pseq.insert_alpha(sats, &mut obs_seq)
-                                    .into_iter()
-                                    .for_each(|(tup, vals)| {
-                                        ranges_to_result(tup, vals, &mut results);
-                                    });
-                                file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), is_new, first_alpha, arrived, &mut obs_seq);
+                                alphas.upsert(&tuple, || flushing_until_key(interval), |pseq, entry| {
+                                    let first_alpha = pseq.first_alpha();
+                                    let arrived = sats.iter().map(|r| r.start()).min();
+                                    pseq.insert_alpha(sats, &mut obs_seq)
+                                        .into_iter()
+                                        .for_each(|(tup, vals)| {
+                                            ranges_to_result(tup, vals, &mut results);
+                                        });
+                                    file_or_lower_alpha(&mut due, &tuple, pseq.as_ref(), entry == Entry::New, first_alpha, arrived, &mut obs_seq);
+                                });
                             }
                         }
                     });
@@ -502,17 +497,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
                                 let key_assignments =
                                     split_keys_values(tuple.clone(), &rhs_index_location);
-                                let is_new = !alphas.contains_key(&key_assignments);
-                                if is_new {
-                                    alphas.insert(
-                                        key_assignments.clone(),
-                                        flushing_until_key(interval),
-                                    );
-                                }
-
-                                let pseq = alphas.get_mut(&key_assignments).unwrap();
-                                let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
-                                file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), is_new, &mut obs_seq);
+                                let vals = alphas.upsert(&key_assignments, || flushing_until_key(interval), |pseq, entry| {
+                                    let vals = pseq.insert_betas(&tuple, &sats, &mut obs_seq);
+                                    file_or_lower_beta(&mut due, &key_assignments, &tuple, pseq.as_ref(), entry == Entry::New, &mut obs_seq);
+                                    vals
+                                });
                                 ranges_to_result(tuple, vals, &mut results);
                             }
                         }
@@ -535,7 +524,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // set covers.
                     let ports = [lhs_frontier.frontier(), rhs_frontier.frontier()];
                     all.reread(Frontiers { time: time_frontier.frontier(), data: &ports }, InputSet::DATA);
-                    if let Some(cut) = due.clean(&all, &mut alphas, None, &mut obs_seq) {
+                    let (map, pairs) = alphas.raw_parts_for_due_clean();
+                    if let Some(cut) = due.clean(&all, map, pairs, &mut obs_seq) {
                         if let Some(bound) = prune.as_mut().and_then(|p| p.bound(&due, &cut, &mut obs_seq)) {
                             obs_seq.clean_up_tp(bound);
                         }
@@ -600,14 +590,14 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             // and emit before dropping the capability (until_agg
                             // does the same via release_all; neg_until flushes
                             // through its per-invocation compute_beta).
-                            for alpha in alphas.values_mut() {
+                            alphas.for_each_mut(|_, alpha| {
                                 alpha
                                     .flush_parked(&mut obs_seq)
                                     .into_iter()
                                     .for_each(|(tup, vals)| {
                                         ranges_to_result(tup, vals, &mut results);
                                     });
-                            }
+                            });
                             if !results.is_empty() {
                                 let lowest_tp = results
                                     .iter()
@@ -1210,8 +1200,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let sweeps = !options.tp_eq_ts();
         let mut start = StartRule::new();
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Each key's state. The time path keeps no agenda: no NEXT state
+        // rejects a band.
+        let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = KeyedStore::new(false);
         let mut state_cleaner = TemporalStateCleanerSpecial::init(
             options.get_future_temporal_clean_up(),
             options.get_clean_up_step(),
@@ -1249,7 +1240,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 }
                                 return;
                             }
-                            betas.iter_mut().for_each(|(tup, sats)| {
+                            betas.for_each_mut(|tup, sats| {
                                 let (old_min, old_max, old_n) = sats.min_max_len();
                                 let vals = sats.update(&mut obs_seq, relevant_range.clone());
                                 let (new_min, new_max, new_n) = sats.min_max_len();
@@ -1279,20 +1270,15 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             state_cleaner.register_time(time.time().clone());
                             notificator.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !betas.contains_key(&tuple) {
-                                    betas.insert(
-                                        tuple.clone(),
-                                        init_overlap_free_future_next(interval),
-                                    );
-                                }
+                                let vals = betas.upsert(&tuple, || init_overlap_free_future_next(interval), |beta_sats, _| {
+                                    let (old_min, old_max, old_n) = beta_sats.min_max_len();
+                                    let vals = beta_sats.insert_betas(&sats, &mut obs_seq);
 
-                                let beta_sats = betas.get_mut(&tuple).unwrap();
-                                let (old_min, old_max, old_n) = beta_sats.min_max_len();
-                                let vals = beta_sats.insert_betas(&sats, &mut obs_seq);
-
-                                let (new_min, new_max, new_n) = beta_sats.min_max_len();
-                                state_cleaner
-                                    .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                    let (new_min, new_max, new_n) = beta_sats.min_max_len();
+                                    state_cleaner
+                                        .update_range(old_min, old_max, new_min, new_max, old_n, new_n);
+                                    vals
+                                });
 
                                 let vals = start.admit(&tuple, vals, obs_seq.trace_domain());
                                 ranges_to_result(tuple, vals, &mut results);
@@ -1635,8 +1621,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
         let mut all = TimedView::new();
 
         let mut results: HashMap<Valuation, Vec<TransmissionRange>> = HashMap::with_capacity_and_hasher(8, Default::default());
-        let mut betas: HashMap<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> =
-            HashMap::with_capacity_and_hasher(8, Default::default());
+        // Each key's state. The time path keeps no agenda: no state of a
+        // window without an end rejects a band.
+        let mut betas: KeyedStore<Vec<Constant>, Box<dyn OverlapFreeSequencesFuture>> = KeyedStore::new(false);
 
         let output_stream = self.future_binary_frontier(
             time_stream,
@@ -1671,7 +1658,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     });
                                 }
                             } else if interval.get_start() != 0 {
-                                betas.iter_mut().for_each(|(tup, beta)| {
+                                betas.for_each_mut(|tup, beta| {
                                     let vals = beta.update(&mut obs_seq, 0..0);
                                     if !vals.is_empty() {
                                         ranges_to_result(tup.clone(), vals, &mut results);
@@ -1685,15 +1672,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         if let Some((tp, _)) = time.time().bounds() {
                             notifier.notify_at(time.delayed(&TimePoint(tp), 0));
                             for (tuple, sats) in data.flat_map(|d| d.drain(..)) {
-                                if !betas.contains_key(&tuple) {
-                                    betas.insert(
-                                        tuple.clone(),
-                                        init_overlap_free_future_eventually(interval),
-                                    );
-                                }
-
-                                let beta_sats = betas.get_mut(&tuple).unwrap();
-                                let vals = beta_sats.insert_betas(&sats, &mut obs_seq);
+                                let vals = betas.upsert(&tuple, || init_overlap_free_future_eventually(interval), |beta_sats, _| {
+                                    beta_sats.insert_betas(&sats, &mut obs_seq)
+                                });
 
                                 let vals = start.admit(&tuple, vals, obs_seq.trace_domain());
                                 ranges_to_result(tuple, vals, &mut results);
