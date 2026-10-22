@@ -1262,6 +1262,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
                     crate::types::downgrade_owed_hulls(&mut caps, owed);
+                    // Test and checks builds: every parked aggregate lies
+                    // under a capability of the operator.
+                    #[cfg(any(test, debug_assertions, feature = "checks"))]
+                    crate::types::check_parked_covered(
+                        &caps,
+                        aggreg.iter().flat_map(|(group, agg)| agg.pending_spans().map(move |span| (group, span))),
+                    );
                     // Activation-end check: the agenda files each key at its
                     // slot (none without `agenda_on`).
                     #[cfg(debug_assertions)]
@@ -2585,6 +2592,13 @@ impl<'scope> PastOperators<'scope, TDataTime> for MonitorStream<'scope, TDataTim
                         }
                     }
                     crate::types::downgrade_owed_hulls(&mut caps, owed);
+                    // Test and checks builds: every parked aggregate lies
+                    // under a capability of the operator.
+                    #[cfg(any(test, debug_assertions, feature = "checks"))]
+                    crate::types::check_parked_covered(
+                        &caps,
+                        aggreg.iter().flat_map(|(group, agg)| agg.pending_spans().map(move |span| (group, span))),
+                    );
                 }
             },
         );
