@@ -220,6 +220,9 @@ watermark; pre-fix ~5%/run, post-fix 0/200):
     data/Regression/anti_event_cap_race_w4.csv -s data/Linear/sig.sig \
     -m 3 -w 4 -S 1 -t 0 >/dev/null || echo BAD; done
   (also checked in as the bug8 hammer in tools/regression_replays.sh)
+Note (2026-10-22): the fixture and the hammer are removed. The WATERMARK settles time points 0
+to 68 and 71 to 73, which have no facts and no timestamp, so the trace is outside the timestamp
+contract: every time point gets a timestamp, and none is settled before it has one.
 
 ## Bug 9 (FIXED 2026-07-18): oracle harness was float-blind — AVG/MED verified vacuously
 `z <- AVG x; y (ONCE [2,6] A(x,y))` FAILED differential verification while
@@ -753,6 +756,10 @@ LOCKED: replay `neg-until-duplicate-verdicts` (asserts zero timepoints with a
 repeated tuple) + fixture data/Regression/neg_until_dup_verdicts.{sig,csv}.
 NOTE: the same re-derivation shape could exist in the classical neg_since
 (past twin) -- not observed in these sweeps, worth a targeted check.
+Note (2026-10-22): the fixture and the replay are removed. Its time points 0 to 29, 32, 33 and
+35 to 50 have no facts and no timestamp, and the WATERMARK settles those below 40, so the trace
+is outside the timestamp contract: every time point gets a timestamp, and none is settled before
+it has one.
 
 Note (2026-10-17), for the repros of Findings 16, 18, 19 and 19b below: they give time points
 their timestamps with `>ELAPSED tp @ ts<` claims at tps that no fact line names. A claim carries

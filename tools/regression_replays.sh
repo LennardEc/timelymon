@@ -84,26 +84,6 @@ check "bug6-until-agg-reverse" 5 $V --formula 'z <- SUM x; y (B(x,y) UNTIL [2,6]
   --sig $S --log data/Aggregation/agg_ab_small.csv --modes reverse --runs 5 \
   --worker 1 --step-batch 1 --keep-going
 
-# Bug 8 (2026-07-17): fused anti-join w4 capability-vs-parking race — fixed
-# (parked-floor clamp on the downgrade in merged_anti_join.rs). Pre-fix a
-# worker panicked in delayed() and the survivors wedged into a permanent
-# 0-CPU hang (~5% of runs on this 5-line minimal trace, timing-dependent, so
-# hammer it). The worker-panic abort hook turns a regressed run into a fast
-# crash; any nonzero exit here is a failure.
-bug8_bad=0
-for _i in {1..60}; do
-  timeout 15 ./target/release/timelymon \
-    'B(x0,x1) AND (NOT (EVENTUALLY [1,7] A(x0,x1)))' --merged-connectives \
-    data/Regression/anti_event_cap_race_w4.csv -s $S -m 3 -w 4 -S 1 -t 0 \
-    >/dev/null 2>&1 || (( bug8_bad++ ))
-done
-if (( bug8_bad > 0 )); then
-  print "FAIL  bug8-antijoin-cap-race-w4 :: $bug8_bad/60 runs crashed or hung"
-  rc=1
-else
-  print "ok    bug8-antijoin-cap-race-w4 (60 hammer runs)"
-fi
-
 # Bug: LETPAST agg emission aborted the worker with a backward capability
 # delay (TimePoint(4)->TimePoint(3)) for a reversed-attr SINCE aggregate --
 # the retained cap sits at tp+off_set but a released aggregate range starts at
@@ -568,29 +548,6 @@ nu_conf=$(TIMELYMON_PF_TRACE=1 timeout 60 ./target/release/timelymon \
   -s data/Regression/pf_straggler.sig -w 1 -m 3 --prefix-free 2>&1 | grep -c 'alpha elapsed')
 if (( nu_conf < 299 )); then
   pf_bad=$((pf_bad+1)); print "  pf neg_until plane silent: $nu_conf/299"
-fi
-# Finding 15 (2026-07-24): classical neg_until emitted DUPLICATE verdicts.
-# For an unbounded interval a later beta witness re-derives absence positions an
-# earlier witness already certified, so the operator emitted overlapping ranges
-# (32-33 then 32-50 on this 6-line minimised trace) and the same (tp,tuple)
-# verdict twice. MFOTL verdicts are a SET per timepoint and union/joins have no
-# downstream dedup. Fixed with a per-tuple emitted-range filter at both
-# neg_until emission sites (ElapsedSet::take_new). Gate: zero duplicated tuples.
-dupes=$(./target/release/timelymon '(NOT A(x0,x1)) UNTIL[0,*) B(x0,x1)' \
-  data/Regression/neg_until_dup_verdicts.csv \
-  -s data/Regression/neg_until_dup_verdicts.sig -w 1 -m 0 2>/dev/null | python3 -c "
-import sys,re
-n=0
-for l in sys.stdin:
-    if not l.startswith('@'): continue
-    t=re.findall(r'\([^)]*\)', l.partition('): ')[2])
-    if len(t)!=len(set(t)): n+=1
-print(n)")
-if [[ "$dupes" != "0" ]]; then
-  print "FAIL  neg-until-duplicate-verdicts :: $dupes timepoint(s) with a repeated tuple"
-  rc=1
-else
-  print "ok    neg-until-duplicate-verdicts (6-line minimised repro, 0 duplicates)"
 fi
 
 # Unresolved-ts abort in the PAST-ONCE clean-up (found 2026-07-24 while

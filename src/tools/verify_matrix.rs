@@ -15,7 +15,7 @@
 //! - no existing formula reaches `since_agg_let_past` ([`GAPS`]): the SINCE
 //!   aggregations under LETPAST in the sources do not recurse, so the planner
 //!   makes them a plain LET over `since_agg`, and the recursive one
-//!   (regression_replays.sh:277) negates its SINCE, which is never fused.
+//!   (regression_replays.sh:257) negates its SINCE, which is never fused.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -326,14 +326,14 @@ pub const MATRIX: &[MatrixEntry] = &[
     wikimedia("wm-R7", &[OnceAgg, Projection], WM_R7, RC_A600_1M, RCA_LINES, "measure.sh (R7)"),
     // A LETPAST whose definition does not mention itself is planned as a
     // plain LET: oaggl-1 runs once_agg, not its LETPAST twin; oaggl-2 recurses.
-    repo("oaggl-1", &[OnceAgg], "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:174"),
+    repo("oaggl-1", &[OnceAgg], "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:154"),
     repo(
         "oaggl-2",
         &[OnceAggLetPast, AntiJoinLetPast, LetPast],
         "LETPAST rec(z,y) = (z <- CNT x; y (ONCE [1,5] (A(x,y) AND (NOT rec(x,y))))) IN rec(z,y)",
         S,
         LPC,
-        "regression_replays.sh:238",
+        "regression_replays.sh:218",
     ),
     // SINCE, finite
     repo("since-1", &[SinceFinite], "A(x0,x1) SINCE [0,7] B(x0,x1)", S, T11, "tests/monitorability_gate.rs:210"),
@@ -351,8 +351,8 @@ pub const MATRIX: &[MatrixEntry] = &[
     repo("sagg-3", &[SinceAgg], "z <- SUM x; y (B(y,x) SINCE [2,6] A(x,y))", S, LogRef::Repo("data/Regression/since_agg_perm_lhs.csv"), "data/OpenBugs/README.md:272"),
     repo("sagg-4", &[SinceAgg, Projection], "z <- SUM y; x ((EXISTS w. B(w,y)) SINCE [2,6] A(x,y))", S, LogRef::Repo("data/Regression/since_agg_short_lhs.csv"), "data/OpenBugs/README.md:274"),
     // Non-recursive, so planned as a LET over since_agg (see GAPS).
-    repo("saggl-1", &[SinceAgg], "LETPAST rec(z,y) = (z <- SUM x; y (B(x,y) SINCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:170"),
-    repo("saggl-2", &[SinceAgg], "LETPAST rec(z,y) = (z <- MED x; y (B(x,y) SINCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:178"),
+    repo("saggl-1", &[SinceAgg], "LETPAST rec(z,y) = (z <- SUM x; y (B(x,y) SINCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:150"),
+    repo("saggl-2", &[SinceAgg], "LETPAST rec(z,y) = (z <- MED x; y (B(x,y) SINCE [2,6] A(x,y))) IN rec(z,y)", S, LPC, "regression_replays.sh:158"),
     // negated SINCE
     repo("nsince-1", &[NegSince], "(NOT A(x0,x1)) SINCE [0,7] B(x0,x1)", S, LogRef::Repo("data/OpenBugs/t12_min.csv"), "regression_replays.sh:66"),
     repo("nsince-2", &[NegSince], "(NOT A(x0,x1)) SINCE [0,7] B(x0,x1)", S, T11, "regression_replays.sh:70"),
@@ -376,9 +376,9 @@ pub const MATRIX: &[MatrixEntry] = &[
     },
     // UNTIL aggregation
     repo("uagg-1", &[UntilAgg], "z <- SUM x; y (B(x,y) UNTIL [2,6] A(x,y))", S, AGG, "regression_replays.sh:83"),
-    repo("uagg-2", &[UntilAgg], "z <- CNT x; y (B(x,y) UNTIL [0,6] A(x,y))", S, T11, "regression_replays.sh:354"),
+    repo("uagg-2", &[UntilAgg], "z <- CNT x; y (B(x,y) UNTIL [0,6] A(x,y))", S, T11, "regression_replays.sh:334"),
     // negated UNTIL
-    repo("nuntil-1", &[NegUntil], "(NOT A(x0,x1)) UNTIL [3,7] B(x0,x1)", S, LogRef::Repo("data/Regression/neguntil_straddle_ooo.csv"), "regression_replays.sh:160"),
+    repo("nuntil-1", &[NegUntil], "(NOT A(x0,x1)) UNTIL [3,7] B(x0,x1)", S, LogRef::Repo("data/Regression/neguntil_straddle_ooo.csv"), "regression_replays.sh:140"),
     repo("nuntil-2", &[NegUntil, OnceFinite], "(NOT A(x0,x1)) UNTIL [0,4] (ONCE [1,2] B(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:38"),
     nokia("nk-N3", &[NegUntil, Join, Projection], NOKIA_N3),
     wikimedia("wm-D18", &[NegUntil, Join, Projection], WM_D18, RC_1M, RC_LINES, "open_loop_both_week/formulas/D18"),
@@ -395,11 +395,11 @@ pub const MATRIX: &[MatrixEntry] = &[
         ..repo("evinf-1", &[EventuallyInfinite, EventuallyFinite, AntiJoin], "(EVENTUALLY [0,*) B(x0,x1)) AND NOT (EVENTUALLY [2,5] A(x0,x1))", S, T11, "tests/tp_eq_ts_binary.rs:32")
     },
     // EVENTUALLY aggregation
-    repo("evagg-1", &[EventuallyAgg], "z <- SUM x; y (EVENTUALLY [2,6] A(x,y))", S, T11, "regression_replays.sh:358"),
+    repo("evagg-1", &[EventuallyAgg], "z <- SUM x; y (EVENTUALLY [2,6] A(x,y))", S, T11, "regression_replays.sh:338"),
     repo("evagg-2", &[EventuallyAgg, OnceFinite], "z <- SUM x; y (EVENTUALLY [0,3] (ONCE [0,2] A(x,y)))", S, T11, "tests/tp_eq_ts_binary.rs:36"),
     // PREVIOUS, NEXT
     repo("prev-1", &[Prev], "PREVIOUS [0,2] A(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:221"),
-    repo("prev-2", &[Prev, EventuallyAgg], "PREVIOUS [0,5] (z <- CNT x; y (EVENTUALLY [2,6] A(x,y)))", S, T11, "regression_replays.sh:350"),
+    repo("prev-2", &[Prev, EventuallyAgg], "PREVIOUS [0,5] (z <- CNT x; y (EVENTUALLY [2,6] A(x,y)))", S, T11, "regression_replays.sh:330"),
     repo("next-1", &[Next], "NEXT [0,2] A(x0,x1)", S, T11, "tp_eq_ts_equivalence_test.rs:233"),
     repo("next-2", &[Next, OnceFinite], "NEXT [0,3] (ONCE [2,4] A(x0,x1))", S, T11, "tp_eq_ts_equivalence_test.rs:271"),
     // non-temporal aggregation (ungrouped; see the gap above)
@@ -415,38 +415,38 @@ pub const MATRIX: &[MatrixEntry] = &[
         "A(x0,x1,x2) AND NOT B(x1,x2,x0)",
         LogRef::Repo("data/Regression/sig3_cycle.sig"),
         LogRef::Repo("data/Regression/anti_join_3cycle_rich.csv"),
-        "regression_replays.sh:132",
+        "regression_replays.sh:112",
     ),
     repo("anti-3", &[AntiJoin, Projection], "A(x0,x1) AND NOT (EXISTS x2. B(x0,x2))", S, T11, "tests/relational_island_claims.rs:197"),
-    repo("anti-4", &[AntiJoin, EventuallyFinite], "A(x0,x1) AND NOT (EVENTUALLY [0,3] B(x0,x1))", S, T11, "regression_replays.sh:385"),
+    repo("anti-4", &[AntiJoin, EventuallyFinite], "A(x0,x1) AND NOT (EVENTUALLY [0,3] B(x0,x1))", S, T11, "regression_replays.sh:365"),
     nokia("nk-N7", &[AntiJoin, OnceFinite, Projection], NOKIA_N7),
     nokia("nk-N8", &[AntiJoin, OnceFinite, Projection], NOKIA_N8),
-    repo("union-1", &[Union, OnceFinite], "(ONCE[0,5] A(x0,x1)) OR B(x0,x1)", S, T11, "regression_replays.sh:320"),
+    repo("union-1", &[Union, OnceFinite], "(ONCE[0,5] A(x0,x1)) OR B(x0,x1)", S, T11, "regression_replays.sh:300"),
     repo("union-2", &[Union, OnceFinite, EventuallyFinite, Join], "B(x0,x1) AND ((ONCE [0,2] A(x0,x1)) OR (EVENTUALLY [1,2] A(x0,x1)))", S, T11, "tp_eq_ts_equivalence_test.rs:254"),
     repo("proj-1", &[Projection, AntiJoin], "EXISTS x0. EXISTS x1. (A(x0,x1) AND NOT B(x0,x1))", S, T11, "tests/relational_island_claims.rs:207"),
-    repo("cross-1", &[CrossProduct, EventuallyFinite], "A(x0,x1) AND (EVENTUALLY [0,3] B(x2,x3))", S, T11, "regression_replays.sh:389"),
+    repo("cross-1", &[CrossProduct, EventuallyFinite], "A(x0,x1) AND (EVENTUALLY [0,3] B(x2,x3))", S, T11, "regression_replays.sh:369"),
     repo("cross-2", &[CrossProduct, Projection], "EXISTS x1. EXISTS x3. (A(x0,x1) AND B(x2,x3))", S, T11, "tests/relational_island_claims.rs:231"),
     // LETPAST
-    repo("lp-1", &[LetPast, AntiJoinLetPast, OnceFinite, Union], "LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT B(x,y)))) IN rec(x,y)", S, LPC, "regression_replays.sh:194"),
-    repo("lp-2", &[LetPast, CrossProductLetPast, OnceFinite, Union, Projection], "LETPAST rec(x,y) = (ONCE[1,5] (EXISTS u. (EXISTS v. ((rec(x,y) OR A(x,y)) AND B(u,v))))) IN rec(x,y)", S, LPC, "regression_replays.sh:202"),
-    repo("lp-3", &[LetPast, NegSince, Union], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,5] rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:265"),
+    repo("lp-1", &[LetPast, AntiJoinLetPast, OnceFinite, Union], "LETPAST rec(x,y) = (ONCE[1,5] ((rec(x,y) OR A(x,y)) AND (NOT B(x,y)))) IN rec(x,y)", S, LPC, "regression_replays.sh:174"),
+    repo("lp-2", &[LetPast, CrossProductLetPast, OnceFinite, Union, Projection], "LETPAST rec(x,y) = (ONCE[1,5] (EXISTS u. (EXISTS v. ((rec(x,y) OR A(x,y)) AND B(u,v))))) IN rec(x,y)", S, LPC, "regression_replays.sh:182"),
+    repo("lp-3", &[LetPast, NegSince, Union], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,5] rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:245"),
     repo(
         "lp-4",
         &[LetPast, Prev, AntiJoinLetPast, Union],
         "LETPAST rec(x,y) = (B(x,y)) OR (LET q(x,y) = ((PREVIOUS [1,5] rec(x,y)) OR (BB(x,y))) IN ((A(x,y)) AND (NOT q(x,y)))) IN rec(x,y)",
         S,
         LPC,
-        "regression_replays.sh:300",
+        "regression_replays.sh:280",
     ),
-    repo("lp-5", &[LetPast, NegSince, Union], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,*) rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:273"),
+    repo("lp-5", &[LetPast, NegSince, Union], "LETPAST rec(x,y) = ((B(x,y)) OR ((NOT A(x,y)) SINCE [1,*) rec(x,y))) IN rec(x,y)", S, LPC, "regression_replays.sh:253"),
     // merged connectives
     MatrixEntry {
         flag_sets: MERGED,
-        ..repo("merged-1", &[MergedConnective], "(ONCE[0,3] A(x0,x1)) AND NOT (ONCE[0,3] B(x1,x0))", S, LogRef::Repo("data/Regression/merged_swap.csv"), "regression_replays.sh:143")
+        ..repo("merged-1", &[MergedConnective], "(ONCE[0,3] A(x0,x1)) AND NOT (ONCE[0,3] B(x1,x0))", S, LogRef::Repo("data/Regression/merged_swap.csv"), "regression_replays.sh:123")
     },
     MatrixEntry {
         flag_sets: MERGED,
-        ..repo("merged-2", &[MergedConnective], "(ONCE[0,3] A(x0,x1)) OR (ONCE[0,3] B(x1,x0))", S, LogRef::Repo("data/Regression/merged_swap.csv"), "regression_replays.sh:147")
+        ..repo("merged-2", &[MergedConnective], "(ONCE[0,3] A(x0,x1)) OR (ONCE[0,3] B(x1,x0))", S, LogRef::Repo("data/Regression/merged_swap.csv"), "regression_replays.sh:127")
     },
 ];
 
