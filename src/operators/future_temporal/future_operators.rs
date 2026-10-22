@@ -163,8 +163,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             Pipeline,
             "Until finite",
             move |capability, _| {
-                // (FrontierNotificator removed: the owed-hull downgrade replaces the
-                // notification-driven advance; see the end of the activation.)
+                // No notification advances the capabilities: they follow the
+                // owed set published at the end of the activation.
                 let mut caps =
                     timely::dataflow::operators::CapabilitySet::from_elem(capability);
                 // The time points the time messages named.
@@ -322,9 +322,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
-                    // Publish the owed HULLS as the last statement; with every
-                    // input drained (and the flush above emitted) they are empty
-                    // and the set empties itself, replacing `cap = None`.
+                    // Publish the owed set as the last statement; with every
+                    // input drained (and the flush above emitted) it is empty
+                    // and the capabilities go with it, replacing `cap = None`.
                     // Rule floor (family-standard): gap-plus-tail complement
                     // of the accumulated safe_cut_off entitlement over the
                     // all-planes cut, real eos. For an immediate emitter the
@@ -965,12 +965,15 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // Runs after the release block: pending aggregates live in
                     // `aggreg`, which the pass never touches, and a visit drops
                     // only what no unreleased position can still read. With an
-                    // unbounded window it trims the alpha runs from below that
-                    // lie between settled holes; a release reads at the last
-                    // settled time point, at or above the upper hole, where
-                    // has_gap does not read them, and a key the trim empties has
-                    // its last gap at the time point read
-                    // (`PartialSequence::settled_gap`).
+                    // unbounded window it trims, inside one settled stretch, the
+                    // alpha runs from below that lie between settled holes. A
+                    // release reads at the last time point of the settled
+                    // prefix: when the stretch is the prefix, at or above the
+                    // upper hole, where has_gap does not read the trimmed runs;
+                    // when the stretch lies above the floor, below them, where
+                    // has_gap answers the time point read, before the trim as
+                    // after it. A key the trim empties has its last gap at the
+                    // time point read (`PartialSequence::settled_gap`).
                     // Clean-up visits only the keys whose due window the settled
                     // set covers (and the store refiles each in the agenda);
                     // `all` was read before the erosion.
@@ -1244,11 +1247,12 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                             }
                         }
                     });
-                    // The notificator above still drives obs_seq GC; only the
-                    // CAPABILITY advance moves to the owed-hull downgrade below.
-                    // (`held_advance` already clamped by the settled floor, the
-                    // sanctioned clamp, so `next` never had the Bug 8 overshoot;
-                    // the conversion is for gap PUBLICATION, not race safety.)
+                    // The notificator above still drives obs_seq GC; the
+                    // capabilities follow the owed set below. `held_advance` is
+                    // clamped to the settled floor, so it never passed a time
+                    // point whose verdict could still come: the owed set is
+                    // there to publish the settled stretches between live
+                    // ones, not for safety.
                     let _ = &held_advance;
 
                     // The owed set of a one-step operator (`next_owed`), read
@@ -1299,9 +1303,10 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
             Pipeline,
             "Eventually finite",
             move |capability, _info| {
-                // The FrontierNotificator is GONE: its capability advance was
-                // the Bug 8 race. The owed-hull downgrade below derives the
-                // trailing floor from the FRONTIER instead.
+                // No notification advances the capabilities: one delivered
+                // while a time point below it was live moved the capability
+                // past verdicts still to come. The owed set published below
+                // derives the floor from the frontiers instead.
                 // Clean-up at due windows (see `eventually_due`).
                 let mut due = DueClean::new(interval);
                 let mut all = TimedView::new();
@@ -1431,9 +1436,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
 
                     // (notification-driven advance removed; see the downgrade below)
 
-                    // Publish the owed HULLS as the last statement; with every
-                    // input drained they are empty and the set empties itself,
-                    // replacing the explicit EOS `cap = None`.
+                    // Publish the owed set as the last statement; with every
+                    // input drained it is empty and the capabilities go with
+                    // it, replacing the explicit EOS `cap = None`.
                     // Rule floor (family-standard): gap-plus-tail complement
                     // of the accumulated safe_cut_off entitlement over the
                     // all-planes cut, real eos. For an immediate emitter the
@@ -1948,17 +1953,15 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
-                    // Publish the owed HULLS as the LAST statement, after the
+                    // Publish the owed set as the LAST statement, after the
                     // erosion release, the islands emission and the drained
                     // flush have all run. That ordering is what makes a
                     // parked-state floor unnecessary: everything this activation
                     // can release has already been released when the set is
-                    // recomputed, and what stays parked sits below a live island
-                    // whose own bounded claim covers it -- the claim `floor_hwm`
-                    // used to erase, which is the defect that made the earlier
-                    // attempts at this operator look unfixable. With every input
-                    // drained the hulls are empty and the set empties itself,
-                    // which is what replaces `cap = None`.
+                    // recomputed, and what stays parked sits below a live
+                    // stretch whose own bounded claim covers it. With every
+                    // input drained the owed set is empty and the capabilities
+                    // go with it, which is what replaces `cap = None`.
                     if gapped {
                         // The rule floor: the gap-plus-tail complement of the
                         // accumulated entitlement.
@@ -2087,14 +2090,14 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                 // GATED conversion. The owed set is derived from the window's
                 // downward reach (`safe_cut_off` inverts `ts - b`), which does
                 // not exist for b = INFINITY: `safe_cut_off` returns None for
-                // every tp, so a published hull would under-claim and the
+                // every tp, so a published owed set would under-claim and the
                 // partitioned emission would abort on a time-point still owed.
                 // That is not a defect to fix, it is the semantics: an
                 // unbounded future window can be discharged by a witness
                 // arbitrarily far ahead, so NO progress is threadable and the
                 // owed set is everything. Infinite variants keep the
                 // min-stamped capability (the pre-existing, correct path);
-                // finite ones publish hulls. neg_until is the only future
+                // finite ones publish the owed set. neg_until is the only future
                 // operator serving both, which is why it alone hit this.
                 let gapped = !interval.is_infinite();
                 let (mut caps, mut cap) = if gapped {
@@ -2389,7 +2392,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // Test builds: the held verdicts can still go out.
                     start.check_held_covered(caps.iter().chain(cap.iter()).map(|c| c.time()));
 
-                    // Bug 12 wedge probe (env-gated). Logs, per activation and
+                    // Wedge probe (env-gated). Logs, per activation and
                     // per worker: whether this operator still HOLDS its
                     // capability and where the three input frontiers are. The
                     // hypothesis under test is that at wedge time one worker
