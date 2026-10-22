@@ -972,20 +972,15 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         }
                     }
 
-                    // Runs after the release block: the release bound is computed over
-                    // the pre-GC alphas map, pending aggregates live in `aggreg` (which
-                    // GC never touches), and the variant clean_up is gap-gated
-                    // internally, so it only drains state that can no longer emit
-                    // values for any unreleased position.
-                    // [a,∞) may run GC again: PartialSequence::clean_up records an
-                    // evidence watermark, so when cleanup empties a surviving key's
-                    // alpha sequence, has_gap(tp) keeps answering Some(tp) for every
-                    // tp at/above the cleanup bound — exactly the index == len answer
-                    // of the uncleaned sequence. The gap-based release above queries
-                    // at tp = min-frontier - 1, and the GC bound safe_cut_off derives
-                    // from the same frontiers in this round (release runs first), so
-                    // every later release query is >= the watermark and the release
-                    // sees answers identical to the no-GC baseline.
+                    // Runs after the release block: pending aggregates live in
+                    // `aggreg`, which the pass never touches, and a visit drops
+                    // only what no unreleased position can still read. With an
+                    // unbounded window it trims the alpha runs from below that
+                    // lie between settled holes; a release reads at the last
+                    // settled time point, at or above the upper hole, where
+                    // has_gap does not read them, and a key the trim empties has
+                    // its last gap at the time point read
+                    // (`PartialSequence::settled_gap`).
                     // Clean-up visits only the keys whose due window the settled
                     // set covers (and the store refiles each in the agenda);
                     // `all` was read before the erosion.
@@ -1848,7 +1843,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                 // in the correct domain (tp -> ts, then ts -> first tp) by
                                 // safe_cut_off and clamped to the frontier: a later beta
                                 // with a tied timestamp still reaches its window edge, so
-                                // release only strictly below it. Downgrade forward-only.
+                                // release only strictly below it.
                                 if a > 0 {
                                     let bound = a - 1;
                                     aggreg.retain(|tup, agg| {
@@ -1861,7 +1856,7 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                     // at the end of the activation IS the
                                     // advance, and being derived from the
                                     // frontiers it also claims BELOW a live
-                                    // island instead of stepping over it.
+                                    // stretch instead of stepping over it.
                                     if !results.is_empty() {
                                         let send_result =
                                             results.drain().collect::<Vec<(
@@ -1975,11 +1970,8 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                     // drained the hulls are empty and the set empties itself,
                     // which is what replaces `cap = None`.
                     if gapped {
-                        // DEFAULT since the gate-verified flip: the rule floor
-                        // (gap-plus-tail complement of accumulated entitlement)
-                        // replaces the one-plane walk + drain cap computed
-                        // above, which are left in place until the teardown
-                        // step and are overwritten here.
+                        // The rule floor: the gap-plus-tail complement of the
+                        // accumulated entitlement.
                         // `all` as the erosion read it (`gapped` is a finite
                         // window); the eos comes from the time input.
                         rule_floor.absorb(all.cut(named.eos()).settled_stretches(), |hi| {
@@ -2386,11 +2378,11 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                         // safe_cut_off entitlement over the three-plane cut,
                         // real eos. The per-record sweep admits a record when
                         // its position is settled on the alpha plane; a
-                        // position inside a three-plane settled region is a
-                        // fortiori alpha-settled, so everything the entitlement
-                        // releases was admitted and emitted in this activation
-                        // or earlier -- the drain is synchronous with the
-                        // promise by the sweep's own gate.
+                        // position inside a stretch settled on all three planes
+                        // is a fortiori alpha-settled, so everything the
+                        // entitlement releases was admitted and emitted in this
+                        // activation or earlier -- the drain is synchronous with
+                        // the promise by the sweep's own gate.
                         // `all` as the due pass read it; eos fed by the data
                         // inputs only.
                         rule_floor.absorb(all.cut(named.eos()).settled_stretches(), |hi| {
