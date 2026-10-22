@@ -2,7 +2,8 @@
 //! the feeder that holds both, shared by `src/bin/main.rs` and `verify`) and
 //! the one reader of an activation's input frontiers (`frontiers`) as
 //! settled sets (`settled`), a LETPAST operator's split of them into
-//! deadlock-safe and feedback inputs (`cycle`), the time input's messages as
+//! deadlock-safe and feedback inputs (`cycle`), what an operator still owes,
+//! published as its capability set (`owed`), the time input's messages as
 //! operators read them (`time_message`), and under `--tp-eq-ts` the time
 //! points of the trace (`trace_domain`).
 
@@ -12,6 +13,7 @@ pub mod cycle;
 pub mod frontiers;
 pub mod input;
 pub mod island_inputs;
+pub mod owed;
 pub mod settled;
 pub mod source_guard;
 pub mod time_message;

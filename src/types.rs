@@ -1715,7 +1715,7 @@ mod cover_target_arms {
 /// Measured on `data/OpenBugs/t11_rand.csv` at 4 workers before this clip,
 /// `B(x,y) UNTIL [0,6] A(x,y)` lost a TAIL SUFFIX of its verdicts in 28 of 200
 /// runs (from a single time-point up to thirty), and never at 1 worker.
-fn clip_to_held(current: &[TDataTime], el: &TDataTime) -> Option<TDataTime> {
+pub(crate) fn clip_to_held(current: &[TDataTime], el: &TDataTime) -> Option<TDataTime> {
     if current.iter().any(|c| c.less_equal(el)) {
         return Some(el.clone());
     }
