@@ -78,6 +78,7 @@ use crate::operators::data_structures::overlap_free_partial_sequences::future_un
 use crate::operators::data_structures::overlap_free_partial_sequences::partial_sequence::PartialSequence;
 use crate::operators::data_structures::overlap_free_partial_sequences::past_neg_since::overlap_free_partial_sequence::{
     NegativeBetaAlphaSequence0A as NotSinceWithin, NegativeBetaAlphaSequence0Inf as NotSinceFromZero,
+    NegativeBetaAlphaSequenceAB as NotSinceBetween, NegativeBetaAlphaSequenceAInf as NotSinceFrom,
     OverlapFreePartialSequencesPast as NotSinceFamily,
 };
 use crate::operators::data_structures::overlap_free_partial_sequences::past_shared_types::PastSatsA;
@@ -3056,6 +3057,42 @@ fn windows_from_a_take_a_billion_time_points_in_few_steps() {
         assert_eq!(until_sats.parked.len(), a - 1, "UNTIL [{a},{b}]: {:?}", until_sats.parked);
         assert_eq!((since_sats.satisfactions.len(), until_sats.satisfactions.len()), (1, 1), "[{a},{b}]");
     }
+}
+
+// ----------------------------------------------- NOT SINCE from a above 0
+
+subscriber_subject!(
+    NotSinceBetween,
+    NotSince,
+    |interval| NotSinceBetween { satisfactions: AntiPartialSequence::empty(), subscribers: FastMap::default(), interval },
+    |key: &NotSinceBetween| Some(key.interval),
+    |_: &NotSinceBetween| ()
+);
+subscriber_subject!(
+    NotSinceFrom,
+    NotSince,
+    |interval| NotSinceFrom { satisfactions: AntiPartialSequence::empty(), subscribers: FastMap::default(), interval },
+    |key: &NotSinceFrom| Some(key.interval),
+    |_: &NotSinceFrom| ()
+);
+
+/// NOT SINCE from a above 0 takes its betas one member at a time too: each
+/// parks, and the activation pass places it once the alphas after it and the
+/// timestamps give its window, and extends the runs. On the contract scripts,
+/// with data before its timestamp and late timestamps, the per-point path,
+/// the range path and the counted driver stay equal after every step, and no
+/// run check fires.
+#[test]
+fn negated_since_from_a_range_inserts_equal_the_per_point_path() {
+    let mut tally = Tally::default();
+    for (window, window_tally) in from_a::<NotSinceBetween, NotSinceFrom>("NOT SINCE") {
+        eprintln!("{window}: {window_tally:?}");
+        assert!(window_tally.emitted > 0, "{window}: {window_tally:?}");
+        tally.add(window_tally);
+    }
+    // One member at a time: no beta goes in as part of a run.
+    let Taken { on_their_own, extended, parked, .. } = tally.taken;
+    assert!(on_their_own > 3_000_000 && extended == 0 && parked == 0, "{tally:?}");
 }
 
 // ----------------------------------------------- NOT UNTIL from a above 0
