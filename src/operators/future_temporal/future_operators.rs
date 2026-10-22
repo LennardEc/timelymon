@@ -917,18 +917,9 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                             == agg.release(bound, tup.clone(), &mut results)
                                     });
 
-                                    if gapped {
-                                        if !results.is_empty() {
-                                            let send_result = results
-                                                .drain()
-                                                .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                            for (emit_cap, mut part) in
-                                                crate::types::emit_cover_partitioned(&caps, send_result)
-                                            {
-                                                output.session(&emit_cap).give_container(&mut part);
-                                            }
-                                        }
-                                    } else if let Some(cap) = cap.as_mut() {
+                                    // An unbounded window is not gapped: the
+                                    // release advances the held capability.
+                                    if let Some(cap) = cap.as_mut() {
                                         if !results.is_empty() {
                                             let lowest_tp = results
                                                 .iter()
@@ -965,33 +956,16 @@ impl<'scope> FutureOperators<'scope, TDataTime> for MonitorStream<'scope, TDataT
                                         == agg.release(bound, tup.clone(), &mut results)
                                 });
 
-                                if gapped {
-                                    if !results.is_empty() {
-                                        let send_result = results
-                                            .drain()
-                                            .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
-                                        for (emit_cap, mut part) in
-                                            crate::types::emit_cover_partitioned(&caps, send_result)
-                                        {
-                                            output.session(&emit_cap).give_container(&mut part);
-                                        }
-                                    }
-                                } else if let Some(cap) = cap.as_mut() {
-                                    if !results.is_empty() {
-                                        let lowest_tp = results
-                                            .iter()
-                                            .map(|(_, vec)| vec[0].start())
-                                            .min()
-                                            .unwrap();
-                                        let mut send_result =
-                                            results.drain().collect::<Vec<(
-                                                Valuation,
-                                                Vec<TransmissionRange>,
-                                            )>>(
-                                            );
-                                        output
-                                            .session(&crate::types::min_stamp_clamped(cap, lowest_tp))
-                                            .give_container(&mut send_result);
+                                // A finite window is gapped: the release emits
+                                // through the owed set.
+                                if !results.is_empty() {
+                                    let send_result = results
+                                        .drain()
+                                        .collect::<Vec<(Valuation, Vec<TransmissionRange>)>>();
+                                    for (emit_cap, mut part) in
+                                        crate::types::emit_cover_partitioned(&caps, send_result)
+                                    {
+                                        output.session(&emit_cap).give_container(&mut part);
                                     }
                                 }
                             }
